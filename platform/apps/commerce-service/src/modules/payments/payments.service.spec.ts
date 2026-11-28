@@ -619,6 +619,7 @@ describe("PaymentsService", () => {
             createMany: jest.fn().mockResolvedValue({ count: 2 }),
           },
           bookAccess: { upsert: jest.fn().mockResolvedValue({}) },
+          drmLicense: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
         };
         prisma.$transaction = jest.fn(async (cb) => cb(mockTx));
 
@@ -663,6 +664,7 @@ describe("PaymentsService", () => {
             createMany: jest.fn().mockResolvedValue({ count: 2 }),
           },
           bookAccess: { upsert: jest.fn().mockResolvedValue({}) },
+          drmLicense: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
         };
         prisma.$transaction = jest.fn(async (cb) => cb(mockTx));
 
@@ -717,6 +719,7 @@ describe("PaymentsService", () => {
             createMany: jest.fn().mockResolvedValue({ count: 2 }),
           },
           bookAccess: { upsert: jest.fn().mockResolvedValue({}) },
+          drmLicense: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
         };
         prisma.$transaction = jest.fn(async (cb) => cb(mockTx));
 

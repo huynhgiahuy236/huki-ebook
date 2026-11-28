@@ -32,6 +32,7 @@ describe('FinanceReconciliationService (Task 74 Financial Reconciliation & Audit
     let currentMockRun: any = {};
 
     prisma = {
+      $queryRaw: jest.fn().mockResolvedValue([]),
       ledgerTransaction: {
         findFirst: jest.fn().mockResolvedValue(null),
         findMany: jest.fn().mockResolvedValue([]),
@@ -679,20 +680,12 @@ describe('FinanceReconciliationService (Task 74 Financial Reconciliation & Audit
   });
 
   it('24. detects ORPHAN_ENTRY when a LedgerEntry has no parent LedgerTransaction', async () => {
-    prisma.ledgerEntry.findMany.mockImplementation(({ where }: any) => {
-      if (where && where.ledgerTransaction) {
-        return Promise.resolve([
-          {
-            id: 'orphan-1',
-            accountType: LedgerAccountType.ESCROW_HOLDING,
-            amount: new Decimal(50000),
-            currency: 'VND',
-            storeId: null,
-          },
-        ]);
-      }
-      return Promise.resolve([]);
-    });
+    prisma.$queryRaw.mockResolvedValueOnce([
+      {
+        id: 'orphan-1',
+        store_id: null,
+      },
+    ]);
 
     const report = await service.reconcile({}, mockAdminActor);
     const orphan = report.discrepancies.find((d) => d.type === DiscrepancyType.ORPHAN_ENTRY);
