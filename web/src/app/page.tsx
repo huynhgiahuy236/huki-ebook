@@ -11,6 +11,7 @@ import { flashSaleApi, type FlashSaleSlot, type FlashSaleItem } from "@/ui/api/f
 import { voucherApi } from "@/ui/api/voucherApi";
 import { bannerApi } from "@/ui/api/bannerApi";
 import { realtimeSyncBus } from "@/ui/services/realtimeSyncBus";
+import { sanitizeImageUrl } from "@/ui/utils/imageUtils";
 import { tokenStorage } from "@/ui/api/tokenStorage";
 import { reviewApi } from "@/ui/api/reviewApi";
 import BookCard from "@/ui/components/common/BookCard";
@@ -428,7 +429,7 @@ export default function HomePage() {
               id: b.id,
               title: b.title,
               subtitle: b.subtitle || '',
-              bgImage: b.image || '/banners/hero-library.jpg',
+              bgImage: sanitizeImageUrl(b.image) || '',
               badge: b.badge || (pos === 101 ? 'SÁCH BÁN CHẠY' : pos === 102 ? 'EBOOK BẢN QUYỀN' : 'CHIẾN DỊCH HUKI'),
               link: b.link || '/books',
               status: b.isActive ? 'active' : 'hidden',
@@ -662,7 +663,7 @@ export default function HomePage() {
         badge: "HỆ SINH THÁI HUKI",
         title: "Tuần Lễ Sách Tri Thức Bản Quyền 2026",
         desc: "Khám phá hàng chục ngàn tựa sách chọn lọc từ các Nhà xuất bản hàng đầu.",
-        bgImage: "/banners/hero-library.jpg",
+        bgImage: "",
         overlay: "linear-gradient(to right, rgba(0, 36, 26, 0.88) 0%, rgba(0, 36, 26, 0.55) 55%, rgba(0, 36, 26, 0.12) 100%)",
         primaryBtn: { text: "Khám Phá Ngay", to: "/books" },
         secondaryBtn: { text: "Sách Bán Chạy", to: "/books?sort=bestseller" },
@@ -674,7 +675,7 @@ export default function HomePage() {
       badge: cb.badge || "CHIẾN DỊCH HUKI",
       title: cb.title || "Tuần Lễ Sách Tri Thức Bản Quyền",
       desc: cb.subtitle || cb.desc || "Khám phá hàng chục ngàn tựa sách chọn lọc từ các Nhà xuất bản hàng đầu.",
-      bgImage: cb.bgImage || cb.imageUrl || "/banners/hero-library.jpg",
+      bgImage: sanitizeImageUrl(cb.bgImage || cb.imageUrl) || "",
       // Gradient điện ảnh trong trẻo, không có lớp mờ đục xám xịt
       overlay: "linear-gradient(to right, rgba(0, 36, 26, 0.88) 0%, rgba(0, 36, 26, 0.55) 55%, rgba(0, 36, 26, 0.12) 100%)",
       primaryBtn: { text: "Khám Phá Ngay", to: cb.link || cb.targetUrl || "/books" },
@@ -1265,22 +1266,25 @@ export default function HomePage() {
                   activeHeroSlide === idx ? 'opacity-100 z-10' : 'opacity-0 pointer-events-none z-0'
                 }`}
               >
-                <img
-                  src={slide.bgImage || "/banners/hero-library.jpg"}
-                  alt={slide.title || "Banner HuKi"}
-                  loading={idx === 0 ? "eager" : "lazy"}
-                  fetchPriority={idx === 0 ? "high" : "low"}
-                  decoding="async"
-                  referrerPolicy="no-referrer"
-                  onError={(e) => {
-                    const img = e.currentTarget;
-                    if (!img.dataset.fallback) {
-                      img.dataset.fallback = '1';
-                      img.src = "/banners/hero-library.jpg";
-                    }
-                  }}
-                  className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-[1.01]"
-                />
+                {slide.bgImage ? (
+                  <img
+                    src={slide.bgImage}
+                    alt={slide.title || "Banner HuKi"}
+                    loading={idx === 0 ? "eager" : "lazy"}
+                    fetchPriority={idx === 0 ? "high" : "low"}
+                    decoding="async"
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-[1.01]"
+                  />
+                ) : (
+                  <div className="w-full h-full bg-[#003B2B] flex items-center justify-center p-6">
+                    <img
+                      src="/images/huki-logo-mint.png"
+                      alt="HUKI EBOOK"
+                      className="h-14 sm:h-20 w-auto object-contain opacity-95"
+                    />
+                  </div>
+                )}
               </Link>
             ))}
 
@@ -1343,21 +1347,24 @@ export default function HomePage() {
               onClick={() => {
                 if (subTopBanner?.id) recordBannerClick(subTopBanner.id);
               }}
-              className="flex-1 rounded-xl overflow-hidden relative shadow-2xs group cursor-pointer hover:shadow-md transition-all min-h-[135px] border border-gray-200/80 block bg-emerald-950/5"
+              className="flex-1 rounded-xl overflow-hidden relative shadow-2xs group cursor-pointer hover:shadow-md transition-all min-h-[135px] border border-gray-200/80 block bg-[#003B2B]"
             >
-              <img
-                src={subTopBanner?.bgImage || '/banners/hero-podium.jpg'}
-                alt={subTopBanner?.title || "Tuyển Tập Được Đọc Nhiều Nhất"}
-                referrerPolicy="no-referrer"
-                onError={(e) => {
-                  const img = e.currentTarget;
-                  if (!img.dataset.fallback) {
-                    img.dataset.fallback = '1';
-                    img.src = '/banners/hero-podium.jpg';
-                  }
-                }}
-                className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.02]"
-              />
+              {subTopBanner?.bgImage ? (
+                <img
+                  src={sanitizeImageUrl(subTopBanner.bgImage) || ''}
+                  alt={subTopBanner?.title || "Tuyển Tập Được Đọc Nhiều Nhất"}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.02]"
+                />
+              ) : (
+                <div className="w-full h-full bg-[#003B2B] flex items-center justify-center p-4">
+                  <img
+                    src="/images/huki-logo-mint.png"
+                    alt="HUKI EBOOK"
+                    className="h-10 sm:h-12 w-auto object-contain opacity-95"
+                  />
+                </div>
+              )}
             </Link>
 
             <Link
@@ -1367,21 +1374,24 @@ export default function HomePage() {
               onClick={() => {
                 if (subBottomBanner?.id) recordBannerClick(subBottomBanner.id);
               }}
-              className="flex-1 rounded-xl overflow-hidden relative shadow-2xs group cursor-pointer hover:shadow-md transition-all min-h-[135px] border border-gray-200/80 block bg-slate-900/5"
+              className="flex-1 rounded-xl overflow-hidden relative shadow-2xs group cursor-pointer hover:shadow-md transition-all min-h-[135px] border border-gray-200/80 block bg-[#003B2B]"
             >
-              <img
-                src={subBottomBanner?.bgImage || '/banners/sub-hybrid.jpg'}
-                alt={subBottomBanner?.title || "Sách Điện Tử DRM Bản Quyền"}
-                referrerPolicy="no-referrer"
-                onError={(e) => {
-                  const img = e.currentTarget;
-                  if (!img.dataset.fallback) {
-                    img.dataset.fallback = '1';
-                    img.src = '/banners/sub-hybrid.jpg';
-                  }
-                }}
-                className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.02]"
-              />
+              {subBottomBanner?.bgImage ? (
+                <img
+                  src={sanitizeImageUrl(subBottomBanner.bgImage) || ''}
+                  alt={subBottomBanner?.title || "Sách Điện Tử DRM Bản Quyền"}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.02]"
+                />
+              ) : (
+                <div className="w-full h-full bg-[#003B2B] flex items-center justify-center p-4">
+                  <img
+                    src="/images/huki-logo-mint.png"
+                    alt="HUKI EBOOK"
+                    className="h-10 sm:h-12 w-auto object-contain opacity-95"
+                  />
+                </div>
+              )}
             </Link>
           </div>
         </div>
