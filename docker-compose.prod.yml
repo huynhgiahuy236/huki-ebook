@@ -413,6 +413,7 @@ services:
     environment:
       PORT: 3008
       ANALYTICS_SERVICE_PORT: 3008
+      CATALOG_SERVICE_URL: http://commerce-service:3003
       DATABASE_HOST: postgres
       DATABASE_PORT: 5432
       DATABASE_USER: postgres
