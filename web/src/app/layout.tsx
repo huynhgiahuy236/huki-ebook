@@ -7,7 +7,7 @@ import { Providers } from "./providers";
 export const metadata: Metadata = {
   metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3100"),
   title: {
-    default: "HUKI EBOOK - Sàn Mua Bán Sách Giấy & Đọc Ebook Bản Quyền",
+    default: "HUKI EBOOK - Sàn Mua Bán Sách & Đọc Ebook Bản Quyền",
     template: "%s | HUKI EBOOK",
   },
   description: "Nền tảng khám phá, mua bán sách giấy đa nhà bán và đọc sách điện tử bản quyền trực tuyến hàng đầu HUKI EBOOK.",
