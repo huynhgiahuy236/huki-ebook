@@ -202,7 +202,27 @@ export default function HomePage() {
       }
     };
     fetchBooksWithRetry();
-    return () => { isSubscribed = false; };
+
+    const handleSyncBooks = () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      fetchBooksWithRetry(3);
+    };
+    const unsubFlash = realtimeSyncBus.subscribe((msg) => {
+      if (msg.type === 'FLASH_SALE_UPDATED' || msg.type === 'INVENTORY_UPDATED') {
+        handleSyncBooks();
+      }
+    });
+    window.addEventListener('huki_flash_sale_updated', handleSyncBooks);
+    window.addEventListener('focus', handleSyncBooks);
+    document.addEventListener('visibilitychange', handleSyncBooks);
+
+    return () => {
+      isSubscribed = false;
+      unsubFlash();
+      window.removeEventListener('huki_flash_sale_updated', handleSyncBooks);
+      window.removeEventListener('focus', handleSyncBooks);
+      document.removeEventListener('visibilitychange', handleSyncBooks);
+    };
   }, []);
 
   // Fetch Real Categories, Publishers, Authors
@@ -1182,6 +1202,9 @@ export default function HomePage() {
           SECTION 1: HERO 3 KHỐI CHUẨN TMĐT (MENU DỌC + HERO SLIDER + 2 BANNER PHỤ)
       ========================================================================= */}
       <section className="flex flex-col gap-3.5">
+        <h1 className="sr-only">
+          HUKI EBOOK - Sàn Thương Mại Điện Tử Chuyên Mua Bán Sách Giấy & Đọc Sách Điện Tử Bản Quyền Trực Tuyến
+        </h1>
         <div className="grid grid-cols-12 gap-3.5 items-stretch">
           
           {/* 1.1 CỘT TRÁI: MENU DANH MỤC DỌC (Hiện trên Desktop lg+) */}
@@ -1245,6 +1268,9 @@ export default function HomePage() {
                 <img
                   src={slide.bgImage || "/banners/hero-library.jpg"}
                   alt={slide.title || "Banner HuKi"}
+                  loading={idx === 0 ? "eager" : "lazy"}
+                  fetchPriority={idx === 0 ? "high" : "low"}
+                  decoding="async"
                   referrerPolicy="no-referrer"
                   onError={(e) => {
                     const img = e.currentTarget;
@@ -2041,6 +2067,36 @@ export default function HomePage() {
           </div>
         </section>
       )}
+
+      {/* =========================================================================
+          SECTION 14: GIỚI THIỆU NỀN TẢNG HUKI EBOOK (TỐI ƯU SEO & TRẢI NGHIỆM)
+      ========================================================================= */}
+      <section className="bg-white rounded-2xl border border-[#E8E5DF] p-4 sm:p-5 shadow-2xs flex flex-col gap-3">
+        <h2 className="text-sm sm:text-base font-bold text-[#003b2b]">
+          HUKI EBOOK – Sàn Thương Mại Điện Tử Sách Giấy &amp; Ebook Bản Quyền
+        </h2>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs sm:text-[13px] text-gray-600 leading-relaxed">
+          <div className="flex flex-col gap-1.5">
+            <h3 className="font-bold text-gray-800 text-xs sm:text-sm">
+              Mua Sách Giấy Đa Nhà Bán Tiện Lợi
+            </h3>
+            <p>
+              HUKI EBOOK kết nối trực tiếp độc giả với hàng trăm nhà xuất bản và hiệu sách uy tín trên toàn quốc. Bạn có thể gộp nhiều đầu sách từ các gian hàng khác nhau vào cùng một giỏ hàng, áp dụng đồng thời voucher của shop và mã giảm giá toàn sàn, hệ thống sẽ tự động tách đơn và theo dõi vận chuyển minh bạch.
+            </p>
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <h3 className="font-bold text-gray-800 text-xs sm:text-sm">
+              Đọc Sách Điện Tử Bản Quyền &amp; Trợ Lý AI
+            </h3>
+            <p>
+              Bên cạnh sách in truyền thống, HUKI EBOOK cung cấp kho sách điện tử bản quyền với trình đọc trực tuyến bảo mật DRM, lưu tiến độ đọc và đánh dấu trang đồng bộ. Trợ lý AI thông minh hỗ trợ gợi ý đầu sách phù hợp theo sở thích, giúp việc khám phá tri thức trở nên nhanh chóng và hiệu quả hơn mỗi ngày.
+            </p>
+          </div>
+        </div>
+        <p className="text-[11px] sm:text-xs text-gray-500 border-t border-gray-100 pt-2.5">
+          Trải nghiệm mua sắm an toàn với cổng thanh toán VietQR PayOS, cơ chế ký quỹ bảo vệ người mua và chính sách đổi trả rõ ràng tại HUKI EBOOK.
+        </p>
+      </section>
 
     </div>
   );

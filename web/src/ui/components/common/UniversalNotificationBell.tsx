@@ -806,6 +806,40 @@ export default function UniversalNotificationBell({
     });
   }, [notifications, orderCache, adminNotifs, user, normalizeItemsList]);
 
+  const handleSafeNavigateCard = useCallback(
+    async (card: UnifiedCard) => {
+      const isBroadcast = adminNotifs.some((an) => an.id === card.id);
+      if (isBroadcast) {
+        try {
+          await adminNotificationService.syncFromServer();
+          const stillExists = adminNotificationService.getAll().some((an) => an.id === card.id);
+          if (!stillExists) {
+            const currentBizId = user?.business?.id || 'default_seller';
+            const sellerCreatedAt = (user as any)?.business?.createdAt || (user as any)?.createdAt;
+            setAdminNotifs(adminNotificationService.getForSeller(currentBizId, true, sellerCreatedAt));
+            showToast(
+              {
+                title: 'Thông báo đã bị thu hồi',
+                message: 'Thông báo này đã bị Admin xóa hoặc không còn tồn tại.',
+              },
+              'warning'
+            );
+            return;
+          }
+        } catch {
+          // ignore network check failure
+        }
+      }
+      if (card.actionUrl) {
+        setIsDrawerOpen(false);
+        router.push(card.actionUrl);
+      } else {
+        setActiveModalNotif(card);
+      }
+    },
+    [adminNotifs, user, showToast, router]
+  );
+
   // -------------------------------------------------------------------------
   // 6. TÍNH TOÁN SỐ LƯỢNG CHO TỪNG BỘ LỌC
   // -------------------------------------------------------------------------
@@ -1343,7 +1377,7 @@ export default function UniversalNotificationBell({
                           if (isSeller && card.cleanCode) {
                             setActiveModalOrder(card);
                           } else if (card.actionUrl) {
-                            router.push(card.actionUrl);
+                            void handleSafeNavigateCard(card);
                           } else {
                             setActiveModalNotif(card);
                           }
@@ -1453,8 +1487,7 @@ export default function UniversalNotificationBell({
                                   handleMarkCardAsRead(card);
                                 }
                                 if (card.actionUrl) {
-                                  setIsDrawerOpen(false);
-                                  router.push(card.actionUrl);
+                                  void handleSafeNavigateCard(card);
                                 } else {
                                   setActiveModalNotif(card);
                                 }

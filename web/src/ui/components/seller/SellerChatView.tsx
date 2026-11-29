@@ -985,32 +985,33 @@ export function SellerChatView({ initialCustomers }: SellerChatViewProps) {
   return (
     <div className="w-full h-screen flex flex-col bg-[#F8FAFC] text-slate-800 antialiased overflow-hidden font-sans select-none">
       {/* TOP BAR GỌN GÀNG & HIỆN ĐẠI */}
-      <header className="h-12 bg-white border-b border-slate-200 px-4 flex items-center justify-between shrink-0 shadow-2xs z-10">
-        <div className="flex items-center gap-3">
+      <header className="h-12 bg-white border-b border-slate-200 px-2.5 sm:px-4 flex items-center justify-between gap-2 shrink-0 shadow-2xs z-10">
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
           <Link
             href="/seller/dashboard"
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-[#003B2B] hover:text-white text-slate-700 text-xs font-bold transition-all border border-slate-200 cursor-pointer shadow-2xs group"
+            className="inline-flex items-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-[#003B2B] hover:text-white text-slate-700 text-xs font-bold transition-all border border-slate-200 cursor-pointer shadow-2xs group whitespace-nowrap shrink-0"
             title="Quay lại Kênh Người Bán"
           >
             <span className="material-symbols-outlined text-sm group-hover:-translate-x-0.5 transition-transform">arrow_back</span>
-            <span>Về Kênh Người Bán</span>
+            <span className="hidden sm:inline">Về Kênh Người Bán</span>
+            <span className="sm:hidden">Quay lại</span>
           </Link>
 
           <span className="h-4 w-px bg-slate-200 hidden sm:inline" />
 
-          <h1 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-            <span>Tin Nhắn Khách Hàng</span>
+          <h1 className="text-xs sm:text-sm font-bold text-slate-900 flex items-center gap-1.5 min-w-0">
+            <span className="truncate whitespace-nowrap">Tin Nhắn Khách Hàng</span>
             {customers.some((c) => c.unread > 0) && (
-              <span className="px-2 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-extrabold">
+              <span className="px-2 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-extrabold whitespace-nowrap shrink-0">
                 {customers.filter((c) => c.unread > 0).length} mới
               </span>
             )}
           </h1>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="hidden sm:flex items-center gap-2 shrink-0 min-w-0">
           <span className="w-2 h-2 rounded-full bg-[#00875A] shrink-0 inline-block" />
-          <span className="text-xs font-bold text-slate-700">{storeName}</span>
+          <span className="text-xs font-bold text-slate-700 truncate max-w-[180px]">{storeName}</span>
         </div>
       </header>
 

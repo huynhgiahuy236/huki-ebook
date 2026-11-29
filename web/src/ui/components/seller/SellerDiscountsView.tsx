@@ -10,6 +10,7 @@ import { catalogApi } from '@/ui/api/catalogApi';
 import { discountApi, BookDiscount, DiscountType } from '@/ui/api/discountApi';
 import { useAuth } from '@/ui/context/AuthContext';
 import { useToast } from '@/ui/context/ToastContext';
+import { realtimeSyncBus } from '@/ui/services/realtimeSyncBus';
 import {
   SellerTableContainer,
   SellerStatusBadge,
@@ -272,6 +273,10 @@ export function SellerDiscountsView() {
           ...prev,
           [selectedBook.id]: res.data!,
         }));
+        realtimeSyncBus.publish('FLASH_SALE_UPDATED', {
+          bookId: selectedBook.id,
+          discount: res.data,
+        });
         setSelectedBook(null);
       } else {
         showToast(

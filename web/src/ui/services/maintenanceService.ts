@@ -53,6 +53,7 @@ class MaintenanceService {
   private config: SystemMaintenanceConfig = { ...DEFAULT_MAINTENANCE_CONFIG };
   private initialized = false;
   private isSyncing = false;
+  private isSaving = false;
 
   constructor() {
     if (typeof window !== 'undefined') {
@@ -118,7 +119,7 @@ class MaintenanceService {
   }
 
   public async syncFromServer(): Promise<SystemMaintenanceConfig> {
-    if (typeof window === 'undefined' || this.isSyncing) return this.config;
+    if (typeof window === 'undefined' || this.isSyncing || this.isSaving) return this.config;
     this.isSyncing = true;
     try {
       const token = typeof window !== 'undefined' ? tokenStorage.getAccessToken() : null;
@@ -214,18 +215,38 @@ class MaintenanceService {
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
       if (token) headers['Authorization'] = `Bearer ${token}`;
 
+      const {
+        id: _omitId,
+        createdAt: _omitCreatedAt,
+        ...dtoPayload
+      } = this.config as SystemMaintenanceConfig & { id?: string; createdAt?: string };
+
+      this.isSaving = true;
       fetch('/api/v1/system/maintenance', {
         method: 'POST',
         headers,
-        body: JSON.stringify(this.config),
+        body: JSON.stringify(dtoPayload),
       })
         .then(async (res) => {
           if (!res.ok) {
             const errText = await res.text().catch(() => '');
             console.warn('Failed to persist maintenance to server:', res.status, errText);
+          } else {
+            const json = await res.json().catch(() => null);
+            if (json?.data && typeof json.data === 'object') {
+              this.config = { ...DEFAULT_MAINTENANCE_CONFIG, ...json.data };
+              try {
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(this.config));
+              } catch {}
+              this.syncCookies();
+              this.dispatchLocalEvent();
+            }
           }
         })
-        .catch((err) => console.warn('Failed to persist maintenance to server:', err));
+        .catch((err) => console.warn('Failed to persist maintenance to server:', err))
+        .finally(() => {
+          this.isSaving = false;
+        });
     }
 
     realtimeSyncBus.publish({

@@ -243,42 +243,58 @@ export function AdminMarketingView() {
     }
   }, [banners]);
 
-  // BUG-03-015 & BUG-026: Đồng bộ dữ liệu Banner thật từ promotion-service backend
+  // BUG-03-015 & BUG-026: Đồng bộ dữ liệu Banner thật từ promotion-service backend (kèm auto-refresh lượt click)
   useEffect(() => {
-    bannerApi.getBanners().then((res: any) => {
-      const items = Array.isArray(res.data) ? res.data : (res.data?.items ?? []);
-      if (res.success && Array.isArray(items)) {
-        if (items.length > 0) {
-          const backendBanners: MarketingBanner[] = items.map((b: BannerData, idx: number) => {
-            const pos = b.position || idx + 1;
-            const slot: BannerSlot = pos === 101 ? 'SUB_TOP' : pos === 102 ? 'SUB_BOTTOM' : 'HERO_SLIDER';
-            return {
-              id: b.id,
-              title: b.title,
-              subtitle: '',
-              badge: slot === 'HERO_SLIDER' ? `SLIDER #${pos}` : slot === 'SUB_TOP' ? 'PHỤ TRÊN' : 'PHỤ DƯỚI',
-              link: b.link || '/books',
-              bgImage: sanitizeImageUrl(b.image) || '/banners/hero-library.jpg',
-              status: b.isActive ? 'active' : 'hidden',
-              clicks: b.clicks || 0,
-              order: pos,
-              slot,
-              startDate: b.startDate || null,
-              endDate: b.endDate || null,
-            };
-          });
-          setBanners(backendBanners);
-        } else {
-          // Khi backend trả về mảng rỗng (đã xóa hết banner), không hồi sinh DEFAULT_BANNERS
-          setBanners([]);
-          if (typeof window !== 'undefined') {
-            try {
-              localStorage.setItem("huki_admin_marketing_banners", JSON.stringify([]));
-            } catch {}
+    const syncBannersFromServer = () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      bannerApi.getBanners().then((res: any) => {
+        const items = Array.isArray(res.data) ? res.data : (res.data?.items ?? []);
+        if (res.success && Array.isArray(items)) {
+          if (items.length > 0) {
+            const backendBanners: MarketingBanner[] = items.map((b: BannerData, idx: number) => {
+              const pos = b.position || idx + 1;
+              const slot: BannerSlot = pos === 101 ? 'SUB_TOP' : pos === 102 ? 'SUB_BOTTOM' : 'HERO_SLIDER';
+              return {
+                id: b.id,
+                title: b.title,
+                subtitle: '',
+                badge: slot === 'HERO_SLIDER' ? `SLIDER #${pos}` : slot === 'SUB_TOP' ? 'PHỤ TRÊN' : 'PHỤ DƯỚI',
+                link: b.link || '/books',
+                bgImage: sanitizeImageUrl(b.image) || '/banners/hero-library.jpg',
+                status: b.isActive ? 'active' : 'hidden',
+                clicks: b.clicks || 0,
+                order: pos,
+                slot,
+                startDate: b.startDate || null,
+                endDate: b.endDate || null,
+              };
+            });
+            setBanners(backendBanners);
+          } else {
+            setBanners([]);
+            if (typeof window !== 'undefined') {
+              try {
+                localStorage.setItem("huki_admin_marketing_banners", JSON.stringify([]));
+              } catch {}
+            }
           }
         }
-      }
-    }).catch(() => {});
+      }).catch(() => {});
+    };
+
+    syncBannersFromServer();
+    const timer = setInterval(syncBannersFromServer, 6000);
+    const onFocusOrVisible = () => {
+      if (!document.hidden) syncBannersFromServer();
+    };
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
+
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
+    };
   }, []);
 
   // Lắng nghe sự kiện click banner realtime từ trang chủ & các cửa sổ khác

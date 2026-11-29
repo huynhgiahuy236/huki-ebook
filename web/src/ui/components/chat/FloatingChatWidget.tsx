@@ -415,7 +415,9 @@ export default function FloatingChatWidget({ initialStoreId, initialStoreName }:
         if (res.success && sentMsg) {
           setMessages((prev) => prev.map((m) => (m.id === tempId ? sentMsg : m)));
         } else {
-          showToast?.((res as any)?.message || (res as any)?.error?.message || 'Không thể tải ảnh/video lên máy chủ.', 'error');
+          const errMsg = (res as any)?.message || (res as any)?.error?.message || 'Không thể tải ảnh/video lên máy chủ.';
+          setMediaError(errMsg);
+          showToast?.(errMsg, 'error');
           setMessages((prev) => prev.filter((m) => m.id !== tempId));
         }
       } else {
@@ -427,6 +429,8 @@ export default function FloatingChatWidget({ initialStoreId, initialStoreName }:
       }
     } catch (err) {
       console.error('Lỗi gửi tin nhắn buyer:', err);
+      setMediaError('Gửi tin nhắn thất bại. Vui lòng thử lại.');
+      setMessages((prev) => prev.filter((m) => m.id !== tempId));
     } finally {
       setIsUploading(false);
     }

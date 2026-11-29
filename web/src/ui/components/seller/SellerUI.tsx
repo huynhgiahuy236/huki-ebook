@@ -316,7 +316,7 @@ export function SellerPagination({
           }`}
         >
           <span className="material-symbols-outlined text-[15px]">chevron_left</span>
-          <span>Trang trước</span>
+          <span className="hidden sm:inline whitespace-nowrap">Trang trước</span>
         </button>
 
         {/* Danh sách các trang */}
@@ -359,7 +359,7 @@ export function SellerPagination({
               : 'border-slate-200 text-slate-700 hover:bg-slate-100 hover:text-slate-900 cursor-pointer bg-white shadow-2xs active:scale-95'
           }`}
         >
-          <span>Trang sau</span>
+          <span className="hidden sm:inline whitespace-nowrap">Trang sau</span>
           <span className="material-symbols-outlined text-[15px]">chevron_right</span>
         </button>
       </div>

@@ -133,7 +133,7 @@ export function StandardPaginationBar({
           aria-label="Trang trước"
         >
           <span className="material-symbols-outlined text-[15px]">chevron_left</span>
-          <span>Trang trước</span>
+          <span className="hidden sm:inline whitespace-nowrap">Trang trước</span>
         </button>
 
         <div className="flex items-center gap-1">
@@ -176,7 +176,7 @@ export function StandardPaginationBar({
           }`}
           aria-label="Trang sau"
         >
-          <span>Trang sau</span>
+          <span className="hidden sm:inline whitespace-nowrap">Trang sau</span>
           <span className="material-symbols-outlined text-[15px]">chevron_right</span>
         </button>
       </div>
