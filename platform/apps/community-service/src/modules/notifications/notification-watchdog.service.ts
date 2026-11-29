@@ -457,7 +457,8 @@ export class NotificationWatchdogService {
       }
 
       if (isDown) {
-        const sourceKey = `watchdog-downtime-${s.serviceName}-${hourBucket}`;
+        const dayBucket = hourBucket.slice(0, 10); // Cooldown 24h per service to prevent thousands of duplicate alerts
+        const sourceKey = `watchdog-downtime-${s.serviceName}-${dayBucket}`;
         const alert = await this.delivery.deliver({
           sourceKey,
           recipientId: "admin_channel",

@@ -97,13 +97,12 @@ export class NotificationGateway implements OnGatewayConnection {
       } else if (role === "DELIVERY_STAFF" || role === "DELIVERY" || role === "SHIPPER") {
         await client.join("shipper_channel");
         await client.join(`shipper:${actor.sub}`);
-        await client.join('shipper:ship-0000-4000-8000-000000000003');
-        await client.join('shipper:SHIPPER-8899');
-        await client.join('shipper:shipper-hung');
       }
 
       await client.join(`affiliate:${actor.sub}`);
-      await client.join("affiliate_channel");
+      if (role === "AFFILIATE" || role === "PLATFORM_ADMIN" || role === "ADMIN") {
+        await client.join("affiliate_channel");
+      }
     } catch (error) {
       this.logger.warn(
         `Notification socket authentication fallback: ${error instanceof Error ? error.message : String(error)}`,
@@ -177,10 +176,32 @@ export class NotificationGateway implements OnGatewayConnection {
     @MessageBody() payload: { storeId?: string } | string,
   ) {
     const storeId = typeof payload === "string" ? payload : payload?.storeId;
-    if (storeId) {
-      await client.join(`store:${storeId}`);
+    const actor = client.data?.actor;
+    if (!storeId || !actor?.sub) {
+      return { joined: null, error: "UNAUTHORIZED" };
     }
-    return { joined: storeId ?? null };
+
+    const role = (actor.role ?? "").toUpperCase();
+    const isAdmin = role === "PLATFORM_ADMIN" || role === "ADMIN" || role === "SUPER_ADMIN";
+    if (!isAdmin) {
+      const extra = actor as unknown as Record<string, unknown>;
+      let allowed = String(extra.storeId ?? "") === storeId;
+      if (!allowed && this.sellerScopeResolver) {
+        const scope = await this.sellerScopeResolver.resolveSellerScope(actor.sub);
+        allowed = scope.storeIds.includes(storeId) || scope.businessIds.includes(storeId);
+      }
+      if (!allowed) {
+        this.logger.warn(`Blocked unauthorized join_store attempt: user=${actor.sub} store=${storeId}`);
+        return { joined: null, error: "FORBIDDEN" };
+      }
+    }
+
+    await client.join(`store:${storeId}`);
+    return { joined: storeId };
+  }
+
+  emitNotificationRevoked(notificationId: string) {
+    this.server?.to("broadcast_channel").emit("notification:revoked", { id: notificationId });
   }
 
   emitReviewEvent(

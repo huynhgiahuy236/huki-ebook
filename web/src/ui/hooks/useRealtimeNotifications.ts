@@ -51,6 +51,7 @@ export function useRealtimeNotifications(options: UseRealtimeNotificationsOption
   const [isConnected, setIsConnected] = useState<boolean>(false);
 
   const socketRef = useRef<Socket | null>(null);
+  const seenNotifIdsRef = useRef<Set<string>>(new Set());
 
   // Fetch unread count
   const fetchUnreadCount = useCallback(async () => {
@@ -301,6 +302,16 @@ export function useRealtimeNotifications(options: UseRealtimeNotificationsOption
     }
 
     socket.on('notification', (newNoti: RealtimeNotification) => {
+      // Deduplicate by notification id so reconnects or multi-room broadcasts never double-count or double-toast
+      if (!newNoti?.id || seenNotifIdsRef.current.has(newNoti.id)) {
+        return;
+      }
+      seenNotifIdsRef.current.add(newNoti.id);
+      if (seenNotifIdsRef.current.size > 500) {
+        const first = seenNotifIdsRef.current.values().next().value;
+        if (first) seenNotifIdsRef.current.delete(first);
+      }
+
       // Filter by recipientType if specified
       if (recipientType) {
         const matches =
@@ -320,12 +331,15 @@ export function useRealtimeNotifications(options: UseRealtimeNotificationsOption
         soundEffects.playPriorityAlert(newNoti.priority || 'NORMAL');
       }
 
-      // 2. Prepend to list
-      setNotifications((prev) => [newNoti, ...prev.filter((n) => n.id !== newNoti.id)]);
-
-      // 3. Increment unread count
-      setUnreadCount((prev) => prev + 1);
-      setTotalCount((prev) => prev + 1);
+      // 2. Prepend to list & increment unread count only if truly new
+      setNotifications((prev) => {
+        if (prev.some((n) => n.id === newNoti.id)) return prev;
+        if (!newNoti.isRead) {
+          setUnreadCount((c) => c + 1);
+        }
+        setTotalCount((t) => t + 1);
+        return [newNoti, ...prev];
+      });
 
       // 4. Show Toast popup with appropriate priority style
       if (!(isChatMsg && isOnChatRoute)) {
@@ -399,6 +413,22 @@ export function useRealtimeNotifications(options: UseRealtimeNotificationsOption
 
     socket.on('moderation:resolved', (evt: any) => {
       realtimeSyncBus.publish('MODERATION_UPDATED' as any, evt);
+    });
+
+    socket.on('notification:revoked', (payload: { id?: string }) => {
+      const revokedId = payload?.id;
+      if (!revokedId) return;
+      seenNotifIdsRef.current.delete(revokedId);
+      setNotifications((prev) => {
+        const target = prev.find((n) => n.id === revokedId);
+        if (target && !target.isRead) {
+          setUnreadCount((c) => Math.max(0, c - 1));
+        }
+        if (target) {
+          setTotalCount((t) => Math.max(0, t - 1));
+        }
+        return prev.filter((n) => n.id !== revokedId);
+      });
     });
 
     socket.on('notification_read', ({ notificationId }: { notificationId: string }) => {

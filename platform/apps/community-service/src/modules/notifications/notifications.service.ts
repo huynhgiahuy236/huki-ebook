@@ -86,21 +86,50 @@ export class NotificationsService {
       }
     };
 
-    // 1. Phân lập theo recipientType rõ ràng nếu Client gửi lên (ví dụ: chuông ở Portal Seller -> BUSINESS)
+    const actorRole = (actor.role ?? "").toUpperCase();
+    const isAdminRole =
+      actorRole === "PLATFORM_ADMIN" ||
+      actorRole === "ADMIN" ||
+      actorRole === "SUPER_ADMIN" ||
+      actorRole === "ADMIN_CON";
+    const isDeliveryRole =
+      actorRole === "DELIVERY_STAFF" ||
+      actorRole === "DELIVERY" ||
+      actorRole === "SHIPPER";
+
+    // 1. Phân lập theo recipientType rõ ràng nếu Client gửi lên (bắt buộc kiểm tra quyền Author/RBAC)
     if (targetRecipientType) {
       const type = targetRecipientType.toUpperCase();
       if (type === "BUSINESS" || type === "SELLER") {
+        const { entityIds } = await this.resolveBusinessTargetIds(actor);
+        if (!isAdminRole && entityIds.length === 0 && actorRole !== "BUSINESS" && actorRole !== "SELLER") {
+          throwForbidden(
+            ErrorCode.AUTHZ_ROLE_INSUFFICIENT,
+            "Không có quyền truy cập thông báo của Gian hàng.",
+          );
+        }
         await appendBusinessConditions();
         return conditions;
       }
       if (type === "DELIVERY" || type === "SHIPPER") {
+        if (!isAdminRole && !isDeliveryRole) {
+          throwForbidden(
+            ErrorCode.AUTHZ_ROLE_INSUFFICIENT,
+            "Chỉ tài khoản Giao hàng (Shipper) hoặc Admin mới có quyền xem thông báo này.",
+          );
+        }
         conditions.push({ recipientType: "DELIVERY", recipientId: actor.sub });
         conditions.push({ recipientType: "DELIVERY", recipientId: "*" });
         conditions.push({ recipientType: "DELIVERY", recipientId: "DELIVERY" });
-        conditions.push({ recipientType: "DELIVERY" });
         return conditions;
       }
       if (type === "ADMIN") {
+        if (!isAdminRole) {
+          throwForbidden(
+            ErrorCode.AUTHZ_ROLE_INSUFFICIENT,
+            "Chỉ Quản trị viên (Admin) mới có quyền xem thông báo quản trị sàn.",
+          );
+        }
         conditions.push({ recipientType: "ADMIN" });
         conditions.push({ recipientType: "ADMIN", recipientId: actor.sub });
         conditions.push({ recipientId: "admin_channel" });
@@ -115,8 +144,7 @@ export class NotificationsService {
     }
 
     // 2. Fallback theo role của tài khoản hiện tại
-    const actorRole = (actor.role ?? "").toUpperCase();
-    if (actorRole === "PLATFORM_ADMIN" || actorRole === "ADMIN") {
+    if (isAdminRole) {
       conditions.push({ recipientType: "ADMIN" });
       conditions.push({ recipientId: "admin_channel" });
       conditions.push({ recipientId: actor.sub });
