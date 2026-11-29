@@ -548,7 +548,7 @@ export default function BookCard({
           </h3>
 
           {/* Author & Sales */}
-          <div className="flex items-center justify-between text-[10px] sm:text-[10.5px] text-slate-400 mt-1.5 min-w-0">
+          <div className="flex items-center justify-between text-[10px] sm:text-[10.5px] text-slate-600 mt-1.5 min-w-0">
             <span className="truncate max-w-[65%]">
               {authorName && authorName !== 'Tác giả' ? authorName : publisher}
             </span>

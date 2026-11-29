@@ -20,6 +20,10 @@ export function sanitizeImageUrl(url?: string | null): string | undefined {
   const lower = trimmed.toLowerCase();
   if (lower.startsWith('blob:')) return undefined;
   if (BLOCKED_EXTERNAL_COVER_IDS.some((sig) => lower.includes(sig))) return undefined;
+  // Auto-optimize Cloudinary images to WebP/AVIF & reasonable width to slash LCP & payload size
+  if (trimmed.includes('res.cloudinary.com/') && trimmed.includes('/image/upload/') && !trimmed.includes('f_auto')) {
+    return trimmed.replace('/image/upload/', '/image/upload/f_auto,q_auto,w_800/');
+  }
   return trimmed;
 }
 
