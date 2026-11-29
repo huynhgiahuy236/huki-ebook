@@ -151,6 +151,7 @@ services:
       IDENTITY_SERVICE_URL: http://identity-service-uat:3001
       GMAIL_USER: ${GMAIL_USER}
       GMAIL_APP_PASSWORD: ${GMAIL_APP_PASSWORD}
+      FRONTEND_URL: ${FRONTEND_URL:-https://huki-uat.duckdns.org}
       RABBITMQ_URL: amqp://${RABBITMQ_USER:-guest}:${RABBITMQ_PASS:-guest123}@rabbitmq:5672
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:3002/api/v1/health/live"]
@@ -173,6 +174,7 @@ services:
       PORT: 3003
       COMMERCE_SERVICE_PORT: 3003
       NODE_ENV: staging
+      FRONTEND_URL: ${FRONTEND_URL:-https://huki-uat.duckdns.org}
       DATABASE_HOST: postgres
       DATABASE_PORT: 5432
       DATABASE_USER: postgres

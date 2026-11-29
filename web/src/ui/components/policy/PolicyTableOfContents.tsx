@@ -47,8 +47,8 @@ export const PolicyTableOfContents: React.FC<PolicyTableOfContentsProps> = ({ se
   };
 
   return (
-    <div className="hidden xl:block w-72 2xl:w-80 flex-shrink-0">
-      <div className="sticky top-20 space-y-3.5 p-5 bg-white dark:bg-stone-900 rounded-3xl border border-stone-200 dark:border-stone-800 shadow-sm">
+    <div className="hidden xl:block w-64 2xl:w-72 flex-shrink-0 xl:sticky xl:top-24 xl:self-start">
+      <div className="space-y-3.5 p-5 bg-white dark:bg-stone-900 rounded-3xl border border-stone-200 dark:border-stone-800 shadow-sm">
         <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-stone-500 pb-2 border-b border-stone-100 dark:border-stone-800">
           <span className="material-symbols-outlined text-base text-emerald-700">format_list_bulleted</span>
           <span>Mục lục nội dung</span>

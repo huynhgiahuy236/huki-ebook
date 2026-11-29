@@ -185,10 +185,17 @@ export class EmailService {
   }
 
   private frontendUrl(path: string, token: string, email?: string) {
-    const isProd = this.config.get<string>("NODE_ENV") === "production";
-    const defaultUrl = isProd ? "https://hukiebook.duckdns.org" : "http://localhost:3100";
+    const nodeEnv = this.config.get<string>("NODE_ENV");
+    const defaultUrl =
+      nodeEnv === "production"
+        ? "https://hukiebook.duckdns.org"
+        : nodeEnv === "staging"
+          ? "https://huki-uat.duckdns.org"
+          : "http://localhost:3100";
     const baseUrl = (
-      this.config.get<string>("FRONTEND_URL") || defaultUrl
+      this.config.get<string>("FRONTEND_URL") ||
+      this.config.get<string>("NEXT_PUBLIC_SITE_URL") ||
+      defaultUrl
     ).replace(/\/$/, "");
     const params = new URLSearchParams();
     if (token) params.set("token", token);

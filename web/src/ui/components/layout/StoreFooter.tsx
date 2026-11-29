@@ -7,7 +7,7 @@ import { HukiLogo } from '@/components/brand/HukiLogo';
 export default function StoreFooter() {
   return (
     <footer className="bg-[var(--theme-header-top,#003b2b)] text-[var(--theme-header-top-text,#ffffff)] pt-10 pb-8 border-t border-[var(--theme-primary-hover,#005140)] mt-auto select-none transition-colors duration-200">
-      <div className="max-w-7xl mx-auto px-4 md:px-8">
+      <div className="max-w-[1240px] mx-auto px-2.5 sm:px-4">
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-8 pb-8 border-b border-white/15 text-xs">
           {/* Brand Info */}
           <div className="lg:col-span-2 space-y-3.5">

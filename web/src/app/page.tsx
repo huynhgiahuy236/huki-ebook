@@ -161,7 +161,7 @@ export default function HomePage() {
           setIsLoadingBooks(false);
         }
       }
-    } catch {}
+    } catch { }
 
     try {
       const cachedVouchers = localStorage.getItem("huki_saved_voucher_codes");
@@ -171,7 +171,7 @@ export default function HomePage() {
           setSavedVouchers((prev) => (prev.length === 0 ? parsed : prev));
         }
       }
-    } catch {}
+    } catch { }
   }, []);
 
   // Fetch Real Books (with exponential backoff retry to guard against cold-start DB latency)
@@ -186,7 +186,7 @@ export default function HomePage() {
           setIsLoadingBooks(false);
           try {
             localStorage.setItem("huki_cached_public_books", JSON.stringify(res.data.slice(0, 150)));
-          } catch {}
+          } catch { }
           return;
         }
         if (attempt < 3 && isSubscribed) {
@@ -236,7 +236,7 @@ export default function HomePage() {
           setRealCategories(res.data);
         }
       })
-      .catch(() => {});
+      .catch(() => { });
 
     // Fetch Real Publishers
     catalogApi
@@ -246,7 +246,7 @@ export default function HomePage() {
           setRealPublishers(res.data);
         }
       })
-      .catch(() => {});
+      .catch(() => { });
 
     // Fetch Real Authors
     catalogApi
@@ -256,7 +256,7 @@ export default function HomePage() {
           setRealAuthors(res.data);
         }
       })
-      .catch(() => {});
+      .catch(() => { });
 
   }, []);
 
@@ -273,14 +273,14 @@ export default function HomePage() {
             if (pRes.success && Array.isArray(pRes.data)) {
               setRealVouchers(pRes.data);
             }
-          }).catch(() => {});
+          }).catch(() => { });
         }
       }).catch(() => {
         voucherApi.getPlatformVouchers().then((pRes) => {
           if (pRes.success && Array.isArray(pRes.data)) {
             setRealVouchers(pRes.data);
           }
-        }).catch(() => {});
+        }).catch(() => { });
       });
 
       voucherApi.getWalletVouchers().then((wRes) => {
@@ -311,22 +311,22 @@ export default function HomePage() {
           setSavedVouchers(uniqueSaved);
           try {
             localStorage.setItem("huki_saved_voucher_codes", JSON.stringify(uniqueSaved));
-          } catch {}
+          } catch { }
           setRealVouchers((prev) =>
             prev.map((rv) => (uniqueSaved.includes(rv.code) || (rv.id && uniqueSaved.includes(rv.id)) ? { ...rv, isSaved: true } : rv))
           );
         }
-      }).catch(() => {});
+      }).catch(() => { });
     } else {
       voucherApi.getPlatformVouchers().then((res) => {
         if (res.success && Array.isArray(res.data)) {
           setRealVouchers(res.data);
         }
-      }).catch(() => {});
+      }).catch(() => { });
       setSavedVouchers([]);
       try {
         localStorage.removeItem("huki_saved_voucher_codes");
-      } catch {}
+      } catch { }
     }
   }, [user?.id, isLoggedIn]);
 
@@ -462,7 +462,7 @@ export default function HomePage() {
             return;
           }
         }
-      } catch {}
+      } catch { }
       // Khi đã xóa hết banner, không phục hồi ADMIN_DEFAULT_BANNERS làm banner ma
       setCustomBanners([]);
     };
@@ -477,7 +477,7 @@ export default function HomePage() {
       bc.onmessage = () => {
         loadAdminBanners();
       };
-    } catch {}
+    } catch { }
 
     const unsubBannerRealtime = realtimeSyncBus.subscribe((msg) => {
       if (
@@ -493,7 +493,7 @@ export default function HomePage() {
       window.removeEventListener("huki_admin_marketing_updated", loadAdminBanners);
       unsubBannerRealtime();
       if (bc) {
-        try { bc.close(); } catch {}
+        try { bc.close(); } catch { }
       }
     };
   }, []);
@@ -702,14 +702,14 @@ export default function HomePage() {
         v.type === 'PERCENTAGE'
           ? `GIẢM ${v.value}%`
           : v.type === 'FREE_SHIPPING'
-          ? 'FREESHIP'
-          : `GIẢM ${Number(v.value).toLocaleString('vi-VN')}Đ`;
+            ? 'FREESHIP'
+            : `GIẢM ${Number(v.value).toLocaleString('vi-VN')}Đ`;
       let icon =
         v.type === 'FREE_SHIPPING'
           ? 'local_shipping'
           : v.type === 'PERCENTAGE'
-          ? 'percent'
-          : 'redeem';
+            ? 'percent'
+            : 'redeem';
       let condition = v.minOrderAmount
         ? `Đơn từ ${Number(v.minOrderAmount).toLocaleString('vi-VN')}₫`
         : 'Mọi đơn hàng';
@@ -1157,7 +1157,7 @@ export default function HomePage() {
           const updated = Array.from(new Set([...prev, v.code, ...(v.id ? [v.id] : [])]));
           try {
             localStorage.setItem("huki_saved_voucher_codes", JSON.stringify(updated));
-          } catch {}
+          } catch { }
           return updated;
         });
         setRealVouchers((prev) => prev.map((rv) => (rv.id === v.id || rv.code === v.code ? { ...rv, isSaved: true } : rv)));
@@ -1198,16 +1198,16 @@ export default function HomePage() {
 
   return (
     <div className="w-full max-w-[1240px] mx-auto px-2.5 sm:px-4 py-3 sm:py-4 flex flex-col gap-4 sm:gap-5">
-      
+
       {/* =========================================================================
           SECTION 1: HERO 3 KHỐI CHUẨN TMĐT (MENU DỌC + HERO SLIDER + 2 BANNER PHỤ)
       ========================================================================= */}
       <section className="flex flex-col gap-3.5">
         <h1 className="sr-only">
           HUKI EBOOK - Sàn Thương Mại Điện Tử Sách Giấy &amp; Ebook Bản Quyền
-        </h1>
+        </h1>ccdp
         <div className="grid grid-cols-12 gap-3.5 items-stretch">
-          
+
           {/* 1.1 CỘT TRÁI: MENU DANH MỤC DỌC (Hiện trên Desktop lg+) */}
           <div className="hidden lg:flex lg:col-span-3 flex-col bg-white rounded-2xl border border-[#E8E5DF] p-3 shadow-2xs justify-between">
             <div className="space-y-0.5">
@@ -1262,9 +1262,8 @@ export default function HomePage() {
                 onClick={() => {
                   if (slide.id) recordBannerClick(slide.id);
                 }}
-                className={`absolute inset-0 transition-opacity duration-700 ease-in-out cursor-pointer block ${
-                  activeHeroSlide === idx ? 'opacity-100 z-10' : 'opacity-0 pointer-events-none z-0'
-                }`}
+                className={`absolute inset-0 transition-opacity duration-700 ease-in-out cursor-pointer block ${activeHeroSlide === idx ? 'opacity-100 z-10' : 'opacity-0 pointer-events-none z-0'
+                  }`}
               >
                 {slide.bgImage ? (
                   <img
@@ -1326,11 +1325,10 @@ export default function HomePage() {
                     key={idx}
                     type="button"
                     onClick={() => setActiveHeroSlide(idx)}
-                    className={`h-1.5 rounded-full transition-all cursor-pointer ${
-                      activeHeroSlide === idx
-                        ? "w-5 bg-white shadow-xs"
-                        : "w-1.5 bg-white/55 hover:bg-white/85"
-                    }`}
+                    className={`h-1.5 rounded-full transition-all cursor-pointer ${activeHeroSlide === idx
+                      ? "w-5 bg-white shadow-xs"
+                      : "w-1.5 bg-white/55 hover:bg-white/85"
+                      }`}
                     aria-label={`Slide ${idx + 1}`}
                   />
                 ))}
@@ -1519,13 +1517,12 @@ export default function HomePage() {
                     <button
                       onClick={() => handleSaveVoucher(v)}
                       disabled={isSaved || savingVoucherCode === v.code}
-                      className={`px-2.5 py-1 rounded text-[10px] font-bold shrink-0 transition-colors cursor-pointer ${
-                        isSaved
-                          ? "bg-gray-100 text-gray-400 cursor-not-allowed"
-                          : savingVoucherCode === v.code
+                      className={`px-2.5 py-1 rounded text-[10px] font-bold shrink-0 transition-colors cursor-pointer ${isSaved
+                        ? "bg-gray-100 text-gray-400 cursor-not-allowed"
+                        : savingVoucherCode === v.code
                           ? "bg-emerald-700 text-white opacity-80 cursor-wait"
                           : "bg-[#003b2b] text-white hover:bg-[#00241a]"
-                      }`}
+                        }`}
                     >
                       {isSaved ? "Đã lưu" : savingVoucherCode === v.code ? "Đang lưu..." : "Lưu mã"}
                     </button>
@@ -1545,16 +1542,15 @@ export default function HomePage() {
           <div className="flex items-center justify-between flex-wrap gap-2 pb-1.5 border-b border-[#EADBCE]/80">
             <div className="flex items-center gap-2">
               <div
-                className={`px-2.5 py-1 rounded-lg font-bold text-xs sm:text-sm tracking-wide shadow-xs uppercase text-white ${
-                  platformSalePhase === 'TEASER' ? 'bg-amber-600' : 'bg-[#003b2b]'
-                }`}
+                className={`px-2.5 py-1 rounded-lg font-bold text-xs sm:text-sm tracking-wide shadow-xs uppercase text-white ${platformSalePhase === 'TEASER' ? 'bg-amber-600' : 'bg-[#003b2b]'
+                  }`}
               >
                 <span>
                   {platformSalePhase === 'LIVE'
                     ? "FLASH SALE ĐANG LIVE"
                     : platformSalePhase === 'TEASER'
-                    ? "FLASH SALE SẮP MỞ BÁN"
-                    : "ƯU ĐÃI ĐẶC BIỆT"}
+                      ? "FLASH SALE SẮP MỞ BÁN"
+                      : "ƯU ĐÃI ĐẶC BIỆT"}
                 </span>
               </div>
 
@@ -1629,11 +1625,10 @@ export default function HomePage() {
                 <button
                   key={tab.id}
                   onClick={() => setBestsellerTab(tab.id)}
-                  className={`px-2.5 py-1 rounded-md transition-all cursor-pointer ${
-                    bestsellerTab === tab.id
-                      ? "bg-white text-[#003B2B] font-bold shadow-2xs"
-                      : "text-gray-600 hover:text-gray-900"
-                  }`}
+                  className={`px-2.5 py-1 rounded-md transition-all cursor-pointer ${bestsellerTab === tab.id
+                    ? "bg-white text-[#003B2B] font-bold shadow-2xs"
+                    : "text-gray-600 hover:text-gray-900"
+                    }`}
                 >
                   {tab.label}
                 </button>
@@ -1644,20 +1639,20 @@ export default function HomePage() {
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 sm:gap-2.5">
             {isLoadingBooks && realBooks.length === 0
               ? Array.from({ length: 6 }).map((_, idx) => (
-                  <div key={idx} className="bg-white rounded-xl p-2.5 border border-gray-100 flex flex-col gap-2 animate-pulse">
-                    <div className="bg-gray-200 rounded-lg aspect-[3/4] w-full" />
-                    <div className="h-3.5 bg-gray-200 rounded w-4/5 mt-1" />
-                    <div className="h-3 bg-gray-100 rounded w-1/2" />
-                    <div className="h-4 bg-emerald-100 rounded w-2/3 mt-2" />
-                  </div>
-                ))
+                <div key={idx} className="bg-white rounded-xl p-2.5 border border-gray-100 flex flex-col gap-2 animate-pulse">
+                  <div className="bg-gray-200 rounded-lg aspect-[3/4] w-full" />
+                  <div className="h-3.5 bg-gray-200 rounded w-4/5 mt-1" />
+                  <div className="h-3 bg-gray-100 rounded w-1/2" />
+                  <div className="h-4 bg-emerald-100 rounded w-2/3 mt-2" />
+                </div>
+              ))
               : filteredBestsellers.slice(0, 6).map((book) => (
-                  <BookCard
-                    key={book.id}
-                    book={book as any}
-                    variant="compact"
-                  />
-                ))}
+                <BookCard
+                  key={book.id}
+                  book={book as any}
+                  variant="compact"
+                />
+              ))}
           </div>
         </section>
       )}
@@ -1773,11 +1768,10 @@ export default function HomePage() {
                   <button
                     key={tab.id}
                     onClick={() => setSelectedCategoryTab(tab.id)}
-                    className={`px-3 py-1.5 sm:py-2 rounded-xl text-[11.5px] sm:text-xs font-bold whitespace-nowrap transition-all cursor-pointer shrink-0 border ${
-                      isActive
-                        ? "bg-[#003B2B] text-white border-[#003B2B] shadow-xs"
-                        : "bg-gray-50/80 text-gray-700 border-gray-200 hover:bg-emerald-50/70 hover:text-[#003B2B] hover:border-emerald-300"
-                    }`}
+                    className={`px-3 py-1.5 sm:py-2 rounded-xl text-[11.5px] sm:text-xs font-bold whitespace-nowrap transition-all cursor-pointer shrink-0 border ${isActive
+                      ? "bg-[#003B2B] text-white border-[#003B2B] shadow-xs"
+                      : "bg-gray-50/80 text-gray-700 border-gray-200 hover:bg-emerald-50/70 hover:text-[#003B2B] hover:border-emerald-300"
+                      }`}
                   >
                     {tab.label}
                   </button>
@@ -1808,7 +1802,7 @@ export default function HomePage() {
         </section>
       )}
 
-      
+
 
       {/* =========================================================================
           SECTION 11: GỢI Ý HÔM NAY (100% REAL & CÁ NHÂN HÓA BÉ CÁO AI)
@@ -1837,7 +1831,7 @@ export default function HomePage() {
           <div className="pt-2 flex justify-center">
             <Link
               href="/books"
-              className="px-12 py-2.5 rounded-xl border-2 border-[#003B2B] text-[#003B2B] hover:bg-[#003B2B] hover:text-white transition-all text-xs sm:text-sm font-bold shadow-2xs cursor-pointer"
+              className="px-16 sm:px-20 py-3 min-w-[260px] sm:min-w-[320px] text-center rounded-xl border-2 border-[#003B2B] text-[#003B2B] hover:bg-[#003B2B] hover:text-white transition-all text-sm font-bold shadow-2xs cursor-pointer"
             >
               Xem Thêm Sách Khác →
             </Link>
@@ -1927,11 +1921,10 @@ export default function HomePage() {
 
                     <button
                       onClick={() => handleToggleAuthorFollow(author.name)}
-                      className={`w-full py-1.5 rounded-lg text-[10.5px] font-bold transition-all cursor-pointer ${
-                        isFollowed
-                          ? "bg-gray-100 text-gray-600 hover:bg-gray-200"
-                          : "bg-emerald-50 text-[#003B2B] hover:bg-[#003B2B] hover:text-white"
-                      }`}
+                      className={`w-full py-1.5 rounded-lg text-[10.5px] font-bold transition-all cursor-pointer ${isFollowed
+                        ? "bg-gray-100 text-gray-600 hover:bg-gray-200"
+                        : "bg-emerald-50 text-[#003B2B] hover:bg-[#003B2B] hover:text-white"
+                        }`}
                     >
                       {isFollowed ? "Đang theo dõi" : "Theo dõi"}
                     </button>
@@ -1973,8 +1966,8 @@ export default function HomePage() {
               const bookHref = rev.bookSlug
                 ? `/book/${rev.bookSlug}`
                 : rev.bookId
-                ? `/book/${rev.bookId}`
-                : "/books";
+                  ? `/book/${rev.bookId}`
+                  : "/books";
               const likesCount = Number(rev.likesCount ?? rev.helpfulCount ?? 0);
               const commentsCount = Number(
                 rev.commentsCount ?? (Array.isArray(rev.replies) ? rev.replies.length : 0),
@@ -2081,32 +2074,45 @@ export default function HomePage() {
       {/* =========================================================================
           SECTION 14: GIỚI THIỆU NỀN TẢNG HUKI EBOOK (TỐI ƯU SEO & TRẢI NGHIỆM)
       ========================================================================= */}
-      <section className="bg-white rounded-2xl border border-[#E8E5DF] p-4 sm:p-5 shadow-2xs flex flex-col gap-3">
-        <h2 className="text-sm sm:text-base font-bold text-[#003b2b]">
-          HUKI EBOOK – Sàn Thương Mại Điện Tử Sách Giấy &amp; Ebook Bản Quyền
-        </h2>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs sm:text-[13px] text-gray-600 leading-relaxed">
-          <div className="flex flex-col gap-1.5">
-            <h3 className="font-bold text-gray-800 text-xs sm:text-sm">
-              Mua Sách Giấy Đa Nhà Bán Tiện Lợi
-            </h3>
-            <p>
-              HUKI EBOOK kết nối trực tiếp độc giả với hàng trăm nhà xuất bản và hiệu sách uy tín. Bạn có thể gộp nhiều đầu sách từ các gian hàng khác nhau vào cùng một giỏ hàng. Hệ thống hỗ trợ áp dụng đồng thời voucher shop và mã giảm giá sàn, tự động tách đơn và theo dõi vận chuyển minh bạch.
+      <details className="group bg-white rounded-2xl border border-[#E8E5DF] p-4 sm:p-5 shadow-2xs">
+        <summary className="list-none cursor-pointer flex items-center justify-between gap-4">
+          <div>
+            <h2 className="text-sm sm:text-base font-bold text-[#003b2b]">
+              HUKI EBOOK – Sàn Thương Mại Điện Tử Sách Giấy &amp; Ebook Bản Quyền
+            </h2>
+            <p className="text-xs text-gray-500 mt-0.5 group-open:hidden">
+              Kết nối độc giả với hàng trăm nhà xuất bản, hỗ trợ gộp giỏ hàng đa shop, đọc Ebook bảo mật DRM và Trợ lý AI...
             </p>
           </div>
-          <div className="flex flex-col gap-1.5">
-            <h3 className="font-bold text-gray-800 text-xs sm:text-sm">
-              Đọc Sách Điện Tử Bản Quyền &amp; Trợ Lý AI
-            </h3>
-            <p>
-              Bên cạnh sách in, HUKI EBOOK cung cấp kho ebook bản quyền với trình đọc trực tuyến bảo mật DRM. Tiến độ đọc và đánh dấu trang được lưu đồng bộ liên tục. Trợ lý AI thông minh hỗ trợ gợi ý đầu sách phù hợp theo sở thích, giúp bạn khám phá tri thức nhanh chóng mỗi ngày.
-            </p>
+          <span className="shrink-0 text-xs font-semibold text-[#003b2b] bg-emerald-50 hover:bg-emerald-100 px-3 py-1.5 rounded-lg transition">
+            <span className="group-open:hidden">Xem thêm ▾</span>
+            <span className="hidden group-open:inline">Thu gọn ▴</span>
+          </span>
+        </summary>
+        <div className="mt-3 pt-3 border-t border-gray-100 flex flex-col gap-3">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs sm:text-[13px] text-gray-600 leading-relaxed">
+            <div className="flex flex-col gap-1.5">
+              <h3 className="font-bold text-gray-800 text-xs sm:text-sm">
+                Mua Sách Giấy Đa Nhà Bán Tiện Lợi
+              </h3>
+              <p>
+                HUKI EBOOK kết nối trực tiếp độc giả với hàng trăm nhà xuất bản và hiệu sách uy tín. Bạn có thể gộp nhiều đầu sách từ các gian hàng khác nhau vào cùng một giỏ hàng. Hệ thống hỗ trợ áp dụng đồng thời voucher shop và mã giảm giá sàn, tự động tách đơn và theo dõi vận chuyển minh bạch.
+              </p>
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <h3 className="font-bold text-gray-800 text-xs sm:text-sm">
+                Đọc Sách Điện Tử Bản Quyền &amp; Trợ Lý AI
+              </h3>
+              <p>
+                Bên cạnh sách in, HUKI EBOOK cung cấp kho ebook bản quyền với trình đọc trực tuyến bảo mật DRM. Tiến độ đọc và đánh dấu trang được lưu đồng bộ liên tục. Trợ lý AI thông minh hỗ trợ gợi ý đầu sách phù hợp theo sở thích, giúp bạn khám phá tri thức nhanh chóng mỗi ngày.
+              </p>
+            </div>
           </div>
+          <p className="text-[11px] sm:text-xs text-gray-500 border-t border-gray-100 pt-2.5">
+            Trải nghiệm mua sắm an toàn với cổng thanh toán VietQR PayOS, cơ chế ký quỹ bảo vệ người mua và chính sách đổi trả rõ ràng tại HUKI EBOOK.
+          </p>
         </div>
-        <p className="text-[11px] sm:text-xs text-gray-500 border-t border-gray-100 pt-2.5">
-          Trải nghiệm mua sắm an toàn với cổng thanh toán VietQR PayOS, cơ chế ký quỹ bảo vệ người mua và chính sách đổi trả rõ ràng tại HUKI EBOOK.
-        </p>
-      </section>
+      </details>
 
     </div>
   );

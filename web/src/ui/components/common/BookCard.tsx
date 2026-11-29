@@ -576,7 +576,7 @@ export default function BookCard({
             onClick={handleAddToCart}
             title="Thêm vào giỏ hàng"
             aria-label="Thêm vào giỏ hàng"
-            className="w-9 h-9 p-2 rounded-xl bg-emerald-50/85 hover:bg-[#00875A] text-[#00875A] hover:text-white border border-emerald-200/75 hover:border-transparent transition-all duration-200 flex items-center justify-center cursor-pointer shadow-2xs hover:shadow-sm active:scale-95 shrink-0"
+            className="w-8 h-8 rounded-full bg-[#003B2B] hover:bg-[#005140] text-white transition-all duration-200 flex items-center justify-center cursor-pointer shadow-xs active:scale-95 shrink-0"
           >
             <span className="material-symbols-outlined text-[16px] leading-none">shopping_cart</span>
           </button>

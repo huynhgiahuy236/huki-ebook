@@ -25,35 +25,32 @@ export default function PolicyHubPage() {
   return (
     <div className="space-y-12 w-full">
       {/* Hero Section */}
-      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-emerald-950 via-stone-900 to-emerald-900 text-white p-8 sm:p-14 lg:p-16 shadow-xl border border-emerald-800/30">
-        <div className="relative z-10 max-w-3xl space-y-5">
-          <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-emerald-500/20 text-emerald-300 text-xs sm:text-sm font-semibold backdrop-blur-sm border border-emerald-500/30">
-            <span className="material-symbols-outlined text-base">verified_user</span>
-            <span>Bộ Quy Chuẩn Hoạt Động &amp; Pháp Lý HuKi</span>
+      <div className="rounded-2xl bg-[#003B2B] text-white p-6 sm:p-8 shadow-sm border border-[#005140]">
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
+          <div className="max-w-2xl space-y-2">
+            <p className="text-[11px] sm:text-xs font-semibold uppercase tracking-wider text-emerald-300">
+              Trung Tâm Chính Sách &amp; Quy Chuẩn Hoạt Động
+            </p>
+            <h1 className="font-serif text-xl sm:text-2xl font-bold tracking-tight text-white">
+              Minh Bạch • An Toàn • Bảo Vệ Tác Quyền
+            </h1>
+            <p className="text-emerald-100/85 text-xs sm:text-sm leading-relaxed">
+              Tra cứu điều khoản mua bán sách in, quyền đọc sách số DRM, chính sách hoàn tiền 7 ngày và tiêu chuẩn nhà bán hàng.
+            </p>
           </div>
-          <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-emerald-500/20 text-emerald-200 text-xs sm:text-sm font-semibold backdrop-blur-sm border border-emerald-500/30">
-            <span className="material-symbols-outlined text-base">school</span>
-            <span>Website thiết kế cho mục đích học tập không có mục đích thương mại</span>
-          </div>
-          <h1 className="font-serif text-3xl sm:text-5xl lg:text-6xl font-bold tracking-tight text-white leading-[1.15]">
-            Minh Bạch • An Toàn • Bảo Vệ Tác Quyền
-          </h1>
-          <p className="text-stone-300 text-sm sm:text-lg leading-relaxed max-w-2xl">
-            Tra cứu đầy đủ và tức thì các điều khoản mua bán sách in, quyền đọc sách số DRM, chính sách hoàn tiền 7 ngày và tiêu chuẩn hợp tác nhà bán hàng.
-          </p>
 
           {/* Search Box */}
-          <div className="pt-3">
-            <div className="relative max-w-xl">
-              <span className="material-symbols-outlined absolute left-4 top-1/2 -translate-y-1/2 text-stone-400 text-xl">
+          <div className="w-full lg:w-96 shrink-0">
+            <div className="relative">
+              <span className="material-symbols-outlined absolute left-3.5 top-1/2 -translate-y-1/2 text-stone-400 text-lg">
                 search
               </span>
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Tìm chính sách (đổi trả, DRM, rút tiền, vận chuyển, POL-03...)"
-                className="w-full pl-12 pr-4 py-4 bg-white/10 backdrop-blur-md rounded-2xl border border-white/20 text-white placeholder-stone-400 text-sm sm:text-base focus:outline-none focus:ring-2 focus:ring-emerald-400 focus:bg-white/15 transition shadow-inner"
+                placeholder="Tìm chính sách (đổi trả, DRM, POL-03...)"
+                className="w-full pl-10 pr-9 py-2.5 bg-white rounded-xl text-stone-800 placeholder-stone-400 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-emerald-400 shadow-sm"
               />
               {searchQuery && (
                 <button

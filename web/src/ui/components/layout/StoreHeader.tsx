@@ -430,7 +430,7 @@ export default function StoreHeader({
           {isAdmin ? (
             <Link
               href="/admin"
-              className="hover:text-amber-200 transition-all flex items-center gap-1 font-bold text-amber-300 bg-white/10 hover:bg-white/20 px-2 py-[1px] rounded-full border border-amber-400/40 text-[10.5px] leading-none shadow-xs whitespace-nowrap"
+              className="hover:text-amber-200 transition-colors flex items-center gap-1 font-semibold text-amber-300 whitespace-nowrap"
               title="Mở Bảng Điều Hành Quản Trị Hệ Thống HuKi"
             >
               <span className="material-symbols-outlined text-[12px] text-amber-300">admin_panel_settings</span>
@@ -775,32 +775,6 @@ export default function StoreHeader({
                     </span>
                   </div>
 
-                  {/* Super Admin Top Showcase Card */}
-                  {isAdmin && (
-                    <div className="p-2.5 mx-1 mt-1.5 mb-1.5 rounded-xl bg-slate-900 border border-slate-800 text-white shadow-xs">
-                      <div className="flex items-center justify-between mb-1">
-                        <span className="text-[10px] font-black uppercase tracking-wider text-emerald-300 flex items-center gap-1">
-                          <span className="material-symbols-outlined text-[14px] text-amber-300">admin_panel_settings</span>
-                          HỆ THỐNG QUẢN TRỊ
-                        </span>
-                        <span className="text-[8.5px] font-black uppercase px-1.5 py-0.5 rounded bg-amber-400 text-zinc-950 font-sans tracking-wide">
-                          SUPER ADMIN
-                        </span>
-                      </div>
-                      <p className="text-[11px] text-emerald-200/80 mb-2 leading-tight">
-                        Tài khoản toàn quyền quản trị và vận hành sàn thương mại.
-                      </p>
-                      <Link
-                        href="/admin"
-                        onClick={() => setShowUserMenu(false)}
-                        className="w-full flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-lg bg-amber-400 hover:bg-amber-300 text-zinc-950 font-bold text-xs transition-colors shadow-xs"
-                      >
-                        <span className="material-symbols-outlined text-sm">dashboard</span>
-                        <span>Mở Bảng Điều Hành Admin</span>
-                      </Link>
-                    </div>
-                  )}
-
                   <div className="py-1 space-y-0.5">
                     <Link
                       href="/profile"
@@ -879,30 +853,17 @@ export default function StoreHeader({
 
                     <div className="pt-1">
                       {isAdmin ? (
-                        <div className="space-y-1">
-                          <Link
-                            href="/admin/businesses"
-                            onClick={() => setShowUserMenu(false)}
-                            className="flex items-center justify-between px-3 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-950 font-bold border border-emerald-200/80 transition-colors"
-                          >
-                            <div className="flex items-center gap-2.5">
-                              <span className="material-symbols-outlined text-base text-[#003B2B]">corporate_fare</span>
-                              <span>Quản Trị Doanh Nghiệp NXB</span>
-                            </div>
-                            <span className="material-symbols-outlined text-sm text-[#003B2B]">chevron_right</span>
-                          </Link>
-                          <Link
-                            href="/admin/maintenance"
-                            onClick={() => setShowUserMenu(false)}
-                            className="flex items-center justify-between px-3 py-2 rounded-xl bg-slate-50 hover:bg-slate-100 text-slate-900 font-bold border border-slate-200 transition-colors"
-                          >
-                            <div className="flex items-center gap-2.5">
-                              <span className="material-symbols-outlined text-base text-slate-700">build</span>
-                              <span>Bảo Trì &amp; Vận Hành Sàn</span>
-                            </div>
-                            <span className="material-symbols-outlined text-sm text-slate-500">chevron_right</span>
-                          </Link>
-                        </div>
+                        <Link
+                          href="/admin"
+                          onClick={() => setShowUserMenu(false)}
+                          className="flex items-center justify-between px-3 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-zinc-950 font-bold transition-colors shadow-xs"
+                        >
+                          <div className="flex items-center gap-2.5">
+                            <span className="material-symbols-outlined text-base">dashboard</span>
+                            <span>Bảng Điều Hành Admin</span>
+                          </div>
+                          <span className="material-symbols-outlined text-sm">chevron_right</span>
+                        </Link>
                       ) : user?.business?.status === 'PENDING_APPROVAL' ? (
                         <Link
                           href="/seller/pending"
@@ -935,13 +896,13 @@ export default function StoreHeader({
                         <Link
                           href="/seller/dashboard"
                           onClick={() => setShowUserMenu(false)}
-                          className="flex items-center justify-between px-3 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-950 font-bold border border-emerald-200/80 transition-colors"
+                          className="flex items-center justify-between px-3 py-2.5 rounded-xl bg-[#003B2B] hover:bg-[#005140] text-white font-bold transition-colors shadow-xs"
                         >
                           <div className="flex items-center gap-2.5">
-                            <span className="material-symbols-outlined text-base text-[#003B2B]">dashboard</span>
+                            <span className="material-symbols-outlined text-base text-emerald-300">dashboard</span>
                             <span>Kênh Quản Trị Người Bán</span>
                           </div>
-                          <span className="material-symbols-outlined text-sm text-[#003B2B]">chevron_right</span>
+                          <span className="material-symbols-outlined text-sm text-emerald-200">chevron_right</span>
                         </Link>
                       ) : (
                         <Link
