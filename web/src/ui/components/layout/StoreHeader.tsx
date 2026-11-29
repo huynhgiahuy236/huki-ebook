@@ -430,10 +430,10 @@ export default function StoreHeader({
           {isAdmin ? (
             <Link
               href="/admin"
-              className="hover:text-amber-200 transition-all flex items-center gap-1.5 font-bold text-amber-300 bg-white/10 hover:bg-white/20 px-2.5 py-0.5 rounded-full border border-amber-400/40 text-[11px] shadow-xs"
+              className="hover:text-amber-200 transition-all flex items-center gap-1 font-bold text-amber-300 bg-white/10 hover:bg-white/20 px-2 py-[1px] rounded-full border border-amber-400/40 text-[10.5px] leading-none shadow-xs whitespace-nowrap"
               title="Mở Bảng Điều Hành Quản Trị Hệ Thống HuKi"
             >
-              <span className="material-symbols-outlined text-[13px] text-amber-300">admin_panel_settings</span>
+              <span className="material-symbols-outlined text-[12px] text-amber-300">admin_panel_settings</span>
               <span>Bảng Quản Trị Sàn</span>
             </Link>
           ) : (
