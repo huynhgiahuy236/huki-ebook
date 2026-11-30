@@ -21,6 +21,7 @@ export interface SellerFeature {
 
 import { realtimeSyncBus } from './realtimeSyncBus';
 import { adminNotificationService } from './adminNotificationService';
+import { tokenStorage } from '../api/tokenStorage';
 
 const STORAGE_KEY = 'huki_seller_feature_flags';
 
@@ -308,10 +309,21 @@ class FeatureFlagsService {
         }
       });
 
-      // 3. Background interval checking scheduled disable & enable timers (every 1 second)
+      // 3. Background interval checking scheduled timers & syncing server flags (every 4s, visible tab only)
       setInterval(() => {
+        if (typeof document !== 'undefined' && document.hidden) return;
         this.checkScheduledTimers();
-      }, 1000);
+        void this.syncFromServer();
+      }, 4000);
+
+      window.addEventListener('focus', () => {
+        void this.syncFromServer();
+      });
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) {
+          void this.syncFromServer();
+        }
+      });
 
       // Initial async sync from server
       this.syncFromServer();
@@ -322,12 +334,12 @@ class FeatureFlagsService {
     if (typeof window === 'undefined' || this.isSyncing) return this.getStoredFeatures();
     this.isSyncing = true;
     try {
-      const token = localStorage.getItem('huki_access_token');
+      const token = tokenStorage.getAccessToken();
       const headers: Record<string, string> = {};
       if (token) headers['Authorization'] = `Bearer ${token}`;
 
       const query = businessId ? `?businessId=${encodeURIComponent(businessId)}` : '';
-      const res = await fetch(`/api/seller/feature-flags${query}`, {
+      const res = await fetch(`/api/v1/seller/feature-flags${query}`, {
         headers,
         cache: 'no-store',
       });
@@ -336,23 +348,14 @@ class FeatureFlagsService {
         const json = await res.json().catch(() => ({}));
         if (json && (json.status === 'success' || json.success) && Array.isArray(json.data)) {
           const serverFeatures = json.data as SellerFeature[];
-          const current = this.getStoredFeatures();
-          const localMap = new Map(current.map(f => [f.id, f]));
-
-          const merged = serverFeatures.map(serverItem => {
-            const localItem = localMap.get(serverItem.id);
-            if (localItem) {
-              const localTime = new Date(localItem.updatedAt || 0).getTime();
-              const serverTime = new Date(serverItem.updatedAt || 0).getTime();
-              if (localTime > serverTime) {
-                return localItem;
-              }
-            }
-            return serverItem;
-          });
-
-          this.saveFeatures(merged);
-          return merged;
+          const prevJson = JSON.stringify(this.cache || []);
+          const nextJson = JSON.stringify(serverFeatures);
+          if (prevJson !== nextJson) {
+            this.saveFeatures(serverFeatures);
+          } else if (!this.cache) {
+            this.cache = serverFeatures;
+          }
+          return serverFeatures;
         }
       }
     } catch {
@@ -440,11 +443,11 @@ class FeatureFlagsService {
     this.saveFeatures(updated);
 
     if (typeof window !== 'undefined') {
-      const token = localStorage.getItem('huki_access_token');
+      const token = tokenStorage.getAccessToken();
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
       if (token) headers['Authorization'] = `Bearer ${token}`;
 
-      fetch('/api/seller/feature-flags', {
+      fetch('/api/v1/seller/feature-flags', {
         method: 'POST',
         headers,
         body: JSON.stringify({
@@ -541,11 +544,11 @@ class FeatureFlagsService {
 
     // Sync to server API
     if (typeof window !== 'undefined') {
-      const token = localStorage.getItem('huki_access_token');
+      const token = tokenStorage.getAccessToken();
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
       if (token) headers['Authorization'] = `Bearer ${token}`;
 
-      fetch('/api/seller/feature-flags', {
+      fetch('/api/v1/seller/feature-flags', {
         method: 'POST',
         headers,
         body: JSON.stringify({
@@ -611,11 +614,11 @@ class FeatureFlagsService {
     this.saveFeatures(updated);
 
     if (typeof window !== 'undefined') {
-      const token = localStorage.getItem('huki_access_token');
+      const token = tokenStorage.getAccessToken();
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
       if (token) headers['Authorization'] = `Bearer ${token}`;
 
-      fetch('/api/seller/feature-flags', {
+      fetch('/api/v1/seller/feature-flags', {
         method: 'POST',
         headers,
         body: JSON.stringify({
@@ -728,11 +731,11 @@ class FeatureFlagsService {
     this.saveFeatures(updated);
 
     if (typeof window !== 'undefined') {
-      const token = localStorage.getItem('huki_access_token');
+      const token = tokenStorage.getAccessToken();
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
       if (token) headers['Authorization'] = `Bearer ${token}`;
 
-      fetch('/api/seller/feature-flags', {
+      fetch('/api/v1/seller/feature-flags', {
         method: 'POST',
         headers,
         body: JSON.stringify({
@@ -767,11 +770,11 @@ class FeatureFlagsService {
     this.saveFeatures(updated);
 
     if (typeof window !== 'undefined') {
-      const token = localStorage.getItem('huki_access_token');
+      const token = tokenStorage.getAccessToken();
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
       if (token) headers['Authorization'] = `Bearer ${token}`;
 
-      fetch('/api/seller/feature-flags', {
+      fetch('/api/v1/seller/feature-flags', {
         method: 'POST',
         headers,
         body: JSON.stringify({
@@ -809,11 +812,11 @@ class FeatureFlagsService {
     this.saveFeatures(updated);
 
     if (typeof window !== 'undefined') {
-      const token = localStorage.getItem('huki_access_token');
+      const token = tokenStorage.getAccessToken();
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
       if (token) headers['Authorization'] = `Bearer ${token}`;
 
-      fetch('/api/seller/feature-flags', {
+      fetch('/api/v1/seller/feature-flags', {
         method: 'POST',
         headers,
         body: JSON.stringify({

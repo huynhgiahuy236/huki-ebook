@@ -40,6 +40,10 @@ export type SyncEventType =
   | 'FEATURE_FLAGS_UPDATED'
   | 'ADMIN_NOTIFICATIONS_UPDATED'
   | 'NOTIFICATIONS_UPDATED'
+  | 'BOOK_REPORTED'
+  | 'BOOK_MODERATED'
+  | 'BOOK_APPEALED'
+  | 'BOOK_REVIEWED'
   | 'NOTIFICATION_READ'
   | 'NOTIFICATION_DISMISSED'
   | 'SELLER_FEATURE_TOGGLED'
@@ -71,6 +75,7 @@ export type SyncEventType =
   | 'SHIPPER_PICKED_UP'
   | 'SHIPPER_DELIVERED'
   | 'SHIPPER_COD_REMITTED'
+  | 'SHIPPER_PROFILE_UPDATED'
   | 'CHAT_MESSAGE_RECEIVED'
   | 'CHAT_UNREAD_COUNT_CHANGED'
   | 'RETURN_REQUESTED'
@@ -82,6 +87,7 @@ export type SyncEventType =
   | 'RETURN_PICKED_UP'
   | 'RETURN_DELIVERED_TO_STORE'
   | 'RETURN_COMPLETED'
+  | 'RETURN_RESOLVED'
   | 'BUSINESS_APPROVED'
   | 'BUSINESS_STATUS_UPDATED'
   | 'BUSINESS_CLUSTER_AUDIT_UPDATED'
@@ -99,7 +105,10 @@ export type SyncEventType =
   | 'AFFILIATE_STATUS_CHANGED'
   | 'AFFILIATE_CLICK_RECORDED'
   | 'AFFILIATE_COMMISSION_CREATED'
-  | 'SYSTEM_MAINTENANCE_CHANGED';
+  | 'SYSTEM_MAINTENANCE_CHANGED'
+  | 'WISHLIST_UPDATED'
+  | 'BOOK_UPDATED'
+  | 'FLASH_SALE_UPDATED';
 
 export interface DisputeArbitratedPayload {
   returnRequestId?: string;
@@ -209,13 +218,14 @@ export function getDefaultRolesForEventType(type: SyncEventType): NotificationRo
       return ['SHIPPER'];
 
     case 'SHIPPER_ORDER_CLAIMED':
-      return ['SHIPPER', 'SELLER'];
+      return ['SHIPPER', 'SELLER', 'BUYER'];
 
     case 'SHIPPER_PICKED_UP':
     case 'SHIPPER_DELIVERED':
       return ['BUYER', 'SELLER', 'SHIPPER'];
 
     case 'SHIPPER_COD_REMITTED':
+    case 'SHIPPER_PROFILE_UPDATED':
       return ['SHIPPER', 'ADMIN'];
 
     case 'PAYOUT_REQUESTED':
@@ -247,6 +257,16 @@ export function getDefaultRolesForEventType(type: SyncEventType): NotificationRo
     case 'CHAT_MESSAGE_RECEIVED':
     case 'CHAT_UNREAD_COUNT_CHANGED':
       return ['BUYER', 'SELLER', 'SHIPPER'];
+
+    case 'BOOK_REPORTED':
+    case 'BOOK_APPEALED':
+      return ['ADMIN', 'ADMIN_CON', 'ALL'];
+
+    case 'BOOK_MODERATED':
+      return ['ADMIN', 'SELLER', 'BUYER', 'ALL'];
+
+    case 'BOOK_REVIEWED':
+      return ['ADMIN', 'SELLER', 'ALL'];
 
     default:
       return ['ALL'];
@@ -319,6 +339,8 @@ class RealtimeSyncBus {
           'huki_drm_sync_event',
           'huki_latest_payout_event',
           'huki_latest_wallet_event',
+          'huki_latest_flash_sale_event',
+          'huki_latest_book_moderation_event',
         ];
 
         if (jsonKeys.includes(e.key || '') && e.newValue) {
@@ -469,6 +491,18 @@ class RealtimeSyncBus {
           window.dispatchEvent(new CustomEvent('huki_wallet_event', { detail: { type: eventType, payload: eventPayload } }));
         } catch {}
       }
+      if (eventType === 'FLASH_SALE_UPDATED') {
+        try {
+          localStorage.setItem('huki_latest_flash_sale_event', storagePayload);
+          window.dispatchEvent(new CustomEvent('huki_flash_sale_updated', { detail: eventPayload }));
+        } catch {}
+      }
+      if (eventType.startsWith('BOOK_')) {
+        try {
+          localStorage.setItem('huki_latest_book_moderation_event', storagePayload);
+          window.dispatchEvent(new CustomEvent('huki_book_moderation_event', { detail: { type: eventType, payload: eventPayload } }));
+        } catch {}
+      }
     }
   }
 
@@ -495,6 +529,9 @@ class RealtimeSyncBus {
       }
       if (message.type === 'INVENTORY_UPDATED') {
         window.dispatchEvent(new CustomEvent('huki_inventory_updated', { detail: message.payload }));
+      }
+      if (message.type === 'FLASH_SALE_UPDATED') {
+        window.dispatchEvent(new CustomEvent('huki_flash_sale_updated', { detail: message.payload }));
       }
     }
 

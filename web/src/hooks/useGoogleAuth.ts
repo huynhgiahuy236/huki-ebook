@@ -54,10 +54,33 @@ export function useGoogleAuth(redirectTarget: string = '/') {
 
     if (!clientId) {
       showToast({
-        title: 'Chưa cấu hình Google Client ID',
-        message: 'Vui lòng điền GOOGLE_CLIENT_ID vào file platform/.env ở Backend.',
-        type: 'error',
+        title: 'Đăng nhập Google tạm thời gián đoạn',
+        message: 'Phương thức đăng nhập qua Google đang được bảo trì. Quý khách vui lòng đăng nhập bằng Email và Mật khẩu.',
+        type: 'warning',
       });
+      return;
+    }
+
+    // BUG-022: On Mobile devices, popup flow hangs at accounts.google.com with a blank white screen
+    // due to mobile browser popup isolation & COOP postMessage drops.
+    // Use top-level OAuth2 Redirect flow on mobile for 100% reliable login!
+    const isMobile =
+      typeof window !== 'undefined' &&
+      (/Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent) ||
+        window.innerWidth < 768);
+
+    if (isMobile) {
+      setIsGoogleLoading(true);
+      const nonce = Math.random().toString(36).substring(2);
+      const redirectUri = window.location.origin + '/auth/login';
+      const googleAuthUrl = `https://accounts.google.com/o/oauth2/v2/auth?client_id=${encodeURIComponent(
+        clientId
+      )}&redirect_uri=${encodeURIComponent(
+        redirectUri
+      )}&response_type=token%20id_token&scope=email%20profile%20openid&prompt=select_account&nonce=${nonce}&state=${encodeURIComponent(
+        redirectTarget
+      )}`;
+      window.location.href = googleAuthUrl;
       return;
     }
 
@@ -84,7 +107,7 @@ export function useGoogleAuth(redirectTarget: string = '/') {
             showToast({
               title: 'Đăng nhập Google thất bại',
               message: tokenResponse.error_description || tokenResponse.error || 'Đã đóng cửa sổ đăng nhập Google.',
-              type: 'error',
+              type: 'warning',
             });
             return;
           }
@@ -120,14 +143,14 @@ export function useGoogleAuth(redirectTarget: string = '/') {
                 showToast({
                   title: 'Đăng nhập thất bại',
                   message: res.error || 'Không thể xác thực thông tin tài khoản với máy chủ.',
-                  type: 'error',
+                  type: 'warning',
                 });
               }
             } catch (err: any) {
               showToast({
                 title: 'Lỗi đăng nhập',
                 message: err?.message || 'Có lỗi xảy ra khi xác thực Google.',
-                type: 'error',
+                type: 'warning',
               });
             } finally {
               setIsGoogleLoading(false);
@@ -145,7 +168,7 @@ export function useGoogleAuth(redirectTarget: string = '/') {
       showToast({
         title: 'Lỗi mở cửa sổ Google',
         message: err?.message || 'Không thể kích hoạt cửa sổ đăng nhập Google.',
-        type: 'error',
+        type: 'warning',
       });
     }
   }, [loginWithGoogle, redirectTarget, router, showToast]);

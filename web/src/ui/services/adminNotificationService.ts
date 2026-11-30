@@ -166,15 +166,23 @@ class AdminNotificationService {
 
       this.syncFromServer();
       window.addEventListener('focus', () => this.syncFromServer());
-      setInterval(() => this.syncFromServer(), 3000);
+      // Throttled background fallback sync (every 60s, tab must be visible)
+      setInterval(() => {
+        if (typeof document !== 'undefined' && document.hidden) return;
+        this.syncFromServer();
+      }, 60000);
     }
   }
 
   public async syncFromServer(): Promise<AdminBroadcastNotification[]> {
     if (typeof window === 'undefined' || this.isSyncing) return this.getStored();
+    if (typeof document !== 'undefined' && document.hidden) return this.getStored();
+    const token = tokenStorage.getAccessToken() || '';
+    if (!token) return this.getStored(); // Guest: do not spam server
     this.isSyncing = true;
     try {
-      const res = await fetch('/api/admin/broadcast-notifications', { cache: 'no-store' });
+      const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
+      const res = await fetch('/api/v1/broadcast-notifications', { headers, cache: 'no-store' });
       if (res.ok) {
         const json = await res.json();
         if (json.success && Array.isArray(json.data)) {
@@ -418,7 +426,7 @@ class AdminNotificationService {
     this.save(updated);
 
     if (typeof window !== 'undefined') {
-      fetch('/api/admin/broadcast-notifications', {
+      fetch('/api/v1/broadcast-notifications', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'MARK_READ', id: notificationId, businessId: effectiveBiz }),
@@ -440,7 +448,7 @@ class AdminNotificationService {
     this.save(updated);
 
     if (typeof window !== 'undefined') {
-      fetch('/api/admin/broadcast-notifications', {
+      fetch('/api/v1/broadcast-notifications', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'MARK_ALL_READ', businessId: effectiveBiz }),
@@ -465,7 +473,7 @@ class AdminNotificationService {
     this.save(updated);
 
     if (typeof window !== 'undefined') {
-      fetch('/api/admin/broadcast-notifications', {
+      fetch('/api/v1/broadcast-notifications', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'DISMISS', id: notificationId, businessId: effectiveBiz }),
@@ -500,9 +508,13 @@ class AdminNotificationService {
     this.save(updated);
 
     if (typeof window !== 'undefined') {
-      fetch('/api/admin/broadcast-notifications', {
+      const token = tokenStorage.getAccessToken() || '';
+      fetch('/api/v1/broadcast-notifications', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
         body: JSON.stringify(newNotif),
       }).catch(() => {});
 
@@ -532,7 +544,6 @@ class AdminNotificationService {
           ? 'HIGH'
           : 'NORMAL';
 
-      const token = tokenStorage.getAccessToken() || '';
 
       fetch('/api/v1/notifications/dispatch', {
         method: 'POST',
@@ -584,7 +595,7 @@ class AdminNotificationService {
     this.save(updated);
 
     if (typeof window !== 'undefined') {
-      fetch('/api/admin/broadcast-notifications', {
+      fetch('/api/v1/broadcast-notifications', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'TOGGLE_PIN', id }),
@@ -600,7 +611,7 @@ class AdminNotificationService {
     this.save(list);
 
     if (typeof window !== 'undefined') {
-      fetch(`/api/admin/broadcast-notifications?id=${encodeURIComponent(id)}`, {
+      fetch(`/api/v1/broadcast-notifications?id=${encodeURIComponent(id)}`, {
         method: 'DELETE',
       }).catch(() => {});
     }

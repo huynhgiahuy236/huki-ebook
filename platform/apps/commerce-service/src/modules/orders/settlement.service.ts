@@ -4,12 +4,17 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  OnApplicationBootstrap,
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { LedgerService } from '../ledger/ledger.service';
 import { WalletService } from '../wallet/wallet.service';
-import { PolicyConfigService } from '../../../../../libs/shared/src/config/policy-config.service';
+import {
+  getConfiguredEscrowHoldSeconds,
+  PolicyConfigService,
+  resolveEscrowHoldMs,
+} from '@huki/shared';
 import {
   CartItemFormat,
   LedgerAccountType,
@@ -22,7 +27,7 @@ import {
 } from '../../../prisma/generated/client';
 import { Decimal } from '@prisma/client/runtime/library';
 import { BookActor } from '../../common/book-auth.guard';
-import { DomainEvent, ORDER_EVENTS } from '../../../../../libs/shared/src';
+import { DomainEvent, ORDER_EVENTS } from '@huki/shared';
 import { randomBytes } from 'crypto';
 
 export interface SettlementCalculationResult {
@@ -39,6 +44,7 @@ export interface SettlementCalculationResult {
   commissionPercent: number;
   platformCommission: number;
   platformSubsidy: number;
+  affiliateCommission?: number;
   sellerNet: number;
   currency: string;
 }
@@ -67,7 +73,7 @@ export interface SettlementExecutionResult {
 }
 
 @Injectable()
-export class SettlementService {
+export class SettlementService implements OnApplicationBootstrap {
   private readonly logger = new Logger(SettlementService.name);
 
   constructor(
@@ -75,22 +81,34 @@ export class SettlementService {
     private readonly ledgerService: LedgerService,
     private readonly walletService: WalletService,
     private readonly policyConfig: PolicyConfigService,
-  ) {}
+  ) { }
+
+  onApplicationBootstrap() {
+    this.logger.log('Starting automated escrow settlement worker (interval 15s)...');
+    setInterval(() => {
+      this.settleEligibleOrders().catch((err) => {
+        this.logger.warn(`Automated escrow settlement worker failed: ${err?.message}`);
+      });
+    }, 15_000);
+  }
 
   /**
    * Calculate Platform Commission and Net Seller Proceeds using PolicyConfigService
    * Adheres to DEC-002 (Configured engineering basis) and DEC-004 (Subsidy rate)
    */
-  calculateSettlement(sellerOrder: {
-    id: string;
-    orderId: string;
-    code: string;
-    storeId: string;
-    itemSubtotal: Decimal | number | string;
-    shippingFee: Decimal | number | string;
-    grandTotal: Decimal | number | string;
-    order?: { code?: string };
-  }): SettlementCalculationResult {
+  calculateSettlement(
+    sellerOrder: {
+      id: string;
+      orderId: string;
+      code: string;
+      storeId: string;
+      itemSubtotal: Decimal | number | string;
+      shippingFee: Decimal | number | string;
+      grandTotal: Decimal | number | string;
+      order?: { code?: string };
+    },
+    affiliateCommissionAmount: number = 0,
+  ): SettlementCalculationResult {
     const commissionPercent = this.policyConfig.platformCommissionPercent; // Default 15%
     const basis = this.policyConfig.commissionCalculationBasis; // 'NET_PAID' or 'SUBTOTAL' (DEC-002)
     const subsidyRate = this.policyConfig.platformVoucherSubsidyRate; // Default 0 (DEC-004)
@@ -119,8 +137,13 @@ export class SettlementService {
       .mul(new Decimal(subsidyRate))
       .toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
 
-    // Seller Net Payout = Merchandise Net - Commission + Subsidy (Excludes shipping fee)
-    let sellerNet = merchandiseNet.sub(platformCommission).add(platformSubsidy);
+    const affCommission = new Decimal(affiliateCommissionAmount || 0);
+
+    // Seller Net Payout = Merchandise Net - Platform Commission - Affiliate Commission + Platform Subsidy (Excludes shipping fee)
+    let sellerNet = merchandiseNet
+      .sub(platformCommission)
+      .sub(affCommission)
+      .add(platformSubsidy);
     if (sellerNet.isNegative()) {
       sellerNet = new Decimal(0);
     }
@@ -139,6 +162,7 @@ export class SettlementService {
       commissionPercent,
       platformCommission: platformCommission.toNumber(),
       platformSubsidy: platformSubsidy.toNumber(),
+      affiliateCommission: affCommission.toNumber(),
       sellerNet: sellerNet.toNumber(),
       currency: 'VND',
     };
@@ -198,9 +222,13 @@ export class SettlementService {
     }
 
     // 2. Payment Verification Guard
+    const isCodRemitted = Boolean(
+      (order as any).isCodRemitted === true ||
+      (order.statusHistory || []).some((h) => h.toStatus === 'COD_REMITTANCE'),
+    );
     const isPaid =
       order.paymentStatus === PaymentStatus.SUCCEEDED ||
-      (order.paymentMethod === 'COD' && order.status === OrderStatus.COMPLETED);
+      (order.paymentMethod === 'COD' && order.status === OrderStatus.COMPLETED && isCodRemitted);
 
     if (!isPaid) {
       return {
@@ -209,7 +237,9 @@ export class SettlementService {
         orderStatus: order.status,
         paymentStatus: order.paymentStatus,
         sellerOrderStatus: sellerOrder.status,
-        reason: 'Order payment has not succeeded',
+        reason: order.paymentMethod === 'COD' && !isCodRemitted
+          ? 'COD order requires shipper cash remittance before settlement'
+          : 'Order payment has not succeeded',
       };
     }
 
@@ -265,14 +295,19 @@ export class SettlementService {
     }
 
     // 5. Fulfillment Format & Holding Window Check (POL-14 ESC-001)
-    const hasDigital = items.some((i) => i.format === CartItemFormat.DIGITAL);
-    const hasPhysical = items.some((i) => i.format === CartItemFormat.PHYSICAL);
+    const hasDigital = items.some((i) => i.format === CartItemFormat.DIGITAL || i.format === CartItemFormat.BOTH);
+    const hasPhysical = items.some((i) => i.format === CartItemFormat.PHYSICAL || i.format === CartItemFormat.BOTH);
     const format: 'PHYSICAL' | 'DIGITAL' | 'BOTH' =
       hasDigital && hasPhysical ? 'BOTH' : hasDigital ? 'DIGITAL' : 'PHYSICAL';
 
     const now = Date.now();
     const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
     const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000;
+    // Honors process.env.ESCROW_HOLD_DURATION_SECONDS (180s in UAT) via shared helper
+    const configuredHoldSec = getConfiguredEscrowHoldSeconds();
+    const hasConfiguredHold = configuredHoldSec !== null;
+    const digitalWindowMs = resolveEscrowHoldMs(TWENTY_FOUR_HOURS_MS);
+    const physicalWindowMs = resolveEscrowHoldMs(SEVEN_DAYS_MS);
 
     // Check early buyer confirmation in status history
     const isBuyerConfirmed = histories.some(
@@ -284,19 +319,26 @@ export class SettlementService {
     );
 
     if (format === 'DIGITAL') {
-      // POL-14 ESC-001: EBOOK funds are held up to 24h from payment success (or instant upon auto-release window)
-      const paidTimestamp = order.createdAt ? new Date(order.createdAt).getTime() : now;
-      const is24hPassed = now >= paidTimestamp + TWENTY_FOUR_HOURS_MS;
+      const paidHistory = histories.find(
+        (h) => h.toStatus === 'PAID' || h.toStatus === 'PAYMENT_SUCCEEDED',
+      );
+      const paidTimestamp = paidHistory?.createdAt
+        ? new Date(paidHistory.createdAt).getTime()
+        : order.createdAt
+          ? new Date(order.createdAt).getTime()
+          : now;
+      const isHoldPassed = now >= paidTimestamp + digitalWindowMs;
 
-      // If within 24h and not explicitly confirmed/released
-      if (!is24hPassed && !isBuyerConfirmed) {
+      if (!isHoldPassed && !isBuyerConfirmed) {
         return {
           sellerOrderId,
           isEligible: false,
           format,
           orderStatus: order.status,
           sellerOrderStatus: sellerOrder.status,
-          reason: 'Digital safety hold active: requires 24h post-payment window or buyer confirmation',
+          reason: hasConfiguredHold
+            ? `Digital safety hold active: requires ${configuredHoldSec}s post-payment window or buyer confirmation`
+            : 'Digital safety hold active: requires 24h post-payment window or buyer confirmation',
         };
       }
 
@@ -336,21 +378,23 @@ export class SettlementService {
       const deliveredTimestamp = sellerOrder.completedAt
         ? new Date(sellerOrder.completedAt).getTime()
         : deliveryHistory
-        ? new Date(deliveryHistory.createdAt).getTime()
-        : sellerOrder.updatedAt
-        ? new Date(sellerOrder.updatedAt).getTime()
-        : now;
+          ? new Date(deliveryHistory.createdAt).getTime()
+          : sellerOrder.updatedAt
+            ? new Date(sellerOrder.updatedAt).getTime()
+            : now;
 
-      const is7DaysPassed = now >= deliveredTimestamp + SEVEN_DAYS_MS;
+      const isHoldPassed = now >= deliveredTimestamp + physicalWindowMs;
 
-      if (!is7DaysPassed && !isBuyerConfirmed) {
+      if (!isHoldPassed && !isBuyerConfirmed) {
         return {
           sellerOrderId,
           isEligible: false,
           format,
           orderStatus: order.status,
           sellerOrderStatus: sellerOrder.status,
-          reason: 'Physical protection window active: requires 7-day holding period (168h) or buyer confirmation',
+          reason: hasConfiguredHold
+            ? `Physical protection window active: requires ${configuredHoldSec}s holding period or buyer confirmation`
+            : 'Physical protection window active: requires 7-day holding period (168h) or buyer confirmation',
         };
       }
 
@@ -418,7 +462,20 @@ export class SettlementService {
       include: { entries: true },
     });
 
-    const calculation = this.calculateSettlement(sellerOrder);
+    let affiliateCommission = 0;
+    if (this.prisma.affiliateCommission?.aggregate) {
+      const affiliateAgg = await this.prisma.affiliateCommission.aggregate({
+        where: {
+          orderId: sellerOrder.orderId,
+          storeId: sellerOrder.storeId,
+          status: { in: ['PENDING', 'HOLDING', 'AVAILABLE'] },
+        },
+        _sum: { commissionAmount: true },
+      });
+      affiliateCommission = Number(affiliateAgg?._sum?.commissionAmount || 0);
+    }
+
+    const calculation = this.calculateSettlement(sellerOrder, affiliateCommission);
 
     if (existingLedgerTx) {
       // Check if wallet movement was completed; if not, recover it
@@ -438,10 +495,14 @@ export class SettlementService {
           {
             referenceType: 'SETTLEMENT',
             referenceId: sellerOrderId,
-            description: `Escrow released net proceeds for sub-order ${sellerOrder.code}`,
+            description: `Giải ngân doanh thu thực nhận đơn #${sellerOrder.code} vào ví khả dụng`,
             metadata: {
               ledgerTransactionId: existingLedgerTx.id,
+              orderCode: sellerOrder.code,
+              orderId: sellerOrder.orderId,
+              sellerOrderId,
               platformCommission: calculation.platformCommission,
+              affiliateCommission: calculation.affiliateCommission,
             },
           },
         );
@@ -482,27 +543,27 @@ export class SettlementService {
       storeId?: string;
       description?: string;
     }> = [
-      {
-        accountType: LedgerAccountType.SELLER_PENDING,
-        direction: LedgerEntryDirection.DEBIT,
-        amount: merchandisePendingAmount,
-        storeId: sellerOrder.storeId || undefined,
-        description: `Clear pending seller proceeds for sub-order ${sellerOrder.code}`,
-      },
-      {
-        accountType: LedgerAccountType.SELLER_AVAILABLE,
-        direction: LedgerEntryDirection.CREDIT,
-        amount: calculation.sellerNet,
-        storeId: sellerOrder.storeId || undefined,
-        description: `Credit cleared net revenue to seller available account`,
-      },
-      {
-        accountType: LedgerAccountType.PLATFORM_REVENUE,
-        direction: LedgerEntryDirection.CREDIT,
-        amount: calculation.platformCommission,
-        description: `Platform commission earned (${calculation.commissionPercent}% on ${calculation.commissionBasis})`,
-      },
-    ];
+        {
+          accountType: LedgerAccountType.SELLER_PENDING,
+          direction: LedgerEntryDirection.DEBIT,
+          amount: merchandisePendingAmount,
+          storeId: sellerOrder.storeId || undefined,
+          description: `Clear pending seller proceeds for sub-order ${sellerOrder.code}`,
+        },
+        {
+          accountType: LedgerAccountType.SELLER_AVAILABLE,
+          direction: LedgerEntryDirection.CREDIT,
+          amount: calculation.sellerNet,
+          storeId: sellerOrder.storeId || undefined,
+          description: `Credit cleared net revenue to seller available account`,
+        },
+        {
+          accountType: LedgerAccountType.PLATFORM_REVENUE,
+          direction: LedgerEntryDirection.CREDIT,
+          amount: calculation.platformCommission,
+          description: `Platform commission earned (${calculation.commissionPercent}% on ${calculation.commissionBasis})`,
+        },
+      ];
 
     // If platform subsidized discount (POL-14 FEE-001 / DEC-004), debit PLATFORM_MARKETING_EXPENSE
     if (calculation.platformSubsidy > 0) {
@@ -511,6 +572,17 @@ export class SettlementService {
         direction: LedgerEntryDirection.DEBIT,
         amount: calculation.platformSubsidy,
         description: `Platform marketing voucher subsidy funding for sub-order ${sellerOrder.code}`,
+      });
+    }
+
+    // If affiliate marketing commission was generated, credit SELLER_COMMISSION_EXPENSE to balance the ledger
+    if (calculation.affiliateCommission && calculation.affiliateCommission > 0) {
+      entries.push({
+        accountType: LedgerAccountType.SELLER_COMMISSION_EXPENSE,
+        direction: LedgerEntryDirection.CREDIT,
+        amount: calculation.affiliateCommission,
+        storeId: sellerOrder.storeId || undefined,
+        description: `Deduct affiliate marketing commission for sub-order ${sellerOrder.code}`,
       });
     }
 
@@ -531,6 +603,7 @@ export class SettlementService {
         commissionPercent: calculation.commissionPercent,
         platformCommission: calculation.platformCommission,
         platformSubsidy: calculation.platformSubsidy,
+        affiliateCommission: calculation.affiliateCommission,
         sellerNet: calculation.sellerNet,
       },
     });
@@ -543,10 +616,14 @@ export class SettlementService {
       {
         referenceType: 'SETTLEMENT',
         referenceId: sellerOrderId,
-        description: `Escrow released net proceeds for sub-order ${sellerOrder.code}`,
+        description: `Giải ngân doanh thu thực nhận đơn #${sellerOrder.code} vào ví khả dụng`,
         metadata: {
           ledgerTransactionId: ledgerTx.id,
+          orderCode: sellerOrder.code,
+          orderId: sellerOrder.orderId,
+          sellerOrderId,
           platformCommission: calculation.platformCommission,
+          affiliateCommission: calculation.affiliateCommission,
         },
       },
     );
@@ -698,7 +775,12 @@ export class SettlementService {
       await this.walletService.creditPending(sellerOrder.storeId, calculation.sellerNet, {
         referenceType: 'ORDER_PAYMENT',
         referenceId: sellerOrder.id,
-        description: `Pending revenue credited from sub-order ${sellerOrder.code}`,
+        description: `Tạm giữ doanh thu đơn #${sellerOrder.code} vào ký quỹ Escrow`,
+        metadata: {
+          orderCode: sellerOrder.code,
+          orderId: sellerOrder.orderId,
+          sellerOrderId: sellerOrder.id,
+        },
       });
     }
   }
@@ -714,9 +796,10 @@ export class SettlementService {
     const candidateOrders = await this.prisma.sellerOrder.findMany({
       where: {
         status: { in: [SellerOrderStatus.COMPLETED, SellerOrderStatus.CONFIRMED, SellerOrderStatus.DELIVERED, SellerOrderStatus.SHIPPED] },
-        order: {
-          paymentStatus: PaymentStatus.SUCCEEDED,
-        },
+        OR: [
+          { order: { paymentStatus: PaymentStatus.SUCCEEDED } },
+          { order: { paymentMethod: 'COD', status: OrderStatus.COMPLETED } },
+        ],
       },
       include: {
         order: {

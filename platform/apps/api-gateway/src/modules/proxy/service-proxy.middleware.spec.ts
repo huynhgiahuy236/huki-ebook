@@ -15,6 +15,16 @@ class ClientRequestStub extends EventEmitter {
 
 const requestMock = httpRequest as jest.MockedFunction<typeof httpRequest>;
 
+beforeEach(() => {
+  jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+    new globalThis.Response(JSON.stringify({ data: { isActive: false } }), { status: 200 }),
+  );
+});
+
+afterEach(() => {
+  jest.restoreAllMocks();
+});
+
 function config(values: Record<string, unknown> = {}) {
   return {
     get: jest.fn((key: string) => {
@@ -65,6 +75,10 @@ function response(): Response {
   return res as unknown as Response;
 }
 
+function maintenanceResponse(data: object, status = 200): globalThis.Response {
+  return new globalThis.Response(JSON.stringify({ data }), { status });
+}
+
 describe('ServiceProxyMiddleware retry policy', () => {
   beforeEach(() => {
     jest.useFakeTimers();
@@ -99,7 +113,7 @@ describe('ServiceProxyMiddleware retry policy', () => {
 
   it.each(['POST', 'PUT', 'PATCH', 'DELETE'])(
     'never retries mutation method %s',
-    (method) => {
+    async (method) => {
       requestMock.mockImplementation(() => {
         const client = new ClientRequestStub();
         setImmediate(() => client.emit('error', new Error('ECONNREFUSED')));
@@ -108,7 +122,7 @@ describe('ServiceProxyMiddleware retry policy', () => {
       const req = request(method, '/api/v1/cart', { id: 'user-1', role: 'USER' });
       const res = response();
 
-      new ServiceProxyMiddleware(config()).use(req, res, jest.fn());
+      await new ServiceProxyMiddleware(config()).use(req, res, jest.fn());
       jest.runAllTimers();
 
       expect(requestMock).toHaveBeenCalledTimes(1);
@@ -130,6 +144,149 @@ describe('ServiceProxyMiddleware retry policy', () => {
     expect(requestMock).toHaveBeenCalledTimes(1);
     expect(res.status).toHaveBeenCalledWith(504);
     expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ statusCode: 504 }));
+  });
+});
+
+describe('ServiceProxyMiddleware maintenance write gate', () => {
+  beforeEach(() => {
+    requestMock.mockReset();
+  });
+
+  it('blocks customer mutations during an immediate maintenance blackout', async () => {
+    (globalThis.fetch as jest.Mock).mockResolvedValue(
+      maintenanceResponse({ isActive: true, mode: 'IMMEDIATE' }),
+    );
+    const res = response();
+
+    await new ServiceProxyMiddleware(config()).use(
+      request('POST', '/api/v1/cart/checkout', { id: 'buyer-1', role: 'USER' }),
+      res,
+      jest.fn(),
+    );
+
+    expect(requestMock).not.toHaveBeenCalled();
+    expect(res.status).toHaveBeenCalledWith(503);
+    expect(res.json).toHaveBeenCalledWith(
+      expect.objectContaining({ code: 'SYSTEM_MAINTENANCE_ACTIVE' }),
+    );
+  });
+
+  it('keeps read requests available during maintenance', async () => {
+    requestMock.mockImplementation(() => new ClientRequestStub() as never);
+    const res = response();
+
+    await new ServiceProxyMiddleware(config()).use(
+      request('GET', '/api/v1/cart', { id: 'buyer-1', role: 'USER' }),
+      res,
+      jest.fn(),
+    );
+
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+    expect(requestMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('allows administrators to update maintenance status during a blackout', async () => {
+    requestMock.mockImplementation(() => new ClientRequestStub() as never);
+    const res = response();
+
+    await new ServiceProxyMiddleware(config()).use(
+      request('POST', '/api/v1/system/maintenance', { id: 'admin-1', role: 'PLATFORM_ADMIN' }),
+      res,
+      jest.fn(),
+    );
+
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+    expect(requestMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('refreshes cached status after an administrator changes maintenance mode', async () => {
+    const fetchMock = globalThis.fetch as jest.Mock;
+    fetchMock
+      .mockResolvedValueOnce(maintenanceResponse({ isActive: false, mode: 'IMMEDIATE' }))
+      .mockResolvedValueOnce(maintenanceResponse({ isActive: true, mode: 'IMMEDIATE' }));
+    requestMock.mockImplementation((_options: any, callback: any) => {
+      const client = new ClientRequestStub();
+      const upstreamResponse = Object.assign(new EventEmitter(), {
+        statusCode: 200,
+        headers: {},
+        pipe: jest.fn(),
+      });
+      client.end.mockImplementation(() => {
+        callback(upstreamResponse);
+        return client;
+      });
+      return client as never;
+    });
+
+    const middleware = new ServiceProxyMiddleware(config());
+    const customer = { id: 'buyer-1', role: 'USER' };
+    const firstWriteResponse = response();
+    const adminResponse = response();
+    const secondWriteResponse = response();
+
+    await middleware.use(request('POST', '/api/v1/cart/checkout', customer), firstWriteResponse, jest.fn());
+    await middleware.use(
+      request('POST', '/api/v1/system/maintenance', { id: 'admin-1', role: 'PLATFORM_ADMIN' }),
+      adminResponse,
+      jest.fn(),
+    );
+    await middleware.use(request('POST', '/api/v1/cart/checkout', customer), secondWriteResponse, jest.fn());
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(requestMock).toHaveBeenCalledTimes(2);
+    expect(secondWriteResponse.status).toHaveBeenCalledWith(503);
+  });
+
+  it('keeps authentication and payment webhooks available during maintenance', async () => {
+    requestMock.mockImplementation(() => new ClientRequestStub() as never);
+    const middleware = new ServiceProxyMiddleware(config());
+    const loginResponse = response();
+    const webhookResponse = response();
+
+    await middleware.use(request('POST', '/api/v1/auth/login'), loginResponse, jest.fn());
+    await middleware.use(request('POST', '/api/v1/payments/webhook'), webhookResponse, jest.fn());
+
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+    expect(requestMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('fails closed when maintenance status cannot be fetched', async () => {
+    (globalThis.fetch as jest.Mock).mockRejectedValue(new Error('identity unavailable'));
+    const res = response();
+
+    await new ServiceProxyMiddleware(config()).use(
+      request('POST', '/api/v1/cart/checkout', { id: 'buyer-1', role: 'USER' }),
+      res,
+      jest.fn(),
+    );
+
+    expect(requestMock).not.toHaveBeenCalled();
+    expect(res.status).toHaveBeenCalledWith(503);
+    expect(res.json).toHaveBeenCalledWith(
+      expect.objectContaining({ code: 'MAINTENANCE_STATUS_UNAVAILABLE' }),
+    );
+  });
+
+  it('allows writes during the configured graceful-drain window', async () => {
+    (globalThis.fetch as jest.Mock).mockResolvedValue(
+      maintenanceResponse({
+          isActive: true,
+          mode: 'GRACEFUL',
+          drainStartedAt: new Date().toISOString(),
+          drainDurationMinutes: 5,
+      }),
+    );
+    requestMock.mockImplementation(() => new ClientRequestStub() as never);
+    const res = response();
+
+    await new ServiceProxyMiddleware(config()).use(
+      request('POST', '/api/v1/cart/checkout', { id: 'buyer-1', role: 'USER' }),
+      res,
+      jest.fn(),
+    );
+
+    expect(requestMock).toHaveBeenCalledTimes(1);
+    expect(res.status).not.toHaveBeenCalledWith(503);
   });
 });
 

@@ -1,15 +1,17 @@
-import { Injectable, OnApplicationBootstrap } from "@nestjs/common";
+import { Injectable, OnApplicationBootstrap, Optional } from "@nestjs/common";
 import {
   DomainEvent,
   ORDER_EVENTS,
   PAYMENT_EVENTS,
   RabbitMqEventBus,
   SHIPPING_EVENTS,
-} from "../../../../../libs/shared/src";
+} from '@huki/shared';
 import {
   NotificationInput,
   NotificationDeliveryService,
 } from "./notification-delivery.service";
+import { NotificationGateway } from "./notification.gateway";
+import { SellerScopeResolverService } from "./seller-scope-resolver.service";
 
 type Target = Omit<NotificationInput, "sourceKey" | "payload">;
 
@@ -21,6 +23,7 @@ export class NotificationEventConsumer implements OnApplicationBootstrap {
     ORDER_EVENTS.CANCELLED,
     ORDER_EVENTS.COMPLETED,
     ORDER_EVENTS.SELLER_CONFIRMED,
+    ORDER_EVENTS.SELLER_PREPARING,
     ORDER_EVENTS.SELLER_SHIPPED,
     ORDER_EVENTS.SELLER_CANCELLED,
     PAYMENT_EVENTS.FAILED,
@@ -31,11 +34,31 @@ export class NotificationEventConsumer implements OnApplicationBootstrap {
     SHIPPING_EVENTS.STAFF_ASSIGNED,
     "chat.message.sent",
     "review.created",
+    "review.replied",
+    "penalty.added",
+    "penalty.appeal_reviewed",
+    "flash_sale.early_ending_scheduled",
+    "flash_sale.cancelled",
+    "flash_sale.deleted",
+    "flash_sale.registered",
+    "flash_sale.item_cancelled",
+    "flash_sale.paused",
+    "flash_sale.grace_started",
+    "flash_sale.resumed",
+    "flash_sale.status_changed",
+    "BOOK_UPDATED",
+    "business.update_requested",
+    "business.update_approved",
+    "business.update_rejected",
+    "AFFILIATE_COMMISSION_AVAILABLE",
+    "AFFILIATE_COMMISSION_CREATED",
   ];
 
   constructor(
     private readonly bus: RabbitMqEventBus,
     private readonly delivery: NotificationDeliveryService,
+    @Optional() private readonly sellerScopeResolver?: SellerScopeResolverService,
+    @Optional() private readonly gateway?: NotificationGateway,
   ) {}
 
   onApplicationBootstrap(): void {
@@ -47,16 +70,68 @@ export class NotificationEventConsumer implements OnApplicationBootstrap {
   }
 
   private async handle(event: DomainEvent): Promise<void> {
-    const targets = this.targets(event);
+    if (event.eventType === "BOOK_UPDATED") {
+      this.gateway?.emitBookUpdate({
+        eventType: event.eventType,
+        ...(event.payload || {}),
+      });
+    }
+    if (event.eventType.startsWith("flash_sale.")) {
+      this.gateway?.emitFlashSaleUpdate({
+        eventType: event.eventType,
+        ...(event.payload || {}),
+      });
+    }
+    const targets = await this.resolveTargets(event);
     await Promise.all(
       targets.map((target) =>
         this.delivery.deliver({
           ...target,
           sourceKey: `${event.eventId}:${target.recipientId}:${target.type}`,
-          payload: event.payload,
+          payload: {
+            ...(event.payload || {}),
+            eventType: event.eventType,
+          },
         }),
       ),
     );
+  }
+
+  private async resolveTargets(event: DomainEvent): Promise<Target[]> {
+    const baseTargets = this.targets(event);
+    if (event.eventType !== "chat.message.sent" || !this.sellerScopeResolver) {
+      return baseTargets;
+    }
+
+    const expanded: Target[] = [];
+    const seen = new Set<string>();
+    const pushUnique = (target: Target) => {
+      const key = `${target.recipientType}:${target.recipientId}:${target.type}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      expanded.push(target);
+    };
+
+    for (const target of baseTargets) {
+      if (target.recipientType !== "BUSINESS") {
+        pushUnique(target);
+        continue;
+      }
+
+      const resolved = await this.sellerScopeResolver.resolveTarget(target.recipientId);
+      if (resolved.ownerUserIds.length > 0) {
+        for (const ownerUserId of resolved.ownerUserIds) {
+          pushUnique({
+            ...target,
+            recipientId: ownerUserId,
+          });
+        }
+      } else {
+        pushUnique(target);
+      }
+    }
+
+    return expanded;
   }
 
   private targets(event: DomainEvent): Target[] {
@@ -133,8 +208,24 @@ export class NotificationEventConsumer implements OnApplicationBootstrap {
         buyer(
           "ORDER_STATUS",
           "Người bán đã xác nhận",
-          `Đơn hàng ${code} đã được người bán xác nhận.`,
+          `Đơn hàng ${code} đã được người bán xác nhận và đang đóng gói sách.`,
         );
+        break;
+      case ORDER_EVENTS.SELLER_PREPARING:
+      case "SELLER_ORDER_PREPARING":
+        buyer(
+          "ORDER_STATUS",
+          "Đã đóng gói xong",
+          `Đơn hàng ${code} đã đóng gói xong và đang chờ bưu tá đến lấy.`,
+        );
+        targets.push({
+          recipientId: "DELIVERY",
+          recipientType: "DELIVERY",
+          type: "SHIPPING_UPDATE",
+          title: "Đơn hàng mới sẵn sàng giao",
+          message: `Shop đã đóng gói xong đơn hàng ${code}. Vào nhận đơn ngay!`,
+          actionUrl: `/shipper/available-orders`,
+        });
         break;
       case ORDER_EVENTS.SELLER_SHIPPED:
         buyer(
@@ -179,28 +270,366 @@ export class NotificationEventConsumer implements OnApplicationBootstrap {
             id,
             type: "USER",
           }))) {
+          const isBusinessRecipient = recipient.type === "BUSINESS";
           targets.push({
             recipientId: recipient.id,
-            recipientType: recipient.type === "BUSINESS" ? "BUSINESS" : "USER",
+            recipientType: isBusinessRecipient ? "BUSINESS" : "USER",
             type: "NEW_MESSAGE",
             title: `Tin nhắn mới từ ${payload.message?.senderName ?? "HUKI"}`,
             message: this.preview(payload.message?.content),
-            actionUrl: `/chat/${payload.conversationId}`,
+            actionUrl: isBusinessRecipient
+              ? `/seller/chat?conversationId=${payload.conversationId}`
+              : `/account/messages?conversationId=${payload.conversationId}`,
           });
         }
         break;
       case "review.created":
-        if (payload.storeOwnerId) {
+        const sellerRecipientId = payload.storeOwnerId || payload.storeId;
+        if (sellerRecipientId) {
           targets.push({
-            recipientId: payload.storeOwnerId,
+            recipientId: sellerRecipientId,
             recipientType: "BUSINESS",
             type: "NEW_REVIEW",
             title: "Có đánh giá mới",
             message: `Khách hàng vừa gửi đánh giá ${payload.rating} sao.`,
-            actionUrl: `/reviews/${payload.reviewId}`,
+            actionUrl: `/seller/reviews?reviewId=${payload.reviewId}`,
+          });
+        }
+        if (payload.authorId) {
+          targets.push({
+            recipientId: payload.authorId,
+            recipientType: "USER",
+            type: "NEW_REVIEW",
+            title: "Đánh giá của bạn đã được ghi nhận",
+            message: `Cảm ơn bạn đã gửi đánh giá ${payload.rating} sao. Ý kiến của bạn giúp cộng đồng độc giả chọn sách tốt hơn!`,
+            actionUrl: payload.targetType === 'BOOK' ? `/book/${payload.targetId}#reviews` : `/orders`,
           });
         }
         break;
+      case "review.replied":
+        if (payload.userId) {
+          targets.push({
+            recipientId: payload.userId,
+            recipientType: "USER",
+            type: "NEW_REVIEW",
+            title: `${payload.storeName || 'Người bán'} đã phản hồi đánh giá của bạn`,
+            message: this.preview(payload.content),
+            actionUrl: payload.bookId ? `/book/${payload.bookId}#reviews` : `/orders`,
+          });
+        }
+        break;
+      case "penalty.added":
+        if (payload.sellerOwnerUserId || payload.storeOwnerId) {
+          targets.push({
+            recipientId: payload.sellerOwnerUserId || payload.storeOwnerId,
+            recipientType: "BUSINESS",
+            type: "STORE_PENALTY" as any,
+            title: `Cảnh báo: Bạn bị cộng ${payload.points} điểm phạt`,
+            message: `Lý do: ${payload.reason || 'Vi phạm chính sách vận hành sàn'}. Vui lòng kiểm tra mục Sao quả tạ.`,
+            actionUrl: `/seller/penalties`,
+          });
+        }
+        break;
+      case "penalty.appeal_reviewed":
+        if (payload.sellerOwnerUserId || payload.storeOwnerId) {
+          const isApproved = payload.decision === 'APPROVED';
+          targets.push({
+            recipientId: payload.sellerOwnerUserId || payload.storeOwnerId,
+            recipientType: "BUSINESS",
+            type: "STORE_PENALTY" as any,
+            title: isApproved ? "Kháng nghị điểm phạt được chấp thuận" : "Kháng nghị điểm phạt bị từ chối",
+            message: payload.adminNote || (isApproved ? "Điểm phạt đã được thu hồi." : "Quyết định xử phạt được giữ nguyên."),
+            actionUrl: `/seller/penalties`,
+          });
+        }
+        break;
+      case "flash_sale.early_ending_scheduled": {
+        const slotName = payload.flashSaleName || payload.name || "Khung Giờ Flash Sale";
+        const title = `⚡ Flash Sale "${slotName}" sẽ kết thúc sớm sau 5 phút!`;
+        const sellerMsg = `Sàn HUKI đã lên lịch kết thúc sớm khung giờ Flash Sale "${slotName}" sau 5 phút. Quý Shop có sản phẩm tham gia vui lòng theo dõi và xử lý các đơn hàng phát sinh trước khi giá ưu đãi đóng lại.`;
+        const buyerMsg = `Khung giờ Flash Sale "${slotName}" sẽ kết thúc trong 5 phút nữa. Hãy nhanh tay hoàn tất thanh toán trước khi giá ưu đãi đóng lại!`;
+
+        // 1. ONLY notify participating stores (do NOT broadcast to unrelated sellers)
+        const storeIds: string[] = payload.participatingStoreIds || [];
+        for (const storeId of storeIds) {
+          targets.push({
+            recipientId: storeId,
+            recipientType: "BUSINESS",
+            type: "PROMOTION" as any,
+            title,
+            message: sellerMsg,
+            actionUrl: "/seller/promotions",
+          });
+        }
+
+        // 2. Broadcast to Buyer/Public channel so all shoppers see the 5-minute countdown alert
+        targets.push({
+          recipientId: "public_broadcast",
+          recipientType: "USER",
+          type: "PROMOTION" as any,
+          title,
+          message: buyerMsg,
+          actionUrl: "/flash-sale",
+        });
+
+        // 3. Notify admin channel
+        targets.push({
+          recipientId: "admin_channel",
+          recipientType: "ADMIN",
+          type: "PROMOTION" as any,
+          title: `🛑 Flash Sale "${slotName}" đã kích hoạt kết thúc sớm (5 phút)`,
+          message: `Quản trị viên đã kích hoạt kết thúc sớm khung giờ "${slotName}". Phiên sẽ tự động đóng vào lúc ${new Date(payload.endsAt).toLocaleTimeString("vi-VN")}.`,
+          actionUrl: "/admin/flash-sales",
+        });
+        break;
+      }
+      case "banner.updated": {
+        targets.push({
+          recipientId: "public_broadcast",
+          recipientType: "USER",
+          type: "PROMOTION" as any,
+          title: "Cập nhật Banner Trang chủ",
+          message: "Hệ thống vừa cập nhật danh sách banner quảng bá.",
+          actionUrl: "/",
+        });
+        break;
+      }
+      case "flash_sale.deleted":
+      case "flash_sale.cancelled": {
+        const isDeleted = event.eventType === "flash_sale.deleted";
+        const slotName = payload.flashSaleName || payload.name || "Khung Giờ Flash Sale";
+        const title = isDeleted
+          ? `🗑️ Flash Sale "${slotName}" đã được xóa`
+          : `❌ Flash Sale "${slotName}" đã được hủy`;
+        const message = isDeleted
+          ? `Đợt Flash Sale "${slotName}" đã được gỡ bỏ khỏi lịch phát sóng.`
+          : `Khung giờ Flash Sale "${slotName}" đã được hủy bởi Ban quản trị sàn HUKI.`;
+
+        // Notify participating stores
+        const storeIds: string[] = payload.participatingStoreIds || [];
+        for (const storeId of storeIds) {
+          targets.push({
+            recipientId: storeId,
+            recipientType: "BUSINESS",
+            type: "PROMOTION" as any,
+            title,
+            message,
+            actionUrl: "/seller/promotions",
+          });
+        }
+
+        targets.push({
+          recipientId: "admin_channel",
+          recipientType: "ADMIN",
+          type: "PROMOTION" as any,
+          title,
+          message,
+          actionUrl: "/admin/flash-sales",
+        });
+        break;
+      }
+      case "flash_sale.registered": {
+        const slotName = payload.flashSaleName || "Khung Giờ Flash Sale";
+        const count = payload.registeredCount || 1;
+        targets.push({
+          recipientId: "admin_channel",
+          recipientType: "ADMIN",
+          type: "PROMOTION" as any,
+          title: `⚡ Gian hàng vừa đăng ký ${count} sách vào Flash Sale`,
+          message: `Gian hàng đã đăng ký tham gia thành công ${count} cuốn sách vào đợt Flash Sale "${slotName}".`,
+          actionUrl: "/admin/flash-sales",
+        });
+        break;
+      }
+      case "flash_sale.item_cancelled": {
+        const slotName = payload.flashSaleName || "Khung Giờ Flash Sale";
+        targets.push({
+          recipientId: "admin_channel",
+          recipientType: "ADMIN",
+          type: "PROMOTION" as any,
+          title: `⚡ Sản phẩm đã được rút khỏi Flash Sale`,
+          message: `Một sản phẩm đã được hủy đăng ký khỏi khung giờ "${slotName}".`,
+          actionUrl: "/admin/flash-sales",
+        });
+        if (payload.storeId) {
+          targets.push({
+            recipientId: payload.storeId,
+            recipientType: "BUSINESS",
+            type: "PROMOTION" as any,
+            title: `Đã hủy sách khỏi Flash Sale`,
+            message: `Sách của bạn đã được rút khỏi khung giờ "${slotName}" và trở về trạng thái nguyên bản thành công.`,
+            actionUrl: "/seller/promotions/flash-sale",
+          });
+        }
+        break;
+      }
+      case "flash_sale.paused":
+      case "flash_sale.grace_started":
+      case "flash_sale.resumed":
+      case "flash_sale.status_changed": {
+        const slotName = payload.flashSaleName || payload.name || "Khung Giờ Flash Sale";
+        const isGrace = event.eventType === "flash_sale.grace_started";
+        const isPaused = event.eventType === "flash_sale.paused";
+        const isResumed = event.eventType === "flash_sale.resumed";
+
+        const title = isGrace
+          ? `⚡ Flash Sale "${slotName}" sắp tạm dừng sau 2 phút`
+          : isPaused
+          ? `⏸️ Flash Sale "${slotName}" đã tạm dừng`
+          : isResumed
+          ? `⚡ Flash Sale "${slotName}" đã mở bán lại (Live)`
+          : `⚡ Trạng thái Flash Sale "${slotName}" đã thay đổi`;
+
+        const message = isGrace
+          ? `Sàn HUKI đã lên lịch tạm dừng khung giờ Flash Sale "${slotName}" sau 2 phút. Khách hàng đang ở giỏ hàng có 2 phút để hoàn tất đơn hàng.`
+          : isPaused
+          ? `Sàn HUKI đã tạm dừng khung giờ Flash Sale "${slotName}". Các sản phẩm tham gia của Shop tạm thời quay về giá gốc niêm yết.`
+          : isResumed
+          ? `Sàn HUKI đã kích hoạt mở bán lại khung giờ Flash Sale "${slotName}". Sách tham gia của Shop đã áp dụng lại giá ưu đãi Flash Sale.`
+          : `Khung giờ Flash Sale "${slotName}" đã chuyển sang trạng thái ${payload.status}.`;
+
+        const actionUrl = `/seller/promotions`;
+
+        const storeIds: string[] = payload.participatingStoreIds || [];
+        if (storeIds.length > 0) {
+          for (const storeId of storeIds) {
+            targets.push({
+              recipientId: storeId,
+              recipientType: "BUSINESS",
+              type: "PROMOTION" as any,
+              title,
+              message,
+              actionUrl,
+            });
+          }
+        }
+        // Broadcast to seller_channel so all online sellers receive the realtime pop-up
+        targets.push({
+          recipientId: "seller_channel",
+          recipientType: "BUSINESS",
+          type: "PROMOTION" as any,
+          title,
+          message,
+          actionUrl,
+        });
+
+        // Also notify admin_channel
+        targets.push({
+          recipientId: "admin_channel",
+          recipientType: "ADMIN",
+          type: "PROMOTION" as any,
+          title,
+          message,
+          actionUrl: "/admin/flash-sales",
+        });
+        break;
+      }
+      case "shipper.cod_remitted": {
+        const shipperName = payload.shipperName || "Bưu tá HuKi";
+        const amountStr = Number(payload.amount || 0).toLocaleString("vi-VN");
+        targets.push({
+          recipientId: "admin_channel",
+          recipientType: "ADMIN",
+          type: "ORDER" as any,
+          priority: "HIGH",
+          title: `Bưu tá nộp tiền COD về sàn (+${amountStr} ₫)`,
+          message: `${shipperName} vừa hoàn tất nộp ${amountStr} ₫ tiền thu hộ COD (Mã GD: ${payload.txCode || "N/A"}).`,
+          actionUrl: "/admin/shippers",
+        });
+        break;
+      }
+      case "business.update_requested": {
+        const shopName = payload.businessName || "Đối tác Nhà bán hàng";
+        const changedList = Array.isArray(payload.changedFields) && payload.changedFields.length > 0
+          ? payload.changedFields.slice(0, 3).join(", ")
+          : "Thông tin hồ sơ";
+        targets.push({
+          recipientId: "admin_channel",
+          recipientType: "ADMIN",
+          type: "SYSTEM",
+          priority: "HIGH",
+          title: "Yêu cầu cập nhật hồ sơ Shop mới",
+          message: `${shopName} vừa gửi yêu cầu cập nhật (${changedList}) đã xác thực OTP 6 số.`,
+          actionUrl: "/admin/business-requests",
+        });
+        break;
+      }
+      case "business.update_approved": {
+        const shopName = payload.businessName || "Gian hàng đối tác";
+        const recipientTargets = Array.from(
+          new Set(
+            [payload.ownerId, payload.requestedBy, payload.businessId]
+              .map((v) => (v ? String(v) : ""))
+              .filter(Boolean),
+          ),
+        );
+        for (const recId of recipientTargets) {
+          targets.push({
+            recipientId: recId,
+            recipientType: "BUSINESS",
+            type: "SYSTEM",
+            priority: "HIGH",
+            title: "Hồ sơ doanh nghiệp đã được phê duyệt",
+            message: `Yêu cầu cập nhật hồ sơ "${shopName}" của bạn đã được Admin phê duyệt và áp dụng.`,
+            actionUrl: "/seller/business/notifications",
+          });
+        }
+        break;
+      }
+      case "business.update_rejected": {
+        const shopName = payload.businessName || "Gian hàng đối tác";
+        const reason = payload.reason || "Thông tin chưa đạt yêu cầu.";
+        const recipientTargets = Array.from(
+          new Set(
+            [payload.ownerId, payload.requestedBy, payload.businessId]
+              .map((v) => (v ? String(v) : ""))
+              .filter(Boolean),
+          ),
+        );
+        for (const recId of recipientTargets) {
+          targets.push({
+            recipientId: recId,
+            recipientType: "BUSINESS",
+            type: "SYSTEM",
+            priority: "HIGH",
+            title: "Yêu cầu cập nhật hồ sơ bị từ chối",
+            message: `Yêu cầu cập nhật hồ sơ "${shopName}" chưa được duyệt: ${reason}`,
+            actionUrl: "/seller/business/notifications",
+          });
+        }
+        break;
+      }
+      case "AFFILIATE_COMMISSION_AVAILABLE": {
+        if (payload.userId) {
+          const amountVal = Number(payload.amount || 0).toLocaleString("vi-VN");
+          const bookLabel = payload.bookTitle ? ` (${payload.bookTitle})` : "";
+          targets.push({
+            recipientId: String(payload.userId),
+            recipientType: "USER",
+            type: "PAYMENT_SUCCESS",
+            priority: "HIGH",
+            title: "Hoa hồng đã khả dụng!",
+            message: `Khoản hoa hồng +${amountVal}đ${bookLabel} đã hoàn tất đối soát và được cộng vào Số dư khả dụng.`,
+            actionUrl: "/account/affiliate/dashboard",
+          });
+        }
+        break;
+      }
+      case "AFFILIATE_COMMISSION_CREATED": {
+        if (payload.userId) {
+          const amountVal = Number(payload.totalCommissionAmount || 0).toLocaleString("vi-VN");
+          targets.push({
+            recipientId: String(payload.userId),
+            recipientType: "USER",
+            type: "ORDER_STATUS",
+            priority: "NORMAL",
+            title: "Ghi nhận đơn giới thiệu mới",
+            message: `Đơn ${payload.orderCode || ""} đã tạo ${payload.commissionsCount || 1} khoản hoa hồng chờ duyệt (+${amountVal}đ).`,
+            actionUrl: "/account/affiliate/dashboard",
+          });
+        }
+        break;
+      }
     }
     return targets.filter(
       (target, index, all) =>

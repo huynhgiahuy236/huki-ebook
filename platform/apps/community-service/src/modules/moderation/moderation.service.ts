@@ -1,6 +1,7 @@
 import {
   Injectable,
   Logger,
+  Optional,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { randomUUID } from 'crypto';
@@ -11,10 +12,16 @@ import {
   ModerationAction,
   Report,
   ReportDocument,
+  ReportStatus,
   ReportTargetType,
 } from '../../entities/report.schema';
 import { Review, ReviewDocument } from '../../entities/review.schema';
+import { NotificationGateway } from '../notifications/notification.gateway';
+import { NotificationDeliveryService } from '../notifications/notification-delivery.service';
 import {
+  BookModerationActionDto,
+  BookUnlockAppealDto,
+  CreateBookReportDto,
   CreateReportDto,
   ModerateContentDto,
   ModerationQueueQueryDto,
@@ -37,6 +44,8 @@ export class ModerationService {
     @InjectModel(Review.name)
     private readonly reviews: Model<ReviewDocument>,
     private readonly eventBus: RabbitMqEventBus,
+    @Optional() private readonly gateway?: NotificationGateway,
+    @Optional() private readonly notificationDelivery?: NotificationDeliveryService,
   ) {}
 
   async report(
@@ -53,6 +62,7 @@ export class ModerationService {
       throwForbidden(ErrorCode.AUTHZ_NOT_OWNER);
     }
     try {
+      const isLanguage = ['OFFENSIVE', 'LANGUAGE_VIOLATION'].includes(dto.reason);
       const report = await this.reports.create({
         reporterId: actor.sub,
         targetType,
@@ -60,11 +70,21 @@ export class ModerationService {
         targetAuthorId: target!.authorId,
         reason: dto.reason,
         description: dto.description?.trim(),
+        detectionSource: 'USER_REPORT',
+        violationCategory: isLanguage ? 'LANGUAGE_VIOLATION' : dto.reason,
+        matchedKeywords: [],
         status: 'PENDING',
       });
-      await this.model(targetType).updateOne(
-        { _id: target!._id, status: 'PUBLISHED' },
-        { $set: { status: 'FLAGGED' } },
+      const updatedTarget = await this.model(targetType).findOneAndUpdate(
+        { _id: target!._id },
+        {
+          $inc: { reportCount: 1 },
+          $set: {
+            isReported: true,
+            lastReportReason: dto.reason,
+          },
+        },
+        { new: true },
       );
       void this.publish('user.reported', report.id, {
         reportId: report.id,
@@ -73,6 +93,49 @@ export class ModerationService {
         targetType,
         targetId,
         reason: dto.reason,
+      });
+      if (this.notificationDelivery) {
+        void this.notificationDelivery.deliver({
+          sourceKey: `user.reported:${report.id}:admin_channel`,
+          recipientId: 'admin_channel',
+          recipientType: 'ADMIN',
+          type: 'WATCHDOG_ALERT' as any,
+          priority: 'HIGH',
+          title: isLanguage
+            ? 'Báo cáo vi phạm ngôn từ mới'
+            : 'Báo cáo vi phạm đánh giá mới',
+          message: `Có báo cáo ${dto.reason} cho đánh giá #${targetId}. Cần kiểm duyệt xử lý.`,
+          actionUrl: isLanguage
+            ? '/admin/moderation?reason=LANGUAGE_VIOLATION'
+            : '/admin/moderation',
+          payload: {
+            reportId: report.id,
+            targetType,
+            targetId,
+            reason: dto.reason,
+            violationCategory: isLanguage ? 'LANGUAGE_VIOLATION' : dto.reason,
+            detectionSource: 'USER_REPORT',
+          },
+        }).catch(() => null);
+      }
+      this.gateway?.emitAdminModerationEvent?.('moderation:created', {
+        report: this.reportView(report),
+      });
+      this.gateway?.emitReviewEvent('review:updated', {
+        targetType: target!.targetType,
+        targetId: target!.targetId,
+        storeId: target!.storeId,
+        storeOwnerId: target!.storeOwnerId,
+        authorId: target!.authorId,
+        reviewId: targetId,
+        review: {
+          id: targetId,
+          status: updatedTarget?.status ?? target!.status,
+          isReported: true,
+          reportCount:
+            updatedTarget?.reportCount ?? ((target as any)?.reportCount ?? 0) + 1,
+          reportReason: dto.reason,
+        },
       });
       return {
         message: 'Report submitted',
@@ -86,11 +149,522 @@ export class ModerationService {
     }
   }
 
+  async reportBook(
+    actor: Partial<CommunityActor> | undefined,
+    bookId: string,
+    dto: CreateBookReportDto,
+  ) {
+    const reporterId = actor?.sub || `guest_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+    try {
+      const report = await this.reports.create({
+        reporterId,
+        targetType: 'BOOK',
+        targetId: bookId,
+        targetAuthorId: dto.sellerId,
+        reason: dto.reason,
+        description: dto.description?.trim(),
+        detectionSource: 'USER_REPORT',
+        violationCategory: dto.reason,
+        matchedKeywords: [],
+        status: 'PENDING',
+        metadata: {
+          bookTitle: dto.bookTitle,
+          bookCover: dto.bookCover,
+          author: dto.author,
+          publisher: dto.publisher,
+          sellerId: dto.sellerId,
+          sellerName: dto.sellerName,
+          isbn: dto.isbn,
+          format: dto.format,
+          price: dto.price,
+          evidenceUrl: dto.evidenceUrl,
+          evidenceImages: Array.isArray(dto.evidenceImages) ? dto.evidenceImages : [],
+          reporterName: dto.reporterName || actor?.fullName || actor?.email || 'Độc giả HuKi',
+          reporterEmail: dto.reporterEmail || actor?.email,
+        },
+      });
+
+      void this.publish('book.reported', report.id, {
+        reportId: report.id,
+        reporterId,
+        bookId,
+        bookTitle: dto.bookTitle,
+        sellerId: dto.sellerId,
+        reason: dto.reason,
+      });
+
+      if (this.notificationDelivery) {
+        void this.notificationDelivery.deliver({
+          sourceKey: `book.reported:${report.id}:admin_channel`,
+          recipientId: 'admin_channel',
+          recipientType: 'ADMIN',
+          type: 'WATCHDOG_ALERT' as any,
+          priority: 'HIGH',
+          title: 'Báo cáo vi phạm tác phẩm mới',
+          message: `Tác phẩm "${dto.bookTitle || bookId}" vừa bị báo cáo (${dto.reason}): ${dto.description}`,
+          actionUrl: '/admin/book-moderation',
+          payload: {
+            reportId: report.id,
+            targetType: 'BOOK',
+            targetId: bookId,
+            bookTitle: dto.bookTitle,
+            reason: dto.reason,
+            detectionSource: 'USER_REPORT',
+          },
+        }).catch(() => null);
+      }
+
+      this.gateway?.emitAdminModerationEvent?.('book:reported', {
+        report: this.reportView(report),
+      });
+      this.gateway?.emitAdminModerationEvent?.('moderation:created', {
+        report: this.reportView(report),
+      });
+
+      return {
+        message: 'Báo cáo tác phẩm thành công',
+        data: this.reportView(report),
+      };
+    } catch (error) {
+      if ((error as { code?: number }).code === 11000) {
+        throwConflict(ErrorCode.MODERATION_REPORT_ALREADY_EXISTS, 'Bạn đã gửi báo cáo cho tác phẩm này trước đó');
+      }
+      throw error;
+    }
+  }
+
+  async listBookReports(query: {
+    status?: string;
+    searchQuery?: string;
+    reason?: string;
+  }) {
+    const filter: Record<string, any> = { targetType: 'BOOK' };
+    if (query.status && query.status !== 'all') {
+      filter.status = query.status;
+    }
+    if (query.reason && query.reason !== 'all') {
+      filter.reason = query.reason;
+    }
+
+    const reports = await this.reports.find(filter).sort({ createdAt: -1 }).lean();
+
+    // Group by targetId (bookId)
+    const grouped = new Map<string, any>();
+    for (const r of reports) {
+      const bId = r.targetId;
+      const meta = (r as any).metadata || {};
+      const singleReport = {
+        id: (r as any)._id?.toString() || r.id,
+        reporterId: r.reporterId,
+        reporterName: meta.reporterName || 'Độc giả HuKi',
+        reporterEmail: meta.reporterEmail,
+        reason: r.reason,
+        description: r.description,
+        evidenceUrl: meta.evidenceUrl,
+        evidenceImages: Array.isArray(meta.evidenceImages) ? meta.evidenceImages : [],
+        createdAt: (r as any).createdAt ? new Date((r as any).createdAt).toISOString() : new Date().toISOString(),
+      };
+
+      if (!grouped.has(bId)) {
+        grouped.set(bId, {
+          bookId: bId,
+          title: meta.bookTitle || 'Tác phẩm sách',
+          author: meta.author || 'Tác giả',
+          publisher: meta.publisher || 'Nhà xuất bản',
+          cover: meta.bookCover || 'https://images.unsplash.com/photo-1544947950-fa07a98d237f?w=300&auto=format&fit=crop&q=80',
+          isbn: meta.isbn || 'Chưa cập nhật',
+          format: meta.format || 'hybrid',
+          formatLabel: meta.format === 'physical' ? 'Sách Giấy' : meta.format === 'ebook' ? 'Ebook DRM' : 'Combo Sách + Ebook',
+          price: meta.price || 0,
+          sellerId: meta.sellerId || r.targetAuthorId || 'unknown-seller',
+          sellerName: meta.sellerName || 'Gian hàng sách',
+          sellerEmail: 'shop@huki.vn',
+          totalReports: 0,
+          reasons: [] as { reason: string; count: number }[],
+          reports: [] as typeof singleReport[],
+          sellerAppeal: meta.sellerAppeal || undefined,
+          status: r.status === 'RESOLVED' ? (r.action === 'NONE' ? 'DISMISSED' : 'BLOCKED') : r.status === 'DISMISSED' ? 'DISMISSED' : 'PENDING_REVIEW',
+          actionTaken: r.action || 'NONE',
+          actionNote: r.resolutionNote,
+          moderatedBy: r.resolvedBy,
+          moderatedAt: r.resolvedAt ? new Date(r.resolvedAt).toISOString() : undefined,
+          lastReportedAt: singleReport.createdAt,
+          createdAt: singleReport.createdAt,
+        });
+      }
+
+      const bookEntry = grouped.get(bId)!;
+      if (meta.sellerAppeal && (!bookEntry.sellerAppeal || new Date(meta.sellerAppeal.submittedAt || 0).getTime() > new Date(bookEntry.sellerAppeal.submittedAt || 0).getTime())) {
+        bookEntry.sellerAppeal = meta.sellerAppeal;
+      }
+      bookEntry.reports.push(singleReport);
+      bookEntry.totalReports = bookEntry.reports.length;
+      if (new Date(singleReport.createdAt).getTime() > new Date(bookEntry.lastReportedAt).getTime()) {
+        bookEntry.lastReportedAt = singleReport.createdAt;
+      }
+    }
+
+    // Compute reasons breakdown for each book
+    const items = Array.from(grouped.values()).map((book) => {
+      const reasonCountMap: Record<string, number> = {};
+      book.reports.forEach((rep: any) => {
+        reasonCountMap[rep.reason] = (reasonCountMap[rep.reason] || 0) + 1;
+      });
+      book.reasons = Object.entries(reasonCountMap).map(([reason, count]) => ({ reason, count }));
+      return book;
+    });
+
+    let filtered = items;
+    if (query.searchQuery?.trim()) {
+      const q = query.searchQuery.toLowerCase().trim();
+      filtered = filtered.filter(
+        (b) =>
+          b.title.toLowerCase().includes(q) ||
+          b.author.toLowerCase().includes(q) ||
+          b.sellerName.toLowerCase().includes(q) ||
+          b.isbn.toLowerCase().includes(q)
+      );
+    }
+
+    const allReportsCount = await this.reports.countDocuments({ targetType: 'BOOK' });
+    const pendingCount = await this.reports.countDocuments({ targetType: 'BOOK', status: 'PENDING' });
+    const resolvedCount = await this.reports.countDocuments({ targetType: 'BOOK', status: 'RESOLVED' });
+    const dismissedCount = await this.reports.countDocuments({ targetType: 'BOOK', status: 'DISMISSED' });
+
+    return {
+      items: filtered,
+      stats: {
+        total: allReportsCount,
+        pending: pendingCount,
+        blocked: resolvedCount,
+        dismissed: dismissedCount,
+      },
+    };
+  }
+
+  async moderateBook(
+    actor: CommunityActor,
+    bookId: string,
+    dto: BookModerationActionDto,
+  ) {
+    const terminalStatus: ReportStatus = dto.action === 'DISMISS' ? 'DISMISSED' : 'RESOLVED';
+    const action: ModerationAction = dto.action === 'BLOCK' ? 'DELETE' : dto.action === 'DISMISS' ? 'NONE' : 'NONE';
+    const resolvedAt = new Date();
+
+    const updateSet: Record<string, any> = {
+      status: dto.action === 'UNBLOCK' ? 'DISMISSED' : terminalStatus,
+      action,
+      resolutionNote: dto.note || `Moderated to ${dto.action}`,
+      reviewedBy: actor.sub,
+      reviewedAt: resolvedAt,
+      resolvedBy: actor.sub,
+      resolvedAt,
+    };
+
+    if (dto.action === 'UNBLOCK') {
+      updateSet['metadata.sellerAppeal.status'] = 'APPROVED';
+      updateSet['metadata.sellerAppeal.reviewedAt'] = resolvedAt.toISOString();
+    }
+
+    const updateRes = await this.reports.updateMany(
+      { targetType: 'BOOK', targetId: bookId },
+      { $set: updateSet },
+    );
+
+    // Deliver notification to Seller if requested (single authoritative notification)
+    if (dto.notifySeller !== false && (dto.action === 'BLOCK' || dto.action === 'UNBLOCK')) {
+      const firstReport = await this.reports.findOne({ targetType: 'BOOK', targetId: bookId }).lean();
+      const sellerId = firstReport?.targetAuthorId || (firstReport as any)?.metadata?.sellerId;
+      const bookTitle = (firstReport as any)?.metadata?.bookTitle || 'Tác phẩm sách';
+
+      if (sellerId && this.notificationDelivery) {
+        if (dto.action === 'BLOCK') {
+          void this.notificationDelivery.deliver({
+            sourceKey: `book.blocked:${bookId}:${Date.now()}`,
+            recipientId: sellerId,
+            recipientType: 'BUSINESS',
+            type: 'WATCHDOG_ALERT' as any,
+            priority: 'CRITICAL',
+            title: `[CẢNH BÁO VI PHẠM] Sách "${bookTitle}" đã bị tạm khóa`,
+            message: `Tác phẩm "${bookTitle}" đã bị Ban Quản Trị tạm khóa lưu hành. Lý do: ${dto.note || 'Vi phạm chính sách sàn'}. Bấm để xem chi tiết lý do và gửi phản biện mở khóa.`,
+            actionUrl: `/seller/product/${bookId}/moderation`,
+            payload: {
+              bookId,
+              bookTitle,
+              action: 'BLOCK',
+              note: dto.note,
+            },
+          }).catch(() => null);
+        } else {
+          void this.notificationDelivery.deliver({
+            sourceKey: `book.unblocked:${bookId}:${Date.now()}`,
+            recipientId: sellerId,
+            recipientType: 'BUSINESS',
+            type: 'WATCHDOG_ALERT' as any,
+            priority: 'NORMAL',
+            title: `[ĐÃ MỞ KHÓA] Sách "${bookTitle}" đã được khôi phục lưu hành`,
+            message: `Ban Quản Trị đã duyệt mở khóa cho tác phẩm "${bookTitle}". Gian hàng có thể tiếp tục kinh doanh bình thường.`,
+            actionUrl: '/seller/products?tab=PUBLISHED',
+            payload: {
+              bookId,
+              bookTitle,
+              action: 'UNBLOCK',
+              note: dto.note,
+            },
+          }).catch(() => null);
+        }
+      }
+    }
+
+    this.gateway?.emitAdminModerationEvent?.('book:moderated', {
+      bookId,
+      action: dto.action,
+      resolvedBy: actor.sub,
+      timestamp: resolvedAt.toISOString(),
+    });
+
+    return {
+      success: true,
+      bookId,
+      action: dto.action,
+      updatedCount: updateRes.modifiedCount,
+    };
+  }
+
+  async appealBookUnlock(
+    actor: CommunityActor,
+    bookId: string,
+    dto: BookUnlockAppealDto,
+  ) {
+    const nowIso = new Date().toISOString();
+    const appealPayload = {
+      message: dto.message.trim(),
+      evidenceImages: Array.isArray(dto.evidenceImages) ? dto.evidenceImages : [],
+      sellerId: actor.sub,
+      sellerName: dto.sellerName || actor.fullName || actor.email || 'Gian hàng đối tác',
+      submittedAt: nowIso,
+      status: 'PENDING_UNLOCK',
+    };
+
+    const existing = await this.reports.findOne({ targetType: 'BOOK', targetId: bookId }).lean();
+    if (existing) {
+      await this.reports.updateMany(
+        { targetType: 'BOOK', targetId: bookId },
+        { $set: { 'metadata.sellerAppeal': appealPayload } },
+      );
+    } else {
+      await this.reports.create({
+        reporterId: `appeal_${actor.sub}_${Date.now()}`,
+        targetType: 'BOOK',
+        targetId: bookId,
+        targetAuthorId: actor.sub,
+        reason: 'OTHER',
+        description: dto.message.trim(),
+        detectionSource: 'USER_REPORT',
+        violationCategory: 'OTHER',
+        matchedKeywords: [],
+        status: 'RESOLVED',
+        action: 'DELETE',
+        metadata: {
+          bookTitle: dto.bookTitle || 'Tác phẩm sách',
+          sellerId: actor.sub,
+          sellerName: appealPayload.sellerName,
+          sellerAppeal: appealPayload,
+        },
+      });
+    }
+
+    const bookTitle = dto.bookTitle || (existing as any)?.metadata?.bookTitle || 'Tác phẩm sách';
+
+    if (this.notificationDelivery) {
+      void this.notificationDelivery.deliver({
+        sourceKey: `book.appeal:${bookId}:${Date.now()}`,
+        recipientId: 'admin_channel',
+        recipientType: 'ADMIN',
+        type: 'WATCHDOG_ALERT' as any,
+        priority: 'HIGH',
+        title: 'Shop gửi giải trình & yêu cầu mở khóa sách',
+        message: `Gian hàng "${appealPayload.sellerName}" đã chỉnh sửa và gửi yêu cầu mở khóa cho sách "${bookTitle}": ${dto.message.trim()}`,
+        actionUrl: '/admin/book-moderation',
+        payload: {
+          bookId,
+          bookTitle,
+          sellerName: appealPayload.sellerName,
+          appealMessage: dto.message.trim(),
+        },
+      }).catch(() => null);
+    }
+
+    this.gateway?.emitAdminModerationEvent?.('book:appealed', {
+      bookId,
+      bookTitle,
+      sellerAppeal: appealPayload,
+      timestamp: nowIso,
+    });
+
+    return {
+      success: true,
+      bookId,
+      sellerAppeal: appealPayload,
+    };
+  }
+
+  async getBookModerationDetailForSeller(bookId: string) {
+    const reports = await this.reports
+      .find({ targetType: 'BOOK', targetId: bookId })
+      .sort({ createdAt: -1 })
+      .lean();
+
+    if (!reports.length) {
+      return {
+        bookId,
+        status: 'NONE',
+        resolutionNote: null,
+        moderatedAt: null,
+        sellerAppeal: null,
+        reports: [],
+      };
+    }
+
+    let latestAppeal: any = null;
+    const mappedReports = reports.map((r: any) => {
+      const meta = r.metadata || {};
+      if (
+        meta.sellerAppeal &&
+        (!latestAppeal ||
+          new Date(meta.sellerAppeal.submittedAt || 0).getTime() >
+            new Date(latestAppeal.submittedAt || 0).getTime())
+      ) {
+        latestAppeal = meta.sellerAppeal;
+      }
+      return {
+        id: r._id?.toString() || r.id,
+        reason: r.reason,
+        description: r.description,
+        evidenceUrl: meta.evidenceUrl,
+        evidenceImages: Array.isArray(meta.evidenceImages) ? meta.evidenceImages : [],
+        createdAt: r.createdAt ? new Date(r.createdAt).toISOString() : new Date().toISOString(),
+      };
+    });
+
+    const primary = reports[0] as any;
+    const derivedStatus =
+      primary.status === 'RESOLVED'
+        ? primary.action === 'NONE'
+          ? 'DISMISSED'
+          : 'BLOCKED'
+        : primary.status === 'DISMISSED'
+        ? 'DISMISSED'
+        : 'PENDING_REVIEW';
+
+    return {
+      bookId,
+      status: derivedStatus,
+      reason: primary.reason,
+      resolutionNote: primary.resolutionNote || null,
+      moderatedAt: primary.resolvedAt ? new Date(primary.resolvedAt).toISOString() : null,
+      sellerAppeal: latestAppeal,
+      reports: mappedReports,
+    };
+  }
+
+  async createAutoFlagReport(params: {
+    targetType: ContentType;
+    targetId: string;
+    targetAuthorId?: string;
+    reasons: string[];
+    matchedKeywords?: string[];
+    contentPreview?: string;
+    bookOrStoreId?: string;
+  }) {
+    const isLanguageViolation = params.reasons.includes('PROFANITY');
+    const reason: any = isLanguageViolation ? 'LANGUAGE_VIOLATION' : 'SPAM';
+    const violationCategory = isLanguageViolation ? 'LANGUAGE_VIOLATION' : 'SPAM';
+    const keywords = Array.from(new Set((params.matchedKeywords || []).filter(Boolean)));
+    const keywordSuffix = keywords.length > 0 ? ` (Từ khóa: ${keywords.join(', ')})` : '';
+    const previewSuffix = params.contentPreview ? ` — "${params.contentPreview.slice(0, 120)}"` : '';
+    const description = isLanguageViolation
+      ? `Hệ thống tự động phát hiện bình luận vi phạm ngôn từ${keywordSuffix}${previewSuffix}`
+      : `Hệ thống tự động gắn cờ nội dung (${params.reasons.join(', ')})${previewSuffix}`;
+
+    const reporterId = 'system:auto-moderation';
+    const report = await this.reports.findOneAndUpdate(
+      {
+        reporterId,
+        targetType: params.targetType,
+        targetId: params.targetId,
+      },
+      {
+        $set: {
+          targetAuthorId: params.targetAuthorId,
+          reason,
+          description,
+          detectionSource: 'AUTO_MODERATION',
+          violationCategory,
+          matchedKeywords: keywords,
+          status: 'PENDING',
+        },
+        $setOnInsert: {
+          reporterId,
+          targetType: params.targetType,
+          targetId: params.targetId,
+        },
+      },
+      { upsert: true, new: true },
+    );
+
+    const reportViewData = this.reportView(report);
+    const notifTitle = isLanguageViolation
+      ? 'Phát hiện bình luận vi phạm ngôn từ'
+      : 'Phát hiện bình luận nghi vấn tự động';
+    const notifMsg = isLanguageViolation
+      ? `Bình luận chứa từ ngữ vi phạm${keywordSuffix} đã được gắn nhãn và chuyển về hàng đợi kiểm duyệt.`
+      : `Hệ thống tự động gắn cờ bình luận (${params.reasons.join(', ')}). Cần Admin kiểm duyệt.`;
+
+    if (this.notificationDelivery) {
+      void this.notificationDelivery
+        .deliver({
+          sourceKey: `auto-mod:${reportViewData.id}:${Date.now()}`,
+          recipientId: 'admin_channel',
+          recipientType: 'ADMIN',
+          type: 'WATCHDOG_ALERT' as any,
+          priority: isLanguageViolation ? 'HIGH' : 'NORMAL',
+          title: notifTitle,
+          message: notifMsg,
+          actionUrl: `/admin/moderation?reason=${reason}`,
+          payload: {
+            reportId: reportViewData.id,
+            targetType: params.targetType,
+            targetId: params.targetId,
+            reason,
+            violationCategory,
+            detectionSource: 'AUTO_MODERATION',
+            matchedKeywords: keywords,
+            targetBookOrStoreId: params.bookOrStoreId,
+          },
+        })
+        .catch(() => null);
+    }
+
+    this.gateway?.emitAdminModerationEvent?.('moderation:created', {
+      report: reportViewData,
+    });
+
+    return reportViewData;
+  }
+
   async listReports(query: ReportListQueryDto) {
-    const where = {
+    const where: Record<string, unknown> = {
       ...(query.status ? { status: query.status } : {}),
       ...(query.targetType ? { targetType: query.targetType } : {}),
+      ...(query.detectionSource ? { detectionSource: query.detectionSource } : {}),
     };
+    if (query.reason) {
+      where.reason =
+        query.reason === 'LANGUAGE_VIOLATION'
+          ? { $in: ['LANGUAGE_VIOLATION', 'OFFENSIVE'] }
+          : query.reason;
+    }
     const [items, total] = await Promise.all([
       this.reports
         .find(where)
@@ -100,8 +674,30 @@ export class ModerationService {
         .lean(),
       this.reports.countDocuments(where),
     ]);
+
+    const reviewObjectIds = Array.from(
+      new Set(
+        items
+          .filter((r: any) => this.isContentType(r.targetType) && Types.ObjectId.isValid(r.targetId))
+          .map((r: any) => String(r.targetId)),
+      ),
+    ).map((id) => new Types.ObjectId(id));
+
+    const contentMap = new Map<string, any>();
+    if (reviewObjectIds.length > 0 && typeof this.reviews.find === 'function') {
+      const contents = await this.reviews
+        .find({ _id: { $in: reviewObjectIds } })
+        .lean();
+      for (const c of contents) {
+        contentMap.set(String(c._id), this.contentView('REVIEW', c));
+      }
+    }
+
     return {
-      data: items.map((report) => this.reportView(report)),
+      data: items.map((report: any) => ({
+        ...this.reportView(report),
+        content: contentMap.get(String(report.targetId)) ?? null,
+      })),
       pagination: this.pagination(query.page, query.limit, total),
     };
   }
@@ -222,7 +818,11 @@ export class ModerationService {
       targetId: report!.targetId,
       resolvedBy: actor.sub,
     });
-    return { message: 'Report resolved', data: this.reportView(report!) };
+    const resolvedView = this.reportView(report!);
+    this.gateway?.emitAdminModerationEvent?.('moderation:resolved', {
+      report: resolvedView,
+    });
+    return { message: 'Report resolved', data: resolvedView };
   }
 
   async queue(query: ModerationQueueQueryDto) {
@@ -237,7 +837,12 @@ export class ModerationService {
       Promise.all(
         types.map(async (type) => {
           const items = await this.model(type)
-            .find({ status: { $in: statuses } })
+            .find({
+              $or: [
+                { status: { $in: statuses } },
+                ...(!query.status ? [{ isReported: true, status: 'PUBLISHED' }] : []),
+              ],
+            })
             .sort({ createdAt: -1 })
             .limit(take)
             .lean();
@@ -246,7 +851,12 @@ export class ModerationService {
       ),
       Promise.all(
         types.map((type) =>
-          this.model(type).countDocuments({ status: { $in: statuses } }),
+          this.model(type).countDocuments({
+            $or: [
+              { status: { $in: statuses } },
+              ...(!query.status ? [{ isReported: true, status: 'PUBLISHED' }] : []),
+            ],
+          }),
         ),
       ),
     ]);
@@ -324,13 +934,38 @@ export class ModerationService {
       {
         $set: {
           status,
+          isReported: false,
           moderatedBy: adminId,
           moderatedAt: new Date(),
           moderationNote: note.trim(),
+          ...(status === 'PUBLISHED' ? { reportCount: 0 } : {}),
         },
+        ...(status === 'PUBLISHED' ? { $unset: { lastReportReason: '' } } : {}),
       },
     );
     if (!result.matchedCount) throwNotFound(ErrorCode.MODERATION_REPORT_NOT_FOUND);
+    this.gateway?.emitReviewEvent(
+      status === 'PUBLISHED' ? 'review:updated' : 'review:removed',
+      {
+        targetType: current!.targetType,
+        targetId: current!.targetId,
+        storeId: current!.storeId,
+        storeOwnerId: current!.storeOwnerId,
+        authorId: current!.authorId,
+        reviewId: targetId,
+        ...(status === 'PUBLISHED'
+          ? {
+              review: {
+                id: targetId,
+                status: 'PUBLISHED',
+                isReported: false,
+                reportCount: 0,
+                moderationNote: note.trim(),
+              },
+            }
+          : {}),
+      },
+    );
   }
 
   private async requireContent(
@@ -358,6 +993,7 @@ export class ModerationService {
   }
 
   private reportView(report: any) {
+    const isLanguage = ['LANGUAGE_VIOLATION', 'OFFENSIVE'].includes(report.reason);
     return {
       id: report._id?.toString() ?? report.id,
       reporterId: report.reporterId,
@@ -366,6 +1002,17 @@ export class ModerationService {
       targetAuthorId: report.targetAuthorId,
       reason: report.reason,
       description: report.description,
+      detectionSource:
+        report.detectionSource ??
+        (report.reporterId === 'system:auto-moderation'
+          ? 'AUTO_MODERATION'
+          : 'USER_REPORT'),
+      violationCategory:
+        report.violationCategory ??
+        (isLanguage ? 'LANGUAGE_VIOLATION' : report.reason),
+      matchedKeywords: Array.isArray(report.matchedKeywords)
+        ? report.matchedKeywords
+        : [],
       status: report.status,
       reviewedBy: report.reviewedBy,
       reviewedAt: report.reviewedAt,
@@ -373,6 +1020,7 @@ export class ModerationService {
       resolvedAt: report.resolvedAt,
       action: report.action,
       resolutionNote: report.resolutionNote,
+      metadata: report.metadata || {},
       createdAt: report.createdAt,
       updatedAt: report.updatedAt,
     };
@@ -382,6 +1030,8 @@ export class ModerationService {
     return {
       targetType,
       id: content._id.toString(),
+      targetId: content.targetId,
+      rating: content.rating,
       title: content.title,
       content: content.content,
       authorId: content.authorId,

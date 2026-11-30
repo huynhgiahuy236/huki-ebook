@@ -8,16 +8,12 @@ import {
   payoutApi,
   type SellerEscrowItem,
   type WalletData,
-  type WalletTransactionItem,
   type PayoutRequestItem,
 } from '@/ui/api/walletApi';
-import EscrowTableBadge from '@/ui/components/seller/EscrowTableBadge';
-import { SellerPagination } from '@/ui/components/seller/SellerUI';
 import { SellerGroupedOrderTable } from '@/ui/components/seller/SellerGroupedOrderTable';
-import { SellerPayoutGroupedTable } from '@/ui/components/seller/SellerPayoutGroupedTable';
 import { realtimeSyncBus } from '@/ui/services/realtimeSyncBus';
 import { useToast } from '@/ui/context/ToastContext';
-import { calculateSellerFinancials, formatVND } from '@/ui/utils/sellerFinanceEngine';
+import { calculateSellerFinancials, formatVND, ESCROW_CONFIG } from '@/ui/utils/sellerFinanceEngine';
 
 function formatVietnamDateTime(dateStr?: string | null): string {
   if (!dateStr) return 'N/A';
@@ -48,7 +44,6 @@ export default function SellerFinancialReportsPage() {
 
   const [wallet, setWallet] = useState<WalletData | null>(null);
   const [escrowItems, setEscrowItems] = useState<SellerEscrowItem[]>([]);
-  const [transactions, setTransactions] = useState<WalletTransactionItem[]>([]);
   const [payouts, setPayouts] = useState<PayoutRequestItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
 
@@ -56,16 +51,14 @@ export default function SellerFinancialReportsPage() {
   const [dateRange, setDateRange] = useState<'ALL' | 'TODAY' | '7DAYS' | '30DAYS' | 'THIS_MONTH'>('ALL');
   const [customStartDate, setCustomStartDate] = useState('');
   const [customEndDate, setCustomEndDate] = useState('');
-  const [activeTab, setActiveTab] = useState<'ITEMS' | 'TRANSACTIONS' | 'PAYOUTS'>('ITEMS');
   const [showFormulaModal, setShowFormulaModal] = useState(false);
 
   const fetchData = useCallback(async (isSilent?: boolean) => {
     if (!isSilent) setIsLoading(true);
     try {
-      const [wRes, escRes, txRes, pRes] = await Promise.all([
+      const [wRes, escRes, pRes] = await Promise.all([
         walletApi.getStoreWallet(storeId),
         walletApi.getSellerEscrowItems(),
-        walletApi.getStoreWalletTransactions(storeId, { page: 1, limit: 100 }),
         payoutApi.getStorePayoutRequests(storeId, { page: 1, limit: 50 }),
       ]);
 
@@ -74,9 +67,6 @@ export default function SellerFinancialReportsPage() {
       }
       if (escRes.success && Array.isArray(escRes.data)) {
         setEscrowItems(escRes.data);
-      }
-      if (txRes.success && txRes.data?.items) {
-        setTransactions(txRes.data.items);
       }
       if (pRes.success && pRes.data?.items) {
         setPayouts(pRes.data.items);
@@ -92,19 +82,32 @@ export default function SellerFinancialReportsPage() {
     fetchData();
   }, [fetchData]);
 
-  // Silent Background Auto-Polling (3.5s - Chuẩn Shopee Zero-F5) & RealtimeSyncBus
+  // Gentle Fallback Polling (45s heartbeat with visibility guard) & RealtimeSyncBus
   useEffect(() => {
     const pollTimer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
       fetchData(true);
-    }, 3500);
+    }, 45000);
+
+    const handleVisibilityChange = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        fetchData(true);
+      }
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+    }
 
     const unsubscribe = realtimeSyncBus.subscribe((msg) => {
       const payload = msg.payload as any;
       const isCurrentStore = !payload?.storeId || payload.storeId === storeId;
 
-      if ((msg.type === 'ORDER_CREATED' || msg.type === 'ORDER_PAYMENT_SUCCEEDED') && isCurrentStore) {
+      if (msg.type === 'ORDER_PAYMENT_SUCCEEDED' && isCurrentStore) {
         fetchData(true);
-        showToast?.('Khách vừa thanh toán đơn hàng VietQR/PayOS mới! Tiền đã nổ vào mục Tiền Ký Quỹ Đang Giữ.', 'success');
+        showToast?.('Khách đã thanh toán đơn hàng VietQR/PayOS mới! Tiền đã nổ vào mục Tiền Ký Quỹ Đang Giữ.', 'success');
+      } else if (msg.type === 'ORDER_CREATED' && isCurrentStore && payload?.paymentMethod === 'COD') {
+        fetchData(true);
+        showToast?.('Đơn hàng COD mới đã được tạo và chờ giao hàng!', 'info');
       } else if ((msg.type === 'ESCROW_RELEASED' || msg.type === 'WALLET_BALANCE_UPDATED') && isCurrentStore) {
         fetchData(true);
         showToast?.('Tiền hàng đã được giải ngân thành công vào Số Dư Khả Dụng!', 'info');
@@ -122,6 +125,9 @@ export default function SellerFinancialReportsPage() {
 
     return () => {
       clearInterval(pollTimer);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
+      }
       unsubscribe();
     };
   }, [storeId, fetchData, showToast]);
@@ -142,16 +148,16 @@ export default function SellerFinancialReportsPage() {
     setWallet((prev) =>
       prev
         ? {
-            ...prev,
-            availableBalance: Number(prev.availableBalance) + Number(item.sellerNet),
-            pendingBalance: Math.max(0, Number(prev.pendingBalance) - Number(item.sellerNet)),
-          }
+          ...prev,
+          availableBalance: Number(prev.availableBalance) + Number(item.sellerNet),
+          pendingBalance: Math.max(0, Number(prev.pendingBalance) - Number(item.sellerNet)),
+        }
         : prev
     );
 
     // 3. Notify toast
     showToast?.(
-      `Đơn #${item.orderCode} đã hoàn tất 2 phút đổi trả! +${formatVND(item.sellerNet)} đã chuyển sang Số Dư Khả Dụng!`,
+      `Đơn #${item.orderCode} đã hoàn tất ${ESCROW_CONFIG.DURATION_LABEL} đổi trả! +${formatVND(item.sellerNet)} đã chuyển sang Số Dư Khả Dụng!`,
       'success'
     );
 
@@ -194,46 +200,19 @@ export default function SellerFinancialReportsPage() {
     });
   }, [escrowItems, dateRange, customStartDate, customEndDate]);
 
-  // Financial Computations & Unified Data
   // Financial Computations & Unified Data via Centralized Engine
   const stats = useMemo(() => {
     return calculateSellerFinancials({
       escrowItems: filteredItems,
       wallet,
       payouts,
-      transactions,
     });
-  }, [filteredItems, wallet, payouts, transactions]);
+  }, [filteredItems, wallet, payouts]);
 
-  // Pagination States for all 3 Tabs (Chuẩn Shopee)
-  const [itemsPage, setItemsPage] = useState(1);
-  const itemsPageSize = 10;
-  const itemsTotalPages = Math.max(1, Math.ceil(filteredItems.length / itemsPageSize));
-  const paginatedItems = useMemo(() => {
-    const start = (itemsPage - 1) * itemsPageSize;
-    return filteredItems.slice(start, start + itemsPageSize);
-  }, [filteredItems, itemsPage, itemsPageSize]);
-
-  const [txPage, setTxPage] = useState(1);
-  const txPageSize = 10;
-  const txTotalPages = Math.max(1, Math.ceil(transactions.length / txPageSize));
-  const paginatedTransactions = useMemo(() => {
-    const start = (txPage - 1) * txPageSize;
-    return transactions.slice(start, start + txPageSize);
-  }, [transactions, txPage, txPageSize]);
-
-  const [payoutPage, setPayoutPage] = useState(1);
-  const payoutPageSize = 10;
-  const payoutTotalPages = Math.max(1, Math.ceil(payouts.length / payoutPageSize));
-  const paginatedPayouts = useMemo(() => {
-    const start = (payoutPage - 1) * payoutPageSize;
-    return payouts.slice(start, start + payoutPageSize);
-  }, [payouts, payoutPage, payoutPageSize]);
-
-  // Reset itemsPage khi bộ lọc thời gian thay đổi
-  useEffect(() => {
-    setItemsPage(1);
-  }, [dateRange, customStartDate, customEndDate]);
+  // Tỷ trọng phương thức thanh toán cho thẻ KPI 4 & 5
+  const totalPaymentGMV = stats.codGMV + stats.payosGMV || 1;
+  const codPercent = Math.round((stats.codGMV / totalPaymentGMV) * 100);
+  const payosPercent = 100 - codPercent;
 
   // Export CSV Function
   const handleExportCSV = () => {
@@ -262,10 +241,10 @@ export default function SellerFinancialReportsPage() {
         it.escrowStatus === 'RELEASED'
           ? 'Đã Giải Ngân Khả Dụng'
           : it.escrowStatus === 'HOLDING'
-          ? 'Đang Ký Quỹ Đổi Trả (2 phút)'
-          : it.escrowStatus === 'PENDING_PAYMENT'
-          ? 'Đang Giao Hàng (Dự Kiến)'
-          : 'Đang Phong Tỏa Khiếu Nại';
+            ? `Đang Ký Quỹ Đổi Trả (${ESCROW_CONFIG.DURATION_LABEL})`
+            : it.escrowStatus === 'PENDING_PAYMENT'
+              ? 'Đang Giao Hàng (Dự Kiến)'
+              : 'Đang Phong Tỏa Khiếu Nại';
 
       return [
         `"${it.orderCode || it.orderId}"`,
@@ -295,18 +274,6 @@ export default function SellerFinancialReportsPage() {
     link.click();
     document.body.removeChild(link);
   };
-
-  // Tính tỷ lệ % cho biểu đồ Donut phương thức thanh toán
-  const totalPaymentGMV = (stats.codGMV + stats.payosGMV) || 1;
-  const codPercent = Math.round((stats.codGMV / totalPaymentGMV) * 100);
-  const payosPercent = 100 - codPercent;
-
-  // Tính tỷ lệ cho biểu đồ Dòng tiền (Waterfall flow)
-  const totalFlowBase = (stats.inTransitNet + stats.holdingNet + stats.availableBalance + stats.totalWithdrawn) || 1;
-  const inTransitFlowPct = Math.round((stats.inTransitNet / totalFlowBase) * 100);
-  const holdingFlowPct = Math.round((stats.holdingNet / totalFlowBase) * 100);
-  const availableFlowPct = Math.round((stats.availableBalance / totalFlowBase) * 100);
-  const withdrawnFlowPct = Math.max(0, 100 - inTransitFlowPct - holdingFlowPct - availableFlowPct);
 
   return (
     <div className="flex flex-col gap-6 w-full max-w-[1600px] mx-auto font-sans animate-in fade-in duration-200">
@@ -373,7 +340,7 @@ export default function SellerFinancialReportsPage() {
               <div className="text-xs font-bold text-gray-900 flex items-center gap-1.5">
                 <span>Tiền Chờ Quyết Toán ({stats.holdingCount + stats.inTransitCount})</span>
               </div>
-              <p className="text-[11px] text-gray-500 mt-0.5">Quản lý đơn hàng bảo chứng &amp; hạn đổi trả 2 phút</p>
+              <p className="text-[11px] text-gray-500 mt-0.5">Quản lý đơn hàng bảo chứng &amp; hạn đổi trả {ESCROW_CONFIG.DURATION_LABEL}</p>
             </div>
           </div>
           <span className="material-symbols-outlined text-gray-400 group-hover:text-blue-600 group-hover:translate-x-1 transition-all text-lg">arrow_forward</span>
@@ -422,11 +389,10 @@ export default function SellerFinancialReportsPage() {
                 setCustomStartDate('');
                 setCustomEndDate('');
               }}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-xl transition-all cursor-pointer ${
-                dateRange === btn.key && !customStartDate
-                  ? 'bg-[#00875A] text-white shadow-xs'
-                  : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
-              }`}
+              className={`px-3 py-1.5 text-xs font-semibold rounded-xl transition-all cursor-pointer ${dateRange === btn.key && !customStartDate
+                ? 'bg-[#00875A] text-white shadow-xs'
+                : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                }`}
             >
               {btn.label}
             </button>
@@ -457,500 +423,172 @@ export default function SellerFinancialReportsPage() {
         </div>
       </div>
 
-      {/* 4. 5 THẺ THỐNG KÊ DÒNG TIỀN THEO ĐÚNG YÊU CẦU NGƯỜI DÙNG */}
+      {/* 4. 5 THẺ THỐNG KÊ DÒNG TIỀN THEO ĐÚNG YÊU CẦU NGƯỜI DÙNG (CLEAN MINIMALIST CHUẨN SHOPEE) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
         {/* Thẻ 1: Tiền lúc đang giao hàng (Dự kiến để kiểm soát đơn) */}
-        <div className="bg-white rounded-2xl border border-blue-200 p-4 shadow-xs relative overflow-hidden flex flex-col justify-between bg-gradient-to-b from-blue-50/40 to-white">
+        <div className="bg-white dark:bg-neutral-900 rounded-2xl border border-slate-200/80 dark:border-neutral-800 p-4 shadow-2xs relative overflow-hidden flex flex-col justify-between border-t-4 border-t-emerald-600">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold text-blue-800 uppercase tracking-wider">
+            <span className="text-[11px] font-bold text-emerald-800 dark:text-emerald-400 uppercase tracking-wider">
               1. Tiền Đang Giao (Dự Kiến)
             </span>
-            <span className="p-1.5 rounded-lg bg-blue-100 text-blue-700">
+            <span className="p-1.5 rounded-lg bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400">
               <span className="material-symbols-outlined text-[18px]">local_shipping</span>
             </span>
           </div>
           <div className="my-2.5">
-            <div className="text-xl sm:text-2xl font-black text-blue-700 font-mono">
+            <div className="text-xl sm:text-2xl font-black text-gray-900 dark:text-white font-mono">
               {formatVND(stats.inTransitNet)}
             </div>
             <p className="text-[11px] text-gray-500 mt-0.5">
               {stats.inTransitCount} món đang được Shipper vận chuyển
             </p>
           </div>
-          <div className="pt-2 border-t border-blue-100 flex items-center justify-between text-[10.5px] text-blue-700 font-medium">
+          <div className="pt-2 border-t border-slate-100 dark:border-neutral-800 flex items-center justify-between text-[10.5px] text-emerald-700 dark:text-emerald-400 font-medium">
             <span>Giá trị gộp 100%:</span>
             <span className="font-bold">{formatVND(stats.inTransitGross)}</span>
           </div>
         </div>
 
         {/* Thẻ 2: Tiền Ký Quỹ Sàn Giữ (Đổi trả 2 phút) */}
-        <div className="bg-white rounded-2xl border border-amber-200 p-4 shadow-xs relative overflow-hidden flex flex-col justify-between bg-gradient-to-b from-amber-50/40 to-white">
+        <div className="bg-white dark:bg-neutral-900 rounded-2xl border border-slate-200/80 dark:border-neutral-800 p-4 shadow-2xs relative overflow-hidden flex flex-col justify-between border-t-4 border-t-blue-600">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold text-amber-800 uppercase tracking-wider">
+            <span className="text-[11px] font-bold text-blue-800 dark:text-blue-400 uppercase tracking-wider">
               2. Tiền Ký Quỹ (Sàn Giữ)
             </span>
-            <span className="p-1.5 rounded-lg bg-amber-100 text-amber-700">
+            <span className="p-1.5 rounded-lg bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-400">
               <span className="material-symbols-outlined text-[18px]">lock_clock</span>
             </span>
           </div>
           <div className="my-2.5">
-            <div className="text-xl sm:text-2xl font-black text-amber-700 font-mono">
+            <div className="text-xl sm:text-2xl font-black text-gray-900 dark:text-white font-mono">
               {formatVND(stats.holdingNet)}
             </div>
             <p className="text-[11px] text-gray-500 mt-0.5">
-              {stats.holdingCount} món đang đếm ngược hạn đổi trả (2 phút)
+              {stats.holdingCount} món đang đếm ngược hạn đổi trả ({ESCROW_CONFIG.DURATION_LABEL})
             </p>
           </div>
-          <div className="pt-2 border-t border-amber-100 flex items-center justify-between text-[10.5px] text-amber-700 font-medium">
+          <div className="pt-2 border-t border-slate-100 dark:border-neutral-800 flex items-center justify-between text-[10.5px] text-blue-700 dark:text-blue-400 font-medium">
             <span>Tự động chuyển:</span>
             <span className="font-bold">Vào ví khi hết hạn</span>
           </div>
         </div>
 
-        {/* Thẻ 3: Tiền Khả Dụng (Ví rút tiền) */}
-        <div className="bg-gradient-to-br from-[#003B2B] to-[#00694A] rounded-2xl p-4 shadow-xs relative overflow-hidden flex flex-col justify-between text-white border border-emerald-700">
+        {/* Thẻ 3: Tiền Khả Dụng (Ví rút tiền) - Chuẩn Clean White Minimalist */}
+        <div className="bg-white dark:bg-neutral-900 rounded-2xl border border-slate-200/80 dark:border-neutral-800 p-4 shadow-2xs relative overflow-hidden flex flex-col justify-between border-t-4 border-t-amber-500">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold text-emerald-200 uppercase tracking-wider">
+            <span className="text-[11px] font-bold text-amber-800 dark:text-amber-400 uppercase tracking-wider">
               3. Tiền Khả Dụng (Ví Rút)
             </span>
-            <span className="p-1.5 rounded-lg bg-white/20 text-emerald-200">
+            <span className="p-1.5 rounded-lg bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-400">
               <span className="material-symbols-outlined text-[18px]">account_balance_wallet</span>
             </span>
           </div>
           <div className="my-2.5">
-            <div className="text-xl sm:text-2xl font-black text-white font-mono">
+            <div className="text-xl sm:text-2xl font-black text-gray-900 dark:text-white font-mono">
               {formatVND(stats.availableBalance)}
             </div>
-            <div className="flex items-center justify-between text-[11px] text-emerald-200 mt-0.5">
+            <div className="flex items-center justify-between text-[11px] text-gray-500 mt-0.5">
               <span>Sẵn sàng rút về STK</span>
-              <Link href="/seller/finance" className="underline font-bold text-white hover:text-emerald-300">
+              <Link href="/seller/finance" className="underline font-bold text-[#00875A] hover:text-emerald-700">
                 Rút ngay &rarr;
               </Link>
             </div>
           </div>
-          <div className="pt-2 border-t border-white/20 flex items-center justify-between text-[10.5px] text-emerald-200">
+          <div className="pt-2 border-t border-slate-100 dark:border-neutral-800 flex items-center justify-between text-[10.5px] text-amber-800 dark:text-amber-400">
             <span>Đã rút về STK:</span>
-            <span className="font-bold text-white">{formatVND(stats.totalWithdrawn)}</span>
+            <span className="font-bold">{formatVND(stats.totalWithdrawn)}</span>
           </div>
         </div>
 
         {/* Thẻ 4: Tiền COD (Doanh thu tiền mặt) */}
-        <div className="bg-white rounded-2xl border border-orange-200 p-4 shadow-xs relative overflow-hidden flex flex-col justify-between bg-gradient-to-b from-orange-50/30 to-white">
+        <div className="bg-white dark:bg-neutral-900 rounded-2xl border border-slate-200/80 dark:border-neutral-800 p-4 shadow-2xs relative overflow-hidden flex flex-col justify-between border-t-4 border-t-slate-500">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold text-orange-800 uppercase tracking-wider">
+            <span className="text-[11px] font-bold text-slate-800 dark:text-slate-300 uppercase tracking-wider">
               4. Doanh Thu Tiền COD
             </span>
-            <span className="p-1.5 rounded-lg bg-orange-100 text-orange-700">
+            <span className="p-1.5 rounded-lg bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300">
               <span className="material-symbols-outlined text-[18px]">payments</span>
             </span>
           </div>
           <div className="my-2.5">
-            <div className="text-xl sm:text-2xl font-black text-orange-700 font-mono">
+            <div className="text-xl sm:text-2xl font-black text-gray-900 dark:text-white font-mono">
               {formatVND(stats.codNet)}
             </div>
             <p className="text-[11px] text-gray-500 mt-0.5">
               {stats.codCount} đơn thanh toán tiền mặt qua Shipper
             </p>
           </div>
-          <div className="pt-2 border-t border-orange-100 flex items-center justify-between text-[10.5px] text-orange-700 font-medium">
+          <div className="pt-2 border-t border-slate-100 dark:border-neutral-800 flex items-center justify-between text-[10.5px] text-slate-700 dark:text-slate-400 font-medium">
             <span>Tỷ trọng thanh toán:</span>
             <span className="font-bold">{codPercent}%</span>
           </div>
         </div>
 
         {/* Thẻ 5: Tiền Chuyển Khoản (Doanh thu online) */}
-        <div className="bg-white rounded-2xl border border-indigo-200 p-4 shadow-xs relative overflow-hidden flex flex-col justify-between bg-gradient-to-b from-indigo-50/30 to-white">
+        <div className="bg-white dark:bg-neutral-900 rounded-2xl border border-slate-200/80 dark:border-neutral-800 p-4 shadow-2xs relative overflow-hidden flex flex-col justify-between border-t-4 border-t-purple-600">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold text-indigo-800 uppercase tracking-wider">
+            <span className="text-[11px] font-bold text-purple-800 dark:text-purple-400 uppercase tracking-wider">
               5. Tiền Chuyển Khoản
             </span>
-            <span className="p-1.5 rounded-lg bg-indigo-100 text-indigo-700">
+            <span className="p-1.5 rounded-lg bg-purple-50 text-purple-700 dark:bg-purple-950/40 dark:text-purple-400">
               <span className="material-symbols-outlined text-[18px]">qr_code_2</span>
             </span>
           </div>
           <div className="my-2.5">
-            <div className="text-xl sm:text-2xl font-black text-indigo-700 font-mono">
+            <div className="text-xl sm:text-2xl font-black text-gray-900 dark:text-white font-mono">
               {formatVND(stats.payosNet)}
             </div>
             <p className="text-[11px] text-gray-500 mt-0.5">
               {stats.payosCount} đơn thanh toán VietQR / PayOS
             </p>
           </div>
-          <div className="pt-2 border-t border-indigo-100 flex items-center justify-between text-[10.5px] text-indigo-700 font-medium">
+          <div className="pt-2 border-t border-slate-100 dark:border-neutral-800 flex items-center justify-between text-[10.5px] text-purple-700 dark:text-purple-400 font-medium">
             <span>Tỷ trọng thanh toán:</span>
             <span className="font-bold">{payosPercent}%</span>
           </div>
         </div>
       </div>
 
-      {/* 5. CỤM BIỂU ĐỒ DASHBOARD DÒNG TIỀN (INTERACTIVE CHARTS) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        {/* BIỂU ĐỒ 1: PHỄU VÒNG ĐỜI DÒNG TIỀN (WATERFALL / LIFECYCLE PIPELINE) */}
-        <div className="lg:col-span-7 bg-white rounded-2xl border border-gray-200 p-5 shadow-xs flex flex-col justify-between">
-          <div>
-            <div className="flex items-center justify-between pb-3 border-b border-gray-100">
-              <div className="flex items-center gap-2">
-                <span className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center">
-                  <span className="material-symbols-outlined text-lg">schema</span>
-                </span>
-                <div>
-                  <h3 className="text-sm font-bold text-gray-900">Biểu Đồ Vòng Đời Dòng Tiền (Cash Flow Lifecycle)</h3>
-                  <p className="text-[11px] text-gray-500">Tiến trình luân chuyển tiền từ lúc giao hàng đến khi rút về ngân hàng</p>
-                </div>
-              </div>
-              <span className="text-xs font-mono font-bold text-gray-700 bg-gray-100 px-2.5 py-1 rounded-lg">
-                Tổng 95%: {formatVND(stats.totalNetRevenue)}
-              </span>
-            </div>
-
-            {/* Pipeline Step Cards */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 my-4">
-              <div className="p-3 rounded-xl bg-blue-50/70 border border-blue-200 text-center">
-                <span className="text-[10px] font-bold text-blue-700 uppercase">1. Đang Giao</span>
-                <div className="text-sm font-black text-blue-800 font-mono mt-1">{formatVND(stats.inTransitNet)}</div>
-                <div className="text-[10px] text-blue-600 mt-0.5">{stats.inTransitCount} món ({inTransitFlowPct}%)</div>
-              </div>
-
-              <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200 text-center">
-                <span className="text-[10px] font-bold text-amber-700 uppercase">2. Ký Quỹ Đổi Trả</span>
-                <div className="text-sm font-black text-amber-800 font-mono mt-1">{formatVND(stats.holdingNet)}</div>
-                <div className="text-[10px] text-amber-600 mt-0.5">{stats.holdingCount} món ({holdingFlowPct}%)</div>
-              </div>
-
-              <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200 text-center">
-                <span className="text-[10px] font-bold text-emerald-700 uppercase">3. Khả Dụng Ví</span>
-                <div className="text-sm font-black text-emerald-800 font-mono mt-1">{formatVND(stats.availableBalance)}</div>
-                <div className="text-[10px] text-emerald-600 mt-0.5">Sẵn sàng rút ({availableFlowPct}%)</div>
-              </div>
-
-              <div className="p-3 rounded-xl bg-indigo-50/70 border border-indigo-200 text-center">
-                <span className="text-[10px] font-bold text-indigo-700 uppercase">4. Đã Rút Về STK</span>
-                <div className="text-sm font-black text-indigo-800 font-mono mt-1">{formatVND(stats.totalWithdrawn)}</div>
-                <div className="text-[10px] text-indigo-600 mt-0.5">Giải ngân ({withdrawnFlowPct}%)</div>
-              </div>
-            </div>
-
-            {/* Visual Multi-Segment Progress Bar */}
-            <div className="space-y-1.5 mt-2">
-              <div className="h-3 w-full bg-gray-100 rounded-full overflow-hidden flex">
-                <div
-                  style={{ width: `${Math.max(stats.inTransitNet > 0 ? 5 : 0, inTransitFlowPct)}%` }}
-                  className="bg-blue-500 h-full transition-all duration-500"
-                  title={`Đang giao: ${formatVND(stats.inTransitNet)} (${inTransitFlowPct}%)`}
-                />
-                <div
-                  style={{ width: `${Math.max(stats.holdingNet > 0 ? 5 : 0, holdingFlowPct)}%` }}
-                  className="bg-amber-500 h-full transition-all duration-500"
-                  title={`Ký quỹ: ${formatVND(stats.holdingNet)} (${holdingFlowPct}%)`}
-                />
-                <div
-                  style={{ width: `${Math.max(stats.availableBalance > 0 ? 5 : 0, availableFlowPct)}%` }}
-                  className="bg-emerald-500 h-full transition-all duration-500"
-                  title={`Khả dụng: ${formatVND(stats.availableBalance)} (${availableFlowPct}%)`}
-                />
-                <div
-                  style={{ width: `${Math.max(stats.totalWithdrawn > 0 ? 5 : 0, withdrawnFlowPct)}%` }}
-                  className="bg-indigo-600 h-full transition-all duration-500"
-                  title={`Đã rút về STK: ${formatVND(stats.totalWithdrawn)} (${withdrawnFlowPct}%)`}
-                />
-              </div>
-
-              <div className="flex items-center justify-between text-[10.5px] text-gray-500 pt-1">
-                <span className="flex items-center gap-1.5">
-                  <span className="w-2 h-2 rounded-full bg-blue-500"></span> Đang giao
-                </span>
-                <span className="flex items-center gap-1.5">
-                  <span className="w-2 h-2 rounded-full bg-amber-500"></span> Ký quỹ đổi trả
-                </span>
-                <span className="flex items-center gap-1.5">
-                  <span className="w-2 h-2 rounded-full bg-emerald-500"></span> Khả dụng trong ví
-                </span>
-                <span className="flex items-center gap-1.5">
-                  <span className="w-2 h-2 rounded-full bg-indigo-600"></span> Đã giải ngân về STK
-                </span>
-              </div>
-            </div>
+      {/* 5. BẢNG ĐỐI SOÁT DOANH THU TỪNG MÓN HÀNG & DÒNG TIỀN */}
+      <div className="bg-white rounded-2xl border border-gray-200 shadow-xs overflow-hidden">
+        <div className="p-4 border-b border-gray-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-gray-50/50">
+          <div className="flex items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold bg-[#00875A] text-white shadow-xs">
+              <span className="material-symbols-outlined text-[16px]">receipt_long</span>
+              <span>Chi Tiết Từng Món Hàng &amp; Dòng Tiền ({filteredItems.length})</span>
+            </span>
           </div>
 
-          <div className="mt-4 pt-3 border-t border-gray-100 flex items-center justify-between text-xs text-gray-600 bg-gray-50/70 p-3 rounded-xl">
-            <span className="flex items-center gap-1 text-[11px]">
-              <span className="material-symbols-outlined text-sm text-emerald-600">verified</span>
-              <span>Bảo chứng Escrow: Hết 2 phút đổi trả, tiền tự động nhảy sang Khả dụng và ghi lịch sử.</span>
-            </span>
-            <Link href="/seller/finance" className="text-emerald-700 font-bold hover:underline shrink-0 text-xs">
-              Mở Ví Rút Tiền &rarr;
+          <div className="flex items-center gap-2 flex-wrap">
+            <Link
+              href="/seller/finance"
+              className="px-3.5 py-1.5 text-xs font-bold rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 transition-colors inline-flex items-center gap-1 cursor-pointer"
+            >
+              <span className="material-symbols-outlined text-sm">account_balance_wallet</span>
+              <span>Ví &amp; Sổ Cái Biến Động</span>
+              <span className="material-symbols-outlined text-sm">arrow_forward</span>
+            </Link>
+
+            <Link
+              href="/seller/escrow"
+              className="px-3.5 py-1.5 text-xs font-bold rounded-xl bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100 transition-colors inline-flex items-center gap-1 cursor-pointer"
+            >
+              <span className="material-symbols-outlined text-sm">hourglass_top</span>
+              <span>Xem Tiền Chờ Quyết Toán</span>
+              <span className="material-symbols-outlined text-sm">arrow_forward</span>
             </Link>
           </div>
         </div>
 
-        {/* BIỂU ĐỒ 2: CƠ CẤU THANH TOÁN (COD vs CHUYỂN KHOẢN) */}
-        <div className="lg:col-span-5 bg-white rounded-2xl border border-gray-200 p-5 shadow-xs flex flex-col justify-between">
-          <div>
-            <div className="flex items-center justify-between pb-3 border-b border-gray-100">
-              <div className="flex items-center gap-2">
-                <span className="w-8 h-8 rounded-lg bg-orange-50 text-orange-700 flex items-center justify-center">
-                  <span className="material-symbols-outlined text-lg">pie_chart</span>
-                </span>
-                <div>
-                  <h3 className="text-sm font-bold text-gray-900">Cơ Cấu Phương Thức Thanh Toán</h3>
-                  <p className="text-[11px] text-gray-500">Tiền mặt COD vs Chuyển khoản trực tuyến</p>
-                </div>
-              </div>
-            </div>
-
-            {/* Donut Chart Visual */}
-            <div className="flex items-center justify-center gap-6 my-4">
-              <div className="relative w-32 h-32 flex items-center justify-center">
-                <svg className="w-full h-full transform -rotate-90" viewBox="0 0 36 36">
-                  <path
-                    className="text-gray-100"
-                    strokeWidth="4"
-                    stroke="currentColor"
-                    fill="none"
-                    d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
-                  />
-                  {/* COD Segment */}
-                  <path
-                    className="text-orange-500 transition-all duration-700"
-                    strokeDasharray={`${codPercent}, 100`}
-                    strokeWidth="4"
-                    strokeLinecap="round"
-                    stroke="currentColor"
-                    fill="none"
-                    d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
-                  />
-                  {/* PayOS Segment */}
-                  <path
-                    className="text-indigo-600 transition-all duration-700"
-                    strokeDasharray={`${payosPercent}, 100`}
-                    strokeDashoffset={`-${codPercent}`}
-                    strokeWidth="4"
-                    strokeLinecap="round"
-                    stroke="currentColor"
-                    fill="none"
-                    d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
-                  />
-                </svg>
-                <div className="absolute flex flex-col items-center justify-center text-center">
-                  <span className="text-[10px] text-gray-400 font-bold uppercase">Tổng GMV</span>
-                  <span className="text-xs font-black text-gray-900 font-mono">{formatVND(stats.totalGrossGMV)}</span>
-                </div>
-              </div>
-
-              <div className="space-y-3 flex-1 text-xs">
-                <div className="p-2.5 rounded-xl bg-orange-50/60 border border-orange-200">
-                  <div className="flex items-center justify-between text-orange-900 font-bold">
-                    <span className="flex items-center gap-1.5">
-                      <span className="w-2.5 h-2.5 rounded-full bg-orange-500"></span>
-                      <span>Tiền Mặt COD ({codPercent}%)</span>
-                    </span>
-                    <span className="font-mono">{formatVND(stats.codGMV)}</span>
-                  </div>
-                  <div className="text-[10.5px] text-orange-700 mt-0.5 flex justify-between">
-                    <span>{stats.codCount} đơn hàng thu tiền tận nơi</span>
-                    <span>Thực nhận: {formatVND(stats.codNet)}</span>
-                  </div>
-                </div>
-
-                <div className="p-2.5 rounded-xl bg-indigo-50/60 border border-indigo-200">
-                  <div className="flex items-center justify-between text-indigo-900 font-bold">
-                    <span className="flex items-center gap-1.5">
-                      <span className="w-2.5 h-2.5 rounded-full bg-indigo-600"></span>
-                      <span>Chuyển Khoản ({payosPercent}%)</span>
-                    </span>
-                    <span className="font-mono">{formatVND(stats.payosGMV)}</span>
-                  </div>
-                  <div className="text-[10.5px] text-indigo-700 mt-0.5 flex justify-between">
-                    <span>{stats.payosCount} đơn VietQR / PayOS</span>
-                    <span>Thực nhận: {formatVND(stats.payosNet)}</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div className="pt-2.5 border-t border-gray-100 text-[11px] text-gray-500 flex items-center justify-between">
-            <span>Khấu trừ sàn cố định 5%: <strong>-{formatVND(stats.totalPlatformFee)}</strong></span>
-            <span className="text-emerald-700 font-bold">Shop hưởng 95%</span>
-          </div>
+        <div className="p-4 sm:p-6">
+          <SellerGroupedOrderTable
+            items={filteredItems}
+            loading={isLoading}
+            onAutoReleaseItem={handleAutoReleaseItem}
+            title="Bảng Kê Chi Tiết Đơn Hàng & Dòng Tiền"
+            subtitle="Báo cáo sao kê đơn hàng thực nhận 95% theo thời gian thực"
+          />
         </div>
-      </div>
-
-      {/* 6. BẢNG DỮ LIỆU ĐỐI SOÁT CHI TIẾT & NHẬT KÝ BIẾN ĐỘNG */}
-      <div className="bg-white rounded-2xl border border-gray-200 shadow-xs overflow-hidden">
-        {/* Navigation Tabs for Tables */}
-        <div className="p-4 border-b border-gray-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-gray-50/50">
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setActiveTab('ITEMS')}
-              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
-                activeTab === 'ITEMS'
-                  ? 'bg-[#00875A] text-white shadow-xs'
-                  : 'bg-white text-gray-600 border border-gray-200 hover:bg-gray-100'
-              }`}
-            >
-              <span className="material-symbols-outlined text-[16px]">receipt_long</span>
-              <span>Chi Tiết Từng Món Hàng &amp; Dòng Tiền ({filteredItems.length})</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab('TRANSACTIONS')}
-              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
-                activeTab === 'TRANSACTIONS'
-                  ? 'bg-[#00875A] text-white shadow-xs'
-                  : 'bg-white text-gray-600 border border-gray-200 hover:bg-gray-100'
-              }`}
-            >
-              <span className="material-symbols-outlined text-[16px]">sync_alt</span>
-              <span>Sổ Cái Biến Động Ví ({transactions.length})</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab('PAYOUTS')}
-              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
-                activeTab === 'PAYOUTS'
-                  ? 'bg-[#00875A] text-white shadow-xs'
-                  : 'bg-white text-gray-600 border border-gray-200 hover:bg-gray-100'
-              }`}
-            >
-              <span className="material-symbols-outlined text-[16px]">account_balance</span>
-              <span>Lệnh Rút Tiền Về STK ({payouts.length})</span>
-            </button>
-          </div>
-
-          <Link
-            href="/seller/escrow"
-            className="px-3.5 py-1.5 text-xs font-bold rounded-xl bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100 transition-colors inline-flex items-center gap-1 self-start sm:self-auto cursor-pointer"
-          >
-            <span className="material-symbols-outlined text-sm">hourglass_top</span>
-            <span>Xem Tiền Chờ Quyết Toán</span>
-            <span className="material-symbols-outlined text-sm">arrow_forward</span>
-          </Link>
-        </div>
-
-        {/* TAB 1: BẢNG KÊ CHI TIẾT TỪNG MÓN HÀNG (GROUPED DATA TABLE) */}
-        {activeTab === 'ITEMS' && (
-          <div className="p-4 sm:p-6">
-            <SellerGroupedOrderTable
-              items={filteredItems}
-              loading={isLoading}
-              onAutoReleaseItem={handleAutoReleaseItem}
-              title="Bảng Kê Chi Tiết Đơn Hàng & Dòng Tiền"
-              subtitle="Báo cáo sao kê đơn hàng thực nhận 95% theo thời gian thực"
-            />
-          </div>
-        )}
-
-        {/* TAB 2: NHẬT KÝ DÒNG TIỀN VÀO - RA */}
-        {activeTab === 'TRANSACTIONS' && (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs text-gray-700">
-              <thead className="bg-[#F8FAFC] text-[11px] font-bold text-gray-500 uppercase border-b border-gray-200">
-                <tr>
-                  <th className="p-3.5">Thời Gian</th>
-                  <th className="p-3.5">Loại Biến Động</th>
-                  <th className="p-3.5">Nội Dung Chi Tiết</th>
-                  <th className="p-3.5 text-right">Số Tiền Phát Sinh</th>
-                  <th className="p-3.5 text-right">Khả Dụng Trước</th>
-                  <th className="p-3.5 text-right">Khả Dụng Sau</th>
-                  <th className="p-3.5 text-center">Trạng Thái</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-gray-100">
-                {transactions.length === 0 ? (
-                  <tr>
-                    <td colSpan={7} className="p-8 text-center text-gray-500">
-                      Chưa có giao dịch biến động số dư nào được ghi nhận.
-                    </td>
-                  </tr>
-                ) : (
-                  paginatedTransactions.map((tx) => {
-                    const isCredit = tx.type === 'CREDIT_AVAILABLE';
-                    const isDebit = tx.type === 'DEBIT_AVAILABLE';
-                    return (
-                      <tr key={tx.id} className="hover:bg-gray-50/70 transition-colors">
-                        <td className="p-3.5 font-mono text-gray-500 whitespace-nowrap">
-                          {formatVietnamDateTime(tx.createdAt)}
-                        </td>
-                        <td className="p-3.5 whitespace-nowrap">
-                          {isCredit ? (
-                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10.5px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                              <span className="material-symbols-outlined text-[13px]">arrow_downward</span>
-                              <span>+ Cộng Doanh Thu</span>
-                            </span>
-                          ) : isDebit ? (
-                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10.5px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
-                              <span className="material-symbols-outlined text-[13px]">arrow_upward</span>
-                              <span>- Rút Tiền Về STK</span>
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10.5px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
-                              <span className="material-symbols-outlined text-[13px]">sync</span>
-                              <span>Chuyển Quỹ Ký Quỹ</span>
-                            </span>
-                          )}
-                        </td>
-                        <td className="p-3.5 max-w-sm">
-                          <div className="font-semibold text-gray-900">{tx.description || 'Giao dịch hệ thống'}</div>
-                          {tx.metadata?.orderCode && (
-                            <div className="text-[11px] text-gray-500 font-mono mt-0.5">
-                              Đơn hàng: #{tx.metadata.orderCode}
-                            </div>
-                          )}
-                        </td>
-                        <td className={`p-3.5 text-right font-black font-mono text-sm ${isCredit ? 'text-emerald-700' : isDebit ? 'text-rose-600' : 'text-gray-900'}`}>
-                          {isCredit ? '+' : isDebit ? '-' : ''}
-                          {formatVND(tx.amount)}
-                        </td>
-                        <td className="p-3.5 text-right font-mono text-gray-500">
-                          {formatVND(tx.availableBefore)}
-                        </td>
-                        <td className="p-3.5 text-right font-mono font-bold text-gray-900">
-                          {formatVND(tx.availableAfter)}
-                        </td>
-                        <td className="p-3.5 text-center">
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                            <span className="material-symbols-outlined text-[12px]">check</span>
-                            <span>Thành công</span>
-                          </span>
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
-
-            {/* Phân trang Tab 2 */}
-            {transactions.length > 0 && (
-              <div className="p-3.5 border-t border-gray-100 bg-white">
-                <SellerPagination
-                  currentPage={txPage}
-                  totalPages={txTotalPages}
-                  totalItems={transactions.length}
-                  pageSize={txPageSize}
-                  onPageChange={(p) => setTxPage(p)}
-                />
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* TAB 3: LỆNH RÚT TIỀN VỀ NGÂN HÀNG (GROUPED DATA TABLE) */}
-        {activeTab === 'PAYOUTS' && (
-          <div className="p-4 sm:p-6">
-            <SellerPayoutGroupedTable
-              items={payouts}
-              loading={isLoading}
-              totalItems={payouts.length}
-              currentPage={payoutPage}
-              onPageChange={(p) => setPayoutPage(p)}
-            />
-          </div>
-        )}
       </div>
 
       {/* 7. MODAL DIỄN GIẢI CÔNG THỨC DÒNG TIỀN */}
@@ -979,7 +617,7 @@ export default function SellerFinancialReportsPage() {
 
               <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900">
                 <strong className="block text-amber-800 text-xs mb-1">2. Tiền Ký Quỹ Escrow (Sàn bảo chứng):</strong>
-                Đơn đã giao thành công, tiền 95% nằm trong quỹ bảo chứng của sàn trong thời gian người mua được đổi trả (2 phút test).
+                Đơn đã giao thành công, tiền 95% nằm trong quỹ bảo chứng của sàn trong thời gian người mua được đổi trả ({ESCROW_CONFIG.DURATION_LABEL}).
               </div>
 
               <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900">

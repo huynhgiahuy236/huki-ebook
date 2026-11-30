@@ -308,7 +308,7 @@ export function AdminPagination({
           }`}
         >
           <span className="material-symbols-outlined text-[15px]">chevron_left</span>
-          <span>Trang trước</span>
+          <span className="hidden sm:inline whitespace-nowrap">Trang trước</span>
         </button>
 
         {/* Danh sách các trang */}
@@ -351,7 +351,7 @@ export function AdminPagination({
               : 'border-gray-200 text-gray-700 hover:bg-gray-100 hover:text-gray-900 cursor-pointer bg-white shadow-2xs'
           }`}
         >
-          <span>Trang sau</span>
+          <span className="hidden sm:inline whitespace-nowrap">Trang sau</span>
           <span className="material-symbols-outlined text-[15px]">chevron_right</span>
         </button>
       </div>

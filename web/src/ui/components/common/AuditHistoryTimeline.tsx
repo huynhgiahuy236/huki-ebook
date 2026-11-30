@@ -164,6 +164,7 @@ export const PERMISSION_LABEL_MAP: Record<string, string> = {
 
 export const ROLE_LABEL_MAP: Record<string, string> = {
   OWNER: 'Chủ sở hữu gian hàng',
+  BUSINESS: 'Chủ gian hàng',
   ADMIN: 'Quản trị viên',
   MANAGER: 'Quản lý toàn quyền gian hàng',
   ORDER_STAFF: 'Nhân viên xử lý đơn hàng',
@@ -351,9 +352,9 @@ function resolveActorInfo(item: AuditLogItem, currentUser: any, staffList?: Audi
   }
 
   if (!displayName) {
-    if (item.actorRole === 'OWNER') displayName = 'Chủ sở hữu gian hàng';
+    if (item.actorRole === 'OWNER' || item.actorRole === 'BUSINESS') displayName = 'Chủ sở hữu gian hàng';
     else if (item.actorRole === 'ADMIN') displayName = 'Quản trị viên';
-    else displayName = item.actorRole ? `Nhân sự (${item.actorRole})` : 'Nhân sự hệ thống';
+    else displayName = item.actorRole ? `Nhân sự (${ROLE_LABEL_MAP[item.actorRole] || item.actorRole})` : 'Nhân sự hệ thống';
   }
 
   const roleRaw = item.actorRole || 'STAFF';
@@ -383,7 +384,8 @@ function resolveTargetInfo(item: AuditLogItem): { targetLabel: string; targetSub
   if (resource === 'ORDER' || item.resource === 'Order') {
     const orderCode = item.metadata?.orderCode || item.resourceId?.slice(0, 8);
     return {
-      targetLabel: `Đơn hàng #${orderCode}`,
+      targetLabel: 'Đơn hàng',
+      targetSub: orderCode ? `#${orderCode}` : undefined,
     };
   }
 
@@ -718,9 +720,9 @@ export default function AuditHistoryTimeline({
     {
       key: 'timestamp',
       title: 'Thời gian',
-      width: '150px',
+      width: '130px',
       render: (_, item) => (
-        <div className="flex flex-col">
+        <div className="flex flex-col whitespace-nowrap">
           <span className="font-semibold text-xs text-slate-800">
             {formatAuditDateOnly(item.timestamp)}
           </span>
@@ -733,7 +735,7 @@ export default function AuditHistoryTimeline({
     {
       key: 'actor',
       title: 'Người thực hiện',
-      width: '230px',
+      width: '215px',
       render: (_, item) => {
         const actor = resolveActorInfo(item, currentUser, staffList);
         return (
@@ -761,19 +763,35 @@ export default function AuditHistoryTimeline({
       },
     },
     {
-      key: 'action',
-      title: 'Tác vụ & Sự kiện',
+      key: 'action_badge',
+      title: 'Tác vụ',
+      width: '185px',
       render: (_, item) => {
         const actor = resolveActorInfo(item, currentUser, staffList);
-        const { badge, sentence } = renderActionSummary(item, actor);
+        const { badge } = renderActionSummary(item, actor);
+        return <div className="flex items-center whitespace-nowrap">{badge}</div>;
+      },
+    },
+    {
+      key: 'action',
+      title: 'Chi tiết sự kiện',
+      render: (_, item) => {
+        const actor = resolveActorInfo(item, currentUser, staffList);
+        const { sentence } = renderActionSummary(item, actor);
+        const changed = (item.changedFields || []).filter((f) => f && f !== 'status');
         return (
           <div className="space-y-1">
-            <div className="flex items-center gap-2">
-              {badge}
-            </div>
             <div className="text-xs text-slate-700 leading-relaxed">
               {sentence}
             </div>
+            {changed.length > 0 && (
+              <div className="flex items-center flex-wrap gap-1">
+                <span className="text-[10.5px] font-medium text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full">
+                  Trường sửa: {changed.map((f) => FIELD_LABEL_MAP[f] || f).slice(0, 3).join(', ')}
+                  {changed.length > 3 ? ` (+${changed.length - 3})` : ''}
+                </span>
+              </div>
+            )}
           </div>
         );
       },
@@ -781,16 +799,16 @@ export default function AuditHistoryTimeline({
     {
       key: 'resource',
       title: 'Đối tượng',
-      width: '200px',
+      width: '260px',
       render: (_, item) => {
         const { targetLabel, targetSub } = resolveTargetInfo(item);
         return (
           <div className="min-w-0">
-            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded text-[11px] font-semibold bg-slate-100 text-slate-700 border border-slate-200/80">
+            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded text-[11px] font-semibold bg-slate-100 text-slate-700 border border-slate-200/80 whitespace-nowrap">
               {targetLabel}
             </span>
             {targetSub && (
-              <div className="text-[10.5px] text-slate-400 mt-0.5 truncate max-w-[180px]">
+              <div className="text-[11px] font-mono text-slate-500 mt-0.5 truncate max-w-[240px]" title={targetSub}>
                 {targetSub}
               </div>
             )}

@@ -2,15 +2,18 @@
 
 import React, { useEffect, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
+import { useAuth } from '@/ui/context/AuthContext';
 import { maintenanceService, SystemMaintenanceConfig, DEFAULT_MAINTENANCE_CONFIG } from '@/ui/services/maintenanceService';
+import { HukiLogo } from '@/components/brand/HukiLogo';
 
 export default function MaintenancePage() {
   const router = useRouter();
+  const { user, isLoggedIn } = useAuth();
   const [, startTransition] = useTransition();
   const [config, setConfig] = useState<SystemMaintenanceConfig>(maintenanceService.getConfig());
   const [timeLeft, setTimeLeft] = useState<{ hours: number; minutes: number; seconds: number }>({
-    hours: 1,
-    minutes: 45,
+    hours: 0,
+    minutes: 0,
     seconds: 0,
   });
 
@@ -19,6 +22,23 @@ export default function MaintenancePage() {
   const [bypassInputKey, setBypassInputKey] = useState('');
   const [bypassError, setBypassError] = useState('');
   const [bypassSuccess, setBypassSuccess] = useState(false);
+  const [hasMounted, setHasMounted] = useState(false);
+  const hasScheduledEndTime = Boolean(
+    config.scheduledEndTime && Number.isFinite(Date.parse(config.scheduledEndTime))
+  );
+
+  useEffect(() => {
+    setHasMounted(true);
+    const bodyOverflow = document.body.style.overflow;
+    const documentOverflow = document.documentElement.style.overflow;
+    document.body.style.overflow = 'hidden';
+    document.documentElement.style.overflow = 'hidden';
+
+    return () => {
+      document.body.style.overflow = bodyOverflow;
+      document.documentElement.style.overflow = documentOverflow;
+    };
+  }, []);
 
   // 1. Synchronize maintenance config changes in real-time
   useEffect(() => {
@@ -43,11 +63,18 @@ export default function MaintenancePage() {
 
   // 2. Countdown timer to scheduled completion
   useEffect(() => {
-    const targetTime = config.scheduledEndTime
-      ? new Date(config.scheduledEndTime).getTime()
-      : Date.now() + 2 * 3600 * 1000;
+    if (!config.scheduledEndTime) {
+      setTimeLeft({ hours: 0, minutes: 0, seconds: 0 });
+      return undefined;
+    }
 
-    const interval = setInterval(() => {
+    const targetTime = new Date(config.scheduledEndTime).getTime();
+    if (!Number.isFinite(targetTime)) {
+      setTimeLeft({ hours: 0, minutes: 0, seconds: 0 });
+      return undefined;
+    }
+
+    const updateTimeLeft = () => {
       const now = Date.now();
       const diff = Math.max(0, targetTime - now);
 
@@ -56,9 +83,11 @@ export default function MaintenancePage() {
       const seconds = Math.floor((diff % (1000 * 60)) / 1000);
 
       setTimeLeft({ hours, minutes, seconds });
-    }, 1000);
+    };
 
-    return () => clearInterval(interval);
+    updateTimeLeft();
+    const interval = window.setInterval(updateTimeLeft, 1000);
+    return () => window.clearInterval(interval);
   }, [config.scheduledEndTime]);
 
   // 3. STRICT ANTI-BYPASS NAVIGATION LOCK (Yêu cầu khắt khe từ người dùng)
@@ -135,212 +164,179 @@ export default function MaintenancePage() {
       return;
     }
 
-    const isValid = await maintenanceService.verifyAndSaveBypassKey(bypassInputKey.trim());
-    if (isValid) {
-      setBypassSuccess(true);
-      setTimeout(() => {
-        router.push('/admin/maintenance');
-      }, 700);
-    } else {
-      setBypassError('Mã khóa kỹ thuật không chính xác. Quyền truy cập bị từ chối.');
+    try {
+      const isValid = await maintenanceService.verifyAndSaveBypassKey(bypassInputKey.trim());
+      if (isValid) {
+        setBypassSuccess(true);
+        setTimeout(() => {
+          const adminMaintenancePath = '/admin/maintenance';
+          const target = isLoggedIn && user?.role === 'PLATFORM_ADMIN'
+            ? adminMaintenancePath
+            : `/auth/login?redirect=${encodeURIComponent(adminMaintenancePath)}`;
+          router.replace(target);
+        }, 700);
+      } else {
+        setBypassError('Mã khóa kỹ thuật không chính xác. Quyền truy cập bị từ chối.');
+      }
+    } catch (error) {
+      if (error instanceof Error && error.message === 'MAINTENANCE_BYPASS_NOT_CONFIGURED') {
+        setBypassError('Lối truy cập khẩn cấp chưa được cấu hình trên máy chủ. Vui lòng liên hệ quản trị viên.');
+      } else {
+        console.error('[MaintenancePage] Bypass verification failed.', error);
+        setBypassError('Không thể kết nối máy chủ xác thực. Vui lòng thử lại sau.');
+      }
     }
   };
 
   return (
-    <div className="min-h-screen w-full bg-[#031510] text-emerald-50 flex flex-col justify-between selection:bg-emerald-500 selection:text-black font-sans relative overflow-hidden">
-      {/* Background Ambient Glows & Grid Pattern */}
-      <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-emerald-900/25 via-emerald-950/10 to-[#031510] pointer-events-none" />
-      <div 
-        className="absolute inset-0 opacity-[0.03] pointer-events-none"
-        style={{
-          backgroundImage: `radial-gradient(#10b981 1px, transparent 1px)`,
-          backgroundSize: '28px 28px',
-        }}
-      />
-      <div className="absolute -top-40 -right-40 w-96 h-96 bg-emerald-500/10 rounded-full blur-3xl pointer-events-none animate-pulse" />
-      <div className="absolute -bottom-40 -left-40 w-96 h-96 bg-teal-500/10 rounded-full blur-3xl pointer-events-none" />
+    <div className="fixed inset-0 z-[10000] flex h-dvh w-full flex-col overflow-hidden overscroll-none bg-[#f2fbf8] text-[#173b32] selection:bg-emerald-200 selection:text-[#003b2b]">
+      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_50%_0%,rgba(0,105,83,0.07),transparent_58%)]" />
 
       {/* Top Brand Bar */}
-      <header className="relative z-10 w-full max-w-6xl mx-auto px-6 py-6 flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-700 flex items-center justify-center shadow-lg shadow-emerald-900/50">
-            <span className="material-symbols-outlined text-white text-2xl">auto_stories</span>
+      <header className="relative z-10 mx-auto flex w-full max-w-6xl shrink-0 items-center justify-between gap-4 px-5 py-4 sm:px-8 sm:py-5 [@media(max-height:520px)]:py-2">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2.5">
+            <HukiLogo variant="dark" className="h-6 w-auto sm:h-7" priority />
+            <span className="hidden rounded-full border border-[#cfe3da] px-2.5 py-1 text-[9px] font-bold tracking-[0.12em] text-[#477064] sm:inline-flex">
+              HỆ THỐNG
+            </span>
           </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="font-editorial text-xl font-black tracking-wider text-white">HUKI EBOOK</span>
-              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30 uppercase tracking-widest">
-                SYSTEM UPGRADE
-              </span>
-            </div>
-            <p className="text-[11px] text-emerald-400/70 font-medium">Trung Tâm Vận Hành & Hạ Tầng Kỹ Thuật</p>
-          </div>
+          <p className="mt-1 text-[10px] text-[#647c74] sm:text-xs [@media(max-height:520px)]:hidden">Thông tin vận hành HUKI</p>
         </div>
 
-        <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-emerald-950/60 border border-emerald-800/40 text-xs text-emerald-300">
-          <span className="relative flex h-2 w-2">
-            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75"></span>
-            <span className="relative inline-flex rounded-full h-2 w-2 bg-amber-500"></span>
-          </span>
-          <span className="font-semibold">Bảo Trì Hệ Thống Toàn Diện</span>
+        <div className="inline-flex shrink-0 items-center gap-2 rounded-full border border-[#cfe3da] bg-white/80 px-3 py-1.5 text-[10px] font-semibold text-[#006953] shadow-sm sm:text-xs">
+          <span className="h-1.5 w-1.5 rounded-full bg-[#1a9b70]" />
+          Đang bảo trì
         </div>
       </header>
 
       {/* Main Content Area */}
-      <main className="relative z-10 max-w-3xl mx-auto px-6 py-8 flex-1 flex flex-col items-center justify-center text-center">
-        {/* Animated Tech Gear Server Icon */}
-        <div className="relative mb-8">
-          <div className="w-24 h-24 rounded-3xl bg-gradient-to-tr from-emerald-950 via-emerald-900/60 to-emerald-800/30 border border-emerald-500/30 flex items-center justify-center shadow-2xl shadow-emerald-950/80 backdrop-blur-md">
-            <span className="material-symbols-outlined text-emerald-400 text-5xl animate-[spin_10s_linear_infinite]">
-              settings
-            </span>
-          </div>
-          <div className="absolute -bottom-2 -right-2 w-9 h-9 rounded-xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center backdrop-blur-sm">
-            <span className="material-symbols-outlined text-amber-300 text-lg">construction</span>
-          </div>
+      <main className="relative z-10 flex min-h-0 flex-1 items-center justify-center overflow-hidden px-5 py-3 text-center sm:px-8 [@media(max-height:520px)]:py-1">
+        <div className="w-full max-w-2xl">
+        <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-2xl border border-[#d1e8de] bg-white text-[#00785d] shadow-sm sm:mb-5 sm:h-14 sm:w-14 [@media(max-height:520px)]:hidden">
+          <span className="material-symbols-outlined text-[27px]">settings</span>
         </div>
 
-        {/* Headline */}
-        <h1 className="text-3xl sm:text-4xl font-extrabold text-white tracking-tight leading-tight mb-4">
-          Hệ Thống Đang Trong Quá Trình <br className="hidden sm:inline" />
-          <span className="bg-gradient-to-r from-emerald-300 via-teal-200 to-amber-200 bg-clip-text text-transparent">
-            Nâng Cấp Kỹ Thuật & Bảo Trì Định Kỳ
-          </span>
+        <p className="mb-2 text-[10px] font-bold uppercase tracking-[0.18em] text-[#168264] sm:text-[11px]">
+          HUKI · THÔNG BÁO HỆ THỐNG
+        </p>
+        <h1 className="font-editorial text-3xl font-bold leading-tight tracking-tight text-[#003b2b] sm:text-4xl md:text-5xl">
+          Chúng tôi đang bảo trì hệ thống
         </h1>
-
-        {/* Reason Statement Card */}
-        <div className="w-full bg-emerald-950/40 border border-emerald-800/40 rounded-2xl p-5 mb-8 backdrop-blur-sm shadow-xl text-left">
-          <div className="flex items-center gap-2 text-xs font-bold text-emerald-400 uppercase tracking-wider mb-2">
-            <span className="material-symbols-outlined text-base">info</span>
-            <span>Thông Điệp Từ Ban Quản Trị Kỹ Thuật HuKi</span>
-          </div>
-          <p className="text-sm text-emerald-100/90 leading-relaxed">
-            {config.reason || DEFAULT_MAINTENANCE_CONFIG.reason}
-          </p>
-        </div>
+        <p className="mx-auto mt-2 max-w-lg text-sm leading-5 text-[#526c64] sm:mt-3 sm:text-base sm:leading-6 [@media(max-height:520px)]:hidden">
+          HUKI sẽ sớm hoạt động trở lại. Cảm ơn bạn đã kiên nhẫn trong thời gian này.
+        </p>
 
         {/* Countdown Board */}
-        <div className="w-full max-w-md mb-8">
-          <p className="text-xs uppercase font-bold tracking-widest text-emerald-400/80 mb-3">
-            Dự Kiến Hoàn Tất Sau
-          </p>
-          <div className="grid grid-cols-3 gap-3">
-            <div className="bg-gradient-to-b from-emerald-900/40 to-emerald-950/80 border border-emerald-700/30 rounded-2xl p-4 shadow-lg">
-              <span className="text-3xl sm:text-4xl font-black text-white font-mono">
-                {String(timeLeft.hours).padStart(2, '0')}
-              </span>
-              <span className="block text-[11px] font-semibold text-emerald-400/80 uppercase mt-1">Giờ</span>
+        {hasMounted && hasScheduledEndTime && (
+          <section aria-label="Thời gian dự kiến" className="mx-auto mt-5 max-w-lg sm:mt-6 [@media(max-height:520px)]:mt-2">
+            <p className="mb-3 text-xs font-semibold uppercase tracking-[0.14em] text-[#477064] sm:text-sm [@media(max-height:520px)]:mb-1">
+              Thời gian dự kiến còn lại
+            </p>
+            <div className="grid grid-cols-3 divide-x divide-[#dcebe5] rounded-2xl border border-[#d5e7df] bg-white shadow-[0_14px_38px_-30px_rgba(0,59,43,0.5)]">
+              {[
+                { value: timeLeft.hours, label: 'Giờ' },
+                { value: timeLeft.minutes, label: 'Phút' },
+                { value: timeLeft.seconds, label: 'Giây' },
+              ].map((unit) => (
+                <div key={unit.label} className="px-3 py-3.5 sm:px-5 sm:py-4 [@media(max-height:520px)]:py-2">
+                  <span className="font-mono text-4xl font-semibold tabular-nums text-[#006953] sm:text-5xl md:text-6xl [@media(max-height:520px)]:text-3xl">
+                    {String(unit.value).padStart(2, '0')}
+                  </span>
+                  <span className="mt-1 block text-xs font-medium text-[#647c74] sm:text-sm">{unit.label}</span>
+                </div>
+              ))}
             </div>
-            <div className="bg-gradient-to-b from-emerald-900/40 to-emerald-950/80 border border-emerald-700/30 rounded-2xl p-4 shadow-lg">
-              <span className="text-3xl sm:text-4xl font-black text-amber-300 font-mono">
-                {String(timeLeft.minutes).padStart(2, '0')}
-              </span>
-              <span className="block text-[11px] font-semibold text-emerald-400/80 uppercase mt-1">Phút</span>
-            </div>
-            <div className="bg-gradient-to-b from-emerald-900/40 to-emerald-950/80 border border-emerald-700/30 rounded-2xl p-4 shadow-lg">
-              <span className="text-3xl sm:text-4xl font-black text-teal-300 font-mono">
-                {String(timeLeft.seconds).padStart(2, '0')}
-              </span>
-              <span className="block text-[11px] font-semibold text-emerald-400/80 uppercase mt-1">Giây</span>
-            </div>
-          </div>
-        </div>
+          </section>
+        )}
 
-        {/* User Assurance Feature Badges */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 w-full text-left text-xs mb-8">
-          <div className="flex items-start gap-3 p-3.5 rounded-xl bg-emerald-950/30 border border-emerald-800/20">
-            <span className="material-symbols-outlined text-emerald-400 text-xl mt-0.5">verified_user</span>
-            <div>
-              <p className="font-bold text-white">An Toàn Tài Khoản</p>
-              <p className="text-emerald-300/70 text-[11px]">Dữ liệu, số dư ví và giao dịch thanh toán được mã hóa an toàn 100%.</p>
+        {/* Reason Statement Card */}
+        <section aria-label="Thông tin bảo trì" className="mx-auto mt-5 w-full max-w-2xl rounded-2xl border border-[#d5e7df] bg-white px-4 py-4 text-left shadow-[0_12px_35px_-28px_rgba(0,59,43,0.4)] font-sans sm:mt-6 sm:px-5 [@media(max-height:520px)]:mt-2 [@media(max-height:520px)]:py-3">
+          <div className="flex items-start gap-3">
+            <span aria-hidden="true" className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 border-[#168264] font-sans text-sm font-bold leading-none text-[#168264]">
+              i
+            </span>
+            <div className="min-w-0">
+              <h2 className="font-sans text-base font-semibold text-[#006953] sm:text-lg">Thông tin từ HUKI</h2>
+              <p className="mt-1.5 text-sm leading-6 text-[#315b4e] sm:text-base sm:leading-7">
+                {config.reason || DEFAULT_MAINTENANCE_CONFIG.reason}
+              </p>
             </div>
           </div>
+        </section>
 
-          <div className="flex items-start gap-3 p-3.5 rounded-xl bg-emerald-950/30 border border-emerald-800/20">
-            <span className="material-symbols-outlined text-teal-400 text-xl mt-0.5">local_shipping</span>
-            <div>
-              <p className="font-bold text-white">Bưu Tá HuKi Express</p>
-              <p className="text-emerald-300/70 text-[11px]">Các đơn hàng đang trong hành trình giao vẫn được thực hiện theo lộ trình.</p>
-            </div>
-          </div>
-
-          <div className="flex items-start gap-3 p-3.5 rounded-xl bg-emerald-950/30 border border-emerald-800/20">
-            <span className="material-symbols-outlined text-amber-400 text-xl mt-0.5">menu_book</span>
-            <div>
-              <p className="font-bold text-white">Đọc Sách Offline</p>
-              <p className="text-emerald-300/70 text-[11px]">Bạn vẫn có thể tiếp tục mở các ấn phẩm Ebook DRM đã tải trong bộ nhớ đệm.</p>
-            </div>
-          </div>
+        <div className="mt-5 flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-xs text-[#526c64] sm:mt-6 sm:text-sm [@media(max-height:520px)]:hidden">
+          <span className="inline-flex items-center gap-1.5">
+            <span className="material-symbols-outlined text-[16px] text-[#168264]">local_shipping</span>
+            Đơn đang giao tiếp tục theo lộ trình
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="material-symbols-outlined text-[16px] text-[#168264]">menu_book</span>
+            Ebook đã tải vẫn có thể đọc offline
+          </span>
         </div>
 
         {/* Support & Hotline */}
-        <div className="flex flex-wrap items-center justify-center gap-4 text-xs text-emerald-300/80">
-          <div className="flex items-center gap-1.5">
-            <span className="material-symbols-outlined text-emerald-400 text-sm">call</span>
-            <span>Hotline khẩn:</span>
-            <a href={`tel:${config.supportHotline || '19006868'}`} className="font-bold text-emerald-300 hover:text-white underline">
-              {config.supportHotline || '1900 6868'}
-            </a>
-          </div>
-          <span className="text-emerald-800">•</span>
-          <div className="flex items-center gap-1.5">
-            <span className="material-symbols-outlined text-emerald-400 text-sm">mail</span>
-            <span>Hỗ trợ:</span>
-            <a href={`mailto:${config.supportEmail || 'hotro@huki.vn'}`} className="font-bold text-emerald-300 hover:text-white underline">
-              {config.supportEmail || 'hotro@huki.vn'}
-            </a>
-          </div>
+        <div className="mt-4 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs text-[#647c74] sm:mt-5 sm:text-sm [@media(max-height:520px)]:hidden">
+          <a href={`tel:${config.supportHotline || '19006868'}`} className="hover:text-[#006953]">
+            Hỗ trợ: {config.supportHotline || '1900 6868'}
+          </a>
+          <span className="hidden text-[#b8cec5] sm:inline">·</span>
+          <a href={`mailto:${config.supportEmail || 'hotro@huki.vn'}`} className="hover:text-[#006953]">
+            {config.supportEmail || 'hotro@huki.vn'}
+          </a>
+        </div>
         </div>
       </main>
 
       {/* Footer & Secret Admin Escape Hatch */}
-      <footer className="relative z-10 w-full max-w-6xl mx-auto px-6 py-6 border-t border-emerald-900/30 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-emerald-400/60">
-        <p>© 2026 HUKI EBOOK Platform. Mọi quyền được bảo lưu.</p>
+      <footer className="relative z-10 mx-auto flex w-full max-w-6xl shrink-0 flex-col items-center justify-between gap-2 border-t border-[#dcebe5] px-5 py-3 text-[10px] text-[#71877f] sm:flex-row sm:px-8 sm:py-4 sm:text-xs [@media(max-height:520px)]:flex-row [@media(max-height:520px)]:py-1">
+        <p>© 2026 HUKI EBOOK</p>
 
         {/* Discreet technician escape hatch button */}
         <button
           type="button"
           onClick={() => setShowAdminBypassModal(true)}
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-950/40 hover:bg-emerald-900/50 border border-emerald-800/30 hover:border-emerald-600/50 text-emerald-300 transition-colors"
-          title="Cổng thoát hiểm khẩn cấp cho Quản trị viên (Ctrl+Shift+M)"
+          className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[#477064] transition-colors hover:bg-[#e6f4ef] hover:text-[#003b2b]"
+          title="Cổng kỹ thuật dành cho quản trị viên"
         >
-          <span className="material-symbols-outlined text-sm">vpn_key</span>
-          <span className="text-[11px] font-semibold">Cổng Kỹ Thuật Admin</span>
+          <span className="material-symbols-outlined text-[14px]">vpn_key</span>
+          <span>Cổng kỹ thuật</span>
         </button>
       </footer>
 
       {/* Admin Bypass Escape Hatch Modal */}
       {showAdminBypassModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-fade-in">
-          <div className="w-full max-w-md bg-[#0a231b] border border-emerald-600/40 rounded-2xl p-6 shadow-2xl relative text-left">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#123b30]/35 p-4 backdrop-blur-sm animate-fade-in">
+          <div className="relative w-full max-w-md rounded-2xl border border-[#d5e7df] bg-white p-6 text-left shadow-2xl">
             <button
               type="button"
               onClick={() => {
                 setShowAdminBypassModal(false);
                 setBypassError('');
               }}
-              className="absolute top-4 right-4 text-emerald-400 hover:text-white p-1 rounded-lg"
+              className="absolute right-4 top-4 rounded-lg p-1 text-[#647c74] hover:bg-[#e6f4ef] hover:text-[#003b2b]"
             >
               <span className="material-symbols-outlined text-lg">close</span>
             </button>
 
-            <div className="flex items-center gap-3 mb-4">
-              <div className="w-10 h-10 rounded-xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center text-amber-300">
+            <div className="mb-4 flex items-center gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-[#d5e7df] bg-[#e6f4ef] text-[#006953]">
                 <span className="material-symbols-outlined text-2xl">admin_panel_settings</span>
               </div>
               <div>
-                <h3 className="text-base font-bold text-white">Cổng Thoát Hiểm Kỹ Thuật</h3>
-                <p className="text-xs text-emerald-300/70">Xác thực quyền Quản trị viên tối cao (DevOps / Admin)</p>
+                <h3 className="font-sans text-base font-bold text-[#173b32]">Cổng Thoát Hiểm Kỹ Thuật</h3>
+                <p className="text-xs text-[#647c74]">Xác thực quyền Quản trị viên tối cao (DevOps / Admin)</p>
               </div>
             </div>
 
-            <p className="text-xs text-emerald-200/80 mb-4 leading-relaxed">
-              Nhập <strong className="text-white">Master Bypass Key</strong> hoặc mã bảo mật kỹ thuật để mở khóa phiên làm việc và vào thẳng Bảng điều khiển bảo trì.
+            <p className="mb-4 text-sm leading-relaxed text-[#526c64]">
+              Nhập <strong className="text-[#173b32]">Master Bypass Key</strong> hoặc mã bảo mật kỹ thuật để mở khóa phiên làm việc và vào thẳng Bảng điều khiển bảo trì.
             </p>
 
             <form onSubmit={handleVerifyBypassKey} className="space-y-4">
               <div>
-                <label className="block text-xs font-semibold text-emerald-300 mb-1.5">
+                <label className="mb-1.5 block text-xs font-semibold text-[#315b4e]">
                   Master Bypass Key
                 </label>
                 <input
@@ -348,22 +344,22 @@ export default function MaintenancePage() {
                   value={bypassInputKey}
                   onChange={(e) => setBypassInputKey(e.target.value)}
                   placeholder="Nhập mã khóa thoát hiểm..."
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-emerald-950/70 border border-emerald-700/50 text-white placeholder-emerald-600/60 text-sm focus:outline-none focus:border-emerald-400 font-mono"
+                  className="w-full rounded-xl border border-[#cfe3da] bg-[#f7fbf9] px-3.5 py-2.5 font-mono text-sm text-[#173b32] placeholder-[#8ba49a] focus:border-[#168264] focus:outline-none"
                   autoFocus
                 />
               </div>
 
               {bypassError && (
-                <div className="p-3 rounded-xl bg-rose-950/60 border border-rose-700/40 text-xs text-rose-300 flex items-center gap-2">
+                <div className="flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700">
                   <span className="material-symbols-outlined text-base">error</span>
                   <span>{bypassError}</span>
                 </div>
               )}
 
               {bypassSuccess && (
-                <div className="p-3 rounded-xl bg-emerald-950/60 border border-emerald-500/50 text-xs text-emerald-300 flex items-center gap-2">
+                <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-800">
                   <span className="material-symbols-outlined text-base">check_circle</span>
-                  <span>Mã khóa hợp lệ! Đang chuyển hướng vào Bảng Quản Trị...</span>
+                  <span>Mã khóa hợp lệ! Đang chuyển tiếp đến cổng quản trị...</span>
                 </div>
               )}
 
@@ -371,13 +367,13 @@ export default function MaintenancePage() {
                 <button
                   type="button"
                   onClick={() => setShowAdminBypassModal(false)}
-                  className="px-4 py-2 rounded-xl text-xs font-semibold text-emerald-300 hover:bg-emerald-900/40 transition-colors"
+                  className="rounded-xl px-4 py-2 text-xs font-semibold text-[#526c64] transition-colors hover:bg-[#e6f4ef]"
                 >
                   Hủy Bỏ
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded-xl text-xs font-bold bg-emerald-500 hover:bg-emerald-400 text-emerald-950 flex items-center gap-1.5 transition-colors shadow-lg shadow-emerald-950"
+                  className="flex items-center gap-1.5 rounded-xl bg-[#006953] px-4 py-2 text-xs font-bold text-white shadow-lg shadow-emerald-950/10 transition-colors hover:bg-[#00533f]"
                 >
                   <span className="material-symbols-outlined text-sm">lock_open</span>
                   <span>Mở Khóa Phiên Admin</span>

@@ -5,19 +5,23 @@
  * Hỗ trợ cả mua 1 lần và subscription.
  */
 
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
+import { EBOOK_STORAGE, EbookStorage } from './storage/storage.interfaces';
 import {
   BookAccessType,
   SubscriptionTier,
   AccessReason,
   AccessCheckResult,
   ACCESS_MATRIX,
-} from '../../../../../libs/shared/src/enums';
+} from '@huki/shared';
 
 @Injectable()
 export class BookAccessService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() @Inject(EBOOK_STORAGE) private readonly ebookStorage?: EbookStorage,
+  ) { }
 
   /**
    * Kiểm tra xem user có thể đọc sách không
@@ -267,6 +271,9 @@ export class BookAccessService {
       where: {
         userId,
         status: 'ACTIVE',
+        NOT: {
+          orderId: { startsWith: 'ORD-WELCOME-' },
+        },
       },
       include: {
         book: {
@@ -283,79 +290,52 @@ export class BookAccessService {
       },
     });
 
-    // Nếu user mới chưa có sách nào trong tủ sách, tự động tặng 3 cuốn sách số đọc thử từ DB thật
-    if (accesses.length === 0) {
-      try {
-        const freeBooks = await this.prisma.book.findMany({
-          where: {
-            status: 'PUBLISHED',
-            format: { in: ['DIGITAL', 'BOTH'] as any },
-          },
-          take: 3,
-          orderBy: { createdAt: 'desc' },
-        });
-
-        if (freeBooks.length > 0) {
-          for (let i = 0; i < freeBooks.length; i++) {
-            const b = freeBooks[i];
-            await this.prisma.bookAccess.create({
-              data: {
-                userId,
-                bookId: b.id,
-                orderId: `ORD-WELCOME-${b.id.substring(0, 8)}`,
-                readingProgress: i === 0 ? 35 : i === 1 ? 12 : 0,
-                status: 'ACTIVE',
-                accessType: 'FREE' as any,
-              },
-            }).catch(() => null);
-          }
-
-          accesses = await this.prisma.bookAccess.findMany({
-            where: {
-              userId,
-              status: 'ACTIVE',
-            },
-            include: {
-              book: {
-                include: {
-                  author: true,
-                  publisher: true,
-                  category: true,
-                  digitalDetails: true,
-                },
-              },
-            },
-            orderBy: {
-              updatedAt: 'desc',
-            },
-          });
+    return Promise.all(
+      accesses.map(async (acc) => {
+        const key = acc.book.digitalDetails?.pdfKey || acc.book.digitalDetails?.previewPdfKey;
+        let hasPdf = acc.book.slug === 'con-duong-phia-truoc';
+        if (!hasPdf && key) {
+          hasPdf = this.ebookStorage?.exists ? await this.ebookStorage.exists(key) : true;
         }
-      } catch (err) {
-        console.warn('[BookAccessService] Tự động cấp sách chào mừng cho tủ sách thất bại:', err);
-      }
+        return {
+          accessId: acc.id,
+          bookId: acc.bookId,
+          id: acc.bookId,
+          title: acc.book.title,
+          slug: acc.book.slug,
+          author: acc.book.author?.name || 'Tác giả HUKI',
+          publisher: acc.book.publisher?.name || 'NXB HUKI',
+          category: acc.book.category?.name || 'Sách Số',
+          categorySlug: acc.book.category?.slug,
+          coverUrl: acc.book.coverUrl,
+          cover: acc.book.coverUrl,
+          format: acc.book.format,
+          price: Number(acc.book.price),
+          readingProgress: acc.readingProgress,
+          lastReadAt: acc.lastReadAt || acc.updatedAt,
+          pdfKey: acc.book.digitalDetails?.pdfKey,
+          hasPdf,
+          epubKey: acc.book.digitalDetails?.epubKey,
+          accessType: acc.accessType,
+          status: acc.status,
+        };
+      }),
+    );
+  }
+  async removeBookFromLibrary(userId: string, bookId: string) {
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(bookId);
+    let targetBookId = bookId;
+    if (!isUuid) {
+      const b = await this.prisma.book.findFirst({ where: { slug: bookId } });
+      if (b) targetBookId = b.id;
     }
 
-
-    return accesses.map((acc) => ({
-      accessId: acc.id,
-      bookId: acc.bookId,
-      id: acc.bookId,
-      title: acc.book.title,
-      slug: acc.book.slug,
-      author: acc.book.author?.name || 'Tác giả HUKI',
-      publisher: acc.book.publisher?.name || 'NXB HUKI',
-      category: acc.book.category?.name || 'Sách Số',
-      categorySlug: acc.book.category?.slug,
-      coverUrl: acc.book.coverUrl,
-      cover: acc.book.coverUrl,
-      format: acc.book.format,
-      price: Number(acc.book.price),
-      readingProgress: acc.readingProgress,
-      lastReadAt: acc.lastReadAt || acc.updatedAt,
-      pdfKey: acc.book.digitalDetails?.pdfKey,
-      epubKey: acc.book.digitalDetails?.epubKey,
-      accessType: acc.accessType,
-      status: acc.status,
-    }));
+    const deleted = await this.prisma.bookAccess.deleteMany({
+      where: {
+        userId,
+        bookId: targetBookId,
+      },
+    });
+    return { success: true, count: deleted.count };
   }
 }

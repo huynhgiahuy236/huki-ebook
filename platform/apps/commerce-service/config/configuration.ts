@@ -4,13 +4,13 @@ export default () => ({
     host: process.env.DATABASE_HOST || 'localhost',
     port: parseInt(process.env.DATABASE_PORT || '5432', 10),
     username: process.env.DATABASE_USER || 'postgres',
-    password: process.env.DATABASE_PASSWORD || 'postgres123',
+    password: process.env.DATABASE_PASSWORD || '',
     name: process.env.COMMERCE_DB_NAME || 'commerce_db',
     synchronize: process.env.DATABASE_SYNC === 'true',
     logging: process.env.DATABASE_LOGGING === 'true',
   },
   jwt: {
-    secret: process.env.JWT_SECRET || 'your-super-secret-jwt-key',
+    secret: process.env.JWT_SECRET || '',
   },
   checkout: {
     sessionTtlMinutes: parseInt(process.env.CHECKOUT_SESSION_TTL_MINUTES || '15', 10),
@@ -35,10 +35,25 @@ export default () => ({
       apiSecret: process.env.CLOUDINARY_API_SECRET,
     },
     r2: {
-      endpoint: process.env.CLOUDFLARE_R2_ENDPOINT,
-      accessKeyId: process.env.CLOUDFLARE_R2_ACCESS_KEY_ID,
-      secretAccessKey: process.env.CLOUDFLARE_R2_SECRET_ACCESS_KEY,
-      bucket: process.env.CLOUDFLARE_R2_BUCKET || 'huki-ebooks',
+      endpoint:
+        process.env.CLOUDFLARE_R2_ENDPOINT?.trim() ||
+        process.env.R2_ENDPOINT?.trim() ||
+        (process.env.R2_ACCOUNT_ID?.trim()
+          ? `https://${process.env.R2_ACCOUNT_ID.trim()}.r2.cloudflarestorage.com`
+          : undefined),
+      accessKeyId:
+        process.env.CLOUDFLARE_R2_ACCESS_KEY_ID?.trim() ||
+        process.env.R2_ACCESS_KEY_ID?.trim(),
+      secretAccessKey:
+        process.env.CLOUDFLARE_R2_SECRET_ACCESS_KEY?.trim() ||
+        process.env.R2_SECRET_ACCESS_KEY?.trim(),
+      bucket:
+        process.env.CLOUDFLARE_R2_BUCKET?.trim() ||
+        process.env.R2_BUCKET_NAME?.trim() ||
+        'huki-ebooks',
+      publicDomain:
+        process.env.CLOUDFLARE_R2_PUBLIC_DOMAIN?.trim() ||
+        process.env.R2_PUBLIC_URL?.trim(),
     },
   },
 });

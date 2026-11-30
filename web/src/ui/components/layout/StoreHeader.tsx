@@ -10,6 +10,7 @@ import { useToast } from '@/ui/context/ToastContext';
 import { useChatSocket } from '@/ui/hooks/useChatSocket';
 import { chatService } from '@/ui/services/chatService';
 import { playChatChimeSound } from '@/ui/utils/chatSound';
+import { HukiLogo } from '@/components/brand/HukiLogo';
 import { realtimeSyncBus } from '@/ui/services/realtimeSyncBus';
 import { catalogApi, BookData } from '@/ui/api/catalogApi';
 import { personalizationService } from '@/ui/services/personalizationService';
@@ -31,17 +32,18 @@ export default function StoreHeader({
   const pathname = usePathname() || '';
   const router = useRouter();
   const { totalItemsCount } = useCart();
-  const { user, isLoggedIn, logout, hasRole } = useAuth();
+  const { user, isLoggedIn, isLoading, logout, hasRole } = useAuth();
   const { theme, setTheme, isDarkMode, toggleDarkMode, palettes, currentPalette } = useTheme();
   const { showToast } = useToast();
   const [unreadChatCount, setUnreadChatCount] = useState(0);
   const [searchQuery, setSearchQuery] = useState('');
-  const debouncedQuery = useDebounce(searchQuery, 250);
+  const debouncedQuery = useDebounce(searchQuery, 350);
   const [apiSearchResults, setApiSearchResults] = useState<BookData[]>([]);
   const [isSearching, setIsSearching] = useState(false);
   const [searchHistory, setSearchHistory] = useState<string[]>([]);
   const [showUserMenu, setShowUserMenu] = useState(false);
   const [showSearchSuggestions, setShowSearchSuggestions] = useState(false);
+  const [isMobileSearchOpen, setIsMobileSearchOpen] = useState(false);
   const userMenuRef = useRef<HTMLDivElement>(null);
   const searchContainerRef = useRef<HTMLDivElement>(null);
   const isAdmin = Boolean(
@@ -53,13 +55,23 @@ export default function StoreHeader({
     hasRole('admin')
   );
 
-  const isSeller = !isAdmin && Boolean(
-    user?.role === 'BUSINESS' ||
-    user?.hasApprovedBusiness ||
-    user?.business ||
-    (Array.isArray(user?.memberships) && user.memberships.length > 0)
+  const isSeller = Boolean(
+    isLoggedIn &&
+    !isAdmin && (
+      user?.role === 'BUSINESS' ||
+      user?.hasApprovedBusiness ||
+      user?.business ||
+      (Array.isArray(user?.memberships) && user.memberships.length > 0)
+    )
   );
-  const chatUrl = isSeller ? '/seller/chat' : '/account/messages';
+  const chatUrl = isLoggedIn
+    ? (isSeller ? '/seller/chat' : '/account/messages')
+    : '/auth/login?redirect=/account/messages';
+
+  const [isMounted, setIsMounted] = useState(false);
+  useEffect(() => {
+    setIsMounted(true);
+  }, []);
 
   const [isSetupCompleted, setIsSetupCompleted] = useState(false);
   useEffect(() => {
@@ -70,15 +82,28 @@ export default function StoreHeader({
     }
   }, [user]);
 
-  const sellerDestinationUrl = !isLoggedIn
+  const sellerDestinationUrl = (!isMounted || !isLoggedIn)
     ? '/seller'
     : user?.business?.status === 'PENDING_APPROVAL'
-    ? '/seller/pending'
-    : (user?.business?.status === 'APPROVED' || user?.role === 'BUSINESS' || user?.hasApprovedBusiness)
-    ? isSetupCompleted
-      ? '/seller/dashboard'
-      : '/seller/stores/setup'
-    : '/seller/register';
+      ? '/seller/pending'
+      : (user?.business?.status === 'APPROVED' || user?.role === 'BUSINESS' || user?.hasApprovedBusiness)
+        ? isSetupCompleted
+          ? '/seller/dashboard'
+          : '/seller/stores/setup'
+        : '/seller/register';
+
+  const sellerChatStoreId = useMemo(() => {
+    if (!isSeller) return undefined;
+    const ids = new Set<string>();
+    const biz = user?.business as any;
+    if (biz?.id) ids.add(biz.id);
+    if (Array.isArray(biz?.stores)) {
+      biz.stores.forEach((s: any) => {
+        if (s?.id) ids.add(s.id);
+      });
+    }
+    return ids.size > 0 ? Array.from(ids).join(',') : undefined;
+  }, [isSeller, user]);
 
   // Lấy tổng số lượng tin nhắn chưa đọc của người dùng
   const fetchUnreadCount = useCallback(async () => {
@@ -87,7 +112,7 @@ export default function StoreHeader({
       return;
     }
     try {
-      const res = await chatService.listConversations();
+      const res = await chatService.listConversations(sellerChatStoreId);
       if (res.success && Array.isArray(res.data)) {
         const total = res.data.reduce((sum, c) => sum + (c.unreadCount || 0), 0);
         setUnreadChatCount(total);
@@ -95,7 +120,7 @@ export default function StoreHeader({
     } catch {
       // ignore
     }
-  }, [isLoggedIn]);
+  }, [isLoggedIn, sellerChatStoreId]);
 
   useEffect(() => {
     fetchUnreadCount();
@@ -103,10 +128,17 @@ export default function StoreHeader({
 
   // Lắng nghe tin nhắn mới qua WebSocket để phát chuông, hiện Toast và cộng dồn số lượng
   useChatSocket({
+    storeId: sellerChatStoreId,
     onMessageReceived: (msg: any) => {
       const senderId = String(msg?.senderId || '');
       const myId = String(user?.id || (user as any)?._id || (user as any)?.sub || '');
-      if (senderId && senderId === myId) return;
+      const storeIds = sellerChatStoreId ? sellerChatStoreId.split(',') : [];
+      if ((senderId && senderId === myId) || (isSeller && (msg?.senderType === 'BUSINESS' || storeIds.includes(senderId)))) return;
+
+      const isChatPage = pathname.startsWith('/account/messages') || pathname.startsWith('/seller/chat');
+      if (isChatPage) {
+        return;
+      }
 
       // 1. Phát tiếng chuông báo tin nhắn đến
       playChatChimeSound();
@@ -115,24 +147,23 @@ export default function StoreHeader({
       setUnreadChatCount((prev) => prev + 1);
 
       // 3. Hiển thị Toast thông báo nếu người dùng không ở trang chat
-      const isChatPage = pathname.startsWith('/account/messages') || pathname.startsWith('/seller/chat');
-      if (!isChatPage) {
-        const senderName = msg?.senderName || 'Người bán';
-        const rawContent = msg?.content || '';
-        const snippet = typeof rawContent === 'string' && rawContent.trim()
-          ? (rawContent.length > 60 ? rawContent.slice(0, 60) + '...' : rawContent)
-          : (msg?.messageType === 'IMAGE' ? '[Đã gửi một hình ảnh]' : 'Bạn có một tin nhắn mới');
+      const senderName = msg?.senderName || 'Người bán';
+      const rawContent = msg?.content || '';
+      const snippet = typeof rawContent === 'string' && rawContent.trim()
+        ? (rawContent.length > 60 ? rawContent.slice(0, 60) + '...' : rawContent)
+        : (msg?.messageType === 'IMAGE' ? '[Đã gửi một hình ảnh]' : 'Bạn có một tin nhắn mới');
 
-        showToast({
-          title: `Tin nhắn từ ${senderName}`,
-          message: snippet,
-          type: 'info',
-          actionUrl: chatUrl,
-          actionLabel: 'Xem ngay',
-          duration: 5000,
-          playSound: false,
-        });
-      }
+      showToast({
+        title: `Tin nhắn từ ${senderName}`,
+        message: snippet,
+        type: 'info',
+        actionUrl: msg?.conversationId
+          ? `${isSeller ? '/seller/chat' : '/account/messages'}?conversationId=${msg.conversationId}`
+          : chatUrl,
+        actionLabel: 'Xem ngay',
+        duration: 5000,
+        playSound: false,
+      });
     },
     onMessageRead: () => {
       fetchUnreadCount();
@@ -234,10 +265,10 @@ export default function StoreHeader({
       (user.role === 'PLATFORM_ADMIN'
         ? 'Super Admin'
         : user.role === 'BUSINESS'
-        ? 'Chủ Doanh Nghiệp'
-        : user.email
-        ? user.email.split('@')[0]
-        : 'Khách Hàng')
+          ? 'Chủ Doanh Nghiệp'
+          : user.email
+            ? user.email.split('@')[0]
+            : 'Khách Hàng')
     );
   }, [user]);
 
@@ -246,7 +277,7 @@ export default function StoreHeader({
     if (isAdmin) return 'Super Admin';
     if (user.role === 'BUSINESS') return 'Chủ Doanh Nghiệp';
     if (user.role === 'DELIVERY_STAFF' || user.role === 'SHIPPER') return 'Bưu Tá HuKi';
-    if (user.role === 'USER') return 'Độc Giả HUKI';
+    if (user.role === 'USER') return 'Độc Giả Cá Nhân';
     return user.role || 'Hội viên';
   }, [user, isAdmin]);
 
@@ -356,9 +387,9 @@ export default function StoreHeader({
   }, []);
 
   return (
-    <header className="sticky top-0 z-40 bg-[var(--theme-surface,#ffffff)] border-b border-[var(--theme-border,#e8e5df)] shadow-2xs shrink-0 transition-colors duration-200">
+    <header className="sticky top-0 z-40 bg-[var(--theme-surface,#ffffff)] border-b border-[var(--theme-border,#e8e5df)] shadow-2xs shrink-0 transition-colors duration-200 max-w-full">
       {/* Top Utility Bar (h-[28px]) - Ẩn trên mobile để chống vỡ/tràn 2 dòng */}
-      <div className="hidden md:flex h-[28px] bg-[var(--theme-header-top,#003b2b)] text-[var(--theme-header-top-text,#ffffff)] text-[10.5px] px-4 md:px-6 items-center justify-between font-medium shrink-0 whitespace-nowrap transition-colors duration-200">
+      <div className="hidden lg:flex h-[28px] bg-[var(--theme-header-top,#003b2b)] text-[var(--theme-header-top-text,#ffffff)] text-[10.5px] px-4 lg:px-6 items-center justify-between font-medium shrink-0 whitespace-nowrap transition-colors duration-200">
         <div className="flex items-center gap-3">
           <span className="flex items-center gap-1">
             <span className="material-symbols-outlined text-[13px] text-[var(--theme-header-top-accent,#94f5d6)]">verified_user</span>
@@ -367,7 +398,7 @@ export default function StoreHeader({
           <span className="opacity-40">|</span>
           <span className="flex items-center gap-1">
             <span className="material-symbols-outlined text-[13px] text-[var(--theme-header-top-accent,#94f5d6)]">support_agent</span>
-            Hotline: 1900 8866 (8:00 - 21:00)
+            Hotline:037 2212 378 (8:00 - 21:00)
           </span>
         </div>
         <div className="flex items-center gap-3 whitespace-nowrap">
@@ -399,10 +430,10 @@ export default function StoreHeader({
           {isAdmin ? (
             <Link
               href="/admin"
-              className="hover:text-amber-200 transition-all flex items-center gap-1.5 font-bold text-amber-300 bg-white/10 hover:bg-white/20 px-2.5 py-0.5 rounded-full border border-amber-400/40 text-[11px] shadow-xs"
+              className="hover:text-amber-200 transition-colors flex items-center gap-1 font-semibold text-amber-300 whitespace-nowrap"
               title="Mở Bảng Điều Hành Quản Trị Hệ Thống HuKi"
             >
-              <span className="material-symbols-outlined text-[13px] text-amber-300">admin_panel_settings</span>
+              <span className="material-symbols-outlined text-[12px] text-amber-300">admin_panel_settings</span>
               <span>Bảng Quản Trị Sàn</span>
             </Link>
           ) : (
@@ -420,7 +451,7 @@ export default function StoreHeader({
       </div>
 
       {/* Main Header Bar (h-[50px] sm:h-[52px]) */}
-      <div className="h-[50px] sm:h-[52px] w-full flex items-center justify-between px-2 sm:px-4 md:px-6 shrink-0">
+      <div className="h-[50px] sm:h-[52px] w-full max-w-full relative flex items-center justify-between px-2 sm:px-4 md:px-6 shrink-0">
         {/* Left: Sidebar Toggle & Brand Typography */}
         <div className="flex items-center gap-1.5 sm:gap-2">
           {/* Hamburger / Sidebar Toggle */}
@@ -442,9 +473,7 @@ export default function StoreHeader({
           </button>
 
           <Link href="/" className="flex flex-col group select-none shrink-0 pl-1">
-            <span className="font-editorial text-sm sm:text-base md:text-xl font-black tracking-tight text-[var(--theme-primary,#003b2b)] leading-none">
-              HUKI EBOOK
-            </span>
+            <HukiLogo variant="dark" className="h-5 sm:h-6 w-auto" priority />
             <span className="text-[7px] sm:text-[8px] uppercase tracking-widest text-[#006953] font-bold mt-0.5">
               Sách Số &amp; Sách In
             </span>
@@ -660,63 +689,77 @@ export default function StoreHeader({
         </div>
 
         {/* Right Action Icons & User Account */}
-        <div className="flex items-center gap-1 sm:gap-2 shrink-0">
-          {/* Cart Icon */}
+        <div className="flex items-center gap-0.5 sm:gap-1.5 shrink-0">
+          {/* Mobile Search Toggle (BUG-022: Visible only on < md) */}
+          <button
+            type="button"
+            onClick={() => setIsMobileSearchOpen((prev) => !prev)}
+            className="md:hidden w-9 h-9 rounded-full hover:bg-slate-100 dark:hover:bg-zinc-800 flex items-center justify-center text-slate-700 dark:text-zinc-200 hover:text-[#00875A] active:scale-90 transition-all cursor-pointer shrink-0"
+            title="Tìm kiếm tác phẩm, tác giả..."
+            aria-label="Tìm kiếm"
+          >
+            <span className="material-symbols-outlined text-[20px]">
+              {isMobileSearchOpen ? 'close' : 'search'}
+            </span>
+          </button>
+
+          {/* Cart Icon - Standardized Ghost Icon */}
           <Link
             href="/cart"
-            className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg sm:rounded-xl border border-[var(--theme-border,#e8e5df)] hover:border-[var(--theme-primary,#003b2b)] flex items-center justify-center text-[var(--theme-text,#17201f)] hover:text-[var(--theme-primary,#003b2b)] hover:bg-[var(--theme-secondary-subtle,#f2fbf9)] transition-all relative shrink-0"
+            prefetch={false}
+            className="w-9 h-9 sm:w-9.5 sm:h-9.5 rounded-full hover:bg-slate-100 dark:hover:bg-zinc-800 flex items-center justify-center text-slate-700 dark:text-zinc-200 hover:text-[#00875A] transition-all relative shrink-0 active:scale-90"
             title="Giỏ hàng HUKI"
           >
-            <span className="material-symbols-outlined text-[18px] sm:text-[20px]">shopping_cart</span>
+            <span className="material-symbols-outlined text-[20px] sm:text-[21px]">shopping_cart</span>
             {totalItemsCount > 0 && (
-              <span className="absolute -top-1.5 -right-1.5 bg-[#003b2b] text-white text-[9px] font-bold w-4 h-4 rounded-full flex items-center justify-center shadow-xs">
+              <span className="absolute -top-0.5 -right-0.5 bg-[#00875A] text-white text-[9px] font-bold min-w-4 h-4 px-1 rounded-full flex items-center justify-center shadow-xs ring-2 ring-white dark:ring-zinc-900 pointer-events-none">
                 {totalItemsCount > 99 ? '99+' : totalItemsCount}
               </span>
             )}
           </Link>
 
           {/* Universal Notification Bell */}
-          {isLoggedIn && (
+          {isMounted && isLoggedIn && (
             <UniversalNotificationBell variant="user" />
           )}
 
-          {/* Chat / Tin Nhắn - Opens in New Tab */}
-          {isLoggedIn && (
+          {/* Chat / Tin Nhắn - Standardized Ghost Icon */}
+          {isMounted && isLoggedIn && (
             <Link
               href={chatUrl}
+              prefetch={false}
               target="_blank"
               rel="noopener noreferrer"
-              className="relative flex items-center justify-center sm:gap-1.5 w-8 h-8 sm:w-auto sm:px-3 sm:py-1.5 rounded-lg sm:rounded-full border border-[var(--theme-border,#e8e5df)] hover:border-[var(--theme-primary,#003b2b)] bg-white dark:bg-zinc-900 text-[var(--theme-text,#17201f)] hover:text-[var(--theme-primary,#003b2b)] hover:bg-[var(--theme-secondary-subtle,#f2fbf9)] transition-all cursor-pointer shadow-2xs group shrink-0"
+              className="relative flex items-center justify-center w-9 h-9 sm:w-9.5 sm:h-9.5 rounded-full hover:bg-slate-100 dark:hover:bg-zinc-800 text-slate-700 dark:text-zinc-200 hover:text-[#00875A] transition-all cursor-pointer group shrink-0 active:scale-90"
               title={isSeller ? "Hộp thư Chat Kênh Người Bán (Mở tab mới)" : "Tin nhắn của bạn (Mở tab mới)"}
               aria-label="Tin nhắn"
             >
-              <span className="material-symbols-outlined text-[18px] sm:text-[19px] text-[var(--theme-primary,#003b2b)]">
+              <span className="material-symbols-outlined text-[20px] sm:text-[21px]">
                 chat
               </span>
-              <span className="hidden sm:inline-block text-xs font-semibold whitespace-nowrap text-[var(--theme-text,#17201f)] group-hover:text-[var(--theme-primary,#003b2b)] transition-colors">
-                Tin nhắn
-              </span>
               {unreadChatCount > 0 && (
-                <span className="absolute -top-1.5 -right-1.5 bg-[#dc2626] text-white text-[9px] font-bold min-w-4 h-4 px-1 rounded-full flex items-center justify-center shadow-xs">
+                <span className="absolute -top-0.5 -right-0.5 bg-rose-600 text-white text-[9px] font-bold min-w-4 h-4 px-1 rounded-full flex items-center justify-center shadow-xs ring-2 ring-white dark:ring-zinc-900 pointer-events-none">
                   {unreadChatCount > 99 ? '99+' : unreadChatCount}
                 </span>
               )}
             </Link>
           )}
 
-          {/* User Account / Auth Buttons */}
-          {isLoggedIn ? (
+          {/* User Account / Auth Buttons - Standardized Profile Button */}
+          {!isMounted || isLoading ? (
+            <div className="h-9 w-9 sm:w-24 bg-slate-100 dark:bg-zinc-800/60 animate-pulse rounded-full shrink-0" />
+          ) : isLoggedIn ? (
             <div ref={userMenuRef} className="relative shrink-0">
               <button
                 onClick={() => setShowUserMenu(!showUserMenu)}
-                className="flex items-center gap-1 sm:gap-2 p-1 sm:p-1.5 sm:pl-1.5 sm:pr-2.5 rounded-full border border-[var(--theme-border,#e8e5df)] hover:border-[var(--theme-primary,#003b2b)] hover:bg-[var(--theme-secondary-subtle,#f2fbf9)] transition-all cursor-pointer shadow-2xs group shrink-0"
+                className="flex items-center gap-1.5 sm:gap-2 h-9 sm:h-9.5 p-0.5 sm:pl-1 sm:pr-2.5 rounded-full hover:bg-slate-100 dark:hover:bg-zinc-800 transition-all cursor-pointer group shrink-0 active:scale-95"
                 title="Tài khoản cá nhân"
               >
                 <UserAvatar user={user} size="sm" />
-                <span className="hidden sm:inline-block text-xs font-bold text-[var(--theme-text,#17201f)] group-hover:text-[var(--theme-primary,#003b2b)] max-w-[100px] md:max-w-[130px] truncate transition-colors">
+                <span className="hidden sm:inline-block text-xs font-bold text-slate-800 dark:text-zinc-100 group-hover:text-[#00875A] max-w-[100px] md:max-w-[130px] truncate transition-colors">
                   {userDisplayName}
                 </span>
-                <span className="material-symbols-outlined text-sm sm:text-base text-[var(--theme-text-muted,#6b7280)] group-hover:text-[var(--theme-primary,#003b2b)] transition-colors hidden sm:inline-block">
+                <span className="material-symbols-outlined text-sm sm:text-base text-slate-400 group-hover:text-[#00875A] transition-colors hidden sm:inline-block">
                   arrow_drop_down
                 </span>
               </button>
@@ -731,32 +774,6 @@ export default function StoreHeader({
                       {roleLabel}
                     </span>
                   </div>
-
-                  {/* Super Admin Top Showcase Card */}
-                  {isAdmin && (
-                    <div className="p-2.5 mx-1 mt-1.5 mb-1.5 rounded-xl bg-slate-900 border border-slate-800 text-white shadow-xs">
-                      <div className="flex items-center justify-between mb-1">
-                        <span className="text-[10px] font-black uppercase tracking-wider text-emerald-300 flex items-center gap-1">
-                          <span className="material-symbols-outlined text-[14px] text-amber-300">admin_panel_settings</span>
-                          HỆ THỐNG QUẢN TRỊ
-                        </span>
-                        <span className="text-[8.5px] font-black uppercase px-1.5 py-0.5 rounded bg-amber-400 text-zinc-950 font-sans tracking-wide">
-                          SUPER ADMIN
-                        </span>
-                      </div>
-                      <p className="text-[11px] text-emerald-200/80 mb-2 leading-tight">
-                        Tài khoản toàn quyền quản trị và vận hành sàn thương mại.
-                      </p>
-                      <Link
-                        href="/admin"
-                        onClick={() => setShowUserMenu(false)}
-                        className="w-full flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-lg bg-amber-400 hover:bg-amber-300 text-zinc-950 font-bold text-xs transition-colors shadow-xs"
-                      >
-                        <span className="material-symbols-outlined text-sm">dashboard</span>
-                        <span>Mở Bảng Điều Hành Admin</span>
-                      </Link>
-                    </div>
-                  )}
 
                   <div className="py-1 space-y-0.5">
                     <Link
@@ -809,6 +826,7 @@ export default function StoreHeader({
 
                     <Link
                       href={chatUrl}
+                      prefetch={false}
                       target="_blank"
                       rel="noopener noreferrer"
                       onClick={() => setShowUserMenu(false)}
@@ -835,30 +853,17 @@ export default function StoreHeader({
 
                     <div className="pt-1">
                       {isAdmin ? (
-                        <div className="space-y-1">
-                          <Link
-                            href="/admin/businesses"
-                            onClick={() => setShowUserMenu(false)}
-                            className="flex items-center justify-between px-3 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-950 font-bold border border-emerald-200/80 transition-colors"
-                          >
-                            <div className="flex items-center gap-2.5">
-                              <span className="material-symbols-outlined text-base text-[#003B2B]">corporate_fare</span>
-                              <span>Quản Trị Doanh Nghiệp NXB</span>
-                            </div>
-                            <span className="material-symbols-outlined text-sm text-[#003B2B]">chevron_right</span>
-                          </Link>
-                          <Link
-                            href="/admin/maintenance"
-                            onClick={() => setShowUserMenu(false)}
-                            className="flex items-center justify-between px-3 py-2 rounded-xl bg-slate-50 hover:bg-slate-100 text-slate-900 font-bold border border-slate-200 transition-colors"
-                          >
-                            <div className="flex items-center gap-2.5">
-                              <span className="material-symbols-outlined text-base text-slate-700">build</span>
-                              <span>Bảo Trì &amp; Vận Hành Sàn</span>
-                            </div>
-                            <span className="material-symbols-outlined text-sm text-slate-500">chevron_right</span>
-                          </Link>
-                        </div>
+                        <Link
+                          href="/admin"
+                          onClick={() => setShowUserMenu(false)}
+                          className="flex items-center justify-between px-3 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-zinc-950 font-bold transition-colors shadow-xs"
+                        >
+                          <div className="flex items-center gap-2.5">
+                            <span className="material-symbols-outlined text-base">dashboard</span>
+                            <span>Bảng Điều Hành Admin</span>
+                          </div>
+                          <span className="material-symbols-outlined text-sm">chevron_right</span>
+                        </Link>
                       ) : user?.business?.status === 'PENDING_APPROVAL' ? (
                         <Link
                           href="/seller/pending"
@@ -891,13 +896,13 @@ export default function StoreHeader({
                         <Link
                           href="/seller/dashboard"
                           onClick={() => setShowUserMenu(false)}
-                          className="flex items-center justify-between px-3 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-950 font-bold border border-emerald-200/80 transition-colors"
+                          className="flex items-center justify-between px-3 py-2.5 rounded-xl bg-[#003B2B] hover:bg-[#005140] text-white font-bold transition-colors shadow-xs"
                         >
                           <div className="flex items-center gap-2.5">
-                            <span className="material-symbols-outlined text-base text-[#003B2B]">dashboard</span>
+                            <span className="material-symbols-outlined text-base text-emerald-300">dashboard</span>
                             <span>Kênh Quản Trị Người Bán</span>
                           </div>
-                          <span className="material-symbols-outlined text-sm text-[#003B2B]">chevron_right</span>
+                          <span className="material-symbols-outlined text-sm text-emerald-200">chevron_right</span>
                         </Link>
                       ) : (
                         <Link
@@ -930,25 +935,50 @@ export default function StoreHeader({
               )}
             </div>
           ) : (
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1 sm:gap-2">
               <Link
                 href="/auth/login"
-                className="px-3 py-1.5 rounded-xl text-xs font-bold text-[var(--theme-primary,#003b2b)] border border-[var(--theme-primary,#003b2b)]/30 hover:bg-[var(--theme-secondary-subtle,#f2fbf9)] transition-all flex items-center gap-1"
+                className="px-2 sm:px-3 py-1 sm:py-1.5 rounded-xl text-xs font-bold text-[var(--theme-primary,#003b2b)] border border-[var(--theme-primary,#003b2b)]/30 hover:bg-[var(--theme-secondary-subtle,#f2fbf9)] transition-all flex items-center gap-1 shrink-0"
               >
-                <span className="material-symbols-outlined text-base">login</span>
-                <span>Đăng Nhập</span>
+                <span className="material-symbols-outlined text-[17px] sm:text-base">login</span>
+                <span className="text-[11px] sm:text-xs">Đăng Nhập</span>
               </Link>
               <Link
                 href="/auth/register"
-                className="px-3 py-1.5 rounded-xl text-xs font-bold text-white bg-[#003b2b] hover:bg-[#00281d] transition-all shadow-xs flex items-center gap-1"
+                className="hidden xs:flex px-2 sm:px-3 py-1 sm:py-1.5 rounded-xl text-xs font-bold text-white bg-[#003b2b] hover:bg-[#00281d] transition-all shadow-xs items-center gap-1 shrink-0"
               >
-                <span className="material-symbols-outlined text-base">person_add</span>
+                <span className="material-symbols-outlined text-[17px] sm:text-base">person_add</span>
                 <span className="hidden sm:inline">Đăng Ký</span>
               </Link>
             </div>
           )}
         </div>
       </div>
+
+      {/* Mobile Search Expandable Bar (BUG-022) */}
+      {isMobileSearchOpen && (
+        <div className="md:hidden px-3 py-2 bg-[var(--theme-surface,#ffffff)] border-b border-[var(--theme-border,#e8e5df)] shadow-sm animate-fade-in-down">
+          <form onSubmit={(e) => { handleSearch(e); setIsMobileSearchOpen(false); }}>
+            <div className="flex items-center bg-[var(--theme-surface-subtle,#f8f6f1)] border border-[var(--theme-border,#e8e5df)] rounded-lg px-2.5 py-1.5 focus-within:border-[var(--theme-primary,#003b2b)] focus-within:ring-1 focus-within:ring-[var(--theme-primary,#003b2b)]/20">
+              <span className="material-symbols-outlined text-[var(--theme-text-muted,#6b7280)] text-sm mr-1.5 shrink-0">search</span>
+              <input
+                type="text"
+                placeholder="Tìm tác phẩm, tác giả, ISBN, chủ đề..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                autoFocus
+                className="w-full bg-transparent border-none outline-none text-xs text-[var(--theme-text,#17201f)]"
+              />
+              <button
+                type="submit"
+                className="bg-[#003b2b] text-white px-2.5 py-1 rounded text-xs font-semibold shrink-0 ml-1 cursor-pointer"
+              >
+                Tìm
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </header>
   );
 }

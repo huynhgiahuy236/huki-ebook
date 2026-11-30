@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useCallback, useMemo } from "react";
+import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCart } from "@/ui/context/CartContext";
@@ -9,10 +9,13 @@ import { useToast } from "@/ui/context/ToastContext";
 import { addressApi } from "@/ui/api/addressApi";
 import { cartApi } from "@/ui/api/cartApi";
 import { checkoutApi } from "@/ui/api/checkoutApi";
+import { flashSaleApi, invalidateFlashSaleCache } from "@/ui/api/flashSaleApi";
+import BookCover from "@/ui/components/common/BookCover";
 import { paymentApi } from "@/ui/api/paymentApi";
 import { voucherApi } from "@/ui/api/voucherApi";
 import { tokenStorage } from "@/ui/api/tokenStorage";
 import { realtimeSyncBus } from "@/ui/services/realtimeSyncBus";
+import { useFlashSaleRealtimeSync } from "@/ui/hooks/useFlashSaleRealtimeSync";
 import CustomLocationSelector from "@/ui/components/common/CustomLocationSelector";
 import AddressMapPreview from "@/ui/components/common/AddressMapPreview";
 import PaymentCountdownModal from "@/ui/components/checkout/PaymentCountdownModal";
@@ -26,18 +29,25 @@ import PaymentCountdownModal from "@/ui/components/checkout/PaymentCountdownModa
 export default function CheckoutPage() {
   const router = useRouter();
   const { user, isLoggedIn, isLoading: authLoading } = (useAuth() || {}) as any;
+  const [suspendedBookIds, setSuspendedBookIds] = useState<string[]>([]);
   const {
     cartItems = [],
     checkedSubtotal = 0,
     checkedItemsCount = 0,
     hasPhysicalItems = false,
-    clearCart = () => {},
+    clearCart = () => { },
   } = (useCart() || {}) as any;
   const { showToast } = useToast();
 
   const [paymentMethod, setPaymentMethod] = useState<string>("COD");
   const [shippingMethod, setShippingMethod] = useState<string>("standard");
   const [useVatInvoice, setUseVatInvoice] = useState<boolean>(false);
+  const [vatInvoiceData, setVatInvoiceData] = useState({
+    companyName: "",
+    taxCode: "",
+    companyAddress: "",
+    invoiceEmail: "",
+  });
   const [note, setNote] = useState<string>("");
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [isLoadingSession, setIsLoadingSession] = useState<boolean>(false);
@@ -77,13 +87,15 @@ export default function CheckoutPage() {
   const [directItem, setDirectItem] = useState<any>(null);
 
   // GUEST GUARD: Redirect to login if not authenticated, then redirect back to checkout
+  const hasRedirectedRef = React.useRef(false);
   useEffect(() => {
     // Wait for auth to finish loading
     if (authLoading === undefined || authLoading === true) return;
 
-    if (!isLoggedIn) {
-      // Save current URL to return after login
+    if (!isLoggedIn && !hasRedirectedRef.current) {
+      hasRedirectedRef.current = true;
       const currentPath = typeof window !== 'undefined' ? window.location.pathname + window.location.search : '/checkout';
+      if (currentPath.startsWith('/auth/login')) return;
       sessionStorage.setItem('huki_login_redirect', currentPath);
       router.replace('/auth/login?redirect=' + encodeURIComponent(currentPath));
     }
@@ -124,20 +136,72 @@ export default function CheckoutPage() {
     return (cartItems || []).filter((i: any) => i.checked);
   }, [isDirectMode, directItem, cartItems]);
 
+  const hasSuspendedItem = useMemo(
+    () =>
+      checkedItems.some((item: any) =>
+        suspendedBookIds.includes(String(item.bookId || item.id))
+      ),
+    [checkedItems, suspendedBookIds]
+  );
+
+  useEffect(() => {
+    const unsub = realtimeSyncBus.subscribe((event: any) => {
+      if (event?.type === "BOOK_MODERATED") {
+        const bId = String((event.payload as any)?.bookId || "");
+        const action = (event.payload as any)?.action;
+        if (!bId) return;
+        if (action === "BLOCK") {
+          setSuspendedBookIds((prev) => (prev.includes(bId) ? prev : [...prev, bId]));
+          if (checkedItems.some((item: any) => String(item.bookId || item.id) === bId)) {
+            showToast(
+              {
+                title: "Tác phẩm vừa bị tạm khóa",
+                message: "Một sản phẩm bạn đang thanh toán vừa bị Ban Quản Trị tạm khóa lưu hành để kiểm duyệt.",
+              },
+              "warning"
+            );
+          }
+        } else if (action === "UNBLOCK") {
+          setSuspendedBookIds((prev) => prev.filter((id) => id !== bId));
+        }
+      }
+    });
+    return () => unsub();
+  }, [checkedItems, showToast]);
+
   const ebookItems = checkedItems.filter(
-    (i: any) => i.type === "ebook" || i.format === "DIGITAL" || (!i.format && i.type !== "physical") || i.format === "EBOOK"
+    (i: any) =>
+      i.type === "ebook" ||
+      i.format === "DIGITAL" ||
+      i.format === "EBOOK" ||
+      i.format === "BOTH" ||
+      i.type === "both" ||
+      i.type === "combo" ||
+      Boolean(i.hasEbook) ||
+      (!i.format && i.type !== "physical") ||
+      i.title?.toLowerCase().includes("ebook") ||
+      i.title?.toLowerCase().includes("combo")
   );
   const physicalItems = checkedItems.filter(
-    (i: any) => i.type === "physical" || i.format === "PHYSICAL" || (typeof i.format === "string" && i.format.toLowerCase().includes("giấy"))
+    (i: any) =>
+      i.type === "physical" ||
+      i.format === "PHYSICAL" ||
+      i.format === "BOTH" ||
+      i.type === "both" ||
+      i.type === "combo" ||
+      Boolean(i.hasPaper) ||
+      (typeof i.format === "string" && i.format.toLowerCase().includes("giấy"))
   );
+  const hasDigitalOrCombo = ebookItems.length > 0;
+  const isPurePhysical = checkedItems.length > 0 && !hasDigitalOrCombo;
   const effectiveHasPhysical = physicalItems.length > 0;
 
-  // Auto-switch payment method to ONLINE_PAYMENT if pure digital/ebook order
+  // Auto-switch payment method to ONLINE_PAYMENT if order cannot use COD (e.g. contains Ebook or Combo)
   useEffect(() => {
-    if (!effectiveHasPhysical && paymentMethod === "COD") {
+    if (!isPurePhysical && paymentMethod === "COD") {
       setPaymentMethod("ONLINE_PAYMENT");
     }
-  }, [effectiveHasPhysical, paymentMethod]);
+  }, [isPurePhysical, paymentMethod]);
 
   const rawSubtotal = useMemo(() => {
     return checkedItems.reduce(
@@ -149,41 +213,66 @@ export default function CheckoutPage() {
   const shippingFee = effectiveHasPhysical ? 30000 : 0;
   const grandTotal = rawSubtotal + shippingFee;
 
-  // Load user addresses if logged in
+  // Load user addresses with 2-way sync (Server API + LocalStorage persistence)
   const loadAddresses = useCallback(async () => {
-    if (!isLoggedIn) return;
-    try {
-      const res = await addressApi.getAddresses();
-      if (res.success && Array.isArray(res.data) && res.data.length > 0) {
-        setAddresses(res.data);
-        const defaultAddr = res.data.find((a: any) => a.isDefault) || res.data[0];
-        setSelectedAddressId(defaultAddr.id);
-        setAddressForm({
-          name: defaultAddr.name || user?.fullName || user?.name || "",
-          phone: defaultAddr.phone || user?.phone || "",
-          province: defaultAddr.province || "",
-          district: defaultAddr.district || "",
-          ward: defaultAddr.ward || "",
-          address: defaultAddr.address || "",
-          isDefault: defaultAddr.isDefault ?? true,
-        });
-        setShowNewAddressForm(false);
-      } else {
-        setAddresses([]);
-        setSelectedAddressId("");
-        setAddressForm({
-          name: user?.fullName || user?.name || "",
-          phone: user?.phone || "",
-          province: "",
-          district: "",
-          ward: "",
-          address: "",
-          isDefault: true,
-        });
-        setShowNewAddressForm(true);
+    let resolvedList: any[] = [];
+
+    // 1. Load from server API if logged in
+    if (isLoggedIn) {
+      try {
+        const res = await addressApi.getAddresses();
+        if (res.success && Array.isArray(res.data) && res.data.length > 0) {
+          resolvedList = res.data;
+          try {
+            window.localStorage.setItem("huki.user.addresses", JSON.stringify(res.data));
+          } catch { }
+        }
+      } catch (err) {
+        console.warn("[Checkout] Failed to load server addresses, trying local cache:", err);
       }
-    } catch {
-      // ignore
+    }
+
+    // 2. Fallback to localStorage if server returned empty or is offline
+    if (resolvedList.length === 0 && typeof window !== "undefined") {
+      try {
+        const saved = window.localStorage.getItem("huki.user.addresses");
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            resolvedList = parsed;
+          }
+        }
+      } catch { }
+    }
+
+    // 3. Set address state and active address
+    if (resolvedList.length > 0) {
+      setAddresses(resolvedList);
+      const defaultAddr = resolvedList.find((a: any) => a.isDefault) || resolvedList[0];
+      setSelectedAddressId(defaultAddr.id);
+      setAddressForm({
+        name: defaultAddr.name || user?.fullName || user?.name || "",
+        phone: defaultAddr.phone || user?.phone || "",
+        province: defaultAddr.province || "",
+        district: defaultAddr.district || "",
+        ward: defaultAddr.ward || "",
+        address: defaultAddr.address || "",
+        isDefault: Boolean(defaultAddr.isDefault),
+      });
+      setShowNewAddressForm(false);
+    } else {
+      setAddresses([]);
+      setSelectedAddressId("");
+      setAddressForm({
+        name: user?.fullName || user?.name || "",
+        phone: user?.phone || "",
+        province: "",
+        district: "",
+        ward: "",
+        address: "",
+        isDefault: true,
+      });
+      setShowNewAddressForm(true);
     }
   }, [isLoggedIn, user]);
 
@@ -206,10 +295,10 @@ export default function CheckoutPage() {
 
   const hasValidAddress = Boolean(
     activeAddress &&
-      activeAddress.name?.trim() &&
-      activeAddress.phone?.trim() &&
-      activeAddress.address?.trim() &&
-      activeAddress.province?.trim()
+    activeAddress.name?.trim() &&
+    activeAddress.phone?.trim() &&
+    activeAddress.address?.trim() &&
+    activeAddress.province?.trim()
   );
 
   // Voucher states (Shopee style) - from backend API
@@ -274,6 +363,18 @@ export default function CheckoutPage() {
             shipping: shippingFreeship,
             stores: storeMap,
           });
+
+          // Auto-apply voucher passed from Cart page
+          try {
+            const cartVoucherStr = sessionStorage.getItem('huki_cart_selected_voucher');
+            if (cartVoucherStr) {
+              const cartVoucher = JSON.parse(cartVoucherStr);
+              if (cartVoucher?.code) {
+                const found = platformDiscount.find((v: any) => v.code === cartVoucher.code) || cartVoucher;
+                handleApplyPlatformVoucher(found);
+              }
+            }
+          } catch { }
         }
       } catch (err) {
         console.warn("Failed to load wallet vouchers:", err);
@@ -350,7 +451,7 @@ export default function CheckoutPage() {
     }
   };
 
-  // Canonical store groups present in current checkout order
+  // Canonical store groups present in current checkout order (strictly grouped by storeId, SSOT from checkoutPreview)
   const storeGroups = useMemo(() => {
     const groups: {
       canonicalId: string;
@@ -360,86 +461,77 @@ export default function CheckoutPage() {
       subtotal: number;
     }[] = [];
 
-    // Map each bookId to actual server storeId from backend checkout preview
+    // Map each bookId(+format) and storeId to authoritative backend checkout preview group
     const serverBookStoreMap = new Map<string, string>();
+    const serverGroupInfoMap = new Map<string, { storeId: string; storeName?: string }>();
     (checkoutPreview?.groups || []).forEach((group: any) => {
+      const gStoreId = String(group.storeId || "").trim();
+      if (gStoreId) {
+        serverGroupInfoMap.set(gStoreId.toLowerCase(), {
+          storeId: gStoreId,
+          storeName: group.storeName,
+        });
+      }
       (group.items || []).forEach((item: any) => {
-        if (item.bookId) {
-          serverBookStoreMap.set(item.bookId, group.storeId);
+        if (item.bookId && gStoreId) {
+          serverBookStoreMap.set(`${item.bookId}:${item.format || ""}`, gStoreId);
+          serverBookStoreMap.set(item.bookId, gStoreId);
         }
       });
     });
 
     checkedItems.forEach((item: any) => {
-      const serverStoreId = item.bookId ? serverBookStoreMap.get(item.bookId) : undefined;
+      const itemFormat = item.apiFormat || (item.type === "ebook" ? "DIGITAL" : "PHYSICAL");
+      const serverStoreId = item.bookId
+        ? (serverBookStoreMap.get(`${item.bookId}:${itemFormat}`) || serverBookStoreMap.get(item.bookId))
+        : undefined;
 
-      const rawIds = [
-        serverStoreId,
-        item.storeId !== "huki-official" ? item.storeId : undefined,
-        item.businessId !== "huki-official" ? item.businessId : undefined,
-        item.book?.storeId !== "huki-official" ? item.book?.storeId : undefined,
-        item.book?.businessId !== "huki-official" ? item.book?.businessId : undefined,
-        item.store?.id,
-        item.store?.businessId,
-        item.book?.business?.id,
-      ]
-        .filter(Boolean)
-        .map((id: any) => String(id).toLowerCase());
+      // Resolve strict storeId (do NOT collapse distinct storeIds by businessId)
+      const strictStoreId = String(
+        serverStoreId ||
+        (item.storeId && item.storeId !== "huki-official" ? item.storeId : "") ||
+        (item.book?.storeId && item.book.storeId !== "huki-official" ? item.book.storeId : "") ||
+        item.store?.id ||
+        (item.businessId && item.businessId !== "huki-official" ? item.businessId : "") ||
+        (item.book?.businessId && item.book.businessId !== "huki-official" ? item.book.businessId : "") ||
+        "huki-official"
+      ).trim();
 
-      // Check if any raw ID or server ID matches a wallet store
-      const matchedWalletStore = walletStoresInfo.find((ws) =>
-        [ws.id, ws.businessId]
-          .filter(Boolean)
-          .some((id) => rawIds.includes(String(id).toLowerCase()))
+      const groupKey = strictStoreId.toLowerCase();
+      const serverGroupInfo = serverGroupInfoMap.get(groupKey);
+      const matchedWalletStore = walletStoresInfo.find(
+        (ws) =>
+          (ws.id && ws.id.toLowerCase() === groupKey) ||
+          (ws.businessId && ws.businessId.toLowerCase() === groupKey)
       );
 
-      if (matchedWalletStore) {
-        if (matchedWalletStore.id) rawIds.push(matchedWalletStore.id.toLowerCase());
-        if (matchedWalletStore.businessId) rawIds.push(matchedWalletStore.businessId.toLowerCase());
-      }
-
-      if (rawIds.length === 0) {
-        rawIds.push("huki-official");
-      }
-
-      let group = groups.find((g) => rawIds.some((id) => g.allIds.has(id)));
+      let group = groups.find((g) => g.canonicalId.toLowerCase() === groupKey);
       if (!group) {
-        const canonicalId = String(
-          matchedWalletStore?.id ||
-          matchedWalletStore?.businessId ||
-          serverStoreId ||
-          (item.storeId !== "huki-official" && item.storeId) ||
-          (item.book?.storeId !== "huki-official" && item.book?.storeId) ||
-          item.store?.id ||
-          (item.businessId !== "huki-official" && item.businessId) ||
-          (item.book?.businessId !== "huki-official" && item.book?.businessId) ||
-          "huki-official"
-        );
+        const genericNames = new Set(["Gian Hàng HUKI", "Gian hàng HUKI", "Gian Hàng Đối Tác"]);
+        const candidateNames = [
+          serverGroupInfo?.storeName,
+          matchedWalletStore?.name,
+          item.store?.name,
+          item.storeName,
+          item.book?.storeName,
+          item.book?.business?.displayName,
+          item.book?.business?.name,
+        ].filter((n) => n && !genericNames.has(String(n).trim()));
+
         const storeName =
-          matchedWalletStore?.name ||
-          item.store?.name ||
-          item.book?.business?.name ||
-          item.book?.business?.displayName ||
-          item.book?.publisher ||
-          (canonicalId !== "huki-official" ? `Gian hàng (${canonicalId.slice(0, 8)}...)` : "Gian hàng HUKI");
+          (candidateNames[0] ? String(candidateNames[0]).trim() : "") ||
+          (strictStoreId === "huki-official" ? "Nhà Sách HuKi Official" : "Gian Hàng Đối Tác");
 
         group = {
-          canonicalId,
+          canonicalId: serverGroupInfo?.storeId || strictStoreId,
           storeName,
-          allIds: new Set<string>(),
+          allIds: new Set<string>([groupKey]),
           items: [],
           subtotal: 0,
         };
+        if (matchedWalletStore?.id) group.allIds.add(matchedWalletStore.id.toLowerCase());
+        if (matchedWalletStore?.businessId) group.allIds.add(matchedWalletStore.businessId.toLowerCase());
         groups.push(group);
-      }
-
-      rawIds.forEach((id) => group!.allIds.add(id));
-      if (matchedWalletStore) {
-        if (matchedWalletStore.id) group.allIds.add(matchedWalletStore.id.toLowerCase());
-        if (matchedWalletStore.businessId) group.allIds.add(matchedWalletStore.businessId.toLowerCase());
-        if (group.storeName === "Gian hàng HUKI" || group.storeName.startsWith("Gian hàng (")) {
-          group.storeName = matchedWalletStore.name;
-        }
       }
 
       group.items.push(item);
@@ -726,6 +818,36 @@ export default function CheckoutPage() {
     }
   };
 
+  const [flashSaleSyncTick, setFlashSaleSyncTick] = useState(0);
+  const hadFlashSaleInPreviewRef = useRef(false);
+
+  const checkoutBookIds = useMemo(
+    () =>
+      checkedItems
+        .map((it: any) => String(it.bookId || it.id || ""))
+        .filter(Boolean),
+    [checkedItems],
+  );
+
+  useFlashSaleRealtimeSync({
+    enabled: isLoggedIn && checkoutBookIds.length > 0,
+    bookIds: checkoutBookIds,
+    onUpdate: (evtPayload) => {
+      invalidateFlashSaleCache();
+      setFlashSaleSyncTick((n) => n + 1);
+      if (evtPayload?.eventType === "flash_sale.early_ending_scheduled") {
+        showToast(
+          {
+            title: "Flash Sale sắp kết thúc sớm!",
+            message:
+              "Khung giờ Flash Sale chỉ còn 5 phút. Vui lòng hoàn tất thanh toán trước khi giá ưu đãi đóng lại.",
+          },
+          "warning",
+        );
+      }
+    },
+  });
+
   // Trigger checkout preview with vouchers
   useEffect(() => {
     if (!isLoggedIn || checkedItems.length === 0) return;
@@ -744,17 +866,17 @@ export default function CheckoutPage() {
         const shippingVoucherCode = appliedShippingVoucher?.code;
 
         const payload: any = {
-          addressId: selectedAddressId || undefined,
+          addressId: effectiveHasPhysical ? (selectedAddressId || undefined) : undefined,
           shippingAddress:
             !selectedAddressId && effectiveHasPhysical && activeAddress
               ? {
-                  recipientName: activeAddress.name || user?.fullName || "Khách Hàng",
-                  phone: activeAddress.phone || user?.phone || "0988123456",
-                  line1: activeAddress.address || "",
-                  ward: activeAddress.ward || "",
-                  district: activeAddress.district || "",
-                  province: activeAddress.province || "",
-                }
+                recipientName: activeAddress.name || user?.fullName || "Khách Hàng",
+                phone: activeAddress.phone || user?.phone || "0988123456",
+                line1: activeAddress.address || "",
+                ward: activeAddress.ward || "",
+                district: activeAddress.district || "",
+                province: activeAddress.province || "",
+              }
               : undefined,
           note: note.trim() || undefined,
           platformVoucherCode,
@@ -764,23 +886,45 @@ export default function CheckoutPage() {
         };
 
         if (isDirectMode && directItem) {
+          const isUUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(directItem.bookId || directItem.id);
+          if (!isUUID) {
+            return;
+          }
           payload.directItem = {
             bookId: directItem.bookId || directItem.id,
             format:
-              directItem.format === "DIGITAL" || directItem.type === "ebook"
-                ? "DIGITAL"
-                : "PHYSICAL",
+              directItem.format === "BOTH" || directItem.type === "hybrid"
+                ? "BOTH"
+                : directItem.format === "DIGITAL" || directItem.type === "ebook"
+                  ? "DIGITAL"
+                  : "PHYSICAL",
             quantity: Number(directItem.quantity) || 1,
           };
         } else {
           payload.cartItemIds = checkedItems
             .map((it: any) => it.id)
-            .filter(Boolean);
+            .filter((id: any) => typeof id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id));
         }
 
         const res = await checkoutApi.previewCheckout(payload);
 
         if (isMounted && res.success && res.data?.sessionId) {
+          const nextHasFlashSale = Boolean(
+            res.data.groups?.some((g: any) =>
+              g.items?.some((it: any) => Boolean(it.isFlashSale)),
+            ),
+          );
+          if (hadFlashSaleInPreviewRef.current && !nextHasFlashSale && flashSaleSyncTick > 0) {
+            showToast(
+              {
+                title: "Giá Flash Sale đã cập nhật",
+                message:
+                  "Ưu đãi Flash Sale cho sản phẩm vừa kết thúc. Hệ thống đã tự động tính lại tổng thanh toán theo giá hiện hành.",
+              },
+              "warning",
+            );
+          }
+          hadFlashSaleInPreviewRef.current = nextHasFlashSale;
           setSessionId(res.data.sessionId);
           setCheckoutPreview(res.data);
         }
@@ -803,12 +947,14 @@ export default function CheckoutPage() {
     directItem?.format,
     directItem?.quantity,
     checkedItems.length,
+    checkedItems.map((i: any) => i.id).join(','),
     effectiveHasPhysical,
     selectedAddressId,
     note,
     appliedPlatformVoucher?.code,
     appliedShippingVoucher?.code,
     JSON.stringify(appliedStoreVouchers),
+    flashSaleSyncTick,
   ]);
 
   const serverUnitPrices = useMemo(() => {
@@ -829,9 +975,9 @@ export default function CheckoutPage() {
     checkoutPreview?.storeDiscountTotal !== undefined && checkoutPreview?.storeDiscountTotal !== null
       ? Number(checkoutPreview.storeDiscountTotal)
       : storeGroups.reduce((sum, g) => {
-          const v = appliedStoreVouchers[g.canonicalId];
-          return sum + (Number(v?.discount) || 0);
-        }, 0);
+        const v = appliedStoreVouchers[g.canonicalId];
+        return sum + (Number(v?.discount) || 0);
+      }, 0);
 
   const effectiveDiscountTotal =
     checkoutPreview?.discountTotal !== undefined && checkoutPreview?.discountTotal !== null
@@ -870,60 +1016,97 @@ export default function CheckoutPage() {
 
   const handleSaveNewAddress = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!addressForm.name || !addressForm.phone || !addressForm.address) {
+    if (
+      !addressForm.name.trim() ||
+      !addressForm.phone.trim() ||
+      !addressForm.address.trim() ||
+      !addressForm.province.trim() ||
+      !addressForm.ward.trim()
+    ) {
       showToast(
         {
           title: "Thông tin chưa đầy đủ",
-          message: "Vui lòng điền đầy đủ họ tên, số điện thoại và địa chỉ giao hàng.",
+          message: "Vui lòng điền đầy đủ họ tên, số điện thoại, Tỉnh/Thành phố, Phường/Xã và địa chỉ chi tiết.",
         },
         "warning"
       );
       return;
     }
 
+    let savedId = `addr-${Date.now()}`;
+    let newAddrRecord: any = {
+      id: savedId,
+      name: addressForm.name.trim(),
+      phone: addressForm.phone.trim(),
+      province: addressForm.province.trim(),
+      district: (addressForm.district || addressForm.ward).trim(),
+      ward: addressForm.ward.trim(),
+      address: addressForm.address.trim(),
+      isDefault: Boolean(addressForm.isDefault),
+    };
+
     if (isLoggedIn) {
       try {
         const res = await addressApi.createAddress({
-          name: addressForm.name.trim(),
-          phone: addressForm.phone.trim(),
-          province: addressForm.province.trim(),
-          district: addressForm.district.trim(),
-          ward: addressForm.ward.trim(),
-          address: addressForm.address.trim(),
-          isDefault: addressForm.isDefault,
+          name: newAddrRecord.name,
+          phone: newAddrRecord.phone,
+          province: newAddrRecord.province,
+          district: newAddrRecord.district,
+          ward: newAddrRecord.ward,
+          address: newAddrRecord.address,
+          isDefault: newAddrRecord.isDefault,
         });
 
         if (res.success && res.data) {
+          savedId = res.data.id;
+          newAddrRecord = res.data;
+        } else if (!res.success && res.error?.statusCode && res.error.statusCode < 500) {
           showToast(
             {
-              title: "Lưu địa chỉ thành công",
-              message: "Địa chỉ giao hàng mới đã được thêm vào sổ địa chỉ.",
+              title: "Địa chỉ chưa hợp lệ",
+              message: res.error.message || "Vui lòng kiểm tra lại số điện thoại và thông tin địa chỉ.",
             },
-            "success"
+            "error"
           );
-          await loadAddresses();
-          setSelectedAddressId(res.data.id);
-          setShowNewAddressForm(false);
-          setShowAddressList(false);
           return;
         }
-      } catch {
-        // Fallback
+      } catch (err) {
+        console.warn("[Checkout] Failed to persist address to server, saving locally:", err);
       }
+    }
+
+    // Always persist to localStorage for 2-way sync with /profile/addresses
+    const nextList = [newAddrRecord, ...addresses.filter((a: any) => a.id !== savedId)];
+    setAddresses(nextList);
+    setSelectedAddressId(savedId);
+    if (typeof window !== "undefined") {
+      try {
+        window.localStorage.setItem("huki.user.addresses", JSON.stringify(nextList));
+      } catch { }
     }
 
     setShowNewAddressForm(false);
     setShowAddressList(false);
     showToast(
       {
-        title: "Cập nhật địa chỉ",
-        message: "Đã cập nhật thông tin nhận hàng cho đơn này.",
+        title: "Lưu địa chỉ thành công",
+        message: "Địa chỉ giao hàng đã được lưu và áp dụng cho các lần mua sau.",
       },
       "success"
     );
   };
 
   const handlePlaceOrder = async () => {
+    if (hasSuspendedItem) {
+      showToast(
+        {
+          title: "Sản phẩm vừa bị tạm khóa",
+          message: "Có tác phẩm trong đơn hàng vừa bị tạm khóa lưu hành để kiểm duyệt. Vui lòng quay lại giỏ hàng để bỏ chọn sản phẩm này.",
+        },
+        "error"
+      );
+      return;
+    }
     if (isDirectMode ? !directItem : checkedItemsCount === 0) {
       showToast(
         {
@@ -976,10 +1159,11 @@ export default function CheckoutPage() {
     if (isLoggedIn || hasToken) {
       try {
         // 1. Sync checked items to server cart ONLY if in Cart mode (NOT Direct mode)
+        let syncedServerItems: any[] = [];
         if (!isDirectMode) {
           try {
             const serverCartRes = await cartApi.getCart();
-            const serverItems =
+            syncedServerItems =
               serverCartRes.success && serverCartRes.data?.items
                 ? serverCartRes.data.items
                 : [];
@@ -991,21 +1175,28 @@ export default function CheckoutPage() {
                   item.bookId
                 );
               if (isUUID) {
-                const apiFormat =
-                  item.type === "physical" ||
-                  item.format?.toLowerCase().includes("giấy")
-                    ? "PHYSICAL"
-                    : "DIGITAL";
-                const exists = serverItems.some(
+                const apiFormat: "PHYSICAL" | "DIGITAL" | "BOTH" =
+                  item.apiFormat === "BOTH" ||
+                    item.type === "hybrid" ||
+                    item.format?.toLowerCase().includes("combo")
+                    ? "BOTH"
+                    : item.type === "physical" ||
+                      item.format?.toLowerCase().includes("giấy")
+                      ? "PHYSICAL"
+                      : "DIGITAL";
+                const exists = syncedServerItems.some(
                   (si: any) => si.bookId === item.bookId && si.format === apiFormat
                 );
                 if (!exists) {
                   try {
-                    await cartApi.addToCart({
+                    const addRes = await cartApi.addToCart({
                       bookId: item.bookId,
                       format: apiFormat,
                       quantity: item.quantity || 1,
                     });
+                    if (addRes.success && addRes.data?.items) {
+                      syncedServerItems = addRes.data.items;
+                    }
                   } catch {
                     // ignore
                   }
@@ -1018,11 +1209,33 @@ export default function CheckoutPage() {
         }
 
         // 2. Generate or refresh checkout session
-        const finalNote = useVatInvoice
+        const vatSummary = useVatInvoice
+          ? `[HĐĐT MISA: ${vatInvoiceData.companyName || 'DN'} - MST: ${vatInvoiceData.taxCode || 'N/A'} - Email: ${vatInvoiceData.invoiceEmail || 'N/A'}]`
+          : '';
+        const combinedNote = useVatInvoice
           ? note.trim()
-            ? `${note.trim()} [VAT: Yêu cầu xuất hóa đơn điện tử]`
-            : "[VAT: Yêu cầu xuất hóa đơn điện tử]"
-          : note.trim() || undefined;
+            ? `${note.trim()} ${vatSummary}`
+            : vatSummary
+          : note.trim();
+        const finalNote = combinedNote ? combinedNote.slice(0, 500) : undefined;
+
+        if (useVatInvoice && typeof window !== "undefined") {
+          try {
+            localStorage.setItem(
+              "huki_pending_vat_invoice",
+              JSON.stringify({
+                requested: true,
+                companyName: vatInvoiceData.companyName.trim(),
+                taxCode: vatInvoiceData.taxCode.trim(),
+                companyAddress: vatInvoiceData.companyAddress.trim(),
+                invoiceEmail: vatInvoiceData.invoiceEmail.trim(),
+                provider: "MISA_MEINVOICE",
+                status: "PENDING",
+                requestedAt: new Date().toISOString(),
+              })
+            );
+          } catch { }
+        }
 
         const storeVoucherCodes: Record<string, string> = {};
         storeGroups.forEach((g) => {
@@ -1044,9 +1257,15 @@ export default function CheckoutPage() {
           province: activeAddress?.province || "Hồ Chí Minh",
         };
 
+        const isUUID = (id: string | null | undefined) =>
+          typeof id === "string" &&
+          /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
+
+        const validAddressId = effectiveHasPhysical && isUUID(selectedAddressId) ? selectedAddressId : undefined;
+
         const previewPayload: any = {
-          addressId: selectedAddressId || undefined,
-          shippingAddress: !selectedAddressId && effectiveHasPhysical ? shippingAddressPayload : undefined,
+          addressId: validAddressId,
+          shippingAddress: effectiveHasPhysical ? shippingAddressPayload : undefined,
           note: finalNote,
           platformVoucherCode: appliedPlatformVoucher?.code,
           storeVoucherCodes:
@@ -1055,18 +1274,46 @@ export default function CheckoutPage() {
         };
 
         if (isDirectMode && directItem) {
+          const targetBookId = directItem.bookId || directItem.id;
+          if (!targetBookId) {
+            setIsSubmitting(false);
+            showToast(
+              {
+                title: "Lỗi đặt hàng",
+                message: "Không tìm thấy thông tin tác phẩm hợp lệ. Vui lòng thử lại.",
+              },
+              "warning"
+            );
+            return;
+          }
           previewPayload.directItem = {
-            bookId: directItem.bookId || directItem.id,
+            bookId: targetBookId,
             format:
-              directItem.format === "DIGITAL" || directItem.type === "ebook"
-                ? "DIGITAL"
-                : "PHYSICAL",
+              directItem.format === "BOTH" || directItem.type === "hybrid"
+                ? "BOTH"
+                : directItem.format === "DIGITAL" || directItem.type === "ebook"
+                  ? "DIGITAL"
+                  : "PHYSICAL",
             quantity: Number(directItem.quantity) || 1,
           };
         } else {
           previewPayload.cartItemIds = checkedItems
-            .map((it: any) => it.id)
-            .filter(Boolean);
+            .map((it: any) => {
+              if (isUUID(it.id)) return it.id;
+              const apiFormat =
+                it.apiFormat === "BOTH" ||
+                  it.type === "hybrid" ||
+                  it.format?.toLowerCase().includes("combo")
+                  ? "BOTH"
+                  : it.type === "physical" || it.format?.toLowerCase().includes("giấy")
+                    ? "PHYSICAL"
+                    : "DIGITAL";
+              const matched = syncedServerItems.find(
+                (si: any) => si.bookId === it.bookId && si.format === apiFormat
+              );
+              return matched?.id || it.id;
+            })
+            .filter((id: any) => typeof id === 'string' && id.trim().length > 0);
         }
 
         const previewRes = await checkoutApi.previewCheckout(previewPayload);
@@ -1092,16 +1339,49 @@ export default function CheckoutPage() {
             ? crypto.randomUUID()
             : `idemp-${Date.now()}`;
         const isOnline = paymentMethod === "ONLINE_PAYMENT";
+
+        let affToken: string | undefined = undefined;
+        if (typeof window !== "undefined") {
+          try {
+            affToken =
+              localStorage.getItem("huki_aff_click") ||
+              localStorage.getItem("huki_aff_code") ||
+              undefined;
+          } catch { }
+          if (!affToken && typeof document !== "undefined") {
+            const match = document.cookie
+              .split(";")
+              .map((c) => c.trim())
+              .find((row) => row.startsWith("huki_aff_click="));
+            if (match) {
+              affToken = decodeURIComponent(match.substring("huki_aff_click=".length));
+            } else {
+              const codeMatch = document.cookie
+                .split(";")
+                .map((c) => c.trim())
+                .find((row) => row.startsWith("huki_aff_code="));
+              if (codeMatch) {
+                affToken = decodeURIComponent(codeMatch.substring("huki_aff_code=".length));
+              }
+            }
+          }
+        }
+
+        const safeAffToken = affToken && affToken.trim().length > 0
+          ? affToken.trim().slice(0, 128)
+          : undefined;
+
         const confirmRes = await checkoutApi.confirmCheckout(
           {
             sessionId: currentSessionId,
-            addressId: selectedAddressId || undefined,
+            addressId: validAddressId,
             paymentMethod: isOnline ? "ONLINE_PAYMENT" : "COD",
             paymentProvider: isOnline ? "PAYOS" : undefined,
             platformVoucherCode: appliedPlatformVoucher?.code,
             storeVoucherCodes:
               Object.keys(storeVoucherCodes).length > 0 ? storeVoucherCodes : undefined,
             shippingVoucherCode: appliedShippingVoucher?.code,
+            affiliateToken: safeAffToken,
           },
           idempotencyKey
         );
@@ -1145,13 +1425,15 @@ export default function CheckoutPage() {
             },
           ];
 
-          realtimeSyncBus.publish('ORDER_CREATED', {
-            orderId: orderData.id,
-            orderCode: orderData.code,
-            grandTotal: orderData.grandTotal,
-            paymentMethod: isOnline ? 'ONLINE_PAYMENT' : 'COD',
-            sellerOrders: effectiveSellerOrders,
-          });
+          if (!isOnline) {
+            realtimeSyncBus.publish('ORDER_CREATED', {
+              orderId: orderData.id,
+              orderCode: orderData.code,
+              grandTotal: orderData.grandTotal,
+              paymentMethod: 'COD',
+              sellerOrders: effectiveSellerOrders,
+            });
+          }
 
           realtimeSyncBus.publish('AFFILIATE_COMMISSION_CREATED', {
             orderId: orderData.id,
@@ -1177,6 +1459,29 @@ export default function CheckoutPage() {
             }
           } catch (invErr) {
             console.warn('Could not broadcast inventory update:', invErr);
+          }
+
+          // Free order / 0đ handling
+          if (Number(orderData.grandTotal) <= 0 || orderData.paymentStatus === 'SUCCEEDED') {
+            setIsSubmitting(false);
+            if (isDirectMode && typeof window !== "undefined") {
+              sessionStorage.removeItem("huki_direct_checkout_item");
+            } else {
+              clearCart();
+            }
+            showToast(
+              {
+                title: "Đặt hàng thành công!",
+                message: `Đơn hàng #${orderData.code} đã được kích hoạt thành công vào Tủ Sách HUKI.`,
+              },
+              "success"
+            );
+            setTimeout(() => {
+              router.push(
+                `/order-success?orderId=${orderData.id}&code=${orderData.code}&paymentMethod=FREE`
+              );
+            }, 300);
+            return;
           }
 
           if (isOnline) {
@@ -1210,12 +1515,27 @@ export default function CheckoutPage() {
           return;
         } else {
           setIsSubmitting(false);
+          const errorDetail =
+            Array.isArray(confirmRes.error?.details) && confirmRes.error.details.length > 0
+              ? confirmRes.error.details.map((d: any) => d.message || d).join(", ")
+              : typeof confirmRes.error?.details === "string"
+                ? confirmRes.error.details
+                : "";
+          const errMsg =
+            errorDetail ||
+            confirmRes.error?.message ||
+            "Có lỗi khi xác nhận đơn hàng từ máy chủ.";
+          if (
+            String(confirmRes.error?.code || "") === "FLASH_SALE_NOT_ACTIVE" ||
+            errMsg.toLowerCase().includes("flash sale")
+          ) {
+            invalidateFlashSaleCache();
+            setFlashSaleSyncTick((n) => n + 1);
+          }
           showToast(
             {
               title: "Đặt hàng không thành công",
-              message:
-                confirmRes.error?.message ||
-                "Có lỗi khi xác nhận đơn hàng từ máy chủ.",
+              message: errMsg,
             },
             "error"
           );
@@ -1364,11 +1684,10 @@ export default function CheckoutPage() {
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-[var(--theme-border,#e8e5df)]/40">
                       <label
                         onClick={() => setShippingMethod("standard")}
-                        className={`p-3 rounded-xl border cursor-pointer flex items-center justify-between text-xs transition-all ${
-                          shippingMethod === "standard"
-                            ? "border-[var(--theme-primary,#003B2B)] bg-[var(--theme-primary,#003B2B)]/10 font-bold"
-                            : "border-[var(--theme-border,#e8e5df)] bg-[var(--theme-surface,#ffffff)]"
-                        }`}
+                        className={`p-3 rounded-xl border cursor-pointer flex items-center justify-between text-xs transition-all ${shippingMethod === "standard"
+                          ? "border-[var(--theme-primary,#003B2B)] bg-[var(--theme-primary,#003B2B)]/10 font-bold"
+                          : "border-[var(--theme-border,#e8e5df)] bg-[var(--theme-surface,#ffffff)]"
+                          }`}
                       >
                         <div>
                           <span className="font-bold text-[var(--theme-text,#1c1b1f)] block">
@@ -1379,30 +1698,32 @@ export default function CheckoutPage() {
                           </span>
                         </div>
                         <span className="font-bold text-[var(--theme-primary,#003B2B)]">
-                          20.000đ
+                          {(effectiveShippingFee || 20000).toLocaleString("vi-VN")}đ
                         </span>
                       </label>
 
-                      <label
-                        onClick={() => setShippingMethod("express")}
-                        className={`p-3 rounded-xl border cursor-pointer flex items-center justify-between text-xs transition-all ${
-                          shippingMethod === "express"
-                            ? "border-[var(--theme-primary,#003B2B)] bg-[var(--theme-primary,#003B2B)]/10 font-bold"
-                            : "border-[var(--theme-border,#e8e5df)] bg-[var(--theme-surface,#ffffff)]"
-                        }`}
+                      <button
+                        type="button"
+                        disabled
+                        aria-disabled="true"
+                        title="Giao hỏa tốc 2 giờ hiện đang tạm ngưng"
+                        className="p-3 rounded-xl border border-dashed border-[var(--theme-border,#e8e5df)] bg-gray-100/80 dark:bg-white/5 opacity-50 cursor-not-allowed select-none flex items-center justify-between text-xs text-left pointer-events-none"
                       >
                         <div>
-                          <span className="font-bold text-[var(--theme-text,#1c1b1f)] block">
-                            Hỏa Tốc 2 Giờ (Nội thành)
+                          <span className="font-bold text-[var(--theme-text-muted,#49454f)] flex items-center gap-1.5 flex-wrap">
+                            <span>Hỏa Tốc 2 Giờ (Nội thành)</span>
+                            <span className="px-1.5 py-0.5 rounded bg-gray-200 dark:bg-white/10 text-gray-500 text-[9.5px] font-semibold">
+                              Chưa hỗ trợ
+                            </span>
                           </span>
                           <span className="text-[11px] text-[var(--theme-text-muted,#49454f)]">
                             Giao bởi GrabExpress
                           </span>
                         </div>
-                        <span className="font-bold text-[var(--theme-primary,#003B2B)]">
-                          35.000đ
+                        <span className="font-bold text-gray-400 shrink-0">
+                          {Math.max(35000, Math.round((effectiveShippingFee || 20000) * 1.5)).toLocaleString("vi-VN")}đ
                         </span>
-                      </label>
+                      </button>
                     </div>
                   </div>
                 )}
@@ -1464,11 +1785,10 @@ export default function CheckoutPage() {
                             setSelectedAddressId(addr.id);
                             setShowAddressList(false);
                           }}
-                          className={`p-2.5 rounded-lg border text-xs cursor-pointer flex items-center justify-between transition-all ${
-                            isSelected
-                              ? "border-[var(--theme-primary,#003B2B)] bg-[var(--theme-primary,#003B2B)]/10 font-bold"
-                              : "border-[var(--theme-border,#e8e5df)] bg-[var(--theme-surface,#ffffff)] hover:border-[var(--theme-primary,#003B2B)]/40"
-                          }`}
+                          className={`p-2.5 rounded-lg border text-xs cursor-pointer flex items-center justify-between transition-all ${isSelected
+                            ? "border-[var(--theme-primary,#003B2B)] bg-[var(--theme-primary,#003B2B)]/10 font-bold"
+                            : "border-[var(--theme-border,#e8e5df)] bg-[var(--theme-surface,#ffffff)] hover:border-[var(--theme-primary,#003B2B)]/40"
+                            }`}
                         >
                           <div className="space-y-0.5">
                             <div className="flex items-center gap-1.5">
@@ -1659,6 +1979,8 @@ export default function CheckoutPage() {
                         ward={addressForm.ward}
                         address={addressForm.address}
                         minHeight="min-h-[240px]"
+                        collapsible={true}
+                        defaultExpanded={false}
                       />
                     </div>
                   </div>
@@ -1708,6 +2030,8 @@ export default function CheckoutPage() {
                         ward={activeAddress.ward}
                         address={activeAddress.address}
                         minHeight="min-h-[260px]"
+                        collapsible={true}
+                        defaultExpanded={false}
                       />
                     </div>
                   </div>
@@ -1726,11 +2050,10 @@ export default function CheckoutPage() {
                 {/* PayOS VietQR (Active Online Payment) */}
                 <label
                   onClick={() => setPaymentMethod("ONLINE_PAYMENT")}
-                  className={`p-2.5 sm:p-3 rounded-lg border cursor-pointer flex items-center justify-between transition-all ${
-                    paymentMethod === "ONLINE_PAYMENT"
-                      ? "border border-[var(--theme-primary,#003B2B)] bg-[var(--theme-primary,#003B2B)]/10 shadow-2xs"
-                      : "border-[var(--theme-border,#e8e5df)] bg-[var(--theme-background,#F2FBF9)]/40 hover:border-[var(--theme-primary,#003B2B)]/40"
-                  }`}
+                  className={`p-2.5 sm:p-3 rounded-lg border cursor-pointer flex items-center justify-between transition-all ${paymentMethod === "ONLINE_PAYMENT"
+                    ? "border border-[var(--theme-primary,#003B2B)] bg-[var(--theme-primary,#003B2B)]/10 shadow-2xs"
+                    : "border-[var(--theme-border,#e8e5df)] bg-[var(--theme-background,#F2FBF9)]/40 hover:border-[var(--theme-primary,#003B2B)]/40"
+                    }`}
                 >
                   <div className="flex items-center gap-2.5">
                     <span className="w-7.5 h-7.5 rounded-lg bg-gradient-to-br from-emerald-600 to-teal-700 text-white flex items-center justify-center text-xs shadow-2xs shrink-0">
@@ -1761,15 +2084,14 @@ export default function CheckoutPage() {
                   />
                 </label>
 
-                {/* COD Option: Only enabled if order contains physical items */}
-                {effectiveHasPhysical ? (
+                {/* COD Option: Only enabled if order contains 100% pure physical items */}
+                {isPurePhysical ? (
                   <label
                     onClick={() => setPaymentMethod("COD")}
-                    className={`p-2.5 sm:p-3 rounded-lg border cursor-pointer flex items-center justify-between transition-all ${
-                      paymentMethod === "COD"
-                        ? "border border-[var(--theme-primary,#003B2B)] bg-[var(--theme-primary,#003B2B)]/10 shadow-2xs"
-                        : "border-[var(--theme-border,#e8e5df)] bg-[var(--theme-background,#F2FBF9)]/40 hover:border-[var(--theme-primary,#003B2B)]/40"
-                    }`}
+                    className={`p-2.5 sm:p-3 rounded-lg border cursor-pointer flex items-center justify-between transition-all ${paymentMethod === "COD"
+                      ? "border border-[var(--theme-primary,#003B2B)] bg-[var(--theme-primary,#003B2B)]/10 shadow-2xs"
+                      : "border-[var(--theme-border,#e8e5df)] bg-[var(--theme-background,#F2FBF9)]/40 hover:border-[var(--theme-primary,#003B2B)]/40"
+                      }`}
                   >
                     <div className="flex items-center gap-2.5">
                       <span className="w-7.5 h-7.5 rounded-lg bg-amber-600 text-white flex items-center justify-center text-xs shadow-2xs shrink-0">
@@ -1787,7 +2109,7 @@ export default function CheckoutPage() {
                           </span>
                         </div>
                         <span className="text-[10.5px] text-[var(--theme-text-muted,#49454f)] block">
-                          Thanh toán tiền mặt cho bưu tá khi nhận sách giấy
+                          Thanh toán tiền mặt cho bưu tá khi nhận sách giấy tận nơi
                         </span>
                       </div>
                     </div>
@@ -1800,18 +2122,19 @@ export default function CheckoutPage() {
                     />
                   </label>
                 ) : (
-                  <div className="p-2.5 rounded-lg border border-dashed border-[var(--theme-border,#e8e5df)] bg-[var(--theme-background,#F2FBF9)]/30 opacity-70 flex items-center justify-between text-xs text-[var(--theme-text-muted,#49454f)]">
-                    <div className="flex items-center gap-2">
-                      <span className="material-symbols-outlined text-[18px] text-amber-600">
-                        info
-                      </span>
-                      <span>
-                        Đơn hàng <strong>Ebook số DRM</strong>: Không áp dụng COD. Sách được mở đọc ngay lập tức sau khi quét QR VietQR.
+                  <div className="p-3 rounded-xl border border-dashed border-amber-300 bg-amber-50/60 dark:bg-amber-950/20 text-xs text-[var(--theme-text-muted,#49454f)] flex items-start gap-2.5">
+                    <span className="material-symbols-outlined text-[18px] text-amber-600 shrink-0 mt-0.5">
+                      lock
+                    </span>
+                    <div className="flex flex-col gap-0.5">
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-bold text-xs text-gray-700 dark:text-gray-300">Thanh toán khi nhận hàng (COD)</span>
+                        <span className="bg-amber-200 text-amber-900 text-[9px] font-bold px-1.5 py-0.2 rounded">Khóa</span>
+                      </div>
+                      <span className="text-[11px] text-amber-800 dark:text-amber-300 leading-relaxed">
+                        Đơn hàng có chứa <strong>Ebook / Combo sách số</strong>: Không áp dụng hình thức COD. Vui lòng thanh toán trực tuyến qua VietQR PayOS để được mở khóa đọc sách ngay lập tức.
                       </span>
                     </div>
-                    <span className="text-[10px] font-bold bg-neutral-200 dark:bg-neutral-800 px-2 py-0.5 rounded shrink-0">
-                      Không COD
-                    </span>
                   </div>
                 )}
               </div>
@@ -1850,70 +2173,134 @@ export default function CheckoutPage() {
                   Gửi qua Email
                 </span>
               </div>
+
+              {useVatInvoice && (
+                <div className="pt-3 border-t border-[var(--theme-border,#e8e5df)]/60 space-y-2.5 animate-in fade-in duration-200">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-[var(--theme-text,#1c1b1f)] mb-1">
+                        Tên công ty / Đơn vị mua hàng <span className="text-rose-500">*</span>
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="Ví dụ: CÔNG TY CỔ PHẦN CÔNG NGHỆ..."
+                        value={vatInvoiceData.companyName}
+                        onChange={(e) => setVatInvoiceData({ ...vatInvoiceData, companyName: e.target.value })}
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--theme-border,#e8e5df)] bg-white text-xs text-[var(--theme-text,#1c1b1f)] focus:outline-none focus:border-[var(--theme-primary,#003B2B)]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-[var(--theme-text,#1c1b1f)] mb-1">
+                        Mã số thuế (MST) <span className="text-rose-500">*</span>
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="Ví dụ: 0101234567 hoặc 0312345678-001"
+                        value={vatInvoiceData.taxCode}
+                        onChange={(e) => setVatInvoiceData({ ...vatInvoiceData, taxCode: e.target.value.replace(/[^0-9-]/g, '') })}
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--theme-border,#e8e5df)] bg-white text-xs text-[var(--theme-text,#1c1b1f)] focus:outline-none focus:border-[var(--theme-primary,#003B2B)] font-mono"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-semibold text-[var(--theme-text,#1c1b1f)] mb-1">
+                      Địa chỉ doanh nghiệp <span className="text-rose-500">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="Địa chỉ trụ sở chính ghi trên Giấy phép ĐKKD"
+                      value={vatInvoiceData.companyAddress}
+                      onChange={(e) => setVatInvoiceData({ ...vatInvoiceData, companyAddress: e.target.value })}
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--theme-border,#e8e5df)] bg-white text-xs text-[var(--theme-text,#1c1b1f)] focus:outline-none focus:border-[var(--theme-primary,#003B2B)]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-semibold text-[var(--theme-text,#1c1b1f)] mb-1">
+                      Email nhận hóa đơn điện tử (e-Invoice) <span className="text-rose-500">*</span>
+                    </label>
+                    <input
+                      type="email"
+                      placeholder="ketoan@congty.com (nhận file .xml và link tra cứu MISA)"
+                      value={vatInvoiceData.invoiceEmail}
+                      onChange={(e) => setVatInvoiceData({ ...vatInvoiceData, invoiceEmail: e.target.value })}
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--theme-border,#e8e5df)] bg-white text-xs text-[var(--theme-text,#1c1b1f)] focus:outline-none focus:border-[var(--theme-primary,#003B2B)]"
+                    />
+                  </div>
+
+                  <p className="text-[10.5px] text-emerald-800 bg-emerald-50/80 p-2 rounded-lg border border-emerald-200/60 leading-relaxed flex items-center gap-1.5">
+                    <span className="material-symbols-outlined text-[15px] shrink-0 text-emerald-600">verified</span>
+                    <span>Hóa đơn điện tử VAT hợp lệ (áp dụng cho cả Sách in &amp; Ebook DRM) sẽ được tự động xuất qua hệ sinh thái <strong>MISA meInvoice</strong> và gửi về email sau khi đơn hàng giao thành công.</span>
+                  </p>
+                </div>
+              )}
             </section>
           </div>
 
           {/* Right Column (4 Cols): Order Summary & Placement */}
-          <div className="col-span-12 lg:col-span-4 flex flex-col gap-3">
-            <div className="sticky top-16 bg-[var(--theme-surface,#ffffff)] border border-[var(--theme-border,#e8e5df)] rounded-xl p-3.5 sm:p-4 shadow-2xs flex flex-col gap-3">
-              <h2 className="font-editorial text-sm sm:text-base font-bold text-[var(--theme-text,#1c1b1f)] pb-2 border-b border-[var(--theme-border,#e8e5df)]/60 flex items-center justify-between">
+          <div className="col-span-12 lg:col-span-4 flex flex-col gap-4">
+            <div className="sticky top-16 bg-[var(--theme-surface,#ffffff)] border border-slate-200/90 rounded-2xl p-5 sm:p-6 shadow-sm flex flex-col gap-4">
+              <h2 className="font-editorial text-base sm:text-lg font-bold text-slate-900 pb-3 border-b border-slate-100 flex items-center justify-between">
                 <span>Đơn Hàng ({checkedItems.length} ấn phẩm)</span>
                 {isLoadingSession && (
-                  <span className="text-[9.5px] text-[var(--theme-text-muted,#49454f)] animate-pulse">
+                  <span className="text-xs text-slate-400 font-normal animate-pulse">
                     Đang tính giá...
                   </span>
                 )}
               </h2>
 
               {/* Items Grouped by Store List */}
-              <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
+              <div className="space-y-3 max-h-72 overflow-y-auto pr-1">
                 {storeGroups.map((group) => {
                   const appliedVoucher = appliedStoreVouchers[group.canonicalId];
                   return (
                     <div
                       key={group.canonicalId}
-                      className="rounded-lg border border-[var(--theme-border,#e8e5df)]/60 bg-[var(--theme-background,#F2FBF9)]/30 p-2 space-y-1.5"
+                      className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-3 sm:p-3.5 space-y-2.5"
                     >
-                      <div className="flex items-center justify-between text-[11px] pb-1 border-b border-[var(--theme-border,#e8e5df)]/40">
-                        <span className="font-bold text-[var(--theme-text,#1c1b1f)] flex items-center gap-1">
-                          <span className="material-symbols-outlined text-[13px] text-amber-600">storefront</span>
+                      <div className="flex items-center justify-between text-xs pb-2 border-b border-slate-200/60 font-medium">
+                        <span className="font-bold text-slate-800 flex items-center gap-1.5">
+                          <span className="material-symbols-outlined text-base text-amber-600">storefront</span>
                           <span className="line-clamp-1">{group.storeName}</span>
                         </span>
                         {appliedVoucher && (
-                          <span className="text-[9.5px] font-bold text-amber-700 bg-amber-100 dark:bg-amber-950/40 px-1.5 py-0.2 rounded">
+                          <span className="text-[10px] font-bold text-amber-700 bg-amber-100 px-2 py-0.5 rounded-full">
                             -{Number(appliedVoucher.discount).toLocaleString("vi-VN")}đ
                           </span>
                         )}
                       </div>
 
-                      <div className="space-y-1">
+                      <div className="space-y-2">
                         {group.items.map((item: any) => (
                           <Link
                             key={item.id}
                             href={`/book/${item.bookId || item.id}`}
-                            className="flex items-center justify-between gap-2 text-xs p-1 rounded hover:bg-neutral-100 dark:hover:bg-neutral-800/80 transition-all duration-150 group cursor-pointer"
+                            className="flex items-center justify-between gap-3 text-xs p-2 rounded-lg hover:bg-white transition-all group cursor-pointer border border-transparent hover:border-slate-200/60"
                           >
-                            <div className="flex items-center gap-2 min-w-0">
-                              <img
-                                className="w-7 h-10 rounded object-cover shrink-0 border border-[var(--theme-border,#e8e5df)]"
-                                alt={item.title}
+                            <div className="flex items-center gap-3 min-w-0">
+                              <BookCover
+                                className="w-11 h-15 rounded-md object-cover shrink-0 border border-slate-200/80 shadow-2xs"
+                                title={item.title}
                                 src={item.cover}
                               />
                               <div className="min-w-0">
-                                <span className="font-bold text-[11.5px] text-[var(--theme-text,#1c1b1f)] line-clamp-1 block group-hover:text-[var(--theme-primary,#003B2B)] transition-colors">
+                                <span className="font-semibold text-xs sm:text-[13px] text-slate-900 line-clamp-2 block group-hover:text-[#006953] transition-colors leading-snug">
                                   {item.title}
                                 </span>
-                                <span className="text-[9.5px] text-[var(--theme-text-muted,#49454f)]">
-                                  x{item.quantity} · {item.format}
-                                </span>
-                                {serverUnitPrices.get(item.bookId)?.isFlashSale && (
-                                  <span className="ml-1 text-[9px] font-bold text-rose-600">
-                                    Flash Sale
+                                <div className="flex items-center gap-1.5 flex-wrap mt-1">
+                                  <span className="text-[11px] text-slate-500 font-medium">
+                                    SL: {item.quantity} · {item.format}
                                   </span>
-                                )}
+                                  {serverUnitPrices.get(item.bookId)?.isFlashSale && (
+                                    <span className="text-[9.5px] font-bold text-rose-600 bg-rose-50 px-1.5 py-0.2 rounded border border-rose-200/60">
+                                      Flash Sale
+                                    </span>
+                                  )}
+                                </div>
                               </div>
                             </div>
-                            <span className="font-bold text-[11.5px] text-[var(--theme-text,#1c1b1f)] shrink-0">
+                            <span className="font-bold text-xs sm:text-[13px] text-slate-900 shrink-0">
                               {(
                                 (serverUnitPrices.get(item.bookId)?.unitPrice ||
                                   item.price) * item.quantity
@@ -1929,28 +2316,28 @@ export default function CheckoutPage() {
               </div>
 
               {/* Shopee-style Voucher Section */}
-              <div className="pt-2 border-t border-[var(--theme-border,#e8e5df)]/60">
+              <div className="pt-3 border-t border-slate-100">
                 <div
                   onClick={() => setShowVoucherDrawer((prev) => !prev)}
-                  className="p-2 rounded-lg bg-amber-500/10 border border-amber-500/30 flex items-center justify-between cursor-pointer hover:bg-amber-500/15 transition-colors"
+                  className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-between cursor-pointer hover:bg-amber-500/15 transition-colors"
                 >
-                  <div className="flex items-center gap-1.5">
-                    <span className="material-symbols-outlined text-amber-600 text-[17px]">
+                  <div className="flex items-center gap-2">
+                    <span className="material-symbols-outlined text-amber-600 text-lg">
                       confirmation_number
                     </span>
-                    <span className="font-bold text-[11.5px] text-amber-900 dark:text-amber-200">
+                    <span className="font-bold text-xs sm:text-sm text-amber-950 dark:text-amber-200">
                       HUKI Voucher
                     </span>
                   </div>
-                  <div className="flex items-center gap-0.5 text-xs">
+                  <div className="flex items-center gap-1 text-xs">
                     {appliedPlatformVoucher ? (
-                      <span className="font-bold text-emerald-600 bg-emerald-100 dark:bg-emerald-950/60 px-1.5 py-0.2 rounded-full text-[10px]">
+                      <span className="font-bold text-emerald-600 bg-emerald-100 dark:bg-emerald-950/60 px-2 py-0.5 rounded-full text-xs">
                         -{appliedPlatformVoucher?.discount?.toLocaleString("vi-VN")}đ
                       </span>
                     ) : (
-                      <span className="text-[var(--theme-text-muted,#49454f)] text-[10.5px] font-medium flex items-center">
+                      <span className="text-slate-500 text-xs font-medium flex items-center gap-0.5">
                         Chọn mã{" "}
-                        <span className="material-symbols-outlined text-[13px]">
+                        <span className="material-symbols-outlined text-base">
                           chevron_right
                         </span>
                       </span>
@@ -2024,13 +2411,12 @@ export default function CheckoutPage() {
                               return (
                                 <div
                                   key={v.code}
-                                  className={`rounded-lg border transition-all text-xs overflow-hidden ${
-                                    isSelected
-                                      ? "border-[var(--theme-primary,#003B2B)] bg-[var(--theme-primary,#003B2B)]/10 font-bold"
-                                      : isEligible
-                                        ? "border-[var(--theme-border,#e8e5df)] bg-[var(--theme-surface,#ffffff)] hover:border-[var(--theme-primary,#003B2B)]/50"
-                                        : "opacity-40 cursor-not-allowed bg-black/5"
-                                  }`}
+                                  className={`rounded-lg border transition-all text-xs overflow-hidden ${isSelected
+                                    ? "border-[var(--theme-primary,#003B2B)] bg-[var(--theme-primary,#003B2B)]/10 font-bold"
+                                    : isEligible
+                                      ? "border-[var(--theme-border,#e8e5df)] bg-[var(--theme-surface,#ffffff)] hover:border-[var(--theme-primary,#003B2B)]/50"
+                                      : "opacity-40 cursor-not-allowed bg-black/5"
+                                    }`}
                                 >
                                   <div className="p-2 flex items-center justify-between gap-2">
                                     <div className="flex-1 min-w-0">
@@ -2072,11 +2458,10 @@ export default function CheckoutPage() {
                                         type="button"
                                         disabled={!isEligible}
                                         onClick={() => isEligible && handleApplyPlatformVoucher(v)}
-                                        className={`px-2 py-1 rounded text-[10px] font-bold cursor-pointer transition-all ${
-                                          isSelected
-                                            ? "bg-emerald-600 text-white"
-                                            : "bg-[var(--theme-primary,#003B2B)] text-white hover:opacity-90"
-                                        }`}
+                                        className={`px-2 py-1 rounded text-[10px] font-bold cursor-pointer transition-all ${isSelected
+                                          ? "bg-emerald-600 text-white"
+                                          : "bg-[var(--theme-primary,#003B2B)] text-white hover:opacity-90"
+                                          }`}
                                       >
                                         {isSelected ? "Đang dùng" : "Dùng"}
                                       </button>
@@ -2231,13 +2616,12 @@ export default function CheckoutPage() {
                                       return (
                                         <div
                                           key={`${sId}-${sv.id || sv.code}`}
-                                          className={`rounded-lg border transition-all text-xs overflow-hidden ${
-                                            isSelected
-                                              ? "border-amber-600 bg-amber-500/15 font-bold"
-                                              : isEligible
-                                                ? "border-[var(--theme-border,#e8e5df)] bg-[var(--theme-surface,#ffffff)] hover:border-amber-500/50"
-                                                : "opacity-40 cursor-not-allowed bg-black/5"
-                                          }`}
+                                          className={`rounded-lg border transition-all text-xs overflow-hidden ${isSelected
+                                            ? "border-amber-600 bg-amber-500/15 font-bold"
+                                            : isEligible
+                                              ? "border-[var(--theme-border,#e8e5df)] bg-[var(--theme-surface,#ffffff)] hover:border-amber-500/50"
+                                              : "opacity-40 cursor-not-allowed bg-black/5"
+                                            }`}
                                         >
                                           <div className="p-2 flex items-center justify-between gap-2">
                                             <div className="flex-1 min-w-0">
@@ -2279,13 +2663,12 @@ export default function CheckoutPage() {
                                                 type="button"
                                                 disabled={!isEligible}
                                                 onClick={() => isEligible && handleApplyStoreVoucher(sId, sv)}
-                                                className={`px-2 py-1 rounded text-[10px] font-bold cursor-pointer transition-all ${
-                                                  isSelected
-                                                    ? "bg-[#003b2b] text-white"
-                                                    : isEligible
-                                                      ? "bg-[#003b2b] text-white hover:bg-[#00241a]"
-                                                      : "bg-gray-300 text-gray-500 cursor-not-allowed"
-                                                }`}
+                                                className={`px-2 py-1 rounded text-[10px] font-bold cursor-pointer transition-all ${isSelected
+                                                  ? "bg-[#003b2b] text-white"
+                                                  : isEligible
+                                                    ? "bg-[#003b2b] text-white hover:bg-[#00241a]"
+                                                    : "bg-gray-300 text-gray-500 cursor-not-allowed"
+                                                  }`}
                                                 aria-label="Áp dụng mã giảm giá"
                                               >
                                                 {isSelected ? "Đang dùng" : isEligible ? "Áp dụng" : "Chưa đủ ĐK"}
@@ -2370,11 +2753,10 @@ export default function CheckoutPage() {
                             return (
                               <div
                                 key={fv.code}
-                                className={`rounded-lg border transition-all text-xs overflow-hidden ${
-                                  isSelected
-                                    ? "border-teal-600 bg-teal-500/15 font-bold"
-                                    : "border-[var(--theme-border,#e8e5df)] bg-[var(--theme-surface,#ffffff)] hover:border-teal-500/50"
-                                }`}
+                                className={`rounded-lg border transition-all text-xs overflow-hidden ${isSelected
+                                  ? "border-teal-600 bg-teal-500/15 font-bold"
+                                  : "border-[var(--theme-border,#e8e5df)] bg-[var(--theme-surface,#ffffff)] hover:border-teal-500/50"
+                                  }`}
                               >
                                 <div className="p-2 flex items-center justify-between gap-2">
                                   <div className="flex-1 min-w-0">
@@ -2405,11 +2787,10 @@ export default function CheckoutPage() {
                                     <button
                                       type="button"
                                       onClick={() => handleApplyShippingVoucher(fv)}
-                                      className={`px-2 py-1 rounded text-[10px] font-bold cursor-pointer transition-all ${
-                                        isSelected
-                                          ? "bg-teal-600 text-white"
-                                          : "bg-teal-700 text-white hover:bg-teal-800"
-                                      }`}
+                                      className={`px-2 py-1 rounded text-[10px] font-bold cursor-pointer transition-all ${isSelected
+                                        ? "bg-teal-600 text-white"
+                                        : "bg-teal-700 text-white hover:bg-teal-800"
+                                        }`}
                                     >
                                       {isSelected ? "Đang dùng" : "Áp dụng"}
                                     </button>
@@ -2469,11 +2850,11 @@ export default function CheckoutPage() {
               </div>
 
               {/* Price Breakdown - Rành mạch, rõ ràng từng dòng */}
-              <div className="pt-2 border-t border-[var(--theme-border,#e8e5df)]/60 space-y-2 text-xs text-[var(--theme-text-muted,#49454f)]">
+              <div className="pt-3 border-t border-slate-100 space-y-2.5 text-xs sm:text-sm text-slate-600">
                 {/* 1. Tạm tính */}
                 <div className="flex justify-between items-center">
                   <span>Tạm tính ({checkedItems.length} sản phẩm):</span>
-                  <span className="font-semibold text-[var(--theme-text,#1c1b1f)]">
+                  <span className="font-semibold text-slate-900">
                     {(checkoutPreview?.itemSubtotal ?? rawSubtotal).toLocaleString("vi-VN")}đ
                   </span>
                 </div>
@@ -2482,7 +2863,7 @@ export default function CheckoutPage() {
                 {appliedPlatformVoucher && (
                   <div className="flex justify-between items-center text-emerald-600 dark:text-emerald-400">
                     <span className="flex items-center gap-1.5">
-                      <span className="material-symbols-outlined text-[15px]">confirmation_number</span>
+                      <span className="material-symbols-outlined text-base">confirmation_number</span>
                       <span>Voucher Sàn ({appliedPlatformVoucher.code}):</span>
                     </span>
                     <span className="font-bold font-mono">
@@ -2495,7 +2876,7 @@ export default function CheckoutPage() {
                 {Object.entries(appliedStoreVouchers).map(([sId, sv]: [string, any]) => (
                   <div key={`${sId}-${sv.code}`} className="flex justify-between items-center text-amber-700 dark:text-amber-300">
                     <span className="flex items-center gap-1.5">
-                      <span className="material-symbols-outlined text-[15px]">storefront</span>
+                      <span className="material-symbols-outlined text-base">storefront</span>
                       <span>Voucher Shop ({sv.code}):</span>
                     </span>
                     <span className="font-bold font-mono">
@@ -2507,10 +2888,10 @@ export default function CheckoutPage() {
                 {/* 4. Phí vận chuyển */}
                 <div className="flex justify-between items-center">
                   <span className="flex items-center gap-1.5">
-                    <span className="material-symbols-outlined text-[15px]">local_shipping</span>
+                    <span className="material-symbols-outlined text-base">local_shipping</span>
                     <span>Phí vận chuyển:</span>
                   </span>
-                  <span className="font-semibold text-[var(--theme-text,#1c1b1f)]">
+                  <span className="font-semibold text-slate-900">
                     {effectiveShippingFee === 0 && effectiveHasPhysical ? (
                       <span className="text-emerald-600 dark:text-emerald-400 font-bold">
                         MIỄN PHÍ
@@ -2525,7 +2906,7 @@ export default function CheckoutPage() {
                 {appliedShippingVoucher && effectiveShippingDiscount > 0 && (
                   <div className="flex justify-between items-center text-teal-600 dark:text-teal-400">
                     <span className="flex items-center gap-1.5">
-                      <span className="material-symbols-outlined text-[15px]">local_shipping</span>
+                      <span className="material-symbols-outlined text-base">local_shipping</span>
                       <span>Mã Freeship ({appliedShippingVoucher.code}):</span>
                     </span>
                     <span className="font-bold font-mono">
@@ -2536,30 +2917,43 @@ export default function CheckoutPage() {
               </div>
 
               {/* Total & Submit Button */}
-              <div className="pt-2 border-t border-[var(--theme-border,#e8e5df)]/60 flex items-baseline justify-between">
-                <span className="font-bold text-xs text-[var(--theme-text,#1c1b1f)]">
+              <div className="pt-3 border-t border-slate-200 flex items-baseline justify-between">
+                <span className="font-bold text-sm text-slate-900">
                   Tổng cộng:
                 </span>
-                <span className="text-xl font-black text-[var(--theme-primary,#003B2B)]">
+                <span className="text-2xl font-black text-[#006953]">
                   {calculatedGrandTotal.toLocaleString("vi-VN")}đ
                 </span>
               </div>
 
+              {hasSuspendedItem && (
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-medium flex items-start gap-2">
+                  <span className="material-symbols-outlined text-[18px] text-rose-600 shrink-0 mt-0.5">lock</span>
+                  <span>
+                    Có tác phẩm trong đơn hàng vừa bị Ban Quản Trị tạm khóa lưu hành. Vui lòng{" "}
+                    <Link href="/cart" className="font-bold underline text-rose-900">
+                      quay lại giỏ hàng
+                    </Link>{" "}
+                    để bỏ chọn trước khi đặt hàng.
+                  </span>
+                </div>
+              )}
+
               <button
                 onClick={handlePlaceOrder}
-                disabled={isSubmitting || checkedItems.length === 0}
-                className="w-full h-10 bg-[var(--theme-primary,#003B2B)] hover:opacity-95 text-white rounded-lg font-bold text-xs shadow-2xs transition-all flex items-center justify-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                disabled={isSubmitting || checkedItems.length === 0 || hasSuspendedItem}
+                className="w-full h-12 bg-[#006953] hover:bg-[#005241] text-white rounded-xl font-bold text-sm shadow-md hover:shadow-lg transition-all flex items-center justify-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer active:scale-[0.99]"
               >
                 {isSubmitting ? (
                   <>
-                    <span className="material-symbols-outlined text-[17px] animate-spin">
+                    <span className="material-symbols-outlined text-lg animate-spin">
                       progress_activity
                     </span>
                     Đang Xử Lý Đơn Hàng...
                   </>
                 ) : (
                   <>
-                    <span className="material-symbols-outlined text-[17px]">
+                    <span className="material-symbols-outlined text-lg">
                       lock
                     </span>
                     Hoàn Tất Đặt Hàng ({checkedItems.length})

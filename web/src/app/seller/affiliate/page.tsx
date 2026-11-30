@@ -628,7 +628,9 @@ export default function SellerAffiliatePage() {
               alt={item.bookTitle}
               className="w-10 h-13 object-cover rounded-lg border border-slate-200 shadow-2xs shrink-0 bg-slate-100"
               onError={(e) => {
-                (e.target as HTMLImageElement).src = 'https://images.unsplash.com/photo-1544947950-fa07a98d237f?w=200&auto=format&fit=crop&q=80';
+                const target = e.currentTarget as HTMLImageElement;
+                target.onerror = null;
+                target.src = '/images/book-placeholder.png';
               }}
             />
             <div className="min-w-0 max-w-[340px]">
@@ -690,7 +692,7 @@ export default function SellerAffiliatePage() {
   ], [topPage]);
 
   return (
-    <div className="flex flex-col gap-6 w-full max-w-[1600px] mx-auto font-sans animate-in fade-in duration-200">
+    <div className="flex flex-col gap-6 w-full max-w-[1600px] mx-auto font-sans animate-in fade-in duration-200 min-w-0 max-w-full overflow-hidden">
       {/* Top Header */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-emerald-950/10 pb-6">
         <div>
@@ -707,8 +709,8 @@ export default function SellerAffiliatePage() {
 
         {/* Store Selector */}
         {stores.length > 0 && (
-          <div className="flex items-center gap-3 bg-emerald-50/70 p-2.5 rounded-2xl border border-emerald-100">
-            <span className="text-xs font-semibold text-emerald-900 whitespace-nowrap">Gian hàng:</span>
+          <div className="flex items-center gap-2 sm:gap-3 bg-emerald-50/70 p-2 sm:p-2.5 rounded-2xl border border-emerald-100 w-full sm:w-auto max-w-full min-w-0">
+            <span className="text-xs font-semibold text-emerald-900 shrink-0">Gian hàng:</span>
             <select
               aria-label="Chọn gian hàng"
               value={selectedStoreId}
@@ -716,7 +718,7 @@ export default function SellerAffiliatePage() {
                 setSelectedStoreId(e.target.value);
                 setSelectedBookIds([]);
               }}
-              className="bg-white text-xs font-bold text-slate-800 px-3 py-1.5 rounded-xl border border-emerald-200 focus:outline-none focus:ring-2 focus:ring-emerald-700"
+              className="bg-white text-xs font-bold text-slate-800 px-2.5 py-1.5 rounded-xl border border-emerald-200 focus:outline-none focus:ring-2 focus:ring-emerald-700 min-w-0 flex-1 sm:flex-initial max-w-full truncate"
             >
               {stores.map(s => (
                 <option key={s.id} value={s.id}>
@@ -754,10 +756,10 @@ export default function SellerAffiliatePage() {
       </div>
 
       {/* Tabs */}
-      <div className="flex border-b border-slate-200">
+      <div className="flex border-b border-slate-200 overflow-x-auto scrollbar-none flex-nowrap w-full max-w-full">
         <button
           onClick={() => setActiveTab('DASHBOARD')}
-          className={`px-5 py-3 text-sm font-bold border-b-2 flex items-center gap-2 transition-all ${
+          className={`px-5 py-3 text-sm font-bold border-b-2 flex items-center gap-2 shrink-0 whitespace-nowrap transition-all ${
             activeTab === 'DASHBOARD'
               ? 'border-emerald-700 text-emerald-800 bg-emerald-50/40 rounded-t-xl'
               : 'border-transparent text-slate-600 hover:text-slate-900'
@@ -768,7 +770,7 @@ export default function SellerAffiliatePage() {
         </button>
         <button
           onClick={() => setActiveTab('BOOKS')}
-          className={`px-5 py-3 text-sm font-bold border-b-2 flex items-center gap-2 transition-all ${
+          className={`px-5 py-3 text-sm font-bold border-b-2 flex items-center gap-2 shrink-0 whitespace-nowrap transition-all ${
             activeTab === 'BOOKS'
               ? 'border-emerald-700 text-emerald-800 bg-emerald-50/40 rounded-t-xl'
               : 'border-transparent text-slate-600 hover:text-slate-900'
@@ -779,7 +781,7 @@ export default function SellerAffiliatePage() {
         </button>
         <button
           onClick={() => setActiveTab('SETTINGS')}
-          className={`px-5 py-3 text-sm font-bold border-b-2 flex items-center gap-2 transition-all ${
+          className={`px-5 py-3 text-sm font-bold border-b-2 flex items-center gap-2 shrink-0 whitespace-nowrap transition-all ${
             activeTab === 'SETTINGS'
               ? 'border-emerald-700 text-emerald-800 bg-emerald-50/40 rounded-t-xl'
               : 'border-transparent text-slate-600 hover:text-slate-900'
@@ -960,6 +962,7 @@ export default function SellerAffiliatePage() {
                 />
 
                 {/* Grouped Data Table */}
+                <div className="w-full max-w-full overflow-x-auto min-w-0">
                 <GroupedDataTable
                   columns={topBooksColumns}
                   data={paginatedTopBooks}
@@ -981,6 +984,7 @@ export default function SellerAffiliatePage() {
                   }
                   className="border border-slate-200/80 rounded-2xl overflow-hidden shadow-2xs"
                 />
+                </div>
               </div>
             </>
           )}
@@ -1196,6 +1200,7 @@ export default function SellerAffiliatePage() {
           />
 
           {/* Standard Grouped Data Table */}
+          <div className="w-full max-w-full overflow-x-auto min-w-0">
           <GroupedDataTable
             columns={[
               {
@@ -1213,7 +1218,9 @@ export default function SellerAffiliatePage() {
                         alt={book.title}
                         className="w-10 h-14 object-cover rounded-lg border border-slate-200 shadow-2xs shrink-0 bg-slate-100"
                         onError={(e) => {
-                          (e.target as HTMLImageElement).src = 'https://images.unsplash.com/photo-1544947950-fa07a98d237f?w=200&auto=format&fit=crop&q=80';
+                          const target = e.currentTarget as HTMLImageElement;
+                          target.onerror = null;
+                          target.src = '/images/book-placeholder.png';
                         }}
                       />
                       <div className="min-w-0 max-w-[280px]">
@@ -1365,6 +1372,7 @@ export default function SellerAffiliatePage() {
                 : 'Tất cả các sách đang hoạt động tiếp thị bình thường.'
             }
           />
+          </div>
         </div>
       )}
 

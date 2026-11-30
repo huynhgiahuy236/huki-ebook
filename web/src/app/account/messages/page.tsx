@@ -2,16 +2,19 @@
 
 import React, { useState, useEffect, useCallback, useMemo, useRef, Suspense } from 'react';
 import Link from 'next/link';
-import { useSearchParams } from 'next/navigation';
+import { useSearchParams, useRouter } from 'next/navigation';
 import { useToast } from '@/ui/context/ToastContext';
 import { useCart } from '@/ui/context/CartContext';
 import { useAuth } from '@/ui/context/AuthContext';
 import UserAvatar from '@/ui/components/common/UserAvatar';
 import { chatService, type ChatConversation, type ChatMessage, type ChatAttachment } from '@/ui/services/chatService';
 import { voucherApi } from '@/ui/api/voucherApi';
+import { businessApi } from '@/ui/api/businessApi';
 import { useChatSocket } from '@/ui/hooks/useChatSocket';
 import { playChatPopSound, playMessageSentSound } from '@/ui/utils/chatSound';
 import { realtimeSyncBus } from '@/ui/services/realtimeSyncBus';
+import { StoreLogoImg } from '@/ui/components/common/StoreLogoImg';
+import { sanitizeImageUrl } from '@/ui/utils/imageUtils';
 
 interface PinnedBook {
   id: string;
@@ -71,9 +74,17 @@ interface MessageItem {
 function MessengerContent() {
   const { showToast } = useToast();
   const { addToCart } = useCart();
-  const { user } = useAuth();
+  const { user, isLoggedIn, isLoading } = useAuth();
+  const router = useRouter();
   const searchParams = useSearchParams();
 
+  useEffect(() => {
+    if (!isLoading && !isLoggedIn) {
+      router.replace('/auth/login?redirect=' + encodeURIComponent('/account/messages'));
+    }
+  }, [isLoading, isLoggedIn, router]);
+
+  const targetConversationId = searchParams.get('conversationId') || '';
   const targetShopId = searchParams.get('shop') || searchParams.get('storeId') || searchParams.get('contact') || '';
   const targetStoreName = searchParams.get('storeName') || searchParams.get('shopName') || '';
   const targetOrderId = searchParams.get('orderId') || '';
@@ -89,9 +100,9 @@ function MessengerContent() {
   const [activeTabFilter, setActiveTabFilter] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
   
-  // Collapse controls for Left & Right sidebars
+  // Collapse controls for Left & Right sidebars (BUG-046: right info panel closed by default)
   const [isLeftCollapsed, setIsLeftCollapsed] = useState(false);
-  const [showRightPanel, setShowRightPanel] = useState(true);
+  const [showRightPanel, setShowRightPanel] = useState(false);
 
   // Accordion states in Right panel (Facebook Messenger style)
   const [expandedSection, setExpandedSection] = useState({
@@ -159,11 +170,40 @@ function MessengerContent() {
     return () => clearTimeout(timer);
   }, [activeMessages.length, activeChannel, lastMessageKey, scrollToBottom]);
 
-  // 1. Tải danh sách hội thoại từ API và tự động nhảy vào đúng NXB nếu có query param
+  // 0. Nạp danh sách voucher đã lưu trong ví để đồng bộ trạng thái ĐÃ LƯU VOUCHER
   useEffect(() => {
+    if (!isLoggedIn) return;
+    voucherApi.getWalletVouchers()
+      .then((res) => {
+        if (res.success && res.data) {
+          const map: Record<string, boolean> = {};
+          const storeVouchers = Array.isArray(res.data.stores)
+            ? res.data.stores.flatMap((g: any) => (Array.isArray(g?.vouchers) ? g.vouchers : []))
+            : [];
+          const all = [
+            ...(res.data.platform?.all || []),
+            ...(res.data.platform?.freeship || []),
+            ...(res.data.platform?.discount || []),
+            ...storeVouchers,
+          ];
+          all.forEach((v: any) => {
+            if (v?.id) map[v.id] = true;
+            if (v?.code) map[v.code] = true;
+          });
+          setSavedVouchers((prev) => ({ ...prev, ...map }));
+        }
+      })
+      .catch(() => {});
+  }, [isLoggedIn]);
+
+  // 1. Tải danh sách hội thoại từ API và tự động nhảy vào đúng NXB nếu có query param
+  const creatingConvRef = useRef<Promise<any> | null>(null);
+  useEffect(() => {
+    let isCancelled = false;
     async function loadConversations() {
       try {
         const res = await chatService.listConversations();
+        if (isCancelled) return;
         let mapped: Channel[] = [];
         if (res.success && Array.isArray(res.data)) {
           mapped = res.data.map((conv: ChatConversation) => ({
@@ -173,7 +213,7 @@ function MessengerContent() {
             type: 'store',
             typeLabel: 'Nhà Xuất Bản',
             verified: true,
-            avatar: conv.store?.logo || conv.store?.avatar || 'https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?w=160&q=80',
+            avatar: sanitizeImageUrl(conv.store?.logo || conv.store?.avatar) || 'https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?w=160&q=80',
             isOnline: true,
             lastMsg: conv.lastMessage?.content || 'Chưa có tin nhắn',
             lastTime: conv.lastMessage?.createdAt
@@ -211,13 +251,7 @@ function MessengerContent() {
             if (shopSlug && (cNameSlug.includes(shopSlug) || shopSlug.includes(cNameSlug))) return true;
             if (nameSlug && (cNameSlug.includes(nameSlug) || nameSlug.includes(cNameSlug))) return true;
 
-            const keywords = [shopSlug, nameSlug].filter(Boolean);
-            for (const kw of keywords) {
-              const core = kw.replace(/^(nxb|nhaxuatban|store|shop)/, '');
-              if (core && core.length >= 3 && (cNameSlug.includes(core) || cStoreSlug.includes(core))) {
-                return true;
-              }
-            }
+            // Strict channel matching only - prevent hijacking to "Độc Giả HUKI"
             return false;
           });
 
@@ -245,14 +279,20 @@ function MessengerContent() {
             return;
           }
 
-          // Nếu chưa có cuộc trò chuyện trong DB: Gọi API tạo hoặc lấy sẵn hội thoại với NXB này
+          // Nếu chưa có cuộc trò chuyện trong DB: Gọi API tạo hoặc lấy sẵn hội thoại với NXB này (serialize tránh race StrictMode)
           try {
-            const createRes = await chatService.createConversation({
-              storeId: targetShopId || 'nxb-kim-dong',
-              storeName: targetStoreName || 'NXB KIM ĐỒNG',
-              contextType: 'ORDER',
-              contextId: targetOrderId || 'GENERAL',
-            });
+            if (!creatingConvRef.current) {
+              creatingConvRef.current = chatService.createConversation({
+                storeId: targetShopId || 'nxb-kim-dong',
+                storeName: targetStoreName || 'NXB KIM ĐỒNG',
+                contextType: 'ORDER',
+                contextId: targetOrderId || 'GENERAL',
+              }).finally(() => {
+                creatingConvRef.current = null;
+              });
+            }
+            const createRes = await creatingConvRef.current;
+            if (isCancelled) return;
 
             if (createRes.success && createRes.data) {
               const newConv: ChatConversation = (createRes.data as any).data || (createRes.data as any);
@@ -273,7 +313,7 @@ function MessengerContent() {
                 type: 'store',
                 typeLabel: 'Nhà Xuất Bản',
                 verified: true,
-                avatar: newConv.store?.logo || newConv.store?.avatar || 'https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?w=160&q=80',
+                avatar: sanitizeImageUrl(newConv.store?.logo || newConv.store?.avatar) || 'https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?w=160&q=80',
                 isOnline: true,
                 lastMsg: 'Bắt đầu cuộc trò chuyện',
                 lastTime: 'Vừa xong',
@@ -356,8 +396,11 @@ function MessengerContent() {
           return;
         }
 
+        if (isCancelled) return;
         setChannels(mapped);
-        if (mapped.length > 0 && !activeChannel) {
+        if (targetConversationId && mapped.some((c) => c.id === targetConversationId)) {
+          setActiveChannel(targetConversationId);
+        } else if (mapped.length > 0 && !activeChannel) {
           setActiveChannel(mapped[0].id);
         }
       } catch (err) {
@@ -365,7 +408,10 @@ function MessengerContent() {
       }
     }
     loadConversations();
-  }, [targetShopId, targetStoreName, targetOrderId, targetBookTitle, targetBookCover, targetBookPrice]);
+    return () => {
+      isCancelled = true;
+    };
+  }, [targetConversationId, targetShopId, targetStoreName, targetOrderId, targetBookTitle, targetBookCover, targetBookPrice]);
 
   // 2. Kết nối Socket Realtime
   const { isConnected, joinConversation, leaveConversation, sendMessage: sendSocketMessage, markAsRead, setTyping } = useChatSocket({
@@ -376,8 +422,7 @@ function MessengerContent() {
           !newMsg.senderId ||
           newMsg.senderId === user?.id ||
           newMsg.senderId === (user as any)?._id ||
-          newMsg.senderId === (user as any)?.sub ||
-          activeChannelData?.type === 'store'
+          newMsg.senderId === (user as any)?.sub
         );
 
       if (!isMe) {
@@ -408,7 +453,8 @@ function MessengerContent() {
       };
 
       setMessagesMap(prev => {
-        const targetKey = (convId && prev[convId]) ? convId : (activeChannel && prev[activeChannel] ? activeChannel : (convId || activeChannel));
+        const targetKey = convId || activeChannel;
+        if (!targetKey) return prev;
         const currentList = prev[targetKey] || [];
 
         // 1. Kiểm tra nếu tin nhắn với ID thực này đã có trong danh sách -> cập nhật
@@ -445,13 +491,32 @@ function MessengerContent() {
         };
       });
 
-      setChannels(prev =>
-        prev.map(c =>
-            c.id === convId || c.id === activeChannel
+      setChannels(prev => {
+        const exists = prev.some(c => c.id === convId);
+        if (!exists && convId) {
+          return [{
+            id: convId,
+            storeId: (newMsg as any).storeId || convId,
+            name: newMsg.senderName || 'Gian Hàng HUKI',
+            type: 'store',
+            typeLabel: 'Nhà Xuất Bản',
+            verified: true,
+            avatar: sanitizeImageUrl(newMsg.senderAvatar) || 'https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?w=160&q=80',
+            isOnline: true,
+            lastMsg: newMsg.content,
+            lastTime: item.time,
+            unread: activeChannel === convId ? 0 : 1,
+            rating: '5.0/5',
+            reviewCount: 'CSKH',
+            responseTime: '< 5p',
+          }, ...prev];
+        }
+        return prev.map(c =>
+            c.id === convId
             ? { ...c, lastMsg: newMsg.content, lastTime: item.time, unread: activeChannel === convId ? 0 : c.unread + 1 }
             : c
-        )
-      );
+        );
+      });
 
       if (activeChannel === convId) {
         markAsRead(convId);
@@ -468,6 +533,14 @@ function MessengerContent() {
           [receipt.conversationId]: msgs.map(m => ({ ...m, status: 'read' })),
         };
       });
+      // Xóa unread badge tức thì trên danh sách hội thoại
+      setChannels(prev =>
+        prev.map(c =>
+          c.id === receipt.conversationId
+            ? { ...c, unread: 0 }
+            : c
+        )
+      );
     },
     onUserTyping: (data: { conversationId: string; userId: string; isTyping: boolean }) => {
       if (data.conversationId === activeChannel) {
@@ -482,12 +555,15 @@ function MessengerContent() {
     },
   });
 
-  // 3. Tải tin nhắn của hội thoại đang mở & join socket room
+  // 3. Tải tin nhắn của hội thoại đang mở & join socket room (tách isConnected khỏi HTTP reload tránh giật màn hình - BUG-048)
+  const lastSyncRef = useRef<number>(0);
   useEffect(() => {
     if (!activeChannel) return;
-    async function loadMessages() {
+    let isCancelled = false;
+    async function loadMessages(silent = false) {
       try {
         const res = await chatService.getMessages(activeChannel);
+        if (isCancelled) return;
         const rawList: ChatMessage[] = Array.isArray(res.data)
           ? res.data
           : (Array.isArray((res.data as any)?.data)
@@ -515,21 +591,59 @@ function MessengerContent() {
               status: (m.status?.toLowerCase() as any) || 'sent',
             };
           });
-          setMessagesMap(prev => ({ ...prev, [activeChannel]: mappedMsgs }));
-          setTimeout(() => scrollToBottom('auto'), 80);
+          let hasChanged = false;
+          setMessagesMap(prev => {
+            const prevList = prev[activeChannel] || [];
+            if (
+              silent &&
+              prevList.length === mappedMsgs.length &&
+              String(prevList[prevList.length - 1]?.id || '') === String(mappedMsgs[mappedMsgs.length - 1]?.id || '')
+            ) {
+              return prev;
+            }
+            hasChanged = prevList.length !== mappedMsgs.length;
+            return { ...prev, [activeChannel]: mappedMsgs };
+          });
+          if (!silent || hasChanged) {
+            setTimeout(() => scrollToBottom(silent ? 'smooth' : 'auto'), 80);
+          }
         }
       } catch (err) {
         console.error('Lỗi tải tin nhắn:', err);
       }
     }
-    loadMessages();
+    loadMessages(false);
+    lastSyncRef.current = Date.now();
     joinConversation(activeChannel);
     markAsRead(activeChannel);
+    setChannels(prev =>
+      prev.map(c => (c.id === activeChannel ? { ...c, unread: 0 } : c))
+    );
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        joinConversation(activeChannel);
+        const now = Date.now();
+        if (now - lastSyncRef.current >= 10000) {
+          lastSyncRef.current = now;
+          loadMessages(true);
+        }
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
 
     return () => {
+      isCancelled = true;
+      document.removeEventListener('visibilitychange', handleVisibility);
       leaveConversation(activeChannel);
     };
   }, [activeChannel, joinConversation, leaveConversation, markAsRead, scrollToBottom]);
+
+  useEffect(() => {
+    if (isConnected && activeChannel) {
+      joinConversation(activeChannel);
+    }
+  }, [isConnected, activeChannel, joinConversation]);
 
   // Quản lý tệp đính kèm người mua (Ảnh / Video)
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -787,24 +901,51 @@ function MessengerContent() {
     setSavingVoucherId(targetKey);
 
     try {
-      if (voucherId) {
-        const res = await voucherApi.saveVoucher(voucherId);
+      let resolvedVoucherId = voucherId;
+      if (!resolvedVoucherId && code) {
+        const lookupRes = await voucherApi.getVoucherByCode(code);
+        if (lookupRes.success && lookupRes.data?.id) {
+          resolvedVoucherId = lookupRes.data.id;
+        }
+      }
+
+      if (resolvedVoucherId) {
+        let res = await voucherApi.saveVoucher(resolvedVoucherId);
+        let autoFollowed = false;
+        const errMsg = res.error?.message || (res as any)?.message || '';
+
+        // Nếu Shop gửi tặng mã FOLLOWERS_ONLY qua chat, tự động theo dõi Shop và thử lưu lại
+        if (
+          !res.success &&
+          activeChannelData?.storeId &&
+          (errMsg.toLowerCase().includes('theo dõi') || errMsg.toLowerCase().includes('chưa đủ điều kiện'))
+        ) {
+          const followRes = await businessApi.followBusiness(activeChannelData.storeId);
+          if (followRes.success) {
+            autoFollowed = true;
+            res = await voucherApi.saveVoucher(resolvedVoucherId);
+          }
+        }
+
         if (res.success) {
           setSavedVouchers(prev => ({
             ...prev,
             [targetKey]: true,
+            [resolvedVoucherId!]: true,
             ...(code ? { [code]: true } : {}),
           }));
-          showToast(`Đã lưu mã [${code || voucherId}] vào kho Voucher của bạn!`, 'success');
-          realtimeSyncBus.publish('VOUCHER_CLAIMED', { voucherId, code });
+          showToast(
+            autoFollowed
+              ? `Đã theo dõi Shop và lưu mã [${code || resolvedVoucherId}] vào kho Voucher của bạn!`
+              : `Đã lưu mã [${code || resolvedVoucherId}] vào kho Voucher của bạn!`,
+            'success'
+          );
+          realtimeSyncBus.publish('VOUCHER_CLAIMED', { voucherId: resolvedVoucherId, code });
         } else {
-          showToast((res as any)?.message || 'Không thể lưu voucher vào ví.', 'error');
+          showToast(res.error?.message || (res as any)?.message || 'Không thể lưu voucher vào ví.', 'error');
         }
       } else {
-        // Fallback lưu mã tạm
-        setSavedVouchers(prev => ({ ...prev, [targetKey]: true }));
-        showToast(`Đã lưu mã [${code}] vào kho Voucher của bạn!`, 'success');
-        realtimeSyncBus.publish('VOUCHER_CLAIMED', { code });
+        showToast('Không tìm thấy thông tin mã voucher hợp lệ để lưu vào ví.', 'error');
       }
     } catch (err: any) {
       console.error('Lỗi lưu voucher:', err);
@@ -822,6 +963,14 @@ function MessengerContent() {
     if (activeTabFilter === 'support') return matchesSearch && c.type === 'support';
     return matchesSearch;
   });
+
+  if (isLoading || !isLoggedIn) {
+    return (
+      <div className="h-screen w-full flex items-center justify-center bg-white text-slate-500">
+        <div className="w-8 h-8 border-2 border-emerald-500 border-t-transparent rounded-full animate-spin" />
+      </div>
+    );
+  }
 
   return (
     <div className="h-screen w-full flex flex-col overflow-hidden bg-white select-none font-sans">
@@ -963,11 +1112,16 @@ function MessengerContent() {
                 >
                   {/* Avatar with Online Badge */}
                   <div className="relative shrink-0">
-                    <img
-                      src={c.avatar}
-                      alt={c.name}
-                      className="w-12 h-12 rounded-full object-cover border border-gray-200"
-                    />
+                    <div className="w-12 h-12 rounded-full overflow-hidden border border-gray-200 bg-white">
+                      <StoreLogoImg
+                        src={c.avatar}
+                        fallbackSrc="https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?w=160&q=80"
+                        alt={c.name}
+                        fallbackText={c.name}
+                        className="w-full h-full object-cover"
+                        fallbackClassName="w-full h-full flex items-center justify-center bg-[#006953] text-white font-bold text-sm"
+                      />
+                    </div>
                     {c.isOnline && (
                       <span className="absolute bottom-0 right-0 w-3.5 h-3.5 bg-emerald-500 border-2 border-white rounded-full"></span>
                     )}
@@ -1018,11 +1172,16 @@ function MessengerContent() {
               <div className="h-16 px-6 bg-white border-b border-gray-200 flex items-center justify-between shrink-0 shadow-2xs z-10">
                 <div className="flex items-center gap-3 min-w-0 flex-1">
                   <div className="relative shrink-0">
-                    <img
-                      src={activeChannelData.avatar}
-                      alt={activeChannelData.name}
-                      className="w-10 h-10 rounded-full object-cover border border-gray-200 shrink-0"
-                    />
+                    <div className="w-10 h-10 rounded-full overflow-hidden border border-gray-200 shrink-0 bg-white">
+                      <StoreLogoImg
+                        src={activeChannelData.avatar}
+                        fallbackSrc="https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?w=160&q=80"
+                        alt={activeChannelData.name}
+                        fallbackText={activeChannelData.name}
+                        className="w-full h-full object-cover"
+                        fallbackClassName="w-full h-full flex items-center justify-center bg-[#006953] text-white font-bold text-xs"
+                      />
+                    </div>
                     {activeChannelData.isOnline && (
                       <span className="absolute bottom-0 right-0 w-2.5 h-2.5 bg-emerald-500 border-2 border-white rounded-full"></span>
                     )}
@@ -1047,17 +1206,19 @@ function MessengerContent() {
                 {/* Action Icons */}
                 <div className="flex items-center gap-1.5 shrink-0">
                   <button
-                    onClick={() => setActiveCallModal('voice')}
-                    className="p-2 text-gray-500 hover:text-[#006953] hover:bg-gray-100 rounded-full transition-colors"
-                    title="Bắt đầu gọi thoại"
+                    disabled
+                    aria-disabled="true"
+                    className="p-2 text-gray-400 opacity-40 cursor-not-allowed pointer-events-none rounded-full transition-colors"
+                    title="Tính năng gọi thoại trực tiếp đang trong lộ trình phát triển"
                   >
                     <span className="material-symbols-outlined text-xl">call</span>
                   </button>
 
                   <button
-                    onClick={() => setActiveCallModal('video')}
-                    className="p-2 text-gray-500 hover:text-[#006953] hover:bg-gray-100 rounded-full transition-colors"
-                    title="Bắt đầu gọi video"
+                    disabled
+                    aria-disabled="true"
+                    className="p-2 text-gray-400 opacity-40 cursor-not-allowed pointer-events-none rounded-full transition-colors"
+                    title="Tính năng gọi video trực tiếp đang trong lộ trình phát triển"
                   >
                     <span className="material-symbols-outlined text-xl">videocam</span>
                   </button>
@@ -1153,11 +1314,16 @@ function MessengerContent() {
                       className={`flex items-end gap-2.5 ${isMe ? 'justify-end' : 'justify-start'}`}
                     >
                       {!isMe && (
-                        <img
-                          src={activeChannelData.avatar}
-                          alt={activeChannelData.name}
-                          className="w-8 h-8 rounded-full object-cover border border-gray-200 shrink-0"
-                        />
+                        <div className="w-8 h-8 rounded-full overflow-hidden border border-gray-200 shrink-0 bg-white">
+                          <StoreLogoImg
+                            src={activeChannelData.avatar}
+                            fallbackSrc="https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?w=160&q=80"
+                            alt={activeChannelData.name}
+                            fallbackText={activeChannelData.name}
+                            className="w-full h-full object-cover"
+                            fallbackClassName="w-full h-full flex items-center justify-center bg-[#006953] text-white font-bold text-[10px]"
+                          />
+                        </div>
                       )}
 
                       <div className="max-w-md lg:max-w-xl space-y-1">
@@ -1477,11 +1643,16 @@ function MessengerContent() {
             {/* Profile Header (Facebook Messenger style) */}
             <div className="p-6 text-center border-b border-gray-100 flex flex-col items-center">
               <div className="relative mb-3">
-                <img
-                  src={activeChannelData.avatar}
-                  alt={activeChannelData.name}
-                  className="w-20 h-20 rounded-full object-cover border-2 border-gray-200 shadow-sm"
-                />
+                <div className="w-20 h-20 rounded-full overflow-hidden border-2 border-gray-200 shadow-sm bg-white">
+                  <StoreLogoImg
+                    src={activeChannelData.avatar}
+                    fallbackSrc="https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?w=160&q=80"
+                    alt={activeChannelData.name}
+                    fallbackText={activeChannelData.name}
+                    className="w-full h-full object-cover"
+                    fallbackClassName="w-full h-full flex items-center justify-center bg-[#006953] text-white font-bold text-2xl"
+                  />
+                </div>
                 {activeChannelData.verified && (
                   <span className="absolute bottom-0 right-0 p-1 bg-[#006953] text-white rounded-full text-xs flex items-center justify-center">
                     <span className="material-symbols-outlined text-[13px]">verified</span>
@@ -1548,7 +1719,7 @@ function MessengerContent() {
                     <div className="grid grid-cols-2 gap-2 text-center">
                       <div className="p-2 rounded-xl bg-gray-50 border border-gray-100">
                         <span className="text-gray-400 text-[10px] block">Đánh giá</span>
-                        <strong className="text-gray-900 font-bold">★ {activeChannelData.rating}</strong>
+                        <strong className="text-gray-900 font-bold inline-flex items-center justify-center gap-1"><span className="material-symbols-outlined text-[13px] text-[#fea619]" style={{ fontVariationSettings: "'FILL' 1" }}>star</span>{activeChannelData.rating}</strong>
                       </div>
 
                       <div className="p-2 rounded-xl bg-gray-50 border border-gray-100">
@@ -1681,11 +1852,16 @@ function MessengerContent() {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm animate-fade-in p-4">
           <div className="bg-[#18181b] text-white rounded-3xl p-8 max-w-sm w-full text-center space-y-6 shadow-2xl border border-zinc-700">
             <div className="relative mx-auto w-24 h-24">
-              <img
-                src={activeChannelData.avatar}
-                alt={activeChannelData.name}
-                className="w-24 h-24 rounded-full object-cover border-4 border-emerald-500 shadow-xl"
-              />
+              <div className="w-24 h-24 rounded-full overflow-hidden border-4 border-emerald-500 shadow-xl bg-white">
+                <StoreLogoImg
+                  src={activeChannelData.avatar}
+                  fallbackSrc="https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?w=160&q=80"
+                  alt={activeChannelData.name}
+                  fallbackText={activeChannelData.name}
+                  className="w-full h-full object-cover"
+                  fallbackClassName="w-full h-full flex items-center justify-center bg-[#006953] text-white font-bold text-2xl"
+                />
+              </div>
               <span className="absolute inset-0 rounded-full border-4 border-emerald-400 animate-ping opacity-25"></span>
             </div>
 

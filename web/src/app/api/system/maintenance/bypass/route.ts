@@ -1,61 +1,119 @@
 import { NextResponse, NextRequest } from 'next/server';
+import {
+  createMaintenanceBypassToken,
+  getMaintenanceBypassKey,
+  MAINTENANCE_BYPASS_COOKIE_NAME,
+  matchesMaintenanceBypassKey,
+  verifyMaintenanceBypassToken,
+} from '@/lib/maintenance-bypass';
 
-const MASTER_BYPASS_KEY = process.env.MAINTENANCE_BYPASS_KEY || 'HUKI_MASTER_ADMIN_2026';
-const BYPASS_COOKIE_NAME = 'huki_bypass_token';
+const cookieOptions = {
+  path: '/',
+  maxAge: 24 * 60 * 60,
+  sameSite: 'lax' as const,
+  httpOnly: true,
+  secure: process.env.NODE_ENV === 'production',
+};
+
+function jsonResponse(body: object, status = 200): NextResponse {
+  return NextResponse.json(body, {
+    status,
+    headers: { 'Cache-Control': 'no-store' },
+  });
+}
+
+export async function GET(req: NextRequest) {
+  const secret = getMaintenanceBypassKey();
+  const token = req.cookies.get(MAINTENANCE_BYPASS_COOKIE_NAME)?.value;
+  let authorized = false;
+  if (secret && token) {
+    try {
+      authorized = await verifyMaintenanceBypassToken(token, secret);
+    } catch (error) {
+      console.error('[MaintenanceBypass] Failed to verify bypass session.', error);
+      return jsonResponse(
+        { success: false, code: 'BYPASS_VERIFICATION_FAILED', message: 'Không thể xác thực phiên lúc này.' },
+        500,
+      );
+    }
+  }
+
+  return jsonResponse({
+    success: true,
+    data: { configured: Boolean(secret), authorized },
+  });
+}
 
 export async function POST(req: NextRequest) {
-  try {
-    let body: any;
-    try {
-      body = await req.json();
-    } catch {
-      const text = await req.text();
-      body = text ? JSON.parse(text) : {};
-    }
+  const secret = getMaintenanceBypassKey();
+  if (!secret) {
+    return jsonResponse(
+      {
+        success: false,
+        code: 'MAINTENANCE_BYPASS_NOT_CONFIGURED',
+        message: 'Maintenance bypass is not configured on this server.',
+      },
+      503,
+    );
+  }
 
-    const key = body?.key ? String(body.key).trim() : '';
-    if (!key || key !== MASTER_BYPASS_KEY.trim()) {
-      return NextResponse.json(
-        { success: false, message: 'Khóa Bypass quản trị không hợp lệ' },
-        { status: 403 }
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return jsonResponse(
+      { success: false, code: 'INVALID_REQUEST', message: 'A JSON request body is required.' },
+      400,
+    );
+  }
+
+  const candidate = body && typeof body === 'object' && !Array.isArray(body)
+    ? (body as { key?: unknown }).key
+    : undefined;
+  if (typeof candidate !== 'string' || !candidate.trim()) {
+    return jsonResponse(
+      { success: false, code: 'INVALID_REQUEST', message: 'A bypass key is required.' },
+      400,
+    );
+  }
+
+  try {
+    if (!await matchesMaintenanceBypassKey(candidate.trim(), secret)) {
+      return jsonResponse(
+        { success: false, code: 'INVALID_BYPASS_KEY', message: 'Khóa Bypass quản trị không hợp lệ.' },
+        403,
       );
     }
 
-    const response = NextResponse.json({
+    const token = await createMaintenanceBypassToken(secret);
+    const response = jsonResponse({
       success: true,
-      message: 'Xác thực Khóa Bypass thành công',
+      message: 'Xác thực Khóa Bypass thành công.',
     });
-
-    response.cookies.set({
-      name: BYPASS_COOKIE_NAME,
-      value: encodeURIComponent(MASTER_BYPASS_KEY),
-      path: '/',
-      maxAge: 86400,
-      sameSite: 'lax',
-      httpOnly: false,
-    });
-
+    response.cookies.set(MAINTENANCE_BYPASS_COOKIE_NAME, token, cookieOptions);
     return response;
-  } catch (err: any) {
-    return NextResponse.json(
-      { success: false, message: err?.message || 'Server error' },
-      { status: 500 }
+  } catch (error) {
+    console.error('[MaintenanceBypass] Failed to validate bypass credentials.', error);
+    return jsonResponse(
+      { success: false, code: 'BYPASS_VERIFICATION_FAILED', message: 'Không thể xác thực khóa lúc này.' },
+      500,
     );
   }
 }
 
 export async function DELETE() {
-  const response = NextResponse.json({
+  const response = jsonResponse({
     success: true,
     message: 'Đã xóa quyền Bypass',
   });
 
-  response.cookies.set({
-    name: BYPASS_COOKIE_NAME,
-    value: '',
+  response.cookies.set(MAINTENANCE_BYPASS_COOKIE_NAME, '', {
     path: '/',
     maxAge: 0,
+    expires: new Date(0),
     sameSite: 'lax',
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
   });
 
   return response;

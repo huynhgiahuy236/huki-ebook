@@ -6,7 +6,9 @@ import {
 } from "@nestjs/common";
 import { randomBytes } from "crypto";
 import {
+  BookStatus,
   CartItemFormat,
+  OrderStatus,
   PaymentMethod,
   PaymentStatus,
   RefundStatus,
@@ -23,7 +25,7 @@ import {
   SettleRefundDto,
 } from "./dto/payment.dto";
 import { PayOSService } from "./payos.service";
-import { ORDER_EVENTS, PAYMENT_EVENTS, policyConfig } from "../../../../../libs/shared/src";
+import { ORDER_EVENTS, PAYMENT_EVENTS, policyConfig } from "@huki/shared";
 import {
   throwBadRequest,
   throwConflict,
@@ -33,6 +35,7 @@ import {
 import { ErrorCode } from "@huki/shared/errors";
 import { FlashSaleClientService } from "../orders/flash-sale-client.service";
 import { SettlementService } from "../orders/settlement.service";
+import { AffiliateLifecycleService } from "../affiliate/services/affiliate-lifecycle.service";
 
 function formatPaymentTimeoutLabel(
   isFlashSale: boolean,
@@ -60,6 +63,7 @@ export class PaymentsService
     private readonly reservations: InventoryReservationService,
     private readonly flashSales: FlashSaleClientService,
     private readonly settlementService?: SettlementService,
+    private readonly affiliateLifecycle?: AffiliateLifecycleService,
   ) {}
 
   onApplicationBootstrap(): void {
@@ -79,6 +83,17 @@ export class PaymentsService
     await this.expirePendingPayments();
     const order = await this.prisma.order.findFirst({
       where: { id: orderId, userId },
+      include: {
+        sellerOrders: {
+          include: {
+            items: {
+              include: {
+                book: { select: { id: true, title: true, status: true } },
+              },
+            },
+          },
+        },
+      },
     });
     if (!order) throwNotFound(ErrorCode.ORDER_NOT_FOUND);
     const o = order!;
@@ -90,6 +105,47 @@ export class PaymentsService
     }
     if (["CANCELLED", "REFUNDED"].includes(o.status)) {
       throwConflict(ErrorCode.ORDER_CANNOT_CANCEL);
+    }
+
+    // Kiểm tra sách trong đơn có đang bị tạm khóa (SUSPENDED) không:
+    // Nếu bị khóa -> tự động hủy đơn chưa thanh toán ngay lập tức với lý do bị khóa
+    const suspendedBook = o.sellerOrders
+      ?.flatMap((so) => so.items || [])
+      .find((item) => item.book?.status === BookStatus.SUSPENDED)?.book;
+
+    if (suspendedBook) {
+      const now = new Date();
+      const cancelReason = `Tác phẩm "${suspendedBook.title}" đã bị Ban Quản Trị tạm khóa lưu hành để kiểm duyệt.`;
+      await this.prisma.$transaction(async (tx) => {
+        await tx.order.update({
+          where: { id: orderId },
+          data: {
+            status: OrderStatus.CANCELLED,
+            paymentStatus: PaymentStatus.CANCELLED,
+            cancelledAt: now,
+            cancelReason,
+          },
+        });
+        await tx.sellerOrder.updateMany({
+          where: { orderId, status: SellerOrderStatus.PENDING_PAYMENT },
+          data: {
+            status: SellerOrderStatus.CANCELLED,
+            cancelledAt: now,
+            cancelReason,
+          },
+        });
+        await tx.payment.updateMany({
+          where: {
+            orderId,
+            status: { in: [PaymentStatus.PENDING, PaymentStatus.PROCESSING] },
+          },
+          data: { status: PaymentStatus.CANCELLED },
+        });
+      });
+      throwConflict(
+        ErrorCode.BOOK_SUSPENDED,
+        `Đơn hàng đã tự động hủy do tác phẩm "${suspendedBook.title}" đang bị tạm khóa lưu hành.`,
+      );
     }
 
     const active = await this.prisma.payment.findFirst({
@@ -104,8 +160,30 @@ export class PaymentsService
     if (active?.checkoutUrl) return this.paymentView(active);
 
     const amount = Number(o.grandTotal);
-    if (!Number.isSafeInteger(amount) || amount <= 0) {
+    if (!Number.isSafeInteger(amount) || amount < 0) {
       throwBadRequest(ErrorCode.VALIDATION_MIN_VALUE);
+    }
+    if (amount === 0) {
+      await this.prisma.order.update({
+        where: { id: orderId },
+        data: {
+          paymentStatus: PaymentStatus.SUCCEEDED,
+          status: o.status === 'PENDING_PAYMENT' ? 'COMPLETED' : o.status,
+        },
+      });
+      return {
+        id: `free-pay-${orderId}`,
+        orderId,
+        orderCode: o.code,
+        amount: 0,
+        status: PaymentStatus.SUCCEEDED,
+        method: PaymentMethod.ONLINE_PAYMENT,
+        provider: 'FREE',
+        checkoutUrl: '',
+        qrCode: '',
+        paymentLinkId: 'free-order',
+        expiresAt: new Date(Date.now() + 86400000).toISOString(),
+      };
     }
     const orderCode =
       Math.floor(Date.now() / 1000) * 1000 + Math.floor(Math.random() * 1000);
@@ -226,9 +304,13 @@ export class PaymentsService
     };
   }
 
-  async simulateSuccess(userId: string, orderId: string) {
+  async simulateSuccess(userId: string, orderId: string, isAdmin = false) {
+    const paymentWhere: Prisma.PaymentWhereInput = isAdmin
+      ? { orderId }
+      : { orderId, order: { userId } };
+
     let payment = await this.prisma.payment.findFirst({
-      where: { orderId, order: { userId } },
+      where: paymentWhere,
       include: {
         order: {
           include: { sellerOrders: { include: { items: true } } },
@@ -238,8 +320,12 @@ export class PaymentsService
     });
 
     if (!payment) {
+      const orderWhere: Prisma.OrderWhereInput = isAdmin
+        ? { id: orderId }
+        : { id: orderId, userId };
+
       const order = await this.prisma.order.findFirst({
-        where: { id: orderId, userId },
+        where: orderWhere,
         include: { sellerOrders: { include: { items: true } } },
       });
       if (!order) throwNotFound(ErrorCode.ORDER_NOT_FOUND);
@@ -322,7 +408,7 @@ export class PaymentsService
           failureReason: null,
         },
       });
-      if (updated.count === 0) return;
+      if (updated.count === 0) return { success: true, message: 'Giao dịch đã được ghi nhận trước đó' };
 
       const hasPhysicalOrders = orderData.sellerOrders.some((so: any) => so.requiresShipping);
 
@@ -382,14 +468,21 @@ export class PaymentsService
       // COMMIT INVENTORY RESERVATION (Deduct physical stock and release temporary reservation lock)
       const physicalItemIds = orderData.sellerOrders
         .flatMap(({ items }: any) => items)
-        .filter(({ format }: any) => format === CartItemFormat.PHYSICAL)
+        .filter(({ format }: any) => format === CartItemFormat.PHYSICAL || format === CartItemFormat.BOTH)
         .map(({ id }: any) => id);
 
       await this.reservations.commit(tx, payment.orderId, physicalItemIds);
 
       const digitalItems = orderData.sellerOrders
         .flatMap(({ items }: any) => items)
-        .filter(({ format }: any) => format === CartItemFormat.DIGITAL);
+        .filter(({ format }: any) => format === CartItemFormat.DIGITAL || format === CartItemFormat.BOTH);
+      if (digitalItems.length && this.affiliateLifecycle) {
+        await this.affiliateLifecycle.handleDigitalOrderPaid(
+          payment.orderId,
+          paidAt,
+          tx,
+        );
+      }
       for (const item of digitalItems) {
         await tx.bookAccess.upsert({
           where: {
@@ -408,6 +501,10 @@ export class PaymentsService
             status: "ACTIVE",
             orderId: payment.orderId,
           },
+        });
+        await tx.drmLicense.updateMany({
+          where: { bookId: item.bookId },
+          data: { issuedLicenses: { increment: item.quantity || 1 } },
         });
       }
 
@@ -465,7 +562,10 @@ export class PaymentsService
     // PayOS sends a signed test webhook while confirming the URL.
     if (!payment) return { success: true };
     if (payment.status === PaymentStatus.SUCCEEDED) return { success: true };
-    if (Number(payment.amount) !== Number(payload.data.amount)) {
+    if (Math.round(Number(payment.amount)) !== Math.round(Number(payload.data.amount))) {
+      this.logger.warn(
+        `PAYOS_SECURITY_WARNING: Amount mismatch for order ${payment.orderId}. Expected ${payment.amount}, received ${payload.data.amount}`,
+      );
       throwBadRequest(ErrorCode.PAYMENT_AMOUNT_MISMATCH);
     }
 
@@ -496,18 +596,40 @@ export class PaymentsService
           failureReason: null,
         },
       });
-      if (updated.count === 0) return;
+      if (updated.count === 0) return { success: true, message: 'Giao dịch đã được ghi nhận trước đó' };
+
+      const hasPhysicalOrders = (payment.order.sellerOrders || []).some(
+        (so: any) => so.requiresShipping,
+      );
 
       await tx.order.update({
         where: { id: payment.orderId },
-        data: { paymentStatus: PaymentStatus.SUCCEEDED, status: "PROCESSING" },
+        data: {
+          paymentStatus: PaymentStatus.SUCCEEDED,
+          status: hasPhysicalOrders ? "PROCESSING" : "COMPLETED",
+          cancelledAt: null,
+          cancelReason: null,
+        },
       });
       await tx.sellerOrder.updateMany({
         where: {
           orderId: payment.orderId,
+          requiresShipping: true,
           status: SellerOrderStatus.PENDING_PAYMENT,
         },
         data: { status: SellerOrderStatus.PENDING_CONFIRMATION },
+      });
+      await tx.sellerOrder.updateMany({
+        where: {
+          orderId: payment.orderId,
+          requiresShipping: false,
+        },
+        data: {
+          status: SellerOrderStatus.COMPLETED,
+          completedAt: paidAt,
+          cancelledAt: null,
+          cancelReason: null,
+        },
       });
       await tx.orderStatusHistory.create({
         data: {
@@ -523,7 +645,7 @@ export class PaymentsService
       // COMMIT INVENTORY RESERVATION (Deduct physical stock and release temporary reservation lock)
       const physicalItemIds = payment.order.sellerOrders
         .flatMap(({ items }) => items)
-        .filter(({ format }) => format === CartItemFormat.PHYSICAL)
+        .filter(({ format }) => format === CartItemFormat.PHYSICAL || format === CartItemFormat.BOTH)
         .map(({ id }) => id);
 
       if (physicalItemIds.length > 0) {
@@ -569,11 +691,19 @@ export class PaymentsService
             payload: eventPayload,
           },
         ],
+        skipDuplicates: true,
       });
 
       const digitalItems = payment.order.sellerOrders
         .flatMap(({ items }) => items)
-        .filter(({ format }) => format === CartItemFormat.DIGITAL);
+        .filter(({ format }) => format === CartItemFormat.DIGITAL || format === CartItemFormat.BOTH);
+      if (digitalItems.length && this.affiliateLifecycle) {
+        await this.affiliateLifecycle.handleDigitalOrderPaid(
+          payment.orderId,
+          paidAt,
+          tx,
+        );
+      }
       for (const item of digitalItems) {
         await tx.bookAccess.upsert({
           where: {
@@ -593,6 +723,10 @@ export class PaymentsService
             orderId: payment.orderId,
             sellerOrderId: item.sellerOrderId,
           },
+        });
+        await tx.drmLicense.updateMany({
+          where: { bookId: item.bookId },
+          data: { issuedLicenses: { increment: item.quantity || 1 } },
         });
       }
     });
@@ -620,7 +754,7 @@ export class PaymentsService
         ({ items }: any) => items,
       );
       const physicalItems = allItems.filter(
-        ({ format }: any) => format === CartItemFormat.PHYSICAL,
+        ({ format }: any) => format === CartItemFormat.PHYSICAL || format === CartItemFormat.BOTH,
       );
 
       const wasFlashSaleOrder = Boolean(
@@ -646,6 +780,10 @@ export class PaymentsService
       if (canRestore) {
         // Step 2A: Stock is available -> Restore order & re-lock inventory
         await this.reservations.reserve(tx, payment.orderId, physicalItems);
+        const physicalItemIds = physicalItems.map(({ id }: any) => id);
+        if (physicalItemIds.length > 0) {
+          await this.reservations.commit(tx, payment.orderId, physicalItemIds);
+        }
 
         await tx.payment.update({
           where: { id: payment.id },
@@ -692,7 +830,7 @@ export class PaymentsService
         });
 
         const digitalItems = allItems.filter(
-          ({ format }: any) => format === CartItemFormat.DIGITAL,
+          ({ format }: any) => format === CartItemFormat.DIGITAL || format === CartItemFormat.BOTH,
         );
         for (const item of digitalItems) {
           await tx.bookAccess.upsert({
@@ -713,6 +851,10 @@ export class PaymentsService
               orderId: payment.orderId,
               sellerOrderId: item.sellerOrderId,
             },
+          });
+          await tx.drmLicense.updateMany({
+            where: { bookId: item.bookId },
+            data: { issuedLicenses: { increment: item.quantity || 1 } },
           });
         }
 
@@ -1193,6 +1335,7 @@ export class PaymentsService
       include: {
         order: { include: { sellerOrders: { include: { items: true } } } },
       },
+      take: 20,
     });
     for (const payment of expired) {
       const isFlashSalePayment = Boolean(
@@ -1249,6 +1392,19 @@ export class PaymentsService
       }
 
       await this.prisma.$transaction(async (tx) => {
+        const currentOrder = await tx.order.findUnique({
+          where: { id: payment.orderId },
+          select: { status: true, paymentStatus: true },
+        });
+        if (
+          !currentOrder ||
+          currentOrder.paymentStatus === PaymentStatus.SUCCEEDED ||
+          currentOrder.status === 'PROCESSING' ||
+          currentOrder.status === 'COMPLETED'
+        ) {
+          return;
+        }
+
         const changed = await tx.payment.updateMany({
           where: {
             id: payment.id,
@@ -1295,6 +1451,13 @@ export class PaymentsService
             actorType: "SYSTEM",
           },
         });
+        if (this.affiliateLifecycle) {
+          await this.affiliateLifecycle.handleOrderCancelled(
+            payment.orderId,
+            `Hết hạn thanh toán (Tự động hủy sau ${timeoutLabel})`,
+            tx,
+          );
+        }
         const failurePayload = {
           orderId: payment.orderId,
           orderCode: payment.order.code,
@@ -1402,6 +1565,13 @@ export class PaymentsService
             actorType: "SYSTEM",
           },
         });
+        if (this.affiliateLifecycle) {
+          await this.affiliateLifecycle.handleOrderCancelled(
+            order.id,
+            `Hết hạn thanh toán (Tự động hủy sau ${timeoutLabel})`,
+            tx,
+          );
+        }
       });
       await this.flashSales.releaseOrder(order.id).catch(() => undefined);
     }

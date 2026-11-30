@@ -6,6 +6,7 @@ import { useAuth } from '@/ui/context/AuthContext';
 import { libraryApi, type UserLibraryBook } from '@/ui/api/libraryApi';
 import { catalogApi, type BookData } from '@/ui/api/catalogApi';
 import BookCover from '@/ui/components/common/BookCover';
+import CountdownConfirmModal from '@/ui/components/common/CountdownConfirmModal';
 
 import { userApi } from '@/ui/api/userApi';
 
@@ -17,7 +18,41 @@ export default function LibraryPage() {
   const [externalWishlistBooks, setExternalWishlistBooks] = useState<UserLibraryBook[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [searchQuery, setSearchQuery] = useState<string>('');
-  const [activeTab, setActiveTab] = useState<FilterTab>('all');
+  const [activeTab, setActiveTabState] = useState<FilterTab>('all');
+  const [removeTarget, setRemoveTarget] = useState<{ bookId: string; title: string } | null>(null);
+  const [isRemoving, setIsRemoving] = useState(false);
+  const setActiveTab = (tab: FilterTab) => {
+    setActiveTabState(tab);
+    if (typeof window !== 'undefined') {
+      const url = new URL(window.location.href);
+      if (tab === 'all') {
+        url.searchParams.delete('tab');
+      } else {
+        url.searchParams.set('tab', tab);
+      }
+      window.history.replaceState({}, '', url.pathname + url.search);
+      window.dispatchEvent(new Event('huki_library_tab_change'));
+    }
+  };
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const syncTabFromUrl = () => {
+      const tab = new URLSearchParams(window.location.search).get('tab');
+      if (tab === 'reading' || tab === 'favorite' || tab === 'completed' || tab === 'all') {
+        setActiveTabState(tab);
+      } else {
+        setActiveTabState('all');
+      }
+    };
+    syncTabFromUrl();
+    window.addEventListener('popstate', syncTabFromUrl);
+    window.addEventListener('huki_library_tab_change', syncTabFromUrl);
+    return () => {
+      window.removeEventListener('popstate', syncTabFromUrl);
+      window.removeEventListener('huki_library_tab_change', syncTabFromUrl);
+    };
+  }, []);
   const [sortBy, setSortBy] = useState<'recent' | 'progress_desc' | 'title_asc'>('recent');
   const [wishlistIds, setWishlistIds] = useState<string[]>([]);
 
@@ -25,9 +60,11 @@ export default function LibraryPage() {
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const loadWishlist = async () => {
+      let currentLocalIds: string[] = [];
       try {
         const saved = JSON.parse(localStorage.getItem('huki_wishlist_ids') || '[]');
         if (Array.isArray(saved)) {
+          currentLocalIds = saved;
           setWishlistIds(saved);
         }
       } catch {}
@@ -36,10 +73,20 @@ export default function LibraryPage() {
         try {
           const res = await userApi.getProfile();
           if (res.success && Array.isArray(res.data?.wishlist)) {
-            setWishlistIds(res.data.wishlist);
+            const serverIds: string[] = res.data.wishlist;
+            // SMART MERGE: Never wipe out local wishlist with empty or partial server data
+            const mergedIds = Array.from(new Set([...currentLocalIds, ...serverIds]));
+            setWishlistIds(mergedIds);
             try {
-              localStorage.setItem('huki_wishlist_ids', JSON.stringify(res.data.wishlist));
+              localStorage.setItem('huki_wishlist_ids', JSON.stringify(mergedIds));
             } catch {}
+
+            // If local storage had items that were not yet saved on server, sync merged list to server
+            if (mergedIds.length > serverIds.length) {
+              userApi.updateProfile({ wishlist: mergedIds }).catch((e) => {
+                console.warn('Could not sync merged wishlist to server:', e);
+              });
+            }
           }
         } catch (e) {
           console.warn('Could not fetch server wishlist:', e);
@@ -74,21 +121,21 @@ export default function LibraryPage() {
       return;
     }
 
-    catalogApi
-      .getPublicBooks({ limit: 100 })
-      .then((res) => {
-        if (!res || !res.success || !res.data) return;
-        const allBooks = Array.isArray(res.data) ? res.data : (res.data as any).data || [];
-        const matched: UserLibraryBook[] = allBooks
-          .filter((b: BookData) => missingIds.includes(b.id))
-          .map((b: BookData) => ({
+    Promise.all(missingIds.map((id) => catalogApi.getBookById(id).catch(() => null)))
+      .then((responses) => {
+        const currentOwnedIds = new Set(books.map((b) => b.bookId || b.id));
+        const matched: UserLibraryBook[] = responses
+          .filter((res): res is { success: boolean; data: BookData } => Boolean(res && res.success && res.data))
+          .map((res) => res.data)
+          .filter((b) => !currentOwnedIds.has(b.id))
+          .map((b) => ({
             accessId: `wishlist-${b.id}`,
             bookId: b.id,
             id: b.id,
             title: b.title,
-            slug: b.slug,
-            author: typeof b.author === 'string' ? b.author : (b.author as any)?.name || 'Tác giả HUKI',
-            publisher: typeof b.publisher === 'string' ? b.publisher : (b.publisher as any)?.name || 'NXB HUKI',
+            slug: b.slug || '',
+            author: typeof b.author === 'string' ? b.author : (b.author as any)?.name || 'Tác giả',
+            publisher: typeof b.publisher === 'string' ? b.publisher : (b.publisher as any)?.name || 'Nhà xuất bản',
             category: typeof b.category === 'string' ? b.category : (b.category as any)?.name || 'Sách Số',
             categorySlug: (b.category as any)?.slug,
             coverUrl: b.coverUrl || (b as any).coverImage || (b as any).cover,
@@ -99,18 +146,6 @@ export default function LibraryPage() {
             status: 'WISHLIST',
           }));
         setExternalWishlistBooks(matched);
-
-        // Dọn dẹp ID rác không tồn tại trong DB để số lượng hiển thị trên badge luôn khớp 100% với danh sách thực tế
-        const validIds = [
-          ...books.filter((b) => wishlistIds.includes(b.bookId || b.id)).map((b) => b.bookId || b.id),
-          ...matched.map((m) => m.id),
-        ];
-        if (validIds.length > 0 && validIds.length !== wishlistIds.length) {
-          setWishlistIds(validIds);
-          try {
-            localStorage.setItem('huki_wishlist_ids', JSON.stringify(validIds));
-          } catch {}
-        }
       })
       .catch((err) => {
         console.warn('Lỗi lấy sách yêu thích từ catalog DB:', err);
@@ -152,6 +187,25 @@ export default function LibraryPage() {
   }, [user?.id, isAuthLoading]);
 
   // 3. Toggle yêu thích trực tiếp trong tủ sách
+  const handleRemoveBook = (bookId: string, title: string, e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setRemoveTarget({ bookId, title });
+  };
+
+  const executeRemoveBook = async () => {
+    if (!removeTarget) return;
+    setIsRemoving(true);
+    try {
+      await libraryApi.removeBookFromLibrary(removeTarget.bookId);
+      setBooks((prev) => prev.filter((b) => (b.bookId || b.id) !== removeTarget.bookId));
+      setExternalWishlistBooks((prev) => prev.filter((b) => (b.bookId || b.id) !== removeTarget.bookId));
+      setRemoveTarget(null);
+    } finally {
+      setIsRemoving(false);
+    }
+  };
+
   const handleToggleFavorite = (bookId: string, e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
@@ -169,15 +223,24 @@ export default function LibraryPage() {
           detail: { bookId, wishlisted: willWishlist },
         })
       );
+
+      // Sync updated wishlist to server if logged in
+      if (user?.id) {
+        userApi.updateProfile({ wishlist: newIds }).catch(() => {});
+      }
     } catch (err) {
       console.warn('Lỗi cập nhật yêu thích:', err);
     }
   };
 
   // Danh sách toàn bộ sách yêu thích thực tế (gộp sách trong tủ + sách ngoài sàn từ DB)
+  // Danh sách toàn bộ sách yêu thích thực tế (gộp sách trong tủ + sách ngoài sàn từ DB, loại bỏ trùng lặp 100%)
   const allFavoriteBooks = useMemo(() => {
     const ownedFavorites = books.filter((b) => wishlistIds.includes(b.bookId || b.id));
-    return [...ownedFavorites, ...externalWishlistBooks];
+    const ownedKeys = new Set(ownedFavorites.map((b) => b.bookId || b.id));
+    // Sách ngoài sàn yêu thích: loại trừ bất kỳ cuốn nào đã có sẵn trong tủ sách cá nhân
+    const uniqueExternal = externalWishlistBooks.filter((b) => !ownedKeys.has(b.bookId || b.id));
+    return [...ownedFavorites, ...uniqueExternal];
   }, [books, wishlistIds, externalWishlistBooks]);
 
   // 4. Thống kê số lượng sách theo từng danh mục (Số lượng khớp 100% với số sách thực tế)
@@ -227,51 +290,53 @@ export default function LibraryPage() {
       );
     }
 
-    return result;
+    // Đảm bảo tuyệt đối không bao giờ có 2 cuốn sách trùng lặp hiển thị trên giao diện
+    const seen = new Set<string>();
+    const deduplicated: UserLibraryBook[] = [];
+    for (const b of result) {
+      const key = b.bookId || b.id || b.slug;
+      if (!key || !seen.has(key)) {
+        if (key) seen.add(key);
+        deduplicated.push(b);
+      }
+    }
+
+    return deduplicated;
   }, [books, activeTab, searchQuery, sortBy, wishlistIds]);
 
   return (
     <div className="w-full bg-[#f8fafc] min-h-screen font-sans pb-24 text-slate-900">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
-        {/* 1. Header Banner & Stats Card */}
-        <section
-          className="w-full rounded-3xl text-white p-6 sm:p-8 relative overflow-hidden shadow-xl border border-white/10"
-          style={{
-            background: 'linear-gradient(135deg, #003B2B 0%, #005A3E 50%, #00271E 100%)',
-          }}
-        >
-          <div className="relative z-10 flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
-            <div className="max-w-2xl space-y-2">
-              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/15 text-[#94F5D6] text-xs font-bold backdrop-blur-md border border-white/20">
-                <span className="material-symbols-outlined text-sm text-[#FBBF24]">auto_awesome</span>
-                <span>Tủ Sách Số Bản Quyền DRM • Đồng Bộ Thời Gian Thực</span>
-              </div>
-              <h1 className="text-2xl sm:text-3xl md:text-4xl font-black text-white tracking-tight">
-                Không Gian Đọc Sách Số Cá Nhân
-              </h1>
-              <p className="text-white/80 text-xs sm:text-sm leading-relaxed max-w-xl">
-                Toàn bộ ấn bản sách điện tử (EPUB / PDF) của bạn được lưu trữ vĩnh viễn trên HUKI Cloud, tự động lưu dấu trang và đồng bộ tiến độ đọc.
-              </p>
-            </div>
+        {/* 1. Clean Header & Summary */}
+        <section className="w-full rounded-2xl bg-white border border-slate-200/80 p-5 sm:p-6 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight font-editorial">
+              Tủ Sách Cá Nhân
+            </h1>
+            <p className="text-slate-500 text-xs sm:text-sm">
+              Quản lý ấn bản sách điện tử (EPUB / PDF) và đồng bộ tiến độ đọc của bạn.
+            </p>
+          </div>
 
-            {/* Quick stats pills */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 w-full md:w-auto">
-              <div className="bg-white/10 backdrop-blur-md rounded-2xl p-3 border border-white/15 text-center min-w-[90px]">
-                <span className="block text-xl font-black text-white">{counts.total}</span>
-                <span className="text-[11px] text-emerald-200/90 font-medium">Tổng sách</span>
-              </div>
-              <div className="bg-white/10 backdrop-blur-md rounded-2xl p-3 border border-white/15 text-center min-w-[90px]">
-                <span className="block text-xl font-black text-[#94F5D6]">{counts.reading}</span>
-                <span className="text-[11px] text-emerald-200/90 font-medium">Đang đọc</span>
-              </div>
-              <div className="bg-white/10 backdrop-blur-md rounded-2xl p-3 border border-white/15 text-center min-w-[90px]">
-                <span className="block text-xl font-black text-rose-300">{counts.favorite}</span>
-                <span className="text-[11px] text-emerald-200/90 font-medium">Yêu thích</span>
-              </div>
-              <div className="bg-white/10 backdrop-blur-md rounded-2xl p-3 border border-white/15 text-center min-w-[90px]">
-                <span className="block text-xl font-black text-amber-300">{counts.completed}</span>
-                <span className="text-[11px] text-emerald-200/90 font-medium">Đã xong</span>
-              </div>
+          <div className="flex items-center gap-4 sm:gap-6 shrink-0 flex-wrap text-xs">
+            <div className="text-center">
+              <span className="block text-lg font-extrabold text-slate-900">{counts.total}</span>
+              <span className="text-[11px] text-slate-500 font-medium">Tổng sách</span>
+            </div>
+            <div className="h-7 w-px bg-slate-200 hidden sm:block" />
+            <div className="text-center">
+              <span className="block text-lg font-extrabold text-[#006953]">{counts.reading}</span>
+              <span className="text-[11px] text-slate-500 font-medium">Đang đọc</span>
+            </div>
+            <div className="h-7 w-px bg-slate-200 hidden sm:block" />
+            <div className="text-center">
+              <span className="block text-lg font-extrabold text-rose-600">{counts.favorite}</span>
+              <span className="text-[11px] text-slate-500 font-medium">Yêu thích</span>
+            </div>
+            <div className="h-7 w-px bg-slate-200 hidden sm:block" />
+            <div className="text-center">
+              <span className="block text-lg font-extrabold text-amber-600">{counts.completed}</span>
+              <span className="text-[11px] text-slate-500 font-medium">Đã xong</span>
             </div>
           </div>
         </section>
@@ -423,15 +488,15 @@ export default function LibraryPage() {
             </h2>
             <Link
               href="/books"
-              className="text-xs font-bold text-[#00875A] hover:underline flex items-center gap-1"
+              className="group text-xs font-bold text-[#00875A] flex items-center gap-1"
             >
-              <span>Mua thêm sách số</span>
+              <span className="group-hover:underline">Mua thêm sách số</span>
               <span className="material-symbols-outlined text-sm">arrow_forward</span>
             </Link>
           </div>
 
           {isLoading ? (
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4 py-8">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4 sm:gap-5 py-8">
               {[...Array(6)].map((_, i) => (
                 <div key={i} className="bg-white rounded-2xl p-3 border border-slate-200 animate-pulse space-y-3">
                   <div className="aspect-[3/4] bg-slate-200 rounded-xl" />
@@ -472,7 +537,7 @@ export default function LibraryPage() {
                 {!user ? (
                   <>
                     <Link
-                      href="/login"
+                      href="/auth/login"
                       className="bg-[#00875A] hover:bg-[#00704A] text-white px-6 py-2.5 rounded-xl text-xs font-bold transition-all shadow-md inline-flex items-center gap-2"
                     >
                       <span className="material-symbols-outlined text-base">login</span>
@@ -498,11 +563,18 @@ export default function LibraryPage() {
               </div>
             </div>
           ) : (
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4 sm:gap-5">
               {filteredBooks.map((book) => {
                 const bookKey = book.bookId || book.id;
                 const isFav = wishlistIds.includes(bookKey);
                 const progress = Math.min(100, Math.max(0, book.readingProgress || 0));
+                const hasAudio = Boolean(
+                  (book as any).hasAudio ||
+                  (book as any).audiobookId ||
+                  (book as any).audioKey ||
+                  book.format === 'AUDIO' ||
+                  book.format === 'BOTH'
+                );
 
                 return (
                   <div
@@ -521,34 +593,43 @@ export default function LibraryPage() {
 
                         {/* Format Badge */}
                         <span className="absolute top-1.5 left-1.5 bg-[#003B2B] text-white text-[8.5px] font-bold px-1.5 py-0.5 rounded shadow-xs">
-                          {book.format === 'BOTH' ? 'Combo DRM' : 'Ebook DRM'}
+                          {book.format === 'BOTH' ? 'Combo DRM' : book.format === 'PHYSICAL' ? 'Sách Giấy' : 'Ebook DRM'}
                         </span>
 
                         {/* Nút Yêu Thích Trái Tim */}
                         <button
                           type="button"
                           onClick={(e) => handleToggleFavorite(bookKey, e)}
-                          className={`absolute top-1.5 right-1.5 z-20 w-7 h-7 rounded-full flex items-center justify-center transition-all backdrop-blur-md shadow-xs cursor-pointer ${
+                          className={`group/heart absolute top-2 right-2 z-20 w-8 h-8 p-1.5 rounded-full flex items-center justify-center transition-all duration-200 backdrop-blur-md cursor-pointer active:scale-90 ${
                             isFav
-                              ? 'bg-rose-500 text-white shadow-rose-500/30 scale-105'
-                              : 'bg-black/35 hover:bg-black/60 text-white/90 hover:text-white'
+                              ? 'bg-rose-500/95 text-white shadow-sm shadow-rose-500/25 ring-1 ring-white/80'
+                              : 'bg-white/85 hover:bg-white text-slate-500 hover:text-rose-500 shadow-sm ring-1 ring-black/5'
                           }`}
                           title={isFav ? 'Bỏ khỏi yêu thích' : 'Thêm vào yêu thích'}
+                          aria-label={isFav ? 'Bỏ khỏi yêu thích' : 'Thêm vào yêu thích'}
                         >
-                          <span className={`material-symbols-outlined text-[15px] ${isFav ? 'fill-current' : ''}`}>
-                            {isFav ? 'favorite' : 'favorite_border'}
-                          </span>
+                          <svg
+                            viewBox="0 0 24 24"
+                            fill={isFav ? 'currentColor' : 'none'}
+                            stroke="currentColor"
+                            strokeWidth={1.9}
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            className="w-4 h-4 transition-transform duration-200 group-hover/heart:scale-110"
+                          >
+                            <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z" />
+                          </svg>
                         </button>
 
                         {/* Hover Overlay Play Icon */}
                         <Link
-                          href={book.status === 'WISHLIST' ? `/book/${bookKey}` : `/reader?book=${bookKey}`}
+                          href={book.status === 'WISHLIST' || book.format === 'PHYSICAL' ? `/book/${bookKey}` : `/reader?book=${bookKey}`}
                           className="absolute inset-0 bg-black/35 opacity-0 group-hover/cover:opacity-100 transition-opacity flex items-center justify-center"
-                          title={book.status === 'WISHLIST' ? 'Bấm để xem chi tiết sách' : 'Bấm để đọc sách'}
+                          title={book.status === 'WISHLIST' || book.format === 'PHYSICAL' ? 'Bấm để xem chi tiết sách' : 'Bấm để đọc sách'}
                         >
                           <div className="w-10 h-10 rounded-full bg-[#00875A] text-white flex items-center justify-center shadow-lg transform scale-90 group-hover/cover:scale-100 transition-transform">
                             <span className="material-symbols-outlined text-2xl">
-                              {book.status === 'WISHLIST' ? 'visibility' : 'auto_stories'}
+                              {book.status === 'WISHLIST' || book.format === 'PHYSICAL' ? 'visibility' : 'auto_stories'}
                             </span>
                           </div>
                         </Link>
@@ -556,8 +637,8 @@ export default function LibraryPage() {
 
                       {/* Book Title */}
                       <Link
-                        href={book.status === 'WISHLIST' ? `/book/${bookKey}` : `/reader?book=${bookKey}`}
-                        className="font-bold text-xs text-slate-900 line-clamp-2 leading-snug hover:text-[#00875A] transition-colors block mb-1"
+                        href={book.status === 'WISHLIST' || book.format === 'PHYSICAL' ? `/book/${bookKey}` : `/reader?book=${bookKey}`}
+                        className="font-bold text-xs text-slate-900 line-clamp-2 leading-snug hover:text-[#00875A] transition-colors block mb-1 min-h-[2.25rem]"
                         title={book.title}
                       >
                         {book.title}
@@ -600,34 +681,58 @@ export default function LibraryPage() {
                     </div>
 
                     {/* Action Buttons */}
-                    <div className="pt-2 border-t border-slate-100 flex items-center gap-1.5">
-                      {book.status === 'WISHLIST' ? (
+                    <div className="pt-2.5 mt-auto border-t border-slate-100 flex flex-col gap-1.5">
+                      {book.status === 'WISHLIST' || book.format === 'PHYSICAL' ? (
                         <Link
                           href={`/book/${bookKey}`}
-                          className="flex-1 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold transition-all text-center flex items-center justify-center gap-1 shadow-2xs"
+                          className="w-full py-2 px-3 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold transition-all text-center flex items-center justify-center gap-1.5 shadow-2xs whitespace-nowrap"
                         >
-                          <span className="material-symbols-outlined text-[13px]">shopping_bag</span>
-                          <span>Xem &amp; Mua Sách</span>
+                          <span className="material-symbols-outlined text-[15px] shrink-0">
+                            {book.format === 'PHYSICAL' ? 'menu_book' : 'shopping_bag'}
+                          </span>
+                          <span>{book.format === 'PHYSICAL' ? 'Xem Sách In' : 'Xem & Mua'}</span>
                         </Link>
+                      ) : book.hasPdf === false ? (
+                        <div className="w-full py-2 px-3 rounded-xl bg-slate-100 text-slate-500 text-xs font-semibold text-center flex items-center justify-center gap-1.5 border border-slate-200">
+                          <span className="material-symbols-outlined text-[15px] shrink-0">description</span>
+                          <span>Chưa có bản đọc PDF</span>
+                        </div>
                       ) : (
                         <Link
                           href={`/reader?book=${bookKey}`}
-                          className="flex-1 py-1.5 rounded-lg bg-[#00875A] hover:bg-[#00704A] text-white text-[11px] font-bold transition-all text-center flex items-center justify-center gap-1 shadow-2xs"
+                          className="w-full py-2 px-3 rounded-xl bg-[#00875A] hover:bg-[#00704A] text-white text-xs font-bold transition-all text-center flex items-center justify-center gap-1.5 shadow-2xs whitespace-nowrap"
                         >
-                          <span className="material-symbols-outlined text-[13px]">auto_stories</span>
+                          <span className="material-symbols-outlined text-[15px] shrink-0">auto_stories</span>
                           <span>{progress > 0 ? 'Đọc Tiếp' : 'Đọc Sách'}</span>
                         </Link>
                       )}
 
-                      <Link
-                        href={book.status === 'WISHLIST' ? `/book/${bookKey}` : `/reader?book=${bookKey}&autoplay=true`}
-                        className="p-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-[#00875A] transition-colors flex items-center justify-center"
-                        title={book.status === 'WISHLIST' ? 'Xem chi tiết sách' : 'Nghe Giọng Đọc AI'}
-                      >
-                        <span className="material-symbols-outlined text-[15px]">
-                          {book.status === 'WISHLIST' ? 'visibility' : 'headphones'}
-                        </span>
-                      </Link>
+                      <div className="flex items-center justify-between gap-1.5">
+                        {/* Chỉ hiển thị nút nghe AI Audio khi sách thực sự có hỗ trợ âm thanh */}
+                        {hasAudio ? (
+                          <Link
+                            href={`/reader?book=${bookKey}&autoplay=true`}
+                            className="flex-1 py-1.5 px-2.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-[#00875A] text-[11px] font-semibold transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap"
+                            title="Nghe Giọng Đọc AI"
+                          >
+                            <span className="material-symbols-outlined text-[14px] shrink-0">headphones</span>
+                            <span>Nghe Audio</span>
+                          </Link>
+                        ) : (
+                          <span className="text-[11px] font-medium text-slate-400 px-1 truncate">
+                            {book.status === 'WISHLIST' ? 'Yêu thích' : book.format === 'PHYSICAL' ? 'Sách in' : 'Ebook DRM'}
+                          </span>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={(e) => handleRemoveBook(bookKey, book.title, e)}
+                          className="p-1.5 rounded-lg bg-slate-50 hover:bg-rose-50 text-slate-400 hover:text-rose-600 transition-colors flex items-center justify-center shrink-0 cursor-pointer"
+                          title="Bỏ khỏi tủ sách"
+                        >
+                          <span className="material-symbols-outlined text-[15px]">delete</span>
+                        </button>
+                      </div>
                     </div>
                   </div>
                 );
@@ -636,6 +741,16 @@ export default function LibraryPage() {
           )}
         </section>
       </div>
+      <CountdownConfirmModal
+        isOpen={Boolean(removeTarget)}
+        title="Bỏ sách khỏi Tủ Sách"
+        description={`Bạn có chắc chắn muốn bỏ cuốn sách "${removeTarget?.title || ''}" khỏi Tủ Sách cá nhân?`}
+        countdownSeconds={5}
+        confirmLabel="Xác nhận bỏ sách"
+        loading={isRemoving}
+        onCancel={() => setRemoveTarget(null)}
+        onConfirm={executeRemoveBook}
+      />
     </div>
   );
 }

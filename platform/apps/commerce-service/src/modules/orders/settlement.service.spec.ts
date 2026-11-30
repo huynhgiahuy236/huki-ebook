@@ -17,11 +17,20 @@ import {
 import { Decimal } from '@prisma/client/runtime/library';
 
 describe('SettlementService (Task 72 / POL-14 / POL-15)', () => {
+  const originalHoldEnv = process.env.ESCROW_HOLD_DURATION_SECONDS;
   let service: SettlementService;
   let prisma: any;
   let ledgerService: any;
   let walletService: any;
   let policyConfig: PolicyConfigService;
+
+  afterAll(() => {
+    if (originalHoldEnv === undefined) {
+      delete process.env.ESCROW_HOLD_DURATION_SECONDS;
+    } else {
+      process.env.ESCROW_HOLD_DURATION_SECONDS = originalHoldEnv;
+    }
+  });
 
   const mockStoreA = 'store-fahasa';
   const mockStoreB = 'store-kimdong';
@@ -72,6 +81,7 @@ describe('SettlementService (Task 72 / POL-14 / POL-15)', () => {
   });
 
   beforeEach(() => {
+    delete process.env.ESCROW_HOLD_DURATION_SECONDS;
     prisma = {
       sellerOrder: {
         findUnique: jest.fn(),
@@ -650,6 +660,64 @@ describe('SettlementService (Task 72 / POL-14 / POL-15)', () => {
       mockStoreB,
       expect.any(Number),
       expect.any(Object),
+    );
+  });
+
+  it('16. deducts affiliate marketing commission from seller net proceeds and balances ledger with SELLER_COMMISSION_EXPENSE credit', async () => {
+    const mockOrder = createMockSellerOrder({
+      itemSubtotal: new Decimal(200000),
+      shippingFee: new Decimal(0),
+      grandTotal: new Decimal(200000),
+      status: SellerOrderStatus.DELIVERED,
+      completedAt: new Date(Date.now() - 200 * 3600 * 1000),
+    });
+
+    prisma.sellerOrder.findUnique.mockResolvedValue(mockOrder);
+    prisma.ledgerTransaction.findUnique.mockResolvedValue(null);
+    prisma.affiliateCommission = {
+      aggregate: jest.fn().mockResolvedValue({
+        _sum: { commissionAmount: new Decimal(16000) }, // 8% of 200,000 = 16,000 VND
+      }),
+    };
+
+    walletService.getOrCreateWallet.mockResolvedValue({ id: 'w-1', storeId: mockStoreA });
+    ledgerService.postTransaction.mockResolvedValue({
+      id: 'ltx-aff',
+      transactionNumber: 'LTX-AFF-001',
+      postedAt: new Date(),
+    });
+
+    const result = await service.settleSellerOrder('so-1');
+
+    // Commission: 15% of 200k = 30k. Affiliate: 16k.
+    // Net Payout: 200k - 30k - 16k = 154,000 VND
+    expect(result.calculation.platformCommission).toBe(30000);
+    expect(result.calculation.affiliateCommission).toBe(16000);
+    expect(result.calculation.sellerNet).toBe(154000);
+
+    // Verify wallet movement credited sellerNet (154,000)
+    expect(walletService.movePendingToAvailable).toHaveBeenCalledWith(
+      mockStoreA,
+      154000,
+      expect.objectContaining({
+        metadata: expect.objectContaining({
+          platformCommission: 30000,
+          affiliateCommission: 16000,
+        }),
+      }),
+    );
+
+    // Verify ledger entries contain SELLER_COMMISSION_EXPENSE credit (16,000)
+    expect(ledgerService.postTransaction).toHaveBeenCalledWith(
+      expect.objectContaining({
+        entries: expect.arrayContaining([
+          expect.objectContaining({
+            accountType: LedgerAccountType.SELLER_COMMISSION_EXPENSE,
+            direction: LedgerEntryDirection.CREDIT,
+            amount: 16000,
+          }),
+        ]),
+      }),
     );
   });
 });

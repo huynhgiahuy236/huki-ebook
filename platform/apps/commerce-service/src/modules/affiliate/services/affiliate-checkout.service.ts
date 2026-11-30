@@ -3,6 +3,7 @@ import * as crypto from 'crypto';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { AffiliatePolicyResolverService } from '../policy-engine/affiliate-policy-resolver.service';
 import { ConfigService } from '@nestjs/config';
+import { BusinessServiceClient } from '../../../common/business-service.client';
 
 export interface CheckoutCommissionItem {
   orderItemId: string;
@@ -63,7 +64,7 @@ export class AffiliateCheckoutService {
     const cleanToken = tokenOrNonce.trim();
     const tokenHash = crypto.createHash('sha256').update(cleanToken).digest('hex');
 
-    const attribution = await client.affiliateAttribution.findFirst({
+    let attribution = await client.affiliateAttribution.findFirst({
       where: {
         OR: [
           { cookieTokenHash: tokenHash },
@@ -75,6 +76,101 @@ export class AffiliateCheckoutService {
         profile: true,
       },
     });
+
+    if (!attribution && client.affiliateLink?.findFirst) {
+      // 1. Fallback: match by shortCode (e.g. from huki_aff_code cookie or direct referral link)
+      const linkByShortCode = await client.affiliateLink.findFirst({
+        where: {
+          shortCode: cleanToken.toLowerCase(),
+          isActive: true,
+        },
+        include: { profile: true },
+      });
+
+      if (linkByShortCode) {
+        attribution = await client.affiliateAttribution.findFirst({
+          where: {
+            linkId: linkByShortCode.id,
+            expiresAt: { gte: new Date() },
+          },
+          orderBy: { createdAt: 'desc' },
+          include: {
+            link: true,
+            profile: true,
+          },
+        });
+
+        if (!attribution && client.affiliateAttribution?.create) {
+          const newNonce = crypto.randomUUID();
+          const dummyToken = crypto.randomBytes(32).toString('hex');
+          const dummyHash = crypto.createHash('sha256').update(dummyToken).digest('hex');
+          attribution = await client.affiliateAttribution.create({
+            data: {
+              linkId: linkByShortCode.id,
+              profileId: linkByShortCode.profileId,
+              sessionNonce: newNonce,
+              cookieTokenHash: dummyHash,
+              targetUrl: linkByShortCode.originalUrl,
+              expiresAt: new Date(Date.now() + 30 * 86400 * 1000),
+              buyerUserId: buyerUserId || null,
+            },
+            include: {
+              link: true,
+              profile: true,
+            },
+          });
+          if (client.affiliateLink?.update) {
+            await client.affiliateLink.update({
+              where: { id: linkByShortCode.id },
+              data: { clickCount: { increment: 1 } },
+            });
+          }
+        }
+      } else if (client.affiliateProfile?.findFirst) {
+        // 2. Fallback: match by affiliateCode
+        const profileByCode = await client.affiliateProfile.findFirst({
+          where: {
+            affiliateCode: cleanToken.toUpperCase(),
+            status: 'ACTIVE',
+          },
+        });
+
+        if (profileByCode && client.affiliateLink?.findFirst) {
+          const anyLink = await client.affiliateLink.findFirst({
+            where: { profileId: profileByCode.id, isActive: true },
+            orderBy: { createdAt: 'desc' },
+            include: { profile: true },
+          });
+
+          if (anyLink && client.affiliateAttribution?.create) {
+            const newNonce = crypto.randomUUID();
+            const dummyToken = crypto.randomBytes(32).toString('hex');
+            const dummyHash = crypto.createHash('sha256').update(dummyToken).digest('hex');
+            attribution = await client.affiliateAttribution.create({
+              data: {
+                linkId: anyLink.id,
+                profileId: profileByCode.id,
+                sessionNonce: newNonce,
+                cookieTokenHash: dummyHash,
+                targetUrl: anyLink.originalUrl,
+                expiresAt: new Date(Date.now() + 30 * 86400 * 1000),
+                buyerUserId: buyerUserId || null,
+              },
+              include: {
+                link: true,
+                profile: true,
+              },
+            });
+            if (client.affiliateLink?.update) {
+              await client.affiliateLink.update({
+                where: { id: anyLink.id },
+                data: { clickCount: { increment: 1 } },
+              });
+            }
+          }
+        }
+      }
+    }
 
     if (!attribution) {
       return null;
@@ -104,6 +200,27 @@ export class AffiliateCheckoutService {
         `[Self-Referral Blocked] Affiliate ${attribution.profile.id} attempted purchase with own referral link`,
       );
       return null;
+    }
+
+    // Anti-fraud: Seller/Admin exclusion (Sellers and Admins cannot earn affiliate commissions)
+    try {
+      const affiliateScope = await BusinessServiceClient.getInstance().getSellerScope(
+        attribution.profile.userId,
+      );
+      if (
+        affiliateScope.isPlatformAdmin ||
+        (affiliateScope.storeIds && affiliateScope.storeIds.length > 0) ||
+        (affiliateScope.businessIds && affiliateScope.businessIds.length > 0)
+      ) {
+        this.logger.warn(
+          `[Seller/Admin Attribution Blocked] Affiliate ${attribution.profile.id} (user ${attribution.profile.userId}) is a Seller or Admin. Bypassing affiliate attribution.`,
+        );
+        return null;
+      }
+    } catch (err: any) {
+      this.logger.warn(
+        `Failed to verify seller scope for affiliate user ${attribution.profile.userId}: ${err?.message || err}`,
+      );
     }
 
     return attribution;
@@ -139,11 +256,28 @@ export class AffiliateCheckoutService {
     for (const item of params.items) {
       // 1. Line-item attribution scope check
       if (link.targetType === 'BOOK' && link.targetBookId && link.targetBookId !== item.bookId) {
-        continue;
+        if (link.targetStoreId && link.targetStoreId === item.storeId) {
+          // Attributed via store scope when buying from same shop
+        } else {
+          continue;
+        }
       }
       if (link.targetType === 'STORE' && link.targetStoreId && link.targetStoreId !== item.storeId) {
         continue;
       }
+
+      // 1b. Anti-fraud: Block self-store commission (Seller cannot earn commission on items from own store)
+      try {
+        const affiliateScope = await BusinessServiceClient.getInstance().getSellerScope(
+          attribution.profile.userId,
+        );
+        if (affiliateScope.storeIds?.includes(item.storeId)) {
+          this.logger.warn(
+            `[Self-Store Attribution Blocked] Affiliate ${attribution.profile.id} owns store ${item.storeId} for book ${item.bookId}`,
+          );
+          continue;
+        }
+      } catch (e) {}
 
       // 2. Resolve policy and calculate commission
       const resolved = await this.policyResolver.resolveCommission(
@@ -216,6 +350,7 @@ export class AffiliateCheckoutService {
             orderId: params.orderId,
             orderCode: params.orderCode,
             profileId: attribution.profileId,
+            userId: attribution.profile?.userId,
             attributionId: attribution.id,
             commissionsCount: createdCommissions.length,
             totalCommissionAmount: createdCommissions.reduce(

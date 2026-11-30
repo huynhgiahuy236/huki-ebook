@@ -5,6 +5,7 @@ import {
   IsOptional,
   IsDateString,
   IsUUID,
+  IsIn,
   Min,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
@@ -33,6 +34,11 @@ export class CreateBookDiscountDto {
   @IsNumber()
   @Min(0.01)
   value: number;
+
+  @ApiPropertyOptional({ example: 'PAPER', enum: ['PAPER', 'DIGITAL', 'BOTH'], description: 'Target book format for discount' })
+  @IsOptional()
+  @IsIn(['PAPER', 'DIGITAL', 'BOTH'])
+  targetFormat?: 'PAPER' | 'DIGITAL' | 'BOTH';
 
   @ApiPropertyOptional({ example: 1, description: 'Minimum quantity to apply discount' })
   @IsNumber()

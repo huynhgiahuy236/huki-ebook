@@ -2,7 +2,7 @@ import { Injectable, Logger } from "@nestjs/common";
 import { InjectModel } from "@nestjs/mongoose";
 import { randomUUID } from "crypto";
 import { Model } from "mongoose";
-import { RabbitMqEventBus } from "../../../../../libs/shared/src";
+import { RabbitMqEventBus } from '@huki/shared';
 import {
   NotificationDevice,
   NotificationDeviceDocument,
@@ -63,7 +63,9 @@ export class NotificationDeliveryService {
     const isBroadcast =
       input.recipientId === "*" ||
       input.recipientType === "ALL" ||
-      input.recipientId === "admin_channel";
+      input.recipientId === "admin_channel" ||
+      input.recipientId === "public_broadcast" ||
+      input.recipientId === "seller_channel";
     let preference = null;
     if (!isBroadcast) {
       preference = await this.preferences.findOne({
@@ -101,16 +103,22 @@ export class NotificationDeliveryService {
 
     const view = this.view(created);
     if (isBroadcast) {
-      if (input.recipientType === "ALL" || input.recipientId === "*") {
-        this.gateway.broadcast(view);
+      if (
+        input.recipientType === "ALL" ||
+        input.recipientId === "*" ||
+        input.recipientId === "public_broadcast"
+      ) {
+        this.gateway.broadcast?.(view);
       } else if (input.recipientType === "ADMIN" || input.recipientId === "admin_channel") {
-        this.gateway.sendToRoom("admin_channel", view);
-      } else if (input.recipientType === "BUSINESS") {
-        this.gateway.sendToRoom("seller_channel", view);
+        this.gateway.sendToRoom?.("admin_channel", view);
+      } else if (input.recipientType === "BUSINESS" || input.recipientId === "seller_channel") {
+        this.gateway.sendToRoom?.("seller_channel", view);
       } else if (input.recipientType === "DELIVERY") {
-        this.gateway.sendToRoom("shipper_channel", view);
+        this.gateway.sendToRoom?.("shipper_channel", view);
+      } else if ((input.recipientType as string) === "AFFILIATE" || input.recipientId === "affiliate_channel") {
+        this.gateway.sendToRoom?.("affiliate_channel", view);
       } else {
-        this.gateway.broadcast(view);
+        this.gateway.broadcast?.(view);
       }
     } else {
       if (input.recipientType === "ADMIN" || input.recipientId === "admin_channel") {
@@ -132,7 +140,24 @@ export class NotificationDeliveryService {
   ) {
     if (!this.pushEnabled(notification.type, preference)) return;
     const devices = await this.devices
-      .find({ recipientId: notification.recipientId, enabled: true })
+      .find({
+        recipientId: {
+          $in: Array.from(
+            new Set(
+              [
+                notification.recipientId,
+                ...(Array.isArray((notification.payload as any)?.ownerUserIds)
+                  ? (notification.payload as any).ownerUserIds.map(String)
+                  : []),
+                ...((notification.payload as any)?.ownerUserId
+                  ? [String((notification.payload as any).ownerUserId)]
+                  : []),
+              ].filter(Boolean),
+            ),
+          ),
+        },
+        enabled: true,
+      })
       .select("deviceToken")
       .lean();
     const tokens = devices.map((device) => device.deviceToken);

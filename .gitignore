@@ -11,6 +11,21 @@ yarn.lock
 pnpm-lock.yaml
 
 # ============================================
+# Local Docs, Flows, Plans, Policies, Scripts & Tests
+# ============================================
+docs/
+err/
+flow/
+plan/
+policies/
+screenshots/
+screenhots/
+scripts/
+scriptstest/
+skill/
+test/
+
+# ============================================
 # API Documentation
 # ============================================
 /api/
@@ -80,6 +95,7 @@ service-account.json
 serviceAccountKey.json
 google-services.json
 *.local.properties
+docker/nginx/.htpasswd
 
 # ============================================
 # Logs
@@ -136,6 +152,7 @@ migrations/
 !platform/apps/**/src/migrations/*.ts
 !platform/apps/**/prisma/migrations/
 !platform/apps/**/prisma/migrations/**
+!platform/apps/**/prisma/*.sql
 
 # ============================================
 # Cache
@@ -197,8 +214,12 @@ media/
 !web/public/
 !web/public/banners/
 !web/public/banners/*.jpg
+!web/public/images/
+!web/public/images/*
 !web/public/books/
 !web/public/books/Con_duong_phia_truoc__Bill_Gates.pdf
+!web/public/ebooks/
+!web/public/ebooks/*.pdf
 
 # ============================================
 # Secrets - NEVER COMMIT
@@ -211,3 +232,29 @@ private/
 # Local storage for Next.js mock route data
 web/.storage/
 .huki_*.json
+
+# ============================================
+# Dev / AI Notes, Reports & Scratchpads
+# ============================================
+/task/
+/tasks/
+/res/
+/reports/
+/.agent/
+
+# ============================================
+# Sprint Backlogs, Bug Trackers & Developer Scratchpads
+# ============================================
+BUG.md
+BUG_*.md
+CODEX_HANDOFF.md
+MEMORY.md
+SOLUTION.md
+backup_full_snapshot.sql
+
+# ============================================
+# Office Documents & Runtime Logs
+# ============================================
+/ebook/
+*.docx
+uat_runtime_logs.txt

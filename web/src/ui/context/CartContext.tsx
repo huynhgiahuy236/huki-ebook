@@ -1,8 +1,36 @@
 import React, { createContext, useContext, useEffect, useState, useMemo, useRef, useCallback } from 'react';
 import { useToast } from './ToastContext';
 import { useAuth } from './AuthContext';
-import { cartApi } from '../api/cartApi';
-import { booksData } from '../data/mockData';
+import { cartApi, type CartItemFormat } from '../api/cartApi';
+import { invalidateFlashSaleCache } from '../api/flashSaleApi';
+import { useFlashSaleRealtimeSync } from '../hooks/useFlashSaleRealtimeSync';
+import { realtimeSyncBus } from '../services/realtimeSyncBus';
+
+const OFFICIAL_STORE_ID = '77777777-0000-4000-8000-000000000001';
+const OFFICIAL_STORE_SEED_ALIASES = new Set([
+  'huki-official',
+  'default-store',
+  'nha-sach-huki-official',
+  '77777777-0000-4000-8000-000000000001',
+  '88888888-0000-4000-8000-000000000001',
+  '99999999-0000-4000-8000-000000000001',
+]);
+
+function canonicalizeCartStore(rawId?: string | null, rawName?: string | null): { storeId: string; storeName: string } {
+  const id = String(rawId || '').trim();
+  const lower = id.toLowerCase();
+  const cleanName = String(rawName || '').trim();
+  if (!id || OFFICIAL_STORE_SEED_ALIASES.has(lower)) {
+    return {
+      storeId: OFFICIAL_STORE_ID,
+      storeName: cleanName && cleanName !== 'Gian Hàng HUKI' ? cleanName : 'Nhà Sách HuKi Official',
+    };
+  }
+  return {
+    storeId: id,
+    storeName: cleanName && cleanName !== 'Gian Hàng HUKI' ? cleanName : 'Nhà Sách HuKi Official',
+  };
+}
 
 export interface CartItem {
   id: string;
@@ -11,6 +39,7 @@ export interface CartItem {
   slug?: string;
   author: string;
   publisher: string;
+  storeName?: string;
   storeId: string;
   businessId?: string;
   format: string;
@@ -65,8 +94,10 @@ export interface CartContextType {
   addToCart: (itemOrBook: any, format?: string, quantity?: number) => Promise<void>;
   removeFromCart: (id: string) => Promise<void>;
   updateQuantity: (id: string, delta: number) => Promise<void>;
+  changeItemFormat: (id: string, newFormat: 'PHYSICAL' | 'DIGITAL' | 'BOTH') => Promise<void>;
   toggleCheckItem: (id: string) => void;
   toggleStoreCheck: (storeId: string, isChecked: boolean) => void;
+  selectStoreExclusive: (storeId: string, targetItemId?: string) => void;
   toggleAll: (isChecked: boolean) => void;
   clearCart: () => Promise<void>;
   clearUnavailableItems: () => Promise<void>;
@@ -122,16 +153,21 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // Transform backend CartResponse item into frontend cart item
   const mapServerItemToLocal = useCallback((serverItem: any, existingLocalItems: CartItem[] = []): CartItem => {
     const existing = existingLocalItems.find(
-      (i) => i.id === serverItem.id || (i.bookId === serverItem.bookId && i.format === serverItem.format)
+      (i) =>
+        i.id === serverItem.id ||
+        (i.bookId === serverItem.bookId &&
+          (i.apiFormat === serverItem.format || i.format === serverItem.format))
     );
 
-    const isPhysical = serverItem.format === 'PHYSICAL';
-    const isEbook = serverItem.format === 'DIGITAL';
+    const fmtStr = String(serverItem.format || '').toUpperCase();
+    const isCombo = fmtStr === 'BOTH';
+    const isPhysical = fmtStr === 'PHYSICAL' || isCombo;
+    const isEbook = fmtStr === 'DIGITAL';
 
     const isAvailable = serverItem.isAvailable !== false && serverItem.status !== 'OUT_OF_STOCK';
 
-    // Resolve store ID strictly from server book metadata
-    const resolvedStoreId =
+    // Resolve store ID strictly from server book metadata & coalesce canonical official aliases (BUG-050)
+    const rawResolvedStoreId =
       (serverItem.book?.storeId && serverItem.book.storeId !== 'huki-official' && serverItem.book.storeId) ||
       (serverItem.book?.businessId && serverItem.book.businessId !== 'huki-official' && serverItem.book.businessId) ||
       (serverItem.storeId && serverItem.storeId !== 'huki-official' && serverItem.storeId) ||
@@ -140,21 +176,25 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
       serverItem.book?.storeId ||
       'huki-official';
 
-    const resolvedBusinessId =
-      (serverItem.book?.businessId && serverItem.book.businessId !== 'huki-official' && serverItem.book.businessId) ||
-      (serverItem.book?.storeId && serverItem.book.storeId !== 'huki-official' && serverItem.book.storeId) ||
-      (serverItem.businessId && serverItem.businessId !== 'huki-official' && serverItem.businessId) ||
-      (serverItem.storeId && serverItem.storeId !== 'huki-official' && serverItem.storeId) ||
-      (existing?.businessId && existing.businessId !== 'huki-official' && existing.businessId) ||
-      resolvedStoreId;
+    const rawResolvedStoreName =
+      serverItem.book?.storeName ||
+      serverItem.storeName ||
+      serverItem.book?.store?.name ||
+      serverItem.book?.business?.displayName ||
+      serverItem.book?.business?.name ||
+      (existing?.storeName && existing.storeName !== 'Gian Hàng HUKI' ? existing.storeName : '') ||
+      'Nhà Sách HuKi Official';
 
-    // Resolve publisher/store dynamically from server book metadata
+    const canonicalStore = canonicalizeCartStore(rawResolvedStoreId, rawResolvedStoreName);
+    const resolvedStoreId = canonicalStore.storeId;
+    const resolvedBusinessId = canonicalStore.storeId;
+    const resolvedStoreName = canonicalStore.storeName;
+
+    // Separate publisher metadata from authoritative store name
     const resolvedPublisher =
       (serverItem.book?.publisher && serverItem.book.publisher !== 'Gian Hàng HUKI' && serverItem.book.publisher) ||
-      serverItem.book?.business?.name ||
-      serverItem.book?.business?.displayName ||
       (existing?.publisher && existing.publisher !== 'Gian Hàng HUKI' && existing.publisher) ||
-      'Gian Hàng HUKI';
+      'Nhà xuất bản HUKI';
 
     return {
       id: serverItem.id,
@@ -163,17 +203,18 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
       slug: serverItem.book?.slug || existing?.slug || serverItem.bookId,
       author: serverItem.book?.author || existing?.author || 'Đang cập nhật',
       publisher: resolvedPublisher,
+      storeName: resolvedStoreName,
       storeId: resolvedStoreId,
       businessId: resolvedBusinessId,
-      format: isPhysical ? 'Sách giấy' : isEbook ? 'Ebook Số' : existing?.format || 'Sách giấy',
+      format: isCombo ? 'Combo Giấy + Ebook' : isPhysical ? 'Sách giấy' : isEbook ? 'Ebook Số' : existing?.format || 'Sách giấy',
       apiFormat: serverItem.format,
-      formatTag: isPhysical ? 'Bìa mềm cao cấp' : 'Ebook DRM Bản quyền',
+      formatTag: isCombo ? 'Sách Giấy + Ebook trọn đời' : isPhysical ? 'Bìa mềm cao cấp' : 'Ebook DRM Bản quyền',
       price: Number(serverItem.unitPrice || existing?.price || 0),
       addedPrice: Number(serverItem.addedPrice || existing?.addedPrice || serverItem.unitPrice || 0),
       originalPrice: Number(serverItem.originalPrice || existing?.originalPrice || serverItem.addedPrice || serverItem.unitPrice || 0),
       quantity: serverItem.quantity,
       checked: isAvailable ? (existing ? existing.checked : true) : false,
-      cover: serverItem.book?.coverUrl || existing?.cover || booksData[0]?.cover,
+      cover: serverItem.book?.coverUrl || existing?.cover || '/banners/hero-library.jpg',
       type: isPhysical ? 'physical' : 'ebook',
       isAvailable,
       status: serverItem.status || (isAvailable ? 'AVAILABLE' : 'OUT_OF_STOCK'),
@@ -205,20 +246,6 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setCartItems(mapped);
         persistCart(mapped, user);
 
-        // Notify user if any price changed
-        const priceChangedItems = mapped.filter((i) => i.priceChange && i.priceChangeMessage);
-        if (priceChangedItems.length > 0) {
-          priceChangedItems.forEach((item) => {
-            showToast(
-              {
-                title: item.priceChange === 'DECREASED' ? 'Giá sách giảm' : 'Cập nhật giá mới',
-                message: item.priceChangeMessage || '',
-              },
-              item.priceChange === 'DECREASED' ? 'success' : 'info'
-            );
-          });
-        }
-
         // Notify user if any stock adjusted
         const stockAdjustedItems = mapped.filter((i) => i.stockWarning);
         if (stockAdjustedItems.length > 0) {
@@ -246,6 +273,33 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, [isLoggedIn, user, mapServerItemToLocal, persistCart, showToast]);
 
+  const cartBookIds = useMemo(
+    () => cartItems.map((i) => String(i.bookId || i.id || '')).filter(Boolean),
+    [cartItems]
+  );
+
+  useFlashSaleRealtimeSync({
+    enabled: isLoggedIn && cartBookIds.length > 0,
+    bookIds: cartBookIds,
+    onUpdate: () => {
+      invalidateFlashSaleCache();
+      fetchServerCart();
+    },
+  });
+
+  useEffect(() => {
+    const unsubscribe = realtimeSyncBus.subscribe((message) => {
+      if (message.type !== 'BOOK_UPDATED') return;
+      const payload = message.payload as any;
+      const changedBookId = String(payload?.bookId || '');
+      if (changedBookId && cartBookIds.includes(changedBookId)) {
+        invalidateFlashSaleCache();
+        fetchServerCart();
+      }
+    });
+    return unsubscribe;
+  }, [cartBookIds, fetchServerCart]);
+
   // Sync Guest Cart to Server on Login (One-shot merge)
   useEffect(() => {
     const syncGuestCartOnLogin = async () => {
@@ -263,13 +317,26 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
           if (guestItems.length > 0) {
             // Prepare payload for merge
+            const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
             const payloadItems = guestItems
-              .filter((item) => item.bookId || item.id)
-              .map((item) => ({
-                bookId: item.bookId || item.id,
-                format: item.apiFormat || (item.type === 'ebook' || item.format?.toLowerCase().includes('ebook') ? 'DIGITAL' : 'PHYSICAL'),
-                quantity: item.quantity || 1,
-              }));
+              .filter((item) => {
+                const idCand = item.bookId || item.id;
+                return typeof idCand === 'string' && UUID_REGEX.test(idCand);
+              })
+              .map((item) => {
+                const upper = String(item.apiFormat || item.format || (item.type === 'ebook' ? 'DIGITAL' : 'PHYSICAL')).toUpperCase();
+                const mappedFmt: CartItemFormat =
+                  upper === 'BOTH' || upper.includes('COMBO') || upper.includes('HYBRID')
+                    ? 'BOTH'
+                    : upper === 'DIGITAL' || (upper.includes('EBOOK') && !upper.includes('GIẤY'))
+                      ? 'DIGITAL'
+                      : 'PHYSICAL';
+                return {
+                  bookId: item.bookId || item.id,
+                  format: mappedFmt,
+                  quantity: item.quantity || 1,
+                };
+              });
 
             if (payloadItems.length > 0) {
               const res = await cartApi.mergeCart(payloadItems);
@@ -294,7 +361,17 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
                   'success'
                 );
                 return;
+              } else {
+                try {
+                  window.localStorage.removeItem(STORAGE_KEY_GUEST);
+                  window.localStorage.removeItem(STORAGE_KEY_LEGACY);
+                } catch {}
               }
+            } else {
+              try {
+                window.localStorage.removeItem(STORAGE_KEY_GUEST);
+                window.localStorage.removeItem(STORAGE_KEY_LEGACY);
+              } catch {}
             }
           }
 
@@ -335,27 +412,43 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
       let bookId = '';
 
       if (itemOrBook && typeof itemOrBook === 'object' && itemOrBook.title && itemOrBook.price) {
-        const isEbook =
-          itemOrBook.type === 'ebook' ||
-          format === 'ebook' ||
-          (itemOrBook.format && (itemOrBook.format === 'Ebook Số' || itemOrBook.format === 'DIGITAL' || itemOrBook.format === 'ebook'));
+        const fmtStr = String(itemOrBook.format || '').toLowerCase();
+        const typeStr = String(itemOrBook.type || '').toLowerCase();
+        const argFmt = String(format || '').toLowerCase();
 
         const isCombo =
-          itemOrBook.type === 'hybrid' ||
-          itemOrBook.type === 'combo' ||
-          format === 'combo' ||
-          format === 'hybrid' ||
-          (itemOrBook.format && (itemOrBook.format.toLowerCase().includes('combo') || itemOrBook.format.toLowerCase().includes('hybrid')));
+          typeStr === 'hybrid' ||
+          typeStr === 'combo' ||
+          typeStr === 'both' ||
+          argFmt === 'combo' ||
+          argFmt === 'hybrid' ||
+          argFmt === 'both' ||
+          fmtStr === 'both' ||
+          fmtStr.includes('combo') ||
+          fmtStr.includes('hybrid');
+
+        const isEbook =
+          !isCombo &&
+          (typeStr === 'ebook' ||
+            typeStr === 'digital' ||
+            argFmt === 'ebook' ||
+            argFmt === 'digital' ||
+            fmtStr === 'digital' ||
+            fmtStr.includes('ebook') ||
+            fmtStr.includes('số') ||
+            fmtStr.includes('drm'));
 
         const isPhysical =
           !isEbook &&
-          (itemOrBook.type === 'physical' ||
-            format === 'paper' ||
-            format === 'physical' ||
+          (typeStr === 'physical' ||
+            argFmt === 'paper' ||
+            argFmt === 'physical' ||
             Boolean(isCombo) ||
-            (itemOrBook.format && (itemOrBook.format.toLowerCase().includes('giấy') || itemOrBook.format === 'PHYSICAL')));
+            fmtStr.includes('giấy') ||
+            fmtStr.includes('in') ||
+            fmtStr === 'physical');
 
-        apiFormat = isPhysical ? 'PHYSICAL' : 'DIGITAL';
+        apiFormat = isCombo ? 'BOTH' : isPhysical ? 'PHYSICAL' : 'DIGITAL';
         bookId = itemOrBook.bookId || itemOrBook.id;
 
         const resolvedStoreId =
@@ -378,11 +471,17 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
         const resolvedPublisher =
           (itemOrBook.publisher && itemOrBook.publisher !== 'Gian Hàng HUKI' && itemOrBook.publisher) ||
+          itemOrBook.book?.publisher ||
+          'Nhà xuất bản HUKI';
+
+        const resolvedStoreName =
+          itemOrBook.storeName ||
+          itemOrBook.book?.storeName ||
+          (itemOrBook as any).store?.name ||
+          itemOrBook.book?.store?.name ||
           itemOrBook.business?.displayName ||
           itemOrBook.business?.name ||
-          itemOrBook.book?.publisher ||
-          itemOrBook.publisher ||
-          'Gian Hàng HUKI';
+          'Nhà Sách HuKi Official';
 
         newItem = {
           id: itemOrBook.id || `item-${Date.now()}`,
@@ -391,6 +490,7 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
           slug: itemOrBook.slug || bookId,
           author: itemOrBook.author || 'Đang cập nhật',
           publisher: resolvedPublisher,
+          storeName: resolvedStoreName,
           storeId: resolvedStoreId,
           businessId: resolvedBusinessId,
           format: itemOrBook.format || (isCombo ? 'Combo Hybrid' : isPhysical ? 'Sách giấy' : 'Ebook Số'),
@@ -407,7 +507,7 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
           originalPrice: Number(itemOrBook.originalPrice || itemOrBook.price * 1.3),
           quantity: itemOrBook.quantity || 1,
           checked: true,
-          cover: itemOrBook.cover || itemOrBook.image || booksData[0]?.cover,
+          cover: itemOrBook.cover || itemOrBook.image || '/banners/hero-library.jpg',
           type: isPhysical ? 'physical' : 'ebook',
           isAvailable: true,
           status: 'AVAILABLE',
@@ -415,10 +515,10 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
         };
       } else {
         const book = itemOrBook;
-        const isEbook = format === 'ebook';
-        const isCombo = format === 'combo' || format === 'hybrid';
+        const isCombo = format === 'combo' || format === 'hybrid' || format === 'both';
+        const isEbook = !isCombo && format === 'ebook';
         const isPhysical = !isEbook;
-        apiFormat = isPhysical ? 'PHYSICAL' : 'DIGITAL';
+        apiFormat = isCombo ? 'BOTH' : isPhysical ? 'PHYSICAL' : 'DIGITAL';
         bookId = book.id;
 
         const price = isEbook ? (book.priceEbook || book.price) : (isCombo ? book.priceCombo : (book.pricePaper || book.price));
@@ -444,10 +544,14 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
         const resolvedPublisher =
           (book.publisher && book.publisher !== 'Gian Hàng HUKI' && book.publisher) ||
+          'Nhà xuất bản HUKI';
+
+        const resolvedStoreName =
+          (book as any).storeName ||
+          (book as any).store?.name ||
           book.business?.displayName ||
           book.business?.name ||
-          book.publisher ||
-          'Gian Hàng HUKI';
+          'Nhà Sách HuKi Official';
 
         newItem = {
           id: `${book.id}-${format}-${Date.now()}`,
@@ -456,6 +560,7 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
           slug: book.slug || book.id,
           author: book.author || 'Tác giả',
           publisher: resolvedPublisher,
+          storeName: resolvedStoreName,
           storeId: resolvedStoreId,
           businessId: resolvedBusinessId,
           format: formatName,
@@ -466,7 +571,7 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
           originalPrice: Number(isEbook ? (book.originalPriceEbook || 119000) : (book.originalPricePaper || 169000)),
           quantity: 1,
           checked: true,
-          cover: book.cover || book.coverUrl || booksData[0]?.cover,
+          cover: book.cover || book.coverUrl || '/banners/hero-library.jpg',
           type: isEbook ? 'ebook' : 'physical',
           isAvailable: true,
           status: 'AVAILABLE',
@@ -499,8 +604,19 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
             );
             return;
           }
-        } catch {
-          // Fallback to local state update
+        } catch (err: any) {
+          const rawMsg = err?.response?.data?.message || err?.message;
+          const errMsg = Array.isArray(rawMsg)
+            ? rawMsg.join(', ')
+            : rawMsg || 'Không thể thêm sản phẩm vào giỏ hàng.';
+          showToast(
+            {
+              title: 'Không thể thêm vào giỏ hàng',
+              message: errMsg,
+            },
+            'error'
+          );
+          return;
         }
       }
 
@@ -627,6 +743,74 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
     [cartItems, isLoggedIn, user, persistCart]
   );
 
+  // Switch item format (Sách giấy / Ebook / Combo) in-place with server price sync
+  const changeItemFormat = useCallback(
+    async (id: string, newFormat: 'PHYSICAL' | 'DIGITAL' | 'BOTH') => {
+      const targetItem = cartItems.find((i) => i.id === id);
+      if (!targetItem) return;
+
+      const formatLabel =
+        newFormat === 'DIGITAL' ? 'Ebook' : newFormat === 'BOTH' ? 'Combo Giấy + Ebook' : 'Sách giấy';
+      const newType: 'physical' | 'ebook' =
+        newFormat === 'DIGITAL' ? 'ebook' : 'physical';
+
+      if (isLoggedIn && targetItem.bookId) {
+        try {
+          if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
+            await cartApi.removeCartItem(id);
+          }
+          const res = await cartApi.addToCart({
+            bookId: targetItem.bookId,
+            format: newFormat,
+            quantity: targetItem.quantity,
+          });
+          if (res.success && res.data?.items) {
+            setCartItems((prev) => {
+              const oldIndex = prev.findIndex((i) => i.id === id);
+              const mapped = res.data!.items.map((srvItem: any) => mapServerItemToLocal(srvItem, prev));
+              if (oldIndex >= 0) {
+                const newItemIndex = mapped.findIndex(
+                  (m: any) => m.bookId === targetItem.bookId && m.id !== id
+                );
+                if (newItemIndex >= 0) {
+                  const [moved] = mapped.splice(newItemIndex, 1);
+                  moved.storeId = targetItem.storeId;
+                  moved.storeName = targetItem.storeName;
+                  moved.checked = targetItem.checked;
+                  mapped.splice(Math.min(oldIndex, mapped.length), 0, moved);
+                }
+              }
+              persistCart(mapped, user);
+              return mapped;
+            });
+            showToast({ title: 'Đã đổi định dạng', message: `Đã chuyển sang ${formatLabel}.` }, 'success');
+            return;
+          }
+        } catch (err: any) {
+          const rawMsg = err?.response?.data?.message || err?.message;
+          const errMsg = Array.isArray(rawMsg) ? rawMsg.join(', ') : rawMsg || 'Không thể đổi định dạng sách.';
+          showToast({ title: 'Không thể đổi định dạng', message: errMsg }, 'error');
+          await fetchServerCart();
+          return;
+        }
+      }
+
+      setCartItems((prev) => {
+        const nextState = prev.map((item) => {
+          if (item.id !== id) return item;
+          return {
+            ...item,
+            format: formatLabel,
+            type: newType,
+          };
+        });
+        persistCart(nextState, user);
+        return nextState;
+      });
+    },
+    [cartItems, isLoggedIn, user, persistCart, showToast, fetchServerCart]
+  );
+
   // Toggle item selection (rejects unavailable items)
   const toggleCheckItem = useCallback(
     (id: string) => {
@@ -656,15 +840,39 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
     [cartItems, user, persistCart, showToast]
   );
 
-  // Toggle all available items in a store
+  // Toggle all available items in a store (matching canonical store ID - BUG-050)
   const toggleStoreCheck = useCallback(
     (storeId: string, isChecked: boolean) => {
+      const targetCanonicalId = canonicalizeCartStore(storeId).storeId;
       setCartItems((prev) => {
         const nextState = prev.map((item) => {
-          if (item.storeId === storeId && item.isAvailable !== false) {
+          const itemCanonicalId = canonicalizeCartStore(item.storeId || item.businessId, item.storeName).storeId;
+          if (itemCanonicalId === targetCanonicalId && item.isAvailable !== false) {
             return { ...item, checked: isChecked };
           }
           return item;
+        });
+        persistCart(nextState, user);
+        return nextState;
+      });
+    },
+    [user, persistCart]
+  );
+
+  // Chọn duy nhất 1 store (Bỏ chọn toàn bộ sản phẩm của các store khác khi bấm Mua Ngay)
+  const selectStoreExclusive = useCallback(
+    (storeId: string, targetItemId?: string) => {
+      const targetCanonicalId = canonicalizeCartStore(storeId).storeId;
+      setCartItems((prev) => {
+        const nextState = prev.map((item) => {
+          const itemCanonicalId = canonicalizeCartStore(item.storeId || item.businessId, item.storeName).storeId;
+          if (itemCanonicalId === targetCanonicalId && item.isAvailable !== false) {
+            if (targetItemId) {
+              return { ...item, checked: item.id === targetItemId || item.bookId === targetItemId };
+            }
+            return { ...item, checked: true };
+          }
+          return { ...item, checked: false };
         });
         persistCart(nextState, user);
         return nextState;
@@ -715,19 +923,20 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const availableItems = useMemo(() => cartItems.filter((i) => i.isAvailable !== false), [cartItems]);
   const unavailableItems = useMemo(() => cartItems.filter((i) => i.isAvailable === false), [cartItems]);
 
-  // Group available items by store
+  // Group available items by canonical store (BUG-050: never split 1 seller into multiple boxes)
   const storeGroups = useMemo<StoreGroup[]>(() => {
     const groups: Record<string, StoreGroup> = {};
 
     availableItems.forEach((item) => {
-      const storeId = item.storeId || 'default-store';
+      const canonical = canonicalizeCartStore(item.storeId || item.businessId, item.storeName);
+      const storeId = canonical.storeId;
       if (!groups[storeId]) {
-        const publisherName = item.publisher || 'Gian Hàng HUKI';
+        const displayStoreName = canonical.storeName;
         groups[storeId] = {
           id: storeId,
-          name: publisherName,
+          name: displayStoreName,
           badge: 'Chính Hãng',
-          tag: publisherName.slice(0, 2).toUpperCase(),
+          tag: displayStoreName.slice(0, 2).toUpperCase(),
           tagBg: 'bg-emerald-600',
           items: [],
           subtotal: 0,
@@ -772,8 +981,10 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
     addToCart,
     removeFromCart,
     updateQuantity,
+    changeItemFormat,
     toggleCheckItem,
     toggleStoreCheck,
+    selectStoreExclusive,
     toggleAll,
     clearCart,
     clearUnavailableItems,

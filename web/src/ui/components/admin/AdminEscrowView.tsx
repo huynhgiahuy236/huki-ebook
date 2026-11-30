@@ -1,5 +1,6 @@
 "use client";
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { adminApi } from '../../api/adminApi';
 import { orderApi } from '../../api/orderApi';
 import { useToast } from '../../context/ToastContext';
@@ -13,6 +14,7 @@ import {
 } from '../common';
 import { realtimeSyncBus, type SyncMessage } from '../../services/realtimeSyncBus';
 import { playAdminAlertSound } from '@/ui/utils/chatSound';
+import { ESCROW_CONFIG } from '@/ui/constants/escrowConfig';
 
 export interface EscrowTableItem {
   id: string; // order item id
@@ -24,6 +26,8 @@ export interface EscrowTableItem {
   paymentStatus?: string;
   format?: 'PHYSICAL' | 'DIGITAL' | 'BOTH';
   deliveredAt?: string | null;
+  paidAt?: string | null;
+  completedAt?: string | null;
   storeId: string;
   storeName: string;
   customerName: string;
@@ -43,8 +47,10 @@ export interface EscrowTableItem {
     scope: 'STORE' | 'PLATFORM';
   } | null;
   orderGrandTotal?: number;
+  shippingFee?: number;
   platformVoucherDiscount?: number;
   platformFee?: number;
+  affiliateCommission?: number;
   sellerNet?: number;
   escrowStatus: 'HOLDING' | 'FROZEN' | 'RELEASED' | 'REFUNDED' | 'PENDING_PAYMENT';
   releasedAt?: string | null;
@@ -68,12 +74,14 @@ export interface EscrowTableItem {
     shipperName: string;
     shipperCode: string;
   } | null;
+  isCodRemitted?: boolean;
 }
 
 export interface EscrowOrderGroup {
   id: string; // orderCode
   orderCode: string;
   orderGrandTotal?: number;
+  shippingFee?: number;
   orderCreatedAt: string;
   storeName: string;
   storeId: string;
@@ -130,14 +138,21 @@ function formatVietnamDateTime(dateStr?: string | null): string {
 
 export function AdminEscrowView() {
   const { showToast } = useToast();
+  const router = useRouter();
+  const searchParams = useSearchParams();
+
   const [items, setItems] = useState<EscrowTableItem[]>([]);
   const [loading, setLoading] = useState(false);
-  const [activeTab, setActiveTab] = useState<string>('ALL');
-  const [searchQuery, setSearchQuery] = useState('');
-  const [dateFilter, setDateFilter] = useState<DateFilterValue>({ mode: 'ALL_TIME' });
+  const [activeTab, setActiveTab] = useState<string>(() => searchParams?.get('status') || 'ALL');
+  const [searchQuery, setSearchQuery] = useState(() => searchParams?.get('q') || '');
+  const [dateFilter, setDateFilter] = useState<DateFilterValue>(() => {
+    const mode = searchParams?.get('dateMode');
+    const startDate = searchParams?.get('startDate') || undefined;
+    const endDate = searchParams?.get('endDate') || undefined;
+    if (mode) return { mode: mode as any, startDate, endDate };
+    return { mode: 'ALL_TIME' };
+  });
   const [selectedOrderCodes, setSelectedOrderCodes] = useState<string[]>([]);
-  const [bulkLoading, setBulkLoading] = useState(false);
-  const [openDropdownId, setOpenDropdownId] = useState<string | null>(null);
   const [mounted, setMounted] = useState<boolean>(false);
   const [nowTime, setNowTime] = useState<number>(0);
   const [expandedKeys, setExpandedKeys] = useState<(string | number)[]>([]);
@@ -154,17 +169,22 @@ export function AdminEscrowView() {
     return () => clearInterval(ticker);
   }, []);
 
-  // Đóng dropdown khi click ra ngoài
+  // Sync state to URL Query Params (BUG-03-008)
   useEffect(() => {
-    const handleClickOutside = (e: MouseEvent) => {
-      const target = e.target as HTMLElement;
-      if (!target.closest('.escrow-dropdown-container')) {
-        setOpenDropdownId(null);
-      }
-    };
-    document.addEventListener('click', handleClickOutside);
-    return () => document.removeEventListener('click', handleClickOutside);
-  }, []);
+    if (!mounted) return;
+    const params = new URLSearchParams();
+    if (activeTab && activeTab !== 'ALL') params.set('status', activeTab);
+    if (searchQuery.trim()) params.set('q', searchQuery.trim());
+    if (dateFilter?.mode && dateFilter.mode !== 'ALL_TIME') params.set('dateMode', dateFilter.mode);
+    if (dateFilter?.startDate) params.set('startDate', dateFilter.startDate);
+    if (dateFilter?.endDate) params.set('endDate', dateFilter.endDate);
+
+    const qs = params.toString();
+    const targetUrl = qs ? `/admin/escrow?${qs}` : '/admin/escrow';
+    if (typeof window !== 'undefined' && window.location.pathname + window.location.search !== targetUrl) {
+      router.replace(targetUrl, { scroll: false });
+    }
+  }, [activeTab, searchQuery, dateFilter, mounted, router]);
 
   // Lấy dữ liệu Escrow Items và danh sách Cửa Hàng thực tế
   const fetchEscrowItems = useCallback(async (silent = false) => {
@@ -291,10 +311,12 @@ export function AdminEscrowView() {
   useEffect(() => {
     fetchEscrowItems();
 
-    // Silent background auto-polling every 3.5s for zero-F5 live sync
+    // Gentle fallback background auto-polling every 30s with visibility guard
     const pollTimer = setInterval(() => {
-      fetchEscrowItems(true);
-    }, 3500);
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        fetchEscrowItems(true);
+      }
+    }, 30000);
 
     // Realtime event subscription
     const unsubscribe = realtimeSyncBus.subscribe((msg: SyncMessage<any>) => {
@@ -359,13 +381,11 @@ export function AdminEscrowView() {
     };
   }, [fetchEscrowItems, showToast]);
 
-  // Xử lý thay đổi trạng thái của từng dòng sản phẩm
+  // Xử lý thay đổi trạng thái của từng dòng sản phẩm (chủ yếu cho luồng hoàn tiền sau trọng tài)
   const handleStatusChange = async (
     itemId: string,
     newStatus: 'HOLDING' | 'FROZEN' | 'RELEASED' | 'REFUNDED',
   ) => {
-    setOpenDropdownId(null);
-
     const targetItem = items.find((it) => it.id === itemId);
     if (!targetItem) return;
 
@@ -454,6 +474,7 @@ export function AdminEscrowView() {
       const isPhysical = !isDigital;
       const isDelivered =
         item.orderStatus === 'DELIVERED' ||
+        item.orderStatus === 'COMPLETED' ||
         Boolean(item.deliveredAt);
 
       const isCod = item.paymentMethod === 'COD';
@@ -521,12 +542,18 @@ export function AdminEscrowView() {
         };
       }
 
-      // Ebook kích hoạt từ orderCreatedAt (thanh toán); Sách giấy đã giao kích hoạt từ deliveredAt
+      // Ebook kích hoạt từ paidAt/orderCreatedAt (thanh toán); Sách giấy đã giao kích hoạt từ deliveredAt
       let startMs = 0;
       if (isDigital) {
-        startMs = new Date(item.orderCreatedAt).getTime();
+        startMs = item.paidAt ? new Date(item.paidAt).getTime() : new Date(item.orderCreatedAt).getTime();
       } else {
-        startMs = item.deliveredAt ? new Date(item.deliveredAt).getTime() : new Date(item.orderCreatedAt).getTime();
+        startMs = item.deliveredAt
+          ? new Date(item.deliveredAt).getTime()
+          : item.completedAt
+          ? new Date(item.completedAt).getTime()
+          : item.paidAt
+          ? new Date(item.paidAt).getTime()
+          : new Date(item.orderCreatedAt).getTime();
       }
 
       if (isNaN(startMs) || startMs <= 0) {
@@ -543,7 +570,7 @@ export function AdminEscrowView() {
 
       const currentTime = nowTime || Date.now();
       const elapsed = Math.floor((currentTime - startMs) / 1000);
-      const totalDuration = 120; // 2 Phút Ký Quỹ Đổi Trả
+      const totalDuration = ESCROW_CONFIG.HOLD_DURATION_SECONDS; // Ký Quỹ Đổi Trả Config
       const remainingSec = Math.max(0, totalDuration - elapsed);
       const isExpired = remainingSec <= 0;
 
@@ -558,7 +585,7 @@ export function AdminEscrowView() {
         remainingSec,
         formattedTime: formatted,
         text: isExpired ? 'Hết hạn đổi trả' : `Còn ${formatted}`,
-        reason: isExpired ? '' : `Đang trong hạn đổi trả 2 phút (${formatted} còn lại)`,
+        reason: isExpired ? '' : `Đang trong hạn đổi trả ${ESCROW_CONFIG.DURATION_LABEL} (${formatted} còn lại)`,
       };
     },
     [mounted, nowTime],
@@ -567,7 +594,7 @@ export function AdminEscrowView() {
   // Lọc danh sách theo Tab và Ô tìm kiếm
   const filteredItems = useMemo(() => {
     return items.filter((it) => {
-      const isCodUnremitted = it.paymentMethod === 'COD' && !it.remittanceInfo?.isRemitted && it.paymentStatus !== 'SUCCEEDED';
+      const isCodUnremitted = it.paymentMethod === 'COD' && !it.remittanceInfo?.isRemitted && !it.isCodRemitted;
 
       if (activeTab !== 'ALL') {
         if (activeTab === 'HOLDING') {
@@ -599,57 +626,32 @@ export function AdminEscrowView() {
     });
   }, [items, activeTab, dateFilter, searchQuery]);
 
-  const escrowBulkActionGroups: BulkActionGroup[] = useMemo(
-    () => [
-      {
-        groupLabel: 'Quản trị ký quỹ',
-        actions: [
-          {
-            label: 'Đóng băng các đơn đã chọn',
-            value: 'FREEZE_ORDERS',
-            icon: 'ac_unit',
-            variant: 'danger',
-            confirmMessage: 'Bạn có chắc chắn muốn đóng băng dòng tiền ký quỹ của các đơn hàng đã chọn? Tiền sẽ tạm giữ cho đến khi có kết luận trọng tài.',
-          },
-          {
-            label: 'Bàn giao tiền cho gian hàng (Hết hạn đổi trả)',
-            value: 'RELEASE_ORDERS',
-            icon: 'payments',
-            variant: 'primary',
-          },
-        ],
-      },
-    ],
-    []
-  );
+  const escrowBulkActionGroups: BulkActionGroup[] = useMemo(() => [], []);
 
-  const handleExecuteEscrowBulkAction = async (actionValue: string) => {
-    if (selectedOrderCodes.length === 0) return;
-    setBulkLoading(true);
-    try {
-      if (actionValue === 'FREEZE_ORDERS') {
-        const targetItems = items.filter(it => selectedOrderCodes.includes(it.orderCode) && it.escrowStatus !== 'RELEASED' && it.escrowStatus !== 'REFUNDED');
-        if (targetItems.length === 0) {
-          showToast?.({ title: 'Không có mục hợp lệ', message: 'Các đơn đã chọn đã được bàn giao hoặc hoàn tiền.', type: 'info' });
-          return;
-        }
-        await Promise.all(targetItems.map(it => handleStatusChange(it.id, 'FROZEN')));
-        showToast?.({ title: 'Đóng băng thành công', message: `Đã đóng băng ${targetItems.length} sản phẩm thuộc các đơn đã chọn.`, type: 'warning' });
-        setSelectedOrderCodes([]);
-      } else if (actionValue === 'RELEASE_ORDERS') {
-        const targetItems = items.filter(it => selectedOrderCodes.includes(it.orderCode) && it.escrowStatus === 'HOLDING');
-        if (targetItems.length === 0) {
-          showToast?.({ title: 'Không có mục hợp lệ', message: 'Không có đơn nào ở trạng thái Đang giữ để giải ngân.', type: 'info' });
-          return;
-        }
-        await Promise.all(targetItems.map(it => handleStatusChange(it.id, 'RELEASED')));
-        showToast?.({ title: 'Bàn giao thành công', message: `Đã giải ngân ${targetItems.length} sản phẩm cho gian hàng.`, type: 'success' });
-        setSelectedOrderCodes([]);
-      }
-    } finally {
-      setBulkLoading(false);
-    }
+  const handleExecuteEscrowBulkAction = async (_actionValue: string) => {
+    setSelectedOrderCodes([]);
   };
+
+  // Tự động đồng bộ dữ liệu nền ngay khi có đơn HOLDING vượt qua hạn đổi trả
+  const lastAutoExpirySyncRef = React.useRef<number>(0);
+  useEffect(() => {
+    if (!mounted || loading) return;
+    const hasExpiredHolding = items.some((it) => {
+      if (it.escrowStatus !== 'HOLDING') return false;
+      const info = getReturnStatusInfo(it);
+      return info.canRelease;
+    });
+    if (hasExpiredHolding) {
+      const now = Date.now();
+      if (now - lastAutoExpirySyncRef.current >= 12_000) {
+        lastAutoExpirySyncRef.current = now;
+        const timer = setTimeout(() => {
+          fetchEscrowItems(true);
+        }, 3000);
+        return () => clearTimeout(timer);
+      }
+    }
+  }, [mounted, loading, items, getReturnStatusInfo, fetchEscrowItems]);
 
   // Gom nhóm các sản phẩm theo đơn hàng
   const groupedOrders = useMemo<EscrowOrderGroup[]>(() => {
@@ -661,6 +663,7 @@ export function AdminEscrowView() {
           id: it.orderCode,
           orderCode: it.orderCode,
           orderGrandTotal: (it as any).orderGrandTotal,
+          shippingFee: it.shippingFee || (it as any).shippingFee || 30000,
           orderCreatedAt: it.orderCreatedAt,
           storeName: it.storeName,
           storeId: it.storeId,
@@ -715,10 +718,13 @@ export function AdminEscrowView() {
 
     items.forEach((it) => {
       const itemAmount = (it.effectiveSubtotal !== undefined ? it.effectiveSubtotal : it.subtotal) || 0;
-      const isCodUnremitted = it.paymentMethod === 'COD' && !it.remittanceInfo?.isRemitted && it.paymentStatus !== 'SUCCEEDED';
+      const isCodUnremitted = it.paymentMethod === 'COD' && !it.remittanceInfo?.isRemitted && !it.isCodRemitted;
+      const netTransferred = it.sellerNet !== undefined && !isNaN(Number(it.sellerNet))
+        ? Number(it.sellerNet)
+        : Math.max(0, itemAmount - (it.platformFee || Math.round(itemAmount * 0.05)) - Number(it.affiliateCommission || 0));
 
       if (it.escrowStatus === 'RELEASED') {
-        totalReleased += itemAmount;
+        totalReleased += netTransferred;
         releasedCount += 1;
       } else if (it.escrowStatus === 'REFUNDED') {
         totalRefunded += itemAmount;
@@ -752,133 +758,117 @@ export function AdminEscrowView() {
     };
   }, [items]);
 
-  // Định nghĩa các cột hiển thị của bảng Đơn Hàng Chính (5 cột tinh gọn, vừa khít 100% màn hình)
+  // Định nghĩa các cột hiển thị của bảng Đơn Hàng Chính (5 cột tinh tế, clean icon, typography cao cấp)
   const orderColumns = useMemo<Column<EscrowOrderGroup>[]>(
     () => [
       {
         key: 'orderCode',
         title: 'Mã đơn',
+        width: 180,
         render: (_, row) => (
-          <div className="flex flex-col gap-1 py-1">
-            <div className="flex items-center gap-1.5">
-              <span className="material-symbols-outlined text-[#00875A] text-[16px]">
-                shopping_bag
-              </span>
-              <span className="font-mono font-bold text-theme-text text-[13px]">
-                #{row.orderCode}
-              </span>
-            </div>
+          <div className="flex flex-col gap-0.5 py-1">
+            <span className="font-mono font-bold text-theme-text text-[13px] tracking-tight">
+              #{row.orderCode}
+            </span>
             <span
               suppressHydrationWarning
-              className="text-theme-text-muted font-normal text-[11px] flex items-center gap-1"
+              className="text-theme-text-muted font-normal text-[11px] whitespace-nowrap"
             >
-              <span className="material-symbols-outlined text-[13px]">schedule</span>
-              <span>{formatVietnamDateTime(row.orderCreatedAt)}</span>
+              {formatVietnamDateTime(row.orderCreatedAt)} · {row.itemsCount || row.items.length || 1} món
             </span>
           </div>
         ),
       },
       {
-        key: 'storeAndCustomer',
-        title: 'Shop / Khách hàng',
+        key: 'store',
+        title: 'Gian hàng',
+        minWidth: 220,
         render: (_, row) => {
           const uniqueStores = Array.from(new Set(row.items.map((it) => it.storeName || it.storeId).filter(Boolean)));
           const isMultiStore = uniqueStores.length > 1;
 
           return (
-            <div className="flex flex-col gap-1 py-1">
+            <div className="flex flex-col gap-0.5 py-1">
               {isMultiStore ? (
-                <span className="font-semibold text-emerald-800 dark:text-emerald-300 text-xs flex items-center gap-1">
-                  <span className="material-symbols-outlined text-[14px]">storefront</span>
-                  <span>Đa gian hàng ({uniqueStores.length} Shop)</span>
+                <span className="font-semibold text-emerald-700 dark:text-emerald-300 text-xs">
+                  Đa gian hàng ({uniqueStores.length} Shop)
                 </span>
               ) : (
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-theme-text">
-                  <span className="material-symbols-outlined text-[14px] text-emerald-600">storefront</span>
-                  <span className="break-words line-clamp-1" title={row.storeName}>{row.storeName}</span>
-                </div>
+                <span className="font-semibold text-theme-text text-xs break-words line-clamp-1" title={row.storeName}>
+                  {row.storeName}
+                </span>
               )}
-              <div className="flex items-center gap-1.5 text-[11px] text-theme-text-muted">
-                <span className="material-symbols-outlined text-[13px]">person</span>
-                <span className="font-medium text-slate-700 dark:text-slate-300">{row.customerName}</span>
-                <span>•</span>
-                <span className="font-mono">{row.customerPhone}</span>
-              </div>
+              <span className="text-[11px] text-theme-text-muted">
+                {isMultiStore ? 'Nhiều người bán' : 'Đối tác chính hãng'}
+              </span>
             </div>
           );
         },
       },
       {
-        key: 'paymentAndItems',
-        title: 'Thanh toán',
-        render: (_, row) => {
-          let paymentBadge = null;
-          if (row.paymentMethod === 'COD') {
-            if (row.remittanceInfo?.isRemitted) {
-              paymentBadge = (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200">
-                  <span className="material-symbols-outlined text-[13px] text-emerald-600">verified</span>
-                  <span>COD Đã Nộp Quỹ</span>
-                </span>
-              );
-            } else {
-              paymentBadge = (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
-                  <span className="material-symbols-outlined text-[13px] text-amber-600">local_shipping</span>
-                  <span>COD Chờ Nộp</span>
-                </span>
-              );
-            }
-          } else {
-            paymentBadge = (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] font-semibold bg-blue-50 text-blue-800 border border-blue-200">
-                <span className="material-symbols-outlined text-[13px] text-blue-600">account_balance</span>
-                <span>Cổng Quỹ PayOS</span>
-              </span>
-            );
-          }
-
-          return (
-            <div className="flex flex-col gap-1 py-1">
-              <div className="flex items-center gap-2">
-                {paymentBadge}
-                <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10.5px] font-bold bg-theme-surface-subtle border border-theme-border text-theme-text">
-                  {row.itemsCount} món
-                </span>
-              </div>
-              {row.remittanceInfo?.shipperName && (
-                <span className="text-[10px] text-slate-500 break-words line-clamp-1">
-                  Bưu tá: {row.remittanceInfo.shipperName}
-                </span>
-              )}
+        key: 'customerAndShipping',
+        title: 'Khách hàng & Giao vận',
+        minWidth: 220,
+        render: (_, row) => (
+          <div className="flex flex-col gap-0.5 py-1 text-xs">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span className="font-medium text-theme-text">{row.customerName}</span>
+              <span className="text-slate-300 dark:text-slate-600">·</span>
+              <span className="font-mono text-theme-text-muted text-[11.5px]">{row.customerPhone}</span>
             </div>
-          );
-        },
+            <span className="text-[11px] text-theme-text-muted">
+              {row.remittanceInfo?.shipperName ? (
+                <>Bưu tá: <strong className="text-slate-700 dark:text-slate-300 font-medium">{row.remittanceInfo.shipperName}</strong></>
+              ) : (
+                'Giao tiêu chuẩn'
+              )}
+            </span>
+          </div>
+        ),
       },
       {
         key: 'totalAmount',
-        title: 'Tổng Giá Trị Đơn',
+        title: 'Dòng Tiền Đơn Hàng',
         align: 'right',
+        width: 170,
         render: (_, row) => {
-          const totalOrderItemsSubtotal = row.items.reduce((sum, it) => sum + it.subtotal, 0);
+          const totalOrderItemsSubtotal = row.items.reduce((sum, it) => sum + (it.effectiveSubtotal !== undefined ? it.effectiveSubtotal : it.subtotal), 0);
           const totalStoreDiscount = row.items.reduce((sum, it) => sum + (it.storeVoucherDiscount || 0), 0);
           const totalPlatformDiscount = row.items.reduce((sum, it) => sum + (it.platformVoucherDiscount || 0), 0);
-          const grandTotal = row.orderGrandTotal || Math.max(0, totalOrderItemsSubtotal - totalStoreDiscount - totalPlatformDiscount);
+          const shippingFee = row.shippingFee || 30000;
+          const grandTotal = row.orderGrandTotal || Math.max(0, totalOrderItemsSubtotal + shippingFee - totalPlatformDiscount);
 
           return (
-            <div className="flex flex-col items-end">
-              <span className="font-mono text-[13px] font-bold text-theme-text">
+            <div className="flex flex-col items-end gap-0.5">
+              <div className="text-[11px] font-mono">
+                <span className="text-slate-400 text-[10px]">Sách: </span>
+                <span className="font-semibold text-slate-800 dark:text-slate-200">
+                  {totalOrderItemsSubtotal.toLocaleString('vi-VN')} đ
+                </span>
+              </div>
+              <div className="text-[11px] font-mono">
+                <span className="text-slate-400 text-[10px]">Ship: </span>
+                <span className="text-slate-600 dark:text-slate-400 font-medium">
+                  +{shippingFee.toLocaleString('vi-VN')} đ
+                </span>
+              </div>
+              <div className="font-mono text-xs font-black text-theme-text border-t border-slate-200/60 dark:border-slate-700/60 pt-0.5 mt-0.5">
+                <span className="text-slate-400 text-[9px] font-sans font-normal">Tổng thu: </span>
                 {grandTotal.toLocaleString('vi-VN')} đ
-              </span>
+              </div>
               <div className="flex flex-col items-end text-[9.5px] font-medium leading-tight mt-0.5">
-                {totalStoreDiscount > 0 && (
-                  <span className="text-rose-600">
-                    (-{totalStoreDiscount.toLocaleString('vi-VN')}đ Voucher Shop)
+                {row.paymentMethod === 'COD' ? (
+                  <span className="text-amber-700 dark:text-amber-300 font-bold bg-amber-50 dark:bg-amber-950/40 border border-amber-200/60 dark:border-amber-800/60 px-1.5 py-0.5 rounded text-[9.5px]">
+                    COD (Bưu tá thu)
+                  </span>
+                ) : (
+                  <span className="text-teal-700 dark:text-teal-300 font-bold bg-teal-50 dark:bg-teal-950/40 border border-teal-200/60 dark:border-teal-800/60 px-1.5 py-0.5 rounded text-[9.5px]">
+                    PayOS (Vào quỹ sàn)
                   </span>
                 )}
-                {totalPlatformDiscount > 0 && (
-                  <span className="text-teal-600">
-                    (-{totalPlatformDiscount.toLocaleString('vi-VN')}đ Voucher Sàn)
+                {totalStoreDiscount > 0 && (
+                  <span className="text-rose-600 text-[9px]">
+                    (-{totalStoreDiscount.toLocaleString('vi-VN')}đ Voucher Shop)
                   </span>
                 )}
               </div>
@@ -890,6 +880,8 @@ export function AdminEscrowView() {
         key: 'overallStatus',
         title: 'Trạng Thái Dòng Tiền',
         align: 'center',
+        width: 140,
+        minWidth: 130,
         render: (_, row) => {
           const allReleased = row.items.every((i) => i.escrowStatus === 'RELEASED');
           const anyFrozen = row.items.some((i) => i.escrowStatus === 'FROZEN');
@@ -970,8 +962,8 @@ export function AdminEscrowView() {
             </div>
           </div>
 
-          <div className="rounded-xl border border-theme-border/80 bg-theme-surface overflow-hidden">
-            <table className="w-full text-left text-xs divide-y divide-theme-border/60">
+          <div className="rounded-xl border border-theme-border/80 bg-theme-surface overflow-x-auto">
+            <table className="min-w-[720px] w-full text-left text-xs divide-y divide-theme-border/60">
               <thead className="bg-theme-surface-subtle text-[10.5px] uppercase font-bold text-theme-text-muted tracking-wider">
                 <tr>
                   <th className="py-2.5 px-4 w-[35%]">Sản Phẩm &amp; Phân Loại</th>
@@ -1091,10 +1083,23 @@ export function AdminEscrowView() {
 
                       {/* 4. Thành Tiền */}
                       <td className="py-3.5 px-4 text-right whitespace-nowrap">
-                        <div className="flex flex-col items-end">
-                          <span className="font-mono text-xs font-bold text-theme-text">
+                        <div className="flex flex-col items-end space-y-0.5">
+                          <span className="font-mono text-xs font-bold text-theme-text" title="Tiền hàng khách trả">
                             {(item.effectiveSubtotal !== undefined ? item.effectiveSubtotal : item.subtotal).toLocaleString('vi-VN')} đ
                           </span>
+                          <div className="text-[10.5px] space-y-0.5 text-right font-mono">
+                            <span className="text-amber-700 block">
+                              Phí sàn (5%): -{(item.platformFee !== undefined ? item.platformFee : Math.round(((item.effectiveSubtotal !== undefined ? item.effectiveSubtotal : item.subtotal)) * 0.05)).toLocaleString('vi-VN')} đ
+                            </span>
+                            {Number(item.affiliateCommission || 0) > 0 && (
+                              <span className="text-purple-700 block">
+                                Hoa hồng CTV: -{Number(item.affiliateCommission).toLocaleString('vi-VN')} đ
+                              </span>
+                            )}
+                            <span className="text-emerald-700 font-bold block border-t border-theme-border/60 pt-0.5">
+                              Thực chuyển Shop: {(item.sellerNet !== undefined ? item.sellerNet : ((item.effectiveSubtotal !== undefined ? item.effectiveSubtotal : item.subtotal) - (item.platformFee || 0) - (item.affiliateCommission || 0))).toLocaleString('vi-VN')} đ
+                            </span>
+                          </div>
                           {item.storeVoucherDiscount && item.storeVoucherDiscount > 0 ? (
                             <span className="text-[10px] text-rose-600 font-medium">
                               (Gốc: {item.subtotal.toLocaleString('vi-VN')}đ - Voucher Shop {item.storeVoucherDiscount.toLocaleString('vi-VN')}đ)
@@ -1158,7 +1163,7 @@ export function AdminEscrowView() {
                         ) : returnInfo.type === 'WAITING_DELIVERY' ? (
                           <span
                             className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium text-theme-text-muted bg-theme-surface-subtle border border-theme-border"
-                            title="Sách giấy đang giao, chưa kích hoạt thời hạn đổi trả 2 phút"
+                            title={`Sách giấy đang giao, chưa kích hoạt thời hạn đổi trả ${ESCROW_CONFIG.DURATION_LABEL}`}
                           >
                             <span className="material-symbols-outlined text-[14px]">local_shipping</span>
                             <span>Chờ giao hàng</span>
@@ -1167,7 +1172,7 @@ export function AdminEscrowView() {
                           <span
                             suppressHydrationWarning
                             className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-amber-50/80 text-amber-800 border border-amber-200/80 font-mono shadow-2xs"
-                            title="Đang trong thời hạn kiểm tra và đổi trả 2 phút"
+                            title={`Đang trong thời hạn kiểm tra và đổi trả ${ESCROW_CONFIG.DURATION_LABEL}`}
                           >
                             <span className="material-symbols-outlined text-[14px] text-amber-600 animate-spin">timer</span>
                             <span>Còn {returnInfo.formattedTime}</span>
@@ -1183,7 +1188,7 @@ export function AdminEscrowView() {
                         ) : (
                           <span
                             className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium text-emerald-700 bg-emerald-50/50 border border-emerald-200/50"
-                            title="Đã qua thời hạn 2 phút đổi trả, sẵn sàng bàn giao cho cửa hàng"
+                            title={`Đã qua thời hạn ${ESCROW_CONFIG.DURATION_LABEL} đổi trả, sẵn sàng bàn giao cho cửa hàng`}
                           >
                             <span className="material-symbols-outlined text-[14px] text-emerald-600">check_circle</span>
                             <span>Hết hạn đổi trả</span>
@@ -1191,116 +1196,64 @@ export function AdminEscrowView() {
                         )}
                       </td>
 
-                      {/* 7. Thao Tác Chi Tiết */}
-                      <td className="py-3.5 px-4 text-center whitespace-nowrap relative escrow-dropdown-container">
+                      {/* 7. Chuyển Trạng Thái Tự Động & Xử Lý Hoàn Tiền */}
+                      <td className="py-3.5 px-4 text-center whitespace-nowrap">
                         {isReleased ? (
-                          <span className="text-[11.5px] text-theme-text-muted font-medium italic">
-                            Đã bàn giao
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200/70">
+                            <span className="material-symbols-outlined text-[13px]">check_circle</span>
+                            <span>Tự động bàn giao</span>
                           </span>
                         ) : isRefunded ? (
-                          <span className="text-[11.5px] text-theme-text-muted font-medium italic">
-                            Đã hoàn tiền
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-sky-50 text-sky-700 border border-sky-200/70">
+                            <span className="material-symbols-outlined text-[13px]">replay</span>
+                            <span>Đã hoàn tiền</span>
                           </span>
-                        ) : (
-                          <div className="relative inline-block text-left">
+                        ) : isFrozen ? (
+                          item.returnRequestStatus === 'SELLER_ACCEPTED' ||
+                          item.returnRequestStatus === 'ARBITRATED_BUYER_WINS' ? (
                             <button
                               type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setOpenDropdownId(openDropdownId === item.id ? null : item.id);
-                              }}
-                              className={`inline-flex items-center justify-between gap-1.5 px-3 py-1.5 text-[11.5px] font-medium rounded-xl border transition-all cursor-pointer shadow-2xs active:scale-[0.96] ${
-                                isHolding
-                                  ? 'bg-theme-surface hover:bg-theme-surface-subtle text-theme-text border-theme-border'
-                                  : isFrozen
-                                  ? 'bg-rose-50/80 hover:bg-rose-100 text-rose-800 border-rose-200/80'
-                                  : 'bg-emerald-50/80 hover:bg-emerald-100 text-emerald-800 border-emerald-200/80'
-                              }`}
+                              onClick={() => setRefundTargetItem(item)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-sky-600 hover:bg-sky-700 text-white transition-colors cursor-pointer shadow-2xs"
                             >
-                              <div className="flex items-center gap-1.5">
-                                <span
-                                  className={`w-2 h-2 rounded-full ${
-                                    isHolding ? 'bg-amber-500' : isFrozen ? 'bg-rose-500' : 'bg-emerald-500'
-                                  }`}
-                                ></span>
-                                <span>{isHolding ? 'Đang giữ' : isFrozen ? 'Đóng băng' : 'Bàn giao'}</span>
-                              </div>
-                              <span className="material-symbols-outlined text-[15px] text-theme-text-muted">expand_more</span>
+                              <span className="material-symbols-outlined text-[13px]">account_balance_wallet</span>
+                              <span>Hoàn tiền Khách</span>
                             </button>
-
-                            {openDropdownId === item.id && (
-                              <div className="absolute right-0 mt-1.5 w-52 bg-theme-surface rounded-2xl shadow-xl border border-theme-border z-50 py-1.5 divide-y divide-theme-border text-left animate-in fade-in zoom-in-95 duration-150">
-                                <button
-                                  type="button"
-                                  onClick={() => handleStatusChange(item.id, 'HOLDING')}
-                                  className="w-full flex items-center gap-2.5 px-3.5 py-2 text-xs font-medium text-theme-text hover:bg-amber-50/60 hover:text-amber-800 transition-colors cursor-pointer"
-                                >
-                                  <span className="w-2 h-2 rounded-full bg-amber-500"></span>
-                                  <span>Đang giữ tiền</span>
-                                </button>
-
-                                <button
-                                  type="button"
-                                  onClick={() => handleStatusChange(item.id, 'FROZEN')}
-                                  className="w-full flex items-center gap-2.5 px-3.5 py-2 text-xs font-medium text-theme-text hover:bg-rose-50/60 hover:text-rose-800 transition-colors cursor-pointer"
-                                >
-                                  <span className="w-2 h-2 rounded-full bg-rose-500"></span>
-                                  <span>Đóng băng dòng tiền</span>
-                                </button>
-
-                                {returnInfo.canRelease ? (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleStatusChange(item.id, 'RELEASED')}
-                                    className="w-full flex items-center gap-2.5 px-3.5 py-2 text-xs font-medium text-theme-text hover:bg-emerald-50/60 hover:text-emerald-800 transition-colors cursor-pointer"
-                                  >
-                                    <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
-                                    <span>Bàn giao cho Shop</span>
-                                  </button>
-                                ) : (
-                                  <button
-                                    type="button"
-                                    disabled
-                                    className="w-full flex items-center justify-between px-3.5 py-2 text-xs font-medium text-theme-text-muted opacity-60 cursor-not-allowed select-none bg-theme-surface-subtle"
-                                    title={returnInfo.reason}
-                                  >
-                                    <div className="flex items-center gap-2">
-                                      <span className="w-2 h-2 rounded-full bg-slate-300"></span>
-                                      <span>Bàn giao (Chưa đủ ĐK)</span>
-                                    </div>
-                                    <span className="material-symbols-outlined text-[13px]">lock</span>
-                                  </button>
-                                )}
-
-                                {canRefund ? (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setOpenDropdownId(null);
-                                      setRefundTargetItem(item);
-                                    }}
-                                    className="w-full flex items-center gap-2.5 px-3.5 py-2 text-xs font-medium text-theme-text hover:bg-sky-50/60 hover:text-sky-800 transition-colors cursor-pointer"
-                                  >
-                                    <span className="w-2 h-2 rounded-full bg-sky-500"></span>
-                                    <span>Hoàn trả Khách hàng...</span>
-                                  </button>
-                                ) : (
-                                  <button
-                                    type="button"
-                                    disabled
-                                    className="w-full flex items-center justify-between px-3.5 py-2 text-xs font-medium text-theme-text-muted opacity-60 cursor-not-allowed select-none bg-theme-surface-subtle"
-                                    title="Chỉ khả dụng khi Shop đồng ý hoặc Trọng tài xử Khách thắng"
-                                  >
-                                    <div className="flex items-center gap-2">
-                                      <span className="w-2 h-2 rounded-full bg-slate-300"></span>
-                                      <span>Hoàn tiền (Khóa)</span>
-                                    </div>
-                                    <span className="material-symbols-outlined text-[13px]">lock</span>
-                                  </button>
-                                )}
-                              </div>
-                            )}
-                          </div>
+                          ) : (
+                            <span
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-rose-50 text-rose-700 border border-rose-200/70"
+                              title="Hệ thống tự động đóng băng theo yêu cầu đổi trả/khiếu nại"
+                            >
+                              <span className="material-symbols-outlined text-[13px]">ac_unit</span>
+                              <span>Tự động đóng băng</span>
+                            </span>
+                          )
+                        ) : isPendingPayment ? (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-slate-50 text-slate-600 border border-slate-200/80">
+                            <span className="material-symbols-outlined text-[13px]">schedule</span>
+                            <span>Chờ nộp tiền COD</span>
+                          </span>
+                        ) : returnInfo.type === 'COUNTDOWN' ? (
+                          <span
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-amber-50/80 text-amber-800 border border-amber-200/70 font-mono"
+                            title={`Hệ thống tự động bàn giao cho Shop sau khi hết hạn đổi trả ${ESCROW_CONFIG.DURATION_LABEL}`}
+                          >
+                            <span className="material-symbols-outlined text-[13px]">autorenew</span>
+                            <span>Tự động sau {returnInfo.formattedTime}</span>
+                          </span>
+                        ) : returnInfo.canRelease ? (
+                          <span
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-emerald-50/80 text-emerald-700 border border-emerald-200/70"
+                            title="Đã hết hạn đổi trả, hệ thống đang tự động kết chuyển vào ví Shop"
+                          >
+                            <span className="material-symbols-outlined text-[13px]">autorenew</span>
+                            <span>Đang tự động bàn giao</span>
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-slate-50 text-slate-600 border border-slate-200/80">
+                            <span className="material-symbols-outlined text-[13px]">schedule</span>
+                            <span>Tự động theo giao hàng</span>
+                          </span>
                         )}
                       </td>
                     </tr>
@@ -1312,7 +1265,7 @@ export function AdminEscrowView() {
         </div>
       );
     },
-    [getReturnStatusInfo, handleStatusChange, openDropdownId],
+    [getReturnStatusInfo],
   );
 
   return (
@@ -1325,7 +1278,7 @@ export function AdminEscrowView() {
             <span>Ký Quỹ Sàn &amp; Tài Khoản Trung Gian (Escrow Ledger)</span>
           </h1>
           <p className="text-xs text-theme-text-muted mt-1">
-            Kiểm soát dòng tiền giữ hộ, thời hạn đổi trả 2 phút, đóng băng khiếu nại và điều phối hoàn tiền / giải ngân
+            Kiểm soát dòng tiền giữ hộ, thời hạn đổi trả {ESCROW_CONFIG.DURATION_LABEL}, đóng băng khiếu nại và điều phối hoàn tiền / giải ngân
           </p>
         </div>
 
@@ -1434,7 +1387,6 @@ export function AdminEscrowView() {
         dateFilter={dateFilter}
         onDateFilterChange={(df) => setDateFilter(df)}
         selectedCount={selectedOrderCodes.length}
-        bulkLoading={bulkLoading}
         bulkActionGroups={escrowBulkActionGroups}
         onExecuteBulkAction={handleExecuteEscrowBulkAction}
       />
@@ -1444,7 +1396,7 @@ export function AdminEscrowView() {
         columns={orderColumns}
         data={groupedOrders}
         keyField="id"
-        selectable={true}
+        selectable={false}
         selectedRowKeys={selectedOrderCodes}
         onSelectionChange={(keys) => setSelectedOrderCodes(keys as string[])}
         expandable={true}
@@ -1464,7 +1416,7 @@ export function AdminEscrowView() {
         }
         emptyIcon="lock_clock"
         pagination={true}
-        className="min-w-[1500px]"
+        tableClassName="w-full min-w-[720px]"
       />
 
       {/* 5. Modal Xác Nhận Hoàn Tiền Cho Khách Hàng (Đối Soát STK & Mã Vận Đơn) */}

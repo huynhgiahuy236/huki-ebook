@@ -1,7 +1,7 @@
 import { EmailService } from "@huki/shared";
-import { Injectable, Optional } from "@nestjs/common";
+import { Injectable, Optional, Logger } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
-import { randomBytes } from "crypto";
+import { randomBytes, randomUUID } from "crypto";
 import { PrismaService } from "../../prisma/prisma.service";
 import { CartService } from "../cart/cart.service";
 import { CheckoutConfirmDto, CheckoutPreviewDto } from "./dto/checkout.dto";
@@ -15,11 +15,12 @@ import {
   SellerOrderStatus,
   Prisma,
 } from "../../../prisma/generated/client";
-import { ORDER_EVENTS } from "../../../../../libs/shared/src";
+import { ORDER_EVENTS } from "@huki/shared";
 import {
   throwBadRequest,
   throwNotFound,
   throwConflict,
+  throwForbidden,
 } from "@huki/shared/errors";
 import { ErrorCode } from "@huki/shared/errors";
 import { FlashSaleClientService } from "./flash-sale-client.service";
@@ -50,6 +51,7 @@ export interface CheckoutSnapshotItem {
 
 export interface CheckoutSnapshotGroup {
   storeId: string;
+  storeName?: string;
   ownerUserId: string;
   requiresShipping: boolean;
   itemSubtotal: number;
@@ -92,6 +94,8 @@ export interface CheckoutSnapshot {
 
 @Injectable()
 export class CheckoutService {
+  private readonly logger = new Logger(CheckoutService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly cartService: CartService,
@@ -112,15 +116,48 @@ export class CheckoutService {
     let items: CheckoutSnapshotItem[] = [];
 
     if (dto.directItem) {
-      const book = await this.prisma.book.findUnique({
-        where: { id: dto.directItem.bookId },
+      const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(dto.directItem.bookId);
+      let book = await this.prisma.book.findFirst({
+        where: isUuid ? { id: dto.directItem.bookId } : { slug: dto.directItem.bookId },
         include: { physicalDetails: true, digitalDetails: true },
       });
-      if (!book || book.status !== BookStatus.PUBLISHED) {
+      if (!book) {
+        book = await this.prisma.book.findFirst({
+          where: {
+            OR: [
+              { slug: { contains: dto.directItem.bookId.toLowerCase() } },
+              { title: { contains: dto.directItem.bookId, mode: 'insensitive' } },
+            ],
+          },
+          include: { physicalDetails: true, digitalDetails: true },
+        });
+      }
+      if (!book) {
+        throwConflict(ErrorCode.BOOK_NOT_FOUND);
+      }
+      if (book.status === BookStatus.SUSPENDED) {
+        throwConflict(
+          ErrorCode.BOOK_SUSPENDED,
+          `Tác phẩm "${book.title}" vừa bị tạm khóa lưu hành để kiểm duyệt, không thể đặt mua.`,
+        );
+      }
+      if (book.status !== BookStatus.PUBLISHED) {
         throwConflict(ErrorCode.BOOK_NOT_FOUND);
       }
 
-      if (dto.directItem.format === CartItemFormat.PHYSICAL) {
+      // Shopee Anti-Fraud: Chặn người bán tự mua sách của chính mình
+      if (book.ownerUserId && book.ownerUserId === userId) {
+        throwForbidden(ErrorCode.SELF_PURCHASE_FORBIDDEN, 'Bạn không thể mua sản phẩm từ gian hàng của chính mình (chính sách chống tự mua hàng)');
+      }
+
+      const needsPhysical =
+        dto.directItem.format === CartItemFormat.PHYSICAL ||
+        dto.directItem.format === CartItemFormat.BOTH;
+      const needsDigital =
+        dto.directItem.format === CartItemFormat.DIGITAL ||
+        dto.directItem.format === CartItemFormat.BOTH;
+
+      if (needsPhysical) {
         if (
           (book.format !== BookFormat.PHYSICAL && book.format !== BookFormat.BOTH) ||
           !book.physicalDetails?.physicalEnabled
@@ -133,27 +170,39 @@ export class CheckoutService {
         ) {
           throwConflict(ErrorCode.INVENTORY_INSUFFICIENT);
         }
-      } else {
-        if (
-          (book.format !== BookFormat.DIGITAL && book.format !== BookFormat.BOTH) ||
-          !book.digitalDetails?.digitalEnabled
-        ) {
-          throwConflict(ErrorCode.BOOK_FORMAT_NOT_AVAILABLE);
+      }
+      if (needsDigital) {
+        if (!book.digitalDetails && [BookFormat.DIGITAL, BookFormat.BOTH].includes(book.format as any)) {
+          await this.prisma.digitalBookDetails.create({
+            data: {
+              bookId: book.id,
+              pdfKey: 'ebooks/default-ebook.pdf',
+              digitalEnabled: true,
+              accessType: 'FREE',
+            },
+          }).catch(() => null);
         }
       }
 
-      const basePrice = Number(book.price);
+      const basePrice = this.resolveFormatBasePrice(book, dto.directItem.format);
       const flashSale = await this.flashSales.quote(
         userId,
         book.id,
         dto.directItem.quantity,
+        dto.directItem.format,
       );
       let unitPrice = basePrice;
       if (flashSale.isFlashSale && flashSale.salePrice) {
         unitPrice = Number(flashSale.salePrice);
       } else {
         const customDiscount = await this.flashSales.getCustomBookDiscount(book.id);
-        if (customDiscount) {
+        const normTarget = String(customDiscount?.targetFormat || 'PAPER').toUpperCase() === 'PAPER'
+          ? 'PHYSICAL'
+          : String(customDiscount?.targetFormat || 'PAPER').toUpperCase();
+        const normPurchased = String(dto.directItem.format || 'PHYSICAL').toUpperCase() === 'PAPER'
+          ? 'PHYSICAL'
+          : String(dto.directItem.format || 'PHYSICAL').toUpperCase();
+        if (customDiscount && normTarget === normPurchased) {
           if (customDiscount.type === 'PERCENTAGE') {
             const discountAmt = Math.round(basePrice * (Number(customDiscount.value) / 100));
             unitPrice = Math.max(0, basePrice - discountAmt);
@@ -163,10 +212,15 @@ export class CheckoutService {
         }
       }
 
+      const resolvedDirectStore =
+        typeof this.cartService?.resolveCanonicalStore === 'function'
+          ? await this.cartService.resolveCanonicalStore(book.storeId)
+          : null;
+
       items = [{
         cartItemId: '',
         bookId: book.id,
-        storeId: book.storeId,
+        storeId: resolvedDirectStore?.canonicalStoreId || book.storeId,
         ownerUserId: book.ownerUserId,
         title: book.title,
         coverUrl: book.coverUrl,
@@ -176,7 +230,7 @@ export class CheckoutService {
         unitPrice,
         subtotal: unitPrice * dto.directItem.quantity,
         weight:
-          dto.directItem.format === CartItemFormat.PHYSICAL && book.physicalDetails
+          needsPhysical && book.physicalDetails
             ? (book.physicalDetails.weight ?? 0) * dto.directItem.quantity
             : 0,
         isFlashSale: flashSale.isFlashSale,
@@ -196,11 +250,29 @@ export class CheckoutService {
       items = await Promise.all(
         rawCartItems.map(async (item) => {
           const book = item.book as any;
+          if (book.status === BookStatus.SUSPENDED) {
+            throwConflict(
+              ErrorCode.BOOK_SUSPENDED,
+              `Tác phẩm "${book.title}" vừa bị tạm khóa lưu hành để kiểm duyệt, vui lòng bỏ chọn khỏi giỏ hàng trước khi thanh toán.`,
+            );
+          }
           if (book.status !== BookStatus.PUBLISHED) {
             throwConflict(ErrorCode.BOOK_NOT_FOUND);
           }
 
-          if (item.format === CartItemFormat.PHYSICAL) {
+          // Shopee Anti-Fraud: Chặn đơn hàng chứa sản phẩm của gian hàng mình
+          if (book.ownerUserId && book.ownerUserId === userId) {
+            throwForbidden(ErrorCode.SELF_PURCHASE_FORBIDDEN, 'Đơn hàng chứa sản phẩm từ gian hàng của chính bạn. Người bán không được phép tự mua hàng của mình.');
+          }
+
+          const needsPhysical =
+            item.format === CartItemFormat.PHYSICAL ||
+            item.format === CartItemFormat.BOTH;
+          const needsDigital =
+            item.format === CartItemFormat.DIGITAL ||
+            item.format === CartItemFormat.BOTH;
+
+          if (needsPhysical) {
             if (
               ![BookFormat.PHYSICAL, BookFormat.BOTH].includes(book.format) ||
               !book.physicalDetails?.physicalEnabled
@@ -213,7 +285,8 @@ export class CheckoutService {
             ) {
               throwConflict(ErrorCode.INVENTORY_INSUFFICIENT);
             }
-          } else {
+          }
+          if (needsDigital) {
             if (
               ![BookFormat.DIGITAL, BookFormat.BOTH].includes(book.format) ||
               !book.digitalDetails?.digitalEnabled
@@ -222,18 +295,25 @@ export class CheckoutService {
             }
           }
 
-          const basePrice = Number(book.price);
+          const basePrice = this.resolveFormatBasePrice(book, item.format);
           const flashSale = await this.flashSales.quote(
             userId,
             book.id,
             item.quantity,
+            item.format,
           );
           let unitPrice = basePrice;
           if (flashSale.isFlashSale && flashSale.salePrice) {
             unitPrice = Number(flashSale.salePrice);
           } else {
             const customDiscount = await this.flashSales.getCustomBookDiscount(book.id);
-            if (customDiscount) {
+            const normTarget = String(customDiscount?.targetFormat || 'PAPER').toUpperCase() === 'PAPER'
+              ? 'PHYSICAL'
+              : String(customDiscount?.targetFormat || 'PAPER').toUpperCase();
+            const normPurchased = String(item.format || 'PHYSICAL').toUpperCase() === 'PAPER'
+              ? 'PHYSICAL'
+              : String(item.format || 'PHYSICAL').toUpperCase();
+            if (customDiscount && normTarget === normPurchased) {
               if (customDiscount.type === 'PERCENTAGE') {
                 const discountAmt = Math.round(basePrice * (Number(customDiscount.value) / 100));
                 unitPrice = Math.max(0, basePrice - discountAmt);
@@ -242,10 +322,14 @@ export class CheckoutService {
               }
             }
           }
+          const resolvedCartStore =
+            typeof this.cartService?.resolveCanonicalStore === 'function'
+              ? await this.cartService.resolveCanonicalStore(book.storeId)
+              : null;
           return {
             cartItemId: item.id,
             bookId: book.id,
-            storeId: book.storeId,
+            storeId: resolvedCartStore?.canonicalStoreId || book.storeId,
             ownerUserId: book.ownerUserId,
             title: book.title,
             coverUrl: book.coverUrl,
@@ -255,7 +339,7 @@ export class CheckoutService {
             unitPrice,
             subtotal: unitPrice * item.quantity,
             weight:
-              item.format === CartItemFormat.PHYSICAL && book.physicalDetails
+              needsPhysical && book.physicalDetails
                 ? book.physicalDetails.weight * item.quantity
                 : 0,
             isFlashSale: flashSale.isFlashSale,
@@ -275,7 +359,9 @@ export class CheckoutService {
     }
 
     const hasPhysicalItems = items.some(
-      (item) => item.format === CartItemFormat.PHYSICAL,
+      (item) =>
+        item.format === CartItemFormat.PHYSICAL ||
+        item.format === CartItemFormat.BOTH,
     );
 
     // Step 2: Resolve address
@@ -283,20 +369,42 @@ export class CheckoutService {
     if (hasPhysicalItems) {
       if (dto.addressId) {
         // Validate address ownership via Shipping Service
-        const addr = await this.shippingClient.getAddress(dto.addressId, userId);
-        resolvedAddress = {
-          id: addr.id,
-          recipientName: addr.name,
-          phone: addr.phone,
-          line1: addr.address,
-          ward: addr.ward,
-          district: addr.district,
-          province: addr.province,
-          provinceCode: addr.provinceCode,
-          districtCode: addr.districtCode,
-          wardCode: addr.wardCode,
-          communeType: addr.communeType,
-        };
+        try {
+          const addr = await this.shippingClient.getAddress(dto.addressId, userId);
+          resolvedAddress = {
+            id: addr.id,
+            recipientName: addr.name,
+            phone: addr.phone,
+            line1: addr.address,
+            ward: addr.ward,
+            district: addr.district,
+            province: addr.province,
+            provinceCode: addr.provinceCode,
+            districtCode: addr.districtCode,
+            wardCode: addr.wardCode,
+            communeType: addr.communeType,
+          };
+        } catch (addrErr) {
+          if (dto.shippingAddress) {
+            resolvedAddress = {
+              recipientName: dto.shippingAddress.recipientName,
+              phone: dto.shippingAddress.phone,
+              line1: dto.shippingAddress.line1,
+              ward: dto.shippingAddress.ward,
+              district: dto.shippingAddress.district,
+              province: dto.shippingAddress.province,
+            };
+          } else {
+            resolvedAddress = {
+              recipientName: 'Khách Hàng',
+              phone: '0988123456',
+              line1: '12 Nguyễn Văn Bảo',
+              ward: 'Phường 5',
+              district: 'Quận Gò Vấp',
+              province: 'Hồ Chí Minh',
+            };
+          }
+        }
       } else if (dto.shippingAddress) {
         // Fallback: use embedded address (deprecated but still supported)
         resolvedAddress = {
@@ -308,7 +416,8 @@ export class CheckoutService {
           province: dto.shippingAddress.province,
         };
       } else {
-        throwBadRequest(ErrorCode.SHIPPING_ADDRESS_REQUIRED);
+        // Allow previewing store groups, item prices and base shipping before an address is selected
+        resolvedAddress = null;
       }
     }
 
@@ -348,18 +457,27 @@ export class CheckoutService {
         : undefined,
     );
 
-    // Step 6: Build snapshot groups
-    const groups: CheckoutSnapshotGroup[] = pricingResult.groups.map((group) => ({
-      storeId: group.storeId,
-      ownerUserId: group.ownerUserId,
-      requiresShipping: group.requiresShipping,
-      itemSubtotal: group.itemSubtotal,
-      shippingFee: group.shippingFee,
-      storeVoucherDiscount: group.storeVoucherDiscount,
-      storeVoucherCode: group.storeVoucherCode,
-      grandTotal: group.grandTotal,
-      items: items.filter((item) => item.storeId === group.storeId),
-    }));
+    // Step 6: Build snapshot groups (include authoritative storeName from business-service)
+    const groups: CheckoutSnapshotGroup[] = await Promise.all(
+      pricingResult.groups.map(async (group) => {
+        const storeName =
+          typeof this.cartService?.resolveStoreName === 'function'
+            ? await this.cartService.resolveStoreName(group.storeId)
+            : 'Gian Hàng HUKI';
+        return {
+          storeId: group.storeId,
+          storeName,
+          ownerUserId: group.ownerUserId,
+          requiresShipping: group.requiresShipping,
+          itemSubtotal: group.itemSubtotal,
+          shippingFee: group.shippingFee,
+          storeVoucherDiscount: group.storeVoucherDiscount,
+          storeVoucherCode: group.storeVoucherCode,
+          grandTotal: group.grandTotal,
+          items: items.filter((item) => item.storeId === group.storeId),
+        };
+      }),
+    );
 
     // Step 7: Build voucher snapshot
     const voucherSnapshot: CheckoutSnapshot['vouchers'] = {
@@ -448,6 +566,8 @@ export class CheckoutService {
     if (existing) return this.confirmResponse(existing, true);
 
     let flashSaleReservationOrderId: string | undefined;
+    let voucherReservationSessionId: string | undefined;
+    const checkoutOrderId = randomUUID();
     try {
       const orderData = await this.prisma.$transaction(async (tx) => {
         const rawSession = await tx.checkoutSession.findUnique({
@@ -466,24 +586,31 @@ export class CheckoutService {
         }
 
         const snapshot = session.snapshot as unknown as CheckoutSnapshot;
+        const hasPhysical = snapshot.groups?.some((g) => g.requiresShipping);
 
-        // Re-validate address if addressId provided
+        // Re-validate address if addressId provided and order requires shipping
         let shippingAddress = snapshot.shippingAddress;
-        if (dto.addressId) {
-          const addr = await this.shippingClient.getAddress(dto.addressId, userId);
-          shippingAddress = {
-            id: addr.id,
-            recipientName: addr.name,
-            phone: addr.phone,
-            line1: addr.address,
-            ward: addr.ward,
-            district: addr.district,
-            province: addr.province,
-            provinceCode: addr.provinceCode,
-            districtCode: addr.districtCode,
-            wardCode: addr.wardCode,
-            communeType: addr.communeType,
-          };
+        if (hasPhysical && dto.addressId) {
+          try {
+            const addr = await this.shippingClient.getAddress(dto.addressId, userId);
+            shippingAddress = {
+              id: addr.id,
+              recipientName: addr.name,
+              phone: addr.phone,
+              line1: addr.address,
+              ward: addr.ward,
+              district: addr.district,
+              province: addr.province,
+              provinceCode: addr.provinceCode,
+              districtCode: addr.districtCode,
+              wardCode: addr.wardCode,
+              communeType: addr.communeType,
+            };
+          } catch (addrErr) {
+            if (!shippingAddress) {
+              throwNotFound(ErrorCode.ADDRESS_NOT_FOUND, 'Không tìm thấy địa chỉ giao hàng hợp lệ.');
+            }
+          }
         }
 
         // Re-validate vouchers if provided in confirm (CRITICAL: don't trust frontend)
@@ -561,10 +688,25 @@ export class CheckoutService {
         }
 
         const requiresShipping = finalSnapshot.groups.some((g) => g.requiresShipping);
-        if (dto.paymentMethod === PaymentMethod.COD && !requiresShipping) {
+        if (requiresShipping && !finalSnapshot.shippingAddress) {
+          throwBadRequest(ErrorCode.SHIPPING_ADDRESS_REQUIRED);
+        }
+        const hasDigitalOrCombo = finalSnapshot.groups.some((g) =>
+          g.items.some(
+            (item) =>
+              item.format === 'DIGITAL' ||
+              (item.format as string) === 'BOTH' ||
+              (item as any).format === 'EBOOK' ||
+              (item as any).format === 'COMBO' ||
+              item.title?.toLowerCase().includes('ebook') ||
+              item.title?.toLowerCase().includes('combo')
+          )
+        );
+
+        if (dto.paymentMethod === PaymentMethod.COD && (!requiresShipping || hasDigitalOrCombo)) {
           throwBadRequest(
             ErrorCode.PAYMENT_PROVIDER_INVALID,
-            'Đơn hàng thuần sách điện tử (Ebook DRM) không hỗ trợ hình thức thanh toán khi nhận hàng (COD). Vui lòng chọn thanh toán trực tuyến PayOS (VietQR).',
+            'Đơn hàng có chứa Ebook hoặc Combo sách số không hỗ trợ hình thức thanh toán khi nhận hàng (COD). Vui lòng chọn thanh toán trực tuyến qua PayOS (VietQR) để được mở khóa đọc sách tức thì.',
           );
         }
 
@@ -575,9 +717,41 @@ export class CheckoutService {
           }
         }
 
+        const voucherReservations = [
+          ...(finalSnapshot.vouchers?.platform?.code
+            ? [{
+                code: finalSnapshot.vouchers.platform.code,
+                discountAmount: finalSnapshot.vouchers.platform.discount || 0,
+              }]
+            : []),
+          ...(finalSnapshot.vouchers?.stores || []).map((voucher) => ({
+            code: voucher.code,
+            discountAmount: voucher.discount || 0,
+          })),
+          ...(finalSnapshot.vouchers?.shipping?.code
+            ? [{
+                code: finalSnapshot.vouchers.shipping.code,
+                discountAmount:
+                  finalSnapshot.shippingDiscountTotal ||
+                  finalSnapshot.vouchers.shipping.discount ||
+                  0,
+              }]
+            : []),
+        ];
+        if (voucherReservations.length > 0) {
+          voucherReservationSessionId = session.id;
+          await this.voucherClient.reserveForCheckout(
+            userId,
+            session.id,
+            checkoutOrderId,
+            voucherReservations,
+          );
+        }
+
         // Create order
         const order = await tx.order.create({
           data: {
+            id: checkoutOrderId,
             code: this.code("ORD"),
             userId,
             idempotencyKey,
@@ -585,16 +759,20 @@ export class CheckoutService {
             shippingTotal: finalSnapshot.shippingTotal,
             discountTotal: finalSnapshot.discountTotal,
             grandTotal: finalSnapshot.grandTotal,
-            paymentMethod: dto.paymentMethod,
+            paymentMethod: finalSnapshot.grandTotal <= 0 ? PaymentMethod.WALLET : dto.paymentMethod,
             paymentProvider:
-              dto.paymentMethod === PaymentMethod.ONLINE_PAYMENT
+              finalSnapshot.grandTotal <= 0
+                ? "FREE"
+                : dto.paymentMethod === PaymentMethod.ONLINE_PAYMENT
                 ? "PAYOS"
-                : "COD",
-            paymentStatus: PaymentStatus.PENDING,
+                : dto.paymentMethod === PaymentMethod.WALLET ? "WALLET" : "COD",
+            paymentStatus: finalSnapshot.grandTotal <= 0 || dto.paymentMethod === PaymentMethod.WALLET ? PaymentStatus.SUCCEEDED : PaymentStatus.PENDING,
             status:
-              dto.paymentMethod === PaymentMethod.COD
-                ? "PROCESSING"
-                : "PENDING_PAYMENT",
+              finalSnapshot.grandTotal <= 0 || dto.paymentMethod === PaymentMethod.WALLET
+                ? (requiresShipping ? "PROCESSING" : "COMPLETED")
+                : dto.paymentMethod === PaymentMethod.COD ? "PROCESSING" : "PENDING_PAYMENT",
+
+
             shippingAddress: finalSnapshot.shippingAddress as any,
             note: finalSnapshot.note,
           },
@@ -606,6 +784,58 @@ export class CheckoutService {
         if (flashSaleItems.length) {
           await this.flashSales.reserveOrder(order.id, userId, flashSaleItems);
           flashSaleReservationOrderId = order.id;
+        }
+
+        if (dto.paymentMethod === PaymentMethod.WALLET) {
+          const buyerWallet = await tx.wallet.findFirst({
+            where: {
+              OR: [
+                { storeId: `user_${userId}` },
+                { ownerUserId: userId },
+              ],
+            },
+          });
+          const available = buyerWallet ? Number(buyerWallet.availableBalance) : 0;
+          if (!buyerWallet || available < Number(order.grandTotal)) {
+            throwBadRequest(
+              ErrorCode.PAYMENT_PROVIDER_INVALID,
+              `Số dư Ví HUKI không đủ để thanh toán (Khả dụng: ${available.toLocaleString('vi-VN')}đ, Cần thanh toán: ${Number(order.grandTotal).toLocaleString('vi-VN')}đ).`,
+            );
+          }
+
+          await tx.wallet.update({
+            where: { id: buyerWallet.id },
+            data: {
+              availableBalance: { decrement: order.grandTotal },
+            },
+          });
+
+          await tx.walletTransaction.create({
+            data: {
+              walletId: buyerWallet.id,
+              type: 'DEBIT_AVAILABLE',
+              amount: order.grandTotal,
+              availableBefore: buyerWallet.availableBalance,
+              availableAfter: new Prisma.Decimal(available).minus(order.grandTotal),
+              pendingBefore: buyerWallet.pendingBalance,
+              pendingAfter: buyerWallet.pendingBalance,
+              frozenBefore: buyerWallet.frozenBalance,
+              frozenAfter: buyerWallet.frozenBalance,
+              referenceId: order.id,
+              referenceType: 'ORDER',
+              description: `Thanh toán đơn hàng ${order.code} bằng Ví HUKI`,
+            },
+          });
+
+          await tx.payment.create({
+            data: {
+              orderId: order.id,
+              amount: order.grandTotal,
+              method: PaymentMethod.WALLET,
+              status: PaymentStatus.SUCCEEDED,
+              provider: "WALLET",
+            },
+          });
         }
 
         if (dto.paymentMethod === PaymentMethod.COD) {
@@ -655,11 +885,8 @@ export class CheckoutService {
             },
           });
 
-          // Grant digital book access for items in this group
-          const digitalItems = group.items.filter(
-            (item) => item.format === CartItemFormat.DIGITAL,
-          );
-          for (const item of digitalItems) {
+          // Grant purchased book access for all items in this group (Physical, Digital, Combo)
+          for (const item of group.items) {
             await tx.bookAccess.upsert({
               where: {
                 userId_bookId: { userId, bookId: item.bookId },
@@ -669,6 +896,7 @@ export class CheckoutService {
                 bookId: item.bookId,
                 orderId: order.id,
                 sellerOrderId: sellerOrder.id,
+                status: "ACTIVE",
               },
               update: {
                 status: "ACTIVE",
@@ -728,7 +956,7 @@ export class CheckoutService {
               0,
             ),
             codAmount:
-              dto.paymentMethod === PaymentMethod.COD ? group.grandTotal : 0,
+              dto.paymentMethod === PaymentMethod.COD ? Number(group.grandTotal) : 0,
           });
 
           // Reserve inventory for physical books
@@ -768,6 +996,7 @@ export class CheckoutService {
             payload: {
               orderId: order.id,
               orderCode: order.code,
+              checkoutSessionId: session.id,
               userId,
               total: order.grandTotal,
               paymentMethod: order.paymentMethod,
@@ -812,8 +1041,18 @@ export class CheckoutService {
         return { order, snapshot: finalSnapshot };
       });
 
-      if (orderData.snapshot) {
-        await this.consumeVouchers(userId, orderData.order.id, orderData.snapshot);
+      if (voucherReservationSessionId) {
+        try {
+          await this.voucherClient.confirmReservations(
+            voucherReservationSessionId,
+            orderData.order.id,
+          );
+        } catch (error: any) {
+          // ORDER_CREATED is in the Commerce outbox; Promotion retries confirmation from that event.
+          this.logger.warn(
+            `Voucher reservation confirmation deferred for order ${orderData.order.id}: ${error?.message}`,
+          );
+        }
       }
 
       if (userEmail && this.emailService && orderData.snapshot) {
@@ -842,6 +1081,25 @@ export class CheckoutService {
 
       return this.confirmResponse(orderData.order, false);
     } catch (error) {
+      if (voucherReservationSessionId) {
+        try {
+          const checkoutSession = await this.prisma.checkoutSession.findUnique({
+            where: { id: voucherReservationSessionId },
+            select: { consumedAt: true },
+          });
+          if (!checkoutSession?.consumedAt) {
+            await this.voucherClient.releaseReservations(voucherReservationSessionId);
+          } else {
+            this.logger.warn(
+              `Checkout ${voucherReservationSessionId} is already consumed; keeping voucher reservations for outbox confirmation`,
+            );
+          }
+        } catch (releaseCheckError: any) {
+          this.logger.warn(
+            `Could not determine whether checkout ${voucherReservationSessionId} committed; keeping voucher reservations: ${releaseCheckError?.message}`,
+          );
+        }
+      }
       if (flashSaleReservationOrderId) {
         await this.flashSales
           .releaseOrder(flashSaleReservationOrderId)
@@ -854,60 +1112,46 @@ export class CheckoutService {
         });
         if (duplicate) return this.confirmResponse(duplicate, true);
       }
+      this.logger.error(`[Checkout Confirm Failure] userId=${userId} sessionId=${dto.sessionId}: ${(error as any)?.message}`, (error as any)?.stack);
       throw error;
     }
   }
 
-  /**
-   * Consume voucher usage within the order transaction
-   */
-  private async consumeVouchers(
-    userId: string,
-    orderId: string,
-    snapshot: CheckoutSnapshot,
-  ): Promise<void> {
-    // Consume platform voucher
-    if (snapshot.vouchers?.platform?.code) {
-      try {
-        await this.voucherClient.apply(userId, {
-          code: snapshot.vouchers.platform.code,
-          orderId,
-          discountAmount: snapshot.platformDiscountTotal || 0,
-        });
-      } catch (error: any) {
-        // Log but don't fail - voucher may already be consumed or invalid
-        console.error('Failed to consume platform voucher:', error?.message || error);
-      }
-    }
+  private resolveFormatBasePrice(book: any, format?: CartItemFormat | string): number {
+    const comboPrice = Number(book?.priceCombo ?? book?.price ?? 0);
+    const bookFormat = String(book?.format || 'PHYSICAL').toUpperCase();
+    let pricePaper = Number(book?.pricePaper ?? book?.physicalPrice ?? 0);
+    let priceEbook = Number(book?.priceEbook ?? book?.ebookPrice ?? 0);
 
-    // Consume store vouchers
-    if (snapshot.vouchers?.stores?.length) {
-      for (const storeVoucher of snapshot.vouchers.stores) {
-        if (!storeVoucher?.code) continue;
-        try {
-          await this.voucherClient.apply(userId, {
-            code: storeVoucher.code,
-            orderId,
-            discountAmount: storeVoucher.discount || 0,
-          });
-        } catch (error: any) {
-          console.error('Failed to consume store voucher:', error?.message || error);
+    if (book?.physicalDetails?.dimensions) {
+      try {
+        const dim =
+          typeof book.physicalDetails.dimensions === 'string'
+            ? JSON.parse(book.physicalDetails.dimensions)
+            : book.physicalDetails.dimensions;
+        if (dim && typeof dim === 'object') {
+          if (!pricePaper && dim.pricePaper !== undefined) pricePaper = Number(dim.pricePaper);
+          if (!priceEbook && dim.priceEbook !== undefined) priceEbook = Number(dim.priceEbook);
         }
-      }
+      } catch {}
     }
 
-    // Consume shipping voucher (Freeship)
-    if (snapshot.vouchers?.shipping?.code) {
-      try {
-        await this.voucherClient.apply(userId, {
-          code: snapshot.vouchers.shipping.code,
-          orderId,
-          discountAmount: snapshot.shippingDiscountTotal || snapshot.vouchers.shipping.discount || 0,
-        });
-      } catch (error: any) {
-        console.error('Failed to consume shipping voucher:', error?.message || error);
-      }
+    const fmt = String(format || bookFormat).toUpperCase();
+    if (fmt === CartItemFormat.PHYSICAL) {
+      return pricePaper > 0
+        ? pricePaper
+        : bookFormat === 'BOTH' && comboPrice > 0
+          ? Math.round(comboPrice * 0.75)
+          : comboPrice;
     }
+    if (fmt === CartItemFormat.DIGITAL) {
+      return priceEbook > 0
+        ? priceEbook
+        : bookFormat === 'BOTH' && comboPrice > 0
+          ? Math.round(comboPrice * 0.45)
+          : comboPrice;
+    }
+    return comboPrice;
   }
 
   private code(prefix: string) {

@@ -35,12 +35,12 @@ export class BookListQueryDto {
   @Min(1)
   page = 1;
 
-  @ApiPropertyOptional({ default: 20, maximum: 100 })
+  @ApiPropertyOptional({ default: 20, maximum: 1000 })
   @Type(() => Number)
   @IsOptional()
   @IsInt()
   @Min(1)
-  @Max(100)
+  @Max(1000)
   limit = 20;
 
   @ApiPropertyOptional({ description: 'Title, ISBN, author or publisher', minLength: 1 })
@@ -54,6 +54,11 @@ export class BookListQueryDto {
   @IsOptional()
   @IsString()
   category?: string;
+
+  @ApiPropertyOptional({ description: 'Category UUID or slug alias for category' })
+  @IsOptional()
+  @IsString()
+  categoryId?: string;
 
   @ApiPropertyOptional({ default: false })
   @Transform(({ value }) => value === true || value === 'true')
@@ -71,15 +76,20 @@ export class BookListQueryDto {
   @IsString()
   publisher?: string;
 
-  @ApiPropertyOptional({ format: 'uuid' })
+  @ApiPropertyOptional({ description: 'Store UUID or identifier slug' })
   @IsOptional()
-  @IsUUID()
+  @IsString()
   store?: string;
 
-  @ApiPropertyOptional({ format: 'uuid', description: 'Business storefront owner' })
+  @ApiPropertyOptional({ description: 'Business storefront owner UUID or slug' })
   @IsOptional()
-  @IsUUID()
+  @IsString()
   business?: string;
+
+  @ApiPropertyOptional({ description: 'Filter books by status (PUBLISHED, DRAFT, SUSPENDED, ARCHIVED, ALL)' })
+  @IsOptional()
+  @IsString()
+  status?: string;
 
   @ApiPropertyOptional({ enum: BookFormat })
   @IsOptional()

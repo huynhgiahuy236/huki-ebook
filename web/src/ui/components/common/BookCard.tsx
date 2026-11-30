@@ -13,6 +13,7 @@ import BookCover from './BookCover';
 
 export interface BookCardData {
   id: string;
+  slug?: string;
   title: string;
   price?: number;
   priceEbook?: number;
@@ -94,14 +95,25 @@ export default function BookCard({
     preloadActiveFlashSales().then((map) => {
       if (isMounted) {
         const found = map.get(book.id);
-        if (found) {
-          setFlashSale(found);
-        }
+        setFlashSale(found || null);
       }
     });
 
+    const handleFlashSaleUpdate = () => {
+      if (book?.id) {
+        preloadActiveFlashSales().then((map) => {
+          if (isMounted) {
+            const found = map.get(book.id);
+            setFlashSale(found || null);
+          }
+        });
+      }
+    };
+    window.addEventListener('huki_flash_sale_updated', handleFlashSaleUpdate);
+
     return () => {
       isMounted = false;
+      window.removeEventListener('huki_flash_sale_updated', handleFlashSaleUpdate);
     };
   }, [book?.id, book?.flashSaleInfo, isMock]);
 
@@ -113,7 +125,7 @@ export default function BookCard({
     try {
       const saved = JSON.parse(localStorage.getItem('huki_wishlist_ids') || '[]');
       setIsWishlisted(Array.isArray(saved) && saved.includes(book.id));
-    } catch {}
+    } catch { }
 
     const handleWishlistEvent = (e: any) => {
       if (e?.detail?.bookId === book.id) {
@@ -228,10 +240,12 @@ export default function BookCard({
         book.id,
         (book as any).categoryId || (book as any).category?.id,
         (book as any).categoryName || (book as any).category?.name || (typeof book.format === 'string' ? book.format : undefined),
-        authorName
+        authorName,
+        publisher,
+        book.title
       );
-    } catch {}
-    router.push(`/book/${book.id}`);
+    } catch { }
+    router.push(`/book/${book.slug || book.id}`);
   };
 
   const handleAddToCart = (e: React.MouseEvent) => {
@@ -275,6 +289,11 @@ export default function BookCard({
         cover: book.cover || book.coverUrl,
         author: typeof book.author === 'string' ? book.author : authorName,
         publisher: publisher,
+        storeName:
+          (book as any).storeName ||
+          (book as any).store?.name ||
+          (book as any).business?.displayName ||
+          (book as any).business?.name,
         storeId: effectiveStoreId,
         businessId: effectiveBusinessId,
         format: resolvedFormat,
@@ -357,16 +376,24 @@ export default function BookCard({
             <button
               type="button"
               onClick={handleToggleWishlist}
-              className={`absolute top-1 right-1 z-20 w-6 h-6 rounded-full flex items-center justify-center transition-all backdrop-blur-md shadow-xs cursor-pointer ${
-                isWishlisted
-                  ? 'bg-rose-500 text-white shadow-rose-500/30'
-                  : 'bg-white/85 hover:bg-white text-slate-500 hover:text-rose-500'
-              }`}
+              className={`group/heart absolute top-1.5 right-1.5 z-20 w-6.5 h-6.5 p-1 rounded-full flex items-center justify-center transition-all duration-200 backdrop-blur-md cursor-pointer active:scale-90 ${isWishlisted
+                ? 'bg-rose-500/95 text-white shadow-sm shadow-rose-500/25 ring-1 ring-white/80'
+                : 'bg-white/85 hover:bg-white text-slate-500 hover:text-rose-500 shadow-sm ring-1 ring-black/5'
+                }`}
               title={isWishlisted ? 'Bỏ khỏi yêu thích' : 'Thêm vào yêu thích'}
+              aria-label={isWishlisted ? 'Bỏ khỏi yêu thích' : 'Thêm vào yêu thích'}
             >
-              <span className={`material-symbols-outlined text-[13px] ${isWishlisted ? 'fill-current text-white' : ''}`}>
-                {isWishlisted ? 'favorite' : 'favorite_border'}
-              </span>
+              <svg
+                viewBox="0 0 24 24"
+                fill={isWishlisted ? 'currentColor' : 'none'}
+                stroke="currentColor"
+                strokeWidth={1.9}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className="w-3.5 h-3.5 transition-transform duration-200 group-hover/heart:scale-110"
+              >
+                <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z" />
+              </svg>
             </button>
             {isFlashSale && (
               <span className="absolute top-1 left-1 bg-rose-600 text-white font-bold text-[8.5px] px-1.5 py-0.5 rounded shadow-2xs">
@@ -410,35 +437,37 @@ export default function BookCard({
           </div>
         </div>
 
-        {isFlashSale ? (
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={handleDirectBuy}
-              className="px-3 py-1.5 rounded-lg bg-[#003b2b] hover:bg-[#00241a] text-white text-xs font-bold transition-all shadow-2xs cursor-pointer flex items-center gap-1"
-            >
-              <span className="material-symbols-outlined text-[13px]">bolt</span>
-              <span>Mua Ngay</span>
-            </button>
+        {
+          isFlashSale ? (
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={handleDirectBuy}
+                className="px-3 py-1.5 rounded-lg bg-[#003b2b] hover:bg-[#00241a] text-white text-xs font-bold transition-all shadow-2xs cursor-pointer flex items-center gap-1"
+              >
+                <span className="material-symbols-outlined text-[13px]">bolt</span>
+                <span>Mua Ngay</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleAddToCart}
+                title="Thêm vào giỏ"
+                className="p-1.5 rounded-lg bg-[#e6f4f0] hover:bg-[#d0ebe3] text-[#003b2b] border border-[#003b2b]/20 transition-colors flex items-center justify-center cursor-pointer shadow-2xs"
+              >
+                <span className="material-symbols-outlined text-[15px]">add_shopping_cart</span>
+              </button>
+            </div>
+          ) : (
             <button
               type="button"
               onClick={handleAddToCart}
-              title="Thêm vào giỏ"
-              className="p-1.5 rounded-lg bg-[#e6f4f0] hover:bg-[#d0ebe3] text-[#003b2b] border border-[#003b2b]/20 transition-colors flex items-center justify-center cursor-pointer shadow-2xs"
+              className="px-3 py-1.5 rounded-lg border border-[#003b2b] text-[#003b2b] hover:bg-[#003b2b] hover:text-white text-xs font-semibold transition-colors shrink-0 cursor-pointer"
             >
-              <span className="material-symbols-outlined text-[15px]">add_shopping_cart</span>
+              Thêm giỏ hàng
             </button>
-          </div>
-        ) : (
-          <button
-            type="button"
-            onClick={handleAddToCart}
-            className="px-3 py-1.5 rounded-lg border border-[#003b2b] text-[#003b2b] hover:bg-[#003b2b] hover:text-white text-xs font-semibold transition-colors shrink-0 cursor-pointer"
-          >
-            Thêm giỏ hàng
-          </button>
-        )}
-      </article>
+          )
+        }
+      </article >
     );
   }
 
@@ -461,27 +490,33 @@ export default function BookCard({
         <button
           type="button"
           onClick={handleToggleWishlist}
-          className={`absolute bottom-2 right-2 z-20 w-7 h-7 sm:w-7.5 sm:h-7.5 rounded-full flex items-center justify-center transition-all duration-200 cursor-pointer shadow-sm active:scale-90 backdrop-blur-md ${
-            isWishlisted
-              ? 'bg-rose-500 text-white shadow-rose-500/30 ring-2 ring-white/80'
-              : 'bg-white/90 hover:bg-white text-slate-500 hover:text-rose-500 hover:shadow-md'
-          }`}
+          className={`group/heart absolute top-2.5 right-2.5 z-20 w-8 h-8 p-1.5 rounded-full flex items-center justify-center transition-all duration-200 backdrop-blur-md cursor-pointer active:scale-90 ${isWishlisted
+            ? 'bg-rose-500/95 text-white shadow-sm shadow-rose-500/25 ring-1 ring-white/80'
+            : 'bg-white/85 hover:bg-white text-slate-500 hover:text-rose-500 shadow-sm ring-1 ring-black/5'
+            }`}
           title={isWishlisted ? 'Bỏ khỏi yêu thích' : 'Thêm vào yêu thích'}
+          aria-label={isWishlisted ? 'Bỏ khỏi yêu thích' : 'Thêm vào yêu thích'}
         >
-          <span className={`material-symbols-outlined text-[15px] sm:text-[16px] leading-none ${isWishlisted ? 'fill-current text-white' : ''}`}>
-            {isWishlisted ? 'favorite' : 'favorite_border'}
-          </span>
+          <svg
+            viewBox="0 0 24 24"
+            fill={isWishlisted ? 'currentColor' : 'none'}
+            stroke="currentColor"
+            strokeWidth={1.9}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            className="w-4 h-4 transition-transform duration-200 group-hover/heart:scale-110"
+          >
+            <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z" />
+          </svg>
         </button>
 
-        {/* Discount Badge in Top-Right Corner (like Shopee) */}
-        {discountLabel && (
-          <div className="absolute top-0 right-0 z-10 bg-amber-400 text-rose-700 text-[10px] font-black px-1.5 py-0.5 rounded-bl shadow-2xs">
-            {discountLabel}
-          </div>
-        )}
-
-        {/* Genuine Format / Flash Sale Badges in Top-Left */}
+        {/* Genuine Format / Flash Sale / Discount Badges in Top-Left */}
         <div className="absolute top-1.5 left-1.5 z-10 flex flex-col gap-1 pointer-events-none">
+          {discountLabel && (
+            <span className="bg-amber-400 text-slate-900 text-[9px] sm:text-[10px] font-black px-1.5 py-0.5 rounded shadow-2xs">
+              {discountLabel}
+            </span>
+          )}
           {isFlashSale && (
             <span className="bg-rose-600 text-white text-[8.5px] font-bold px-1.5 py-0.5 rounded-sm shadow-2xs">
               Flash Sale
@@ -501,18 +536,18 @@ export default function BookCard({
       </div>
 
       {/* Card Body - Balanced E-commerce Padding */}
-      <div className="p-2.5 sm:p-3 flex flex-col flex-1 justify-between gap-1.5">
+      <div className="p-3 sm:p-3.5 flex flex-col flex-1 justify-between gap-2">
         <div>
           {/* Authentic Book Title */}
           <h3
-            className="text-[12px] sm:text-[12.5px] font-semibold text-slate-800 line-clamp-2 leading-[1.3] group-hover:text-[#00875A] transition-colors min-h-[32px]"
+            className="text-[12px] sm:text-[12.5px] font-semibold text-slate-800 line-clamp-2 leading-[1.35] group-hover:text-[#00875A] transition-colors min-h-[34px]"
             title={book.title}
           >
             {book.title}
           </h3>
 
           {/* Author & Sales */}
-          <div className="flex items-center justify-between text-[10px] sm:text-[10.5px] text-slate-400 mt-1 min-w-0">
+          <div className="flex items-center justify-between text-[10px] sm:text-[10.5px] text-slate-600 mt-1.5 min-w-0">
             <span className="truncate max-w-[65%]">
               {authorName && authorName !== 'Tác giả' ? authorName : publisher}
             </span>
@@ -522,26 +557,32 @@ export default function BookCard({
           </div>
         </div>
 
-        {/* Pricing Row + Well-padded Add to Cart Button */}
-        <div className="flex items-center justify-between gap-1.5 pt-2 mt-auto">
-          <div className="flex flex-col min-w-0">
-            <span className="text-[13px] sm:text-[14px] font-bold text-[#00875A] font-mono leading-none">
-              {price.toLocaleString('vi-VN')}₫
-            </span>
-            {originalPrice && originalPrice > price && (
-              <span className="text-[10px] text-slate-400 line-through font-mono leading-none mt-0.5">
-                {originalPrice.toLocaleString('vi-VN')}₫
-              </span>
-            )}
-          </div>
-
+        {/* Full-width Add to Cart + Price Bar */}
+        <div className="pt-2.5 mt-auto">
           <button
             type="button"
             onClick={handleAddToCart}
             title="Thêm vào giỏ hàng"
-            className="w-7.5 h-7.5 sm:w-8 sm:h-8 rounded-full bg-emerald-50/90 hover:bg-[#00875A] text-[#00875A] hover:text-white border border-emerald-200/90 transition-all duration-200 flex items-center justify-center cursor-pointer shadow-2xs hover:shadow-xs active:scale-95 shrink-0"
+            aria-label="Thêm vào giỏ hàng"
+            className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-white transition-all duration-200 cursor-pointer shadow-xs active:scale-[0.98] ${
+              isFlashSale
+                ? 'bg-gradient-to-r from-rose-600 to-orange-600 hover:from-rose-700 hover:to-orange-700'
+                : 'bg-[#003B2B] hover:bg-[#005140]'
+            }`}
           >
-            <span className="material-symbols-outlined text-[16px] sm:text-[17px]">shopping_cart</span>
+            <div className="flex items-baseline gap-1.5 min-w-0 truncate">
+              <span className="text-[12px] sm:text-[13px] font-bold font-mono">
+                {price.toLocaleString('vi-VN')}₫
+              </span>
+              {originalPrice && originalPrice > price && (
+                <span className="text-[10.5px] text-white/85 line-through font-mono">
+                  {originalPrice.toLocaleString('vi-VN')}₫
+                </span>
+              )}
+            </div>
+            <span className="border-l border-white/20 pl-2.5 shrink-0 flex items-center justify-center">
+              <span className="material-symbols-outlined !text-[18px] text-white leading-none" style={{ fontSize: '15px' }}>add_shopping_cart</span>
+            </span>
           </button>
         </div>
       </div>

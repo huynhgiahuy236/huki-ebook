@@ -50,6 +50,7 @@ model Voucher {
 
   // Relations
   usages       VoucherUsage[]
+  reservations VoucherReservation[]
   savedByUsers UserSavedVoucher[]
 
   createdAt DateTime @default(now()) @map("created_at")
@@ -114,6 +115,33 @@ model VoucherUsage {
   @@map("voucher_usages")
 }
 
+model VoucherReservation {
+  id                String                   @id @default(uuid())
+  voucherId         String                   @map("voucher_id")
+  voucher           Voucher                  @relation(fields: [voucherId], references: [id], onDelete: Cascade)
+  userId            String                   @map("user_id")
+  checkoutSessionId String                   @map("checkout_session_id")
+  orderId           String?                  @map("order_id")
+  discount          Float                    @default(0)
+  status            VoucherReservationStatus @default(HELD)
+  expiresAt         DateTime                 @map("expires_at")
+  createdAt         DateTime                 @default(now()) @map("created_at")
+  updatedAt         DateTime                 @updatedAt @map("updated_at")
+
+  @@unique([checkoutSessionId, voucherId])
+  @@index([voucherId, status, expiresAt])
+  @@index([voucherId, userId, status, expiresAt])
+  @@index([orderId, status])
+  @@map("voucher_reservations")
+}
+
+enum VoucherReservationStatus {
+  HELD
+  CONSUMED
+  RELEASED
+  EXPIRED
+}
+
 // ============================================
 // BANNERS
 // ============================================
@@ -125,6 +153,7 @@ model Banner {
   link      String?
   position  Int       @default(0)
   isActive  Boolean   @default(true) @map("is_active")
+  clicks    Int       @default(0)
   startDate DateTime? @map("start_date")
   endDate   DateTime? @map("end_date")
 
@@ -150,9 +179,10 @@ enum BannerScope {
 
 model BookDiscount {
   id     String       @id @default(uuid())
-  bookId String       @map("book_id")
-  type   DiscountType
-  value  Float
+  bookId       String       @map("book_id")
+  type         DiscountType
+  value        Float
+  targetFormat String       @default("PAPER") @map("target_format")
 
   // Conditions
   minQuantity Int? @map("min_quantity")
@@ -213,9 +243,10 @@ model FlashSale {
 
   // Cấu hình trợ giá và giới hạn mua toàn sàn
   discountPercent      Float?         @default(30) @map("discount_percent")
-  maxPerUser           Int?           @default(1) @map("max_per_user")
+  maxPerUser           Int?            @default(1) @map("max_per_user")
 
   status               FlashSaleStatus @default(SCHEDULED)
+  pauseEffectiveAt     DateTime?       @map("pause_effective_at")
 
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
@@ -230,15 +261,23 @@ model FlashSale {
 enum FlashSaleStatus {
   SCHEDULED
   ACTIVE
+  PAUSED
   ENDED
   CANCELLED
 }
 
+enum FlashSaleFormat {
+  PHYSICAL
+  DIGITAL
+  BOTH
+}
+
 model FlashSaleItem {
-  id          String  @id @default(uuid())
-  flashSaleId String  @map("flash_sale_id")
-  bookId      String  @map("book_id")
-  storeId     String? @map("store_id")
+  id           String           @id @default(uuid())
+  flashSaleId  String           @map("flash_sale_id")
+  bookId       String           @map("book_id")
+  storeId      String?          @map("store_id")
+  targetFormat FlashSaleFormat? @map("target_format")
 
   originalPrice Float @map("original_price")
   salePrice     Float @map("sale_price")

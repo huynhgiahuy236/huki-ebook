@@ -1,6 +1,6 @@
 import { Module } from "@nestjs/common";
 import { MongooseModule } from "@nestjs/mongoose";
-import { EventsModule } from "../../../../../libs/shared/src";
+import { EventsModule } from '@huki/shared';
 import { AuthenticatedCommunityGuard } from "../../common/community-auth.guard";
 import {
   NotificationDevice,
@@ -21,6 +21,7 @@ import { NotificationGateway } from "./notification.gateway";
 import { NotificationWatchdogService } from "./notification-watchdog.service";
 import { NotificationsController } from "./notifications.controller";
 import { NotificationsService } from "./notifications.service";
+import { SellerScopeResolverService } from "./seller-scope-resolver.service";
 
 @Module({
   imports: [
@@ -43,7 +44,13 @@ import { NotificationsService } from "./notifications.service";
     NotificationGateway,
     FirebaseMessagingService,
     AuthenticatedCommunityGuard,
+    SellerScopeResolverService,
   ],
-  exports: [NotificationWatchdogService, NotificationDeliveryService],
+  exports: [
+    NotificationWatchdogService,
+    NotificationDeliveryService,
+    NotificationGateway,
+    SellerScopeResolverService,
+  ],
 })
 export class NotificationsModule {}

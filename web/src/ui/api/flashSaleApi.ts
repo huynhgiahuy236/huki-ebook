@@ -27,6 +27,7 @@ export interface FlashSaleItem {
   startsAt: string;
   endsAt: string;
   format?: string;
+  targetFormat?: "PHYSICAL" | "DIGITAL" | "BOTH";
 }
 
 export interface FlashSaleSlot {
@@ -51,7 +52,9 @@ export interface FlashSaleSlot {
   isRegistrationOpen?: boolean;
   registrationRemainingSeconds?: number;
   startsInSeconds?: number;
-  status: "SCHEDULED" | "ACTIVE" | "ENDED" | "CANCELLED";
+  status: "SCHEDULED" | "ACTIVE" | "PAUSED" | "ENDED" | "CANCELLED";
+  pauseEffectiveAt?: string | null;
+  pauseRemainingSeconds?: number;
   remainingSeconds: number;
   totalItems: number;
   items: FlashSaleItem[];
@@ -86,6 +89,7 @@ export interface CreateFlashSaleItemPayload {
   salePrice: number;
   stock: number;
   maxPerUser?: number;
+  targetFormat?: "PHYSICAL" | "DIGITAL" | "BOTH";
 }
 
 export interface ValidateQuotaPayload {
@@ -93,6 +97,7 @@ export interface ValidateQuotaPayload {
   bookId: string;
   flashSaleId?: string;
   quantity?: number;
+  targetFormat?: "PHYSICAL" | "DIGITAL" | "BOTH";
 }
 
 export interface QuotaValidationResult {
@@ -109,37 +114,59 @@ export interface QuotaValidationResult {
   reason?: string;
 }
 
-// In-memory cache for active flash sale items to avoid N+1 requests from BookCards
+// In-memory cache & in-flight deduplication for active flash sale items to avoid N+1 requests from BookCards
 let activeItemsCache: Map<string, FlashSaleItem> = new Map();
 let cacheTimestamp = 0;
+let activePreloadPromise: Promise<Map<string, FlashSaleItem>> | null = null;
 const CACHE_TTL_MS = 15_000;
+
+export function invalidateFlashSaleCache(): void {
+  activeItemsCache.clear();
+  cacheTimestamp = 0;
+  activePreloadPromise = null;
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('huki_flash_sale_updated', () => {
+    invalidateFlashSaleCache();
+  });
+}
 
 export async function preloadActiveFlashSales(): Promise<Map<string, FlashSaleItem>> {
   const now = Date.now();
-  if (activeItemsCache.size > 0 && now - cacheTimestamp < CACHE_TTL_MS) {
+  if (cacheTimestamp > 0 && now - cacheTimestamp < CACHE_TTL_MS) {
     return activeItemsCache;
   }
-  try {
-    const res = await flashSaleApi.getActiveFlashSales();
-    if (res.success && Array.isArray(res.data)) {
-      const map = new Map<string, FlashSaleItem>();
-      res.data.forEach((slot) => {
-        if (Array.isArray(slot.items)) {
-          slot.items.forEach((it) => {
-            if (it.bookId && it.salePrice) {
-              map.set(it.bookId, it);
-            }
-          });
-        }
-      });
-      activeItemsCache = map;
-      cacheTimestamp = now;
-      return map;
-    }
-  } catch {
-    // ignore
+  if (activePreloadPromise) {
+    return activePreloadPromise;
   }
-  return activeItemsCache;
+
+  activePreloadPromise = (async () => {
+    try {
+      const res = await flashSaleApi.getActiveFlashSales();
+      if (res.success && Array.isArray(res.data)) {
+        const map = new Map<string, FlashSaleItem>();
+        res.data.forEach((slot) => {
+          if (Array.isArray(slot.items)) {
+            slot.items.forEach((it) => {
+              if (it.bookId && it.salePrice) {
+                map.set(it.bookId, it);
+              }
+            });
+          }
+        });
+        activeItemsCache = map;
+      }
+    } catch {
+      // ignore non-fatal public preload failures
+    } finally {
+      cacheTimestamp = Date.now();
+      activePreloadPromise = null;
+    }
+    return activeItemsCache;
+  })();
+
+  return activePreloadPromise;
 }
 
 export function getCachedFlashSale(bookId: string): FlashSaleItem | null {
@@ -153,21 +180,23 @@ export const flashSaleApi = {
     if (params?.status) query.set('status', params.status);
     return apiClient<FlashSaleSlot[]>(`/flash-sales?${query.toString()}`, {
       method: "GET",
+      skipAuth: true,
     });
   },
   getTimeSlots: async (scope?: FlashSaleScope): Promise<ApiResponse<FlashSaleSlot[]>> => {
     const url = scope ? `/flash-sales/slots?scope=${scope}` : "/flash-sales/slots";
-    return apiClient<FlashSaleSlot[]>(url, { method: "GET" });
+    return apiClient<FlashSaleSlot[]>(url, { method: "GET", skipAuth: true });
   },
 
   getActiveFlashSales: async (scope?: FlashSaleScope): Promise<ApiResponse<FlashSaleSlot[]>> => {
     const url = scope ? `/flash-sales/active?scope=${scope}` : "/flash-sales/active";
-    return apiClient<FlashSaleSlot[]>(url, { method: "GET" });
+    return apiClient<FlashSaleSlot[]>(url, { method: "GET", skipAuth: true });
   },
 
   getGroupedShopFlashSales: async (): Promise<ApiResponse<ShopFlashSaleGroup[]>> => {
     return apiClient<ShopFlashSaleGroup[]>("/flash-sales/shops/grouped", {
       method: "GET",
+      skipAuth: true,
     });
   },
 
@@ -175,16 +204,24 @@ export const flashSaleApi = {
     const url = scope ? `/flash-sales/upcoming?scope=${scope}` : "/flash-sales/upcoming";
     return apiClient<FlashSaleSlot[]>(url, {
       method: "GET",
+      skipAuth: true,
     });
   },
 
-  getBookPrice: async (bookId: string): Promise<ApiResponse<FlashSaleItem>> => {
-    const cached = activeItemsCache.get(bookId);
-    if (cached) {
-      return { success: true, data: cached };
+  getBookPrice: async (
+    bookId: string,
+    targetFormat?: "PHYSICAL" | "DIGITAL" | "BOTH",
+  ): Promise<ApiResponse<FlashSaleItem>> => {
+    if (!targetFormat) {
+      const cached = activeItemsCache.get(bookId);
+      if (cached) {
+        return { success: true, data: cached };
+      }
     }
-    return apiClient<FlashSaleItem>(`/flash-sales/price/${bookId}`, {
+    const qs = targetFormat ? `?format=${encodeURIComponent(targetFormat)}` : "";
+    return apiClient<FlashSaleItem>(`/flash-sales/price/${bookId}${qs}`, {
       method: "GET",
+      skipAuth: true,
     });
   },
 
@@ -217,11 +254,24 @@ export const flashSaleApi = {
 
   updateStatus: async (
     id: string,
-    status: "SCHEDULED" | "ACTIVE" | "ENDED",
+    status: "SCHEDULED" | "ACTIVE" | "PAUSED" | "ENDED" | "CANCELLED",
+    pauseMode?: "IMMEDIATE" | "GRACE_2_MINUTES",
   ): Promise<ApiResponse<FlashSaleSlot>> => {
     return apiClient<FlashSaleSlot>(`/flash-sales/${id}/status`, {
       method: "PATCH",
-      body: JSON.stringify({ status }),
+      body: JSON.stringify({ status, pauseMode }),
+    });
+  },
+
+  endEarly: async (id: string): Promise<ApiResponse<FlashSaleSlot>> => {
+    return apiClient<FlashSaleSlot>(`/flash-sales/${id}/end-early`, {
+      method: "PATCH",
+    });
+  },
+
+  cancelFlashSale: async (id: string): Promise<ApiResponse<FlashSaleSlot>> => {
+    return apiClient<FlashSaleSlot>(`/flash-sales/${id}/cancel`, {
+      method: "PATCH",
     });
   },
 
@@ -271,6 +321,7 @@ export const flashSaleApi = {
     salePrice: number;
     stock: number;
     maxPerUser?: number;
+    targetFormat?: "PHYSICAL" | "DIGITAL" | "BOTH";
   }): Promise<ApiResponse<any>> => {
     return apiClient<any>("/flash-sales/seller/register", {
       method: "POST",
@@ -285,6 +336,7 @@ export const flashSaleApi = {
       salePrice: number;
       stock: number;
       maxPerUser?: number;
+      targetFormat?: "PHYSICAL" | "DIGITAL" | "BOTH";
     }>;
   }): Promise<ApiResponse<any>> => {
     return apiClient<any>("/flash-sales/seller/register-batch", {
@@ -310,6 +362,7 @@ export const flashSaleApi = {
       salePrice?: number;
       stock?: number;
       maxPerUser?: number;
+      targetFormat?: "PHYSICAL" | "DIGITAL" | "BOTH";
     },
   ): Promise<ApiResponse<any>> => {
     return apiClient<any>(`/flash-sales/seller/items/${itemId}`, {
@@ -324,6 +377,17 @@ export const flashSaleApi = {
     return apiClient<any>(`/flash-sales/seller/slots/${slotId}`, {
       method: "DELETE",
     });
+  },
+
+  sellerEndEarlySlot: async (
+    slotId: string,
+  ): Promise<ApiResponse<FlashSaleSlot>> => {
+    return apiClient<FlashSaleSlot>(
+      `/flash-sales/seller/slots/${slotId}/end-early`,
+      {
+        method: "PATCH",
+      },
+    );
   },
 };
 

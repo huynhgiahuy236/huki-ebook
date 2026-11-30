@@ -19,15 +19,19 @@ export interface CatalogEntity {
   name: string;
   slug?: string;
   isbn?: string | null;
+  logo?: string | null;
+  description?: string | null;
 }
 
 export interface PhysicalDetails {
   stock: number;
   reserved?: number;
   weight?: number;
+  dimensions?: string | null;
   length?: number;
   width?: number;
   height?: number;
+  pageCount?: number | null;
   physicalEnabled?: boolean;
 }
 
@@ -36,6 +40,8 @@ export interface DigitalDetails {
   allowOnlineRead?: boolean;
   allowDownload?: boolean;
   drmEnabled?: boolean;
+  hasSourceFile?: boolean;
+  hasPreviewFile?: boolean;
 }
 
 export interface BookData {
@@ -44,20 +50,40 @@ export interface BookData {
   slug?: string;
   author?: CatalogEntity | null;
   publisher?: CatalogEntity | null;
+  issuingCompany?: CatalogEntity | null;
+  translator?: CatalogEntity | null;
+  isbn?: string | null;
+  publishingLicenseNumber?: string | null;
+  language?: string | null;
+  pageCount?: number | null;
   description?: string;
   coverImage?: string;
   coverUrl?: string;
   cover?: string;
   price?: number;
   originalPrice?: number;
+  pricePaper?: number;
+  priceEbook?: number;
+  priceCombo?: number;
   format?: BookFormat;
+  weight?: number | null;
+  dimensions?: string | null;
+  physicalEnabled?: boolean;
+  digitalEnabled?: boolean;
+  accessType?: string | null;
   physicalDetails?: PhysicalDetails | null;
   digitalDetails?: DigitalDetails | null;
+  hasPdf?: boolean;
+  hasEpub?: boolean;
+  hasSourceFile?: boolean;
+  hasPreviewFile?: boolean;
   status?: 'DRAFT' | 'PUBLISHED' | 'HIDDEN' | 'ARCHIVED' | 'SUSPENDED';
   storeId?: string;
   businessId?: string;
+  categoryId?: string | null;
   category?: CategoryData | null;
   createdAt?: string;
+  viewCount?: number;
   soldCount?: number;
   sales?: number;
   rating?: number;
@@ -81,14 +107,25 @@ export interface CreateBookPayload {
   isbn?: string;
   description?: string;
   price?: number;
+  originalPrice?: number;
+  pricePaper?: number;
+  priceEbook?: number;
+  priceCombo?: number;
   format?: BookFormat;
   categoryId?: string;
   authorId?: string;
   publisherId?: string;
+  issuingCompanyId?: string;
+  translatorId?: string;
+  translatorName?: string;
+  publishingLicenseNumber?: string;
+  language?: string;
+  pageCount?: number;
   coverUrl?: string;
   physicalDetails?: PhysicalDetails;
   digitalDetails?: DigitalDetails;
   enableAffiliate?: boolean;
+  status?: 'DRAFT' | 'PUBLISHED' | 'HIDDEN' | 'ARCHIVED' | 'SUSPENDED';
 }
 
 function isUuid(val: unknown): boolean {
@@ -100,6 +137,8 @@ function sanitizeBookPayload<T extends Partial<CreateBookPayload>>(payload: T): 
   if ('categoryId' in clean && !isUuid(clean.categoryId)) delete clean.categoryId;
   if ('authorId' in clean && !isUuid(clean.authorId)) delete clean.authorId;
   if ('publisherId' in clean && !isUuid(clean.publisherId)) delete clean.publisherId;
+  if ('issuingCompanyId' in clean && !isUuid(clean.issuingCompanyId)) delete clean.issuingCompanyId;
+  if ('translatorId' in clean && !isUuid(clean.translatorId)) delete clean.translatorId;
   if ('businessId' in clean && !isUuid(clean.businessId)) delete clean.businessId;
   if ('storeId' in clean && !isUuid(clean.storeId)) delete clean.storeId;
   return clean;
@@ -145,7 +184,6 @@ export const catalogApi = {
   async getBookById(id: string): Promise<ApiResponse<BookData>> {
     return apiClient<BookData>(`/books/${id}`, {
       method: 'GET',
-      skipAuth: true,
     });
   },
 
@@ -162,8 +200,17 @@ export const catalogApi = {
   async getBookBySlug(slug: string): Promise<ApiResponse<BookData>> {
     return apiClient<BookData>(`/books/slug/${slug}`, {
       method: 'GET',
-      skipAuth: true,
     });
+  },
+
+  /**
+   * Lấy danh sách sách liên quan (ưu tiên cùng thể loại, tác giả/NXB, định dạng)
+   */
+  async getRelatedBooks(idOrSlug: string, limit = 6): Promise<ApiResponse<BookData[]>> {
+    return apiClient<BookData[]>(
+      `/books/${encodeURIComponent(idOrSlug)}/related?limit=${limit}`,
+      { method: 'GET', skipAuth: true },
+    );
   },
 
   /**
@@ -224,17 +271,27 @@ export const catalogApi = {
     return apiClient<CatalogEntity[]>('/publishers?limit=100', { method: 'GET', skipAuth: true });
   },
 
+  async getIssuingCompanies(): Promise<ApiResponse<CatalogEntity[]>> {
+    return apiClient<CatalogEntity[]>('/issuing-companies?limit=100', { method: 'GET', skipAuth: true });
+  },
+
+  async getTranslators(): Promise<ApiResponse<CatalogEntity[]>> {
+    return apiClient<CatalogEntity[]>('/translators?limit=100', { method: 'GET', skipAuth: true });
+  },
+
   async getSellerBooks(params?: {
     page?: number;
     limit?: number;
     business?: string;
     format?: BookFormat;
+    status?: string;
   }): Promise<ApiResponse<BookData[]>> {
     const query = new URLSearchParams();
     if (params?.page) query.set('page', String(params.page));
     if (params?.limit) query.set('limit', String(params.limit));
     if (params?.business) query.set('business', params.business);
     if (params?.format) query.set('format', params.format);
+    if (params?.status) query.set('status', params.status);
     return apiClient<BookData[]>(`/books/owned${query.toString() ? `?${query.toString()}` : ''}`, {
       method: 'GET',
     });
@@ -244,6 +301,14 @@ export const catalogApi = {
   async hideBook(id: string): Promise<ApiResponse<BookData>> {
     return apiClient<BookData>(`/books/${id}/hide`, {
       method: 'POST',
+    });
+  },
+
+  /** Suspend/reject a book (platform administrator only - BUG-03-012) */
+  async suspendBook(id: string, reason?: string): Promise<ApiResponse<BookData>> {
+    return apiClient<BookData>(`/books/${id}/suspend`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
     });
   },
 
@@ -339,12 +404,20 @@ export function toCatalogBook(book: BookData) {
     (book as any).store?.id ||
     'huki-official';
 
+  const storeName =
+    (book as any).storeName ||
+    (book as any).store?.name ||
+    (book as any).business?.displayName ||
+    (book as any).business?.name ||
+    (storeId === 'huki-official' || storeId === 'default-store' ? 'Nhà Sách HuKi Official' : 'Nhà Sách HuKi Official');
+
   return {
     id: book.id,
     slug: book.slug || book.id,
     title: book.title,
     author: book.author?.name || (typeof (book as any).author === 'string' ? (book as any).author : 'Chưa cập nhật tác giả'),
     publisher: publisherName,
+    storeName,
     storeId,
     businessId: storeId,
     category: book.category?.slug || book.category?.id || 'khac',

@@ -5,15 +5,19 @@
  * 100% In-Page Expansions, Session-Based Grouping, Horizontal Scrollable Tables
  */
 
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import Link from 'next/link';
 import { useAuth } from '@/ui/context/AuthContext';
 import { useToast } from '@/ui/context/ToastContext';
 import { catalogApi, type BookData } from '@/ui/api/catalogApi';
 import { businessApi } from '@/ui/api/businessApi';
-import { flashSaleApi, type FlashSaleSlot } from '@/ui/api/flashSaleApi';
+import { flashSaleApi, invalidateFlashSaleCache, type FlashSaleSlot } from '@/ui/api/flashSaleApi';
+import GroupedDataTable, { type Column } from '@/ui/components/common/GroupedDataTable';
+import CountdownConfirmModal from '@/ui/components/common/CountdownConfirmModal';
 import {
+  SellerActionButton,
   SellerFilterTabs,
-  SellerPagination,
+  SellerStatusBadge,
 } from '@/ui/components/seller/SellerUI';
 import {
   sellerPenaltyService,
@@ -24,47 +28,535 @@ import {
   type ViolationType,
 } from '@/ui/services/sellerPenaltyService';
 import { realtimeSyncBus } from '@/ui/services/realtimeSyncBus';
+import {
+  resolveBookOriginalPriceByFormat,
+  getDefaultFlashSaleTargetFormat,
+  getFlashSaleFormatStyle,
+  type FlashSaleTargetFormat,
+} from '@/ui/utils/flashSaleFormat';
 
 interface ConfiguredBookItem {
   book: BookData;
   isSelected: boolean;
+  targetFormat: FlashSaleTargetFormat;
   salePrice: number;
   stock: number;
   maxPerUser: number;
 }
 
+interface PlatformSlotCountdownCardProps {
+  platformSlot: any;
+  platformEligibility: any;
+  platformRegisteredMyItems: any[];
+  setViewPlatformDetailSlot: (slot: any) => void;
+  showToast: (msg: string, type: 'success' | 'error' | 'info' | 'warning') => void;
+  setPolicyActiveTab: (tab: any) => void;
+  setIsPolicyModalOpen: (open: boolean) => void;
+  handleOpenRegisterForSlot: (slotId: string) => void;
+  formatCountdown: (seconds: number) => string;
+}
+
+function PlatformSlotCountdownCard({
+  platformSlot,
+  platformEligibility,
+  platformRegisteredMyItems,
+  setViewPlatformDetailSlot,
+  showToast,
+  setPolicyActiveTab,
+  setIsPolicyModalOpen,
+  handleOpenRegisterForSlot,
+  formatCountdown,
+}: PlatformSlotCountdownCardProps) {
+  const [localNowMs, setLocalNowMs] = useState<number>(Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setLocalNowMs(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const regStart = new Date(platformSlot.registrationStartsAt || platformSlot.startsAt).getTime();
+  const regEnd = new Date(platformSlot.registrationEndsAt || platformSlot.startsAt).getTime();
+  const startAt = new Date(platformSlot.startsAt).getTime();
+  const endAt = new Date(platformSlot.endsAt).getTime();
+
+  const isRegUpcoming = localNowMs < regStart;
+  const isRegOpen = localNowMs >= regStart && localNowMs <= regEnd;
+  const isTeaser = localNowMs > regEnd && localNowMs < startAt;
+  const isSaleLive = localNowMs >= startAt && localNowMs <= endAt;
+
+  const maxStores = platformSlot.maxStores || 10;
+  const minStores = platformSlot.minStores || 1;
+  const participatingCount = platformSlot.participatingStoresCount || 0;
+  const isStoreParticipating = Boolean(
+    platformSlot.isUserStoreParticipating || platformRegisteredMyItems.length > 0,
+  );
+  const isStoreFull = participatingCount >= maxStores && !isStoreParticipating;
+  const progressPct = Math.min(100, Math.round((participatingCount / maxStores) * 100));
+
+  const regRemainingSeconds = Math.max(0, Math.floor((regEnd - localNowMs) / 1000));
+  const startRemainingSeconds = Math.max(0, Math.floor((startAt - localNowMs) / 1000));
+
+  return (
+    <div className="bg-white/95 rounded-2xl p-5 border border-red-100 shadow-xs space-y-4">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div className="space-y-1.5 flex-1">
+          <div className="flex items-center gap-2 flex-wrap">
+            <h3 className="text-base font-extrabold text-gray-900 flex items-center gap-2">
+              <span className="material-symbols-outlined text-red-600 text-lg">bolt</span>
+              <span>{platformSlot.name}</span>
+            </h3>
+            {isRegOpen && !isStoreFull && (
+              <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300 text-[10.5px] font-bold flex items-center gap-1">
+                <span className="w-2 h-2 rounded-full bg-emerald-600 animate-ping"></span>
+                ĐANG MỞ ĐĂNG KÝ
+              </span>
+            )}
+            {isRegOpen && isStoreFull && (
+              <span className="px-2.5 py-0.5 rounded-full bg-rose-100 text-rose-800 border border-rose-300 text-[10.5px] font-bold flex items-center gap-1">
+                <span className="material-symbols-outlined text-xs">lock</span>
+                ĐÃ ĐỦ SỐ LƯỢNG SHOP ({maxStores}/{maxStores})
+              </span>
+            )}
+            {isTeaser && (
+              <span className="px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300 text-[10.5px] font-bold flex items-center gap-1">
+                <span className="material-symbols-outlined text-xs animate-spin">hourglass_top</span>
+                ĐÃ ĐÓNG ĐĂNG KÝ - ĐANG CÔNG BỐ TRƯỚC
+              </span>
+            )}
+            {isSaleLive && (
+              <span className="px-2.5 py-0.5 rounded-full bg-rose-600 text-white text-[10.5px] font-bold flex items-center gap-1 shadow-xs animate-pulse">
+                <span className="material-symbols-outlined text-xs">local_fire_department</span>
+                ĐANG MỞ BÁN
+              </span>
+            )}
+            {isRegUpcoming && (
+              <span className="px-2.5 py-0.5 rounded-full bg-gray-100 text-gray-700 border border-gray-300 text-[10.5px] font-bold">
+                SẮP MỞ ĐĂNG KÝ
+              </span>
+            )}
+          </div>
+          <p className="text-xs text-gray-600">
+            {platformSlot.description || 'Tham gia cùng hàng ngàn độc giả săn sách giá sốc trong sự kiện Flash Sale quy mô toàn sàn!'}
+          </p>
+        </div>
+
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 shrink-0">
+          {isRegOpen && (
+            <div className="px-3.5 py-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-mono text-center">
+              <span className="text-[10px] text-amber-700 block uppercase font-sans font-bold">Hạn Chót Đăng Ký</span>
+              <span className="font-black text-sm text-red-600">{formatCountdown(regRemainingSeconds)}</span>
+            </div>
+          )}
+          {isTeaser && (
+            <div className="px-3.5 py-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-mono text-center">
+              <span className="text-[10px] text-amber-700 block uppercase font-sans font-bold">Mở Bán Chính Thức Sau</span>
+              <span className="font-black text-sm text-red-600">{formatCountdown(startRemainingSeconds)}</span>
+            </div>
+          )}
+
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+            {isStoreParticipating ? (
+              <>
+                <button
+                  type="button"
+                  disabled
+                  className="px-4 py-2.5 rounded-xl font-bold text-xs bg-gray-100 text-gray-500 border border-gray-200 cursor-not-allowed shadow-none flex items-center justify-center gap-1.5"
+                >
+                  <span className="material-symbols-outlined text-sm">lock</span>
+                  <span> Đã Đăng Ký Tham Gia</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setViewPlatformDetailSlot(platformSlot)}
+                  className="px-4 py-2.5 rounded-xl font-bold text-xs bg-gradient-to-r from-emerald-600 to-teal-700 hover:from-emerald-700 hover:to-teal-800 text-white shadow-sm flex items-center justify-center gap-1.5 transition-all cursor-pointer hover:scale-[1.02]"
+                >
+                  <span className="material-symbols-outlined text-sm">visibility</span>
+                  <span>🔍 Xem Chi Tiết ({platformRegisteredMyItems.length} Sách)</span>
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                disabled={!platformEligibility.eligible ? false : (!isRegOpen || isStoreFull)}
+                onClick={() => {
+                  if (!platformEligibility.eligible) {
+                    showToast(platformEligibility.reason || 'Gian hàng không đủ điều kiện tham gia Flash Sale Sàn do Sao Quả Tạ!', 'error');
+                    setPolicyActiveTab('APPEALS');
+                    setIsPolicyModalOpen(true);
+                    return;
+                  }
+                  handleOpenRegisterForSlot(platformSlot.id);
+                }}
+                className={`px-5 py-2.5 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 transition-all shadow-xs ${!platformEligibility.eligible
+                  ? 'bg-rose-100 hover:bg-rose-200 text-rose-800 border border-rose-300 cursor-pointer animate-pulse'
+                  : !isRegOpen || isStoreFull
+                    ? 'bg-gray-200 text-gray-400 border border-gray-300 cursor-not-allowed'
+                    : 'bg-[#ac2c19] hover:bg-[#8f2415] text-white cursor-pointer hover:scale-[1.02]'
+                  }`}
+              >
+                <span className="material-symbols-outlined text-sm">
+                  {!platformEligibility.eligible ? 'gavel' : !isRegOpen || isStoreFull ? 'lock' : 'bolt'}
+                </span>
+                <span>
+                  {!platformEligibility.eligible
+                    ? ' Tạm Khóa (Sao Quả Tạ >= 3)'
+                    : isStoreFull
+                      ? `Đã Đủ Số Lượng Shop (${maxStores}/${maxStores})`
+                      : isTeaser
+                        ? 'Đã Đóng Cổng Đăng Ký'
+                        : isSaleLive
+                          ? 'Đã Hết Hạn Đăng Ký'
+                          : ' Đăng Ký Tham Gia Sàn Ngay'}
+                </span>
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Progress and Timelines */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-3 border-t border-gray-100">
+        {/* Store Limit Quota Progress */}
+        <div className="p-3 bg-gray-50/80 rounded-xl border border-gray-200/70 space-y-2">
+          <div className="flex items-center justify-between text-xs">
+            <span className="font-bold text-gray-700 flex items-center gap-1">
+              <span className="material-symbols-outlined text-sm text-emerald-700">storefront</span>
+              <span>Tiến Độ Cửa Hàng Tham Gia:</span>
+            </span>
+            <span className="font-mono font-black text-gray-900">
+              {participatingCount} / {maxStores} Shop (Tối thiểu: {minStores} Shop)
+            </span>
+          </div>
+          <div className="w-full h-2.5 bg-gray-200 rounded-full overflow-hidden">
+            <div
+              className={`h-full transition-all duration-500 rounded-full ${isStoreFull ? 'bg-rose-500' : progressPct >= 70 ? 'bg-amber-500' : 'bg-emerald-500'
+                }`}
+              style={{ width: `${progressPct}%` }}
+            ></div>
+          </div>
+          <div className="flex items-center justify-between text-[10.5px] text-gray-500">
+            <span>{isStoreFull ? 'Đã đạt giới hạn tối đa' : `Còn lại ${Math.max(0, maxStores - participatingCount)} suất đăng ký`}</span>
+            <span>{progressPct}% Quota</span>
+          </div>
+        </div>
+
+        {/* Timelines Info */}
+        <div className="p-3 bg-gray-50/80 rounded-xl border border-gray-200/70 text-xs space-y-1.5 font-mono">
+          <div className="flex items-center justify-between text-[11px]">
+            <span className="text-gray-500 font-sans font-medium">Thời gian mở đăng ký:</span>
+            <strong className="text-gray-800">
+              {new Date(regStart).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })} - {new Date(regEnd).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' })}
+            </strong>
+          </div>
+          <div className="flex items-center justify-between text-[11px]">
+            <span className="text-gray-500 font-sans font-medium">Thời gian mở bán:</span>
+            <strong className="text-red-700">
+              {new Date(startAt).toLocaleString('vi-VN')} - {new Date(endAt).toLocaleString('vi-VN')}
+            </strong>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+interface StudioBookRowProps {
+  book: BookData;
+  config?: ConfiguredBookItem;
+  isPlatformScope: boolean;
+  platformDiscountPercent: number;
+  platformMaxPerUser: number;
+  conflictInfo?: {
+    hasConflict: boolean;
+    conflictScope: 'PLATFORM' | 'SHOP';
+    conflictSessionName: string;
+  };
+  onToggleSelect: (bookId: string) => void;
+  onUpdateField: (bookId: string, field: 'salePrice' | 'stock' | 'maxPerUser', val: number) => void;
+  onUpdateTargetFormat: (bookId: string, targetFormat: FlashSaleTargetFormat) => void;
+}
+
+const StudioBookRow = React.memo(function StudioBookRow({
+  book,
+  config,
+  isPlatformScope,
+  platformDiscountPercent,
+  platformMaxPerUser,
+  conflictInfo,
+  onToggleSelect,
+  onUpdateField,
+  onUpdateTargetFormat,
+}: StudioBookRowProps) {
+  const targetFormat = config?.targetFormat || getDefaultFlashSaleTargetFormat(book);
+  const orig = resolveBookOriginalPriceByFormat(book, targetFormat);
+  const defaultSale = isPlatformScope
+    ? Math.max(1, Math.round(orig * (1 - platformDiscountPercent / 100)))
+    : Math.max(1000, Math.round(orig * 0.7));
+  const defaultMaxUser = isPlatformScope ? platformMaxPerUser : 1;
+
+  const isSelected = Boolean(config?.isSelected);
+  const salePriceValue = config?.salePrice ?? defaultSale;
+  const stockValue = config?.stock ?? 10;
+  const maxPerUserValue = config?.maxPerUser ?? defaultMaxUser;
+
+  const sale = isPlatformScope ? defaultSale : salePriceValue;
+  const disc = isPlatformScope
+    ? platformDiscountPercent
+    : orig > 0 && sale > 0 && sale < orig
+      ? Math.round(((orig - sale) / orig) * 100)
+      : 0;
+  const avail =
+    targetFormat === 'DIGITAL'
+      ? 999
+      : Number((book as any).available ?? book.physicalDetails?.stock ?? (book as any).stock ?? 20);
+  const isConflicted = Boolean(conflictInfo?.hasConflict);
+
+  const lowest30d = (book as any).lowestPrice30Days || orig;
+  const antiFakeValidation = useMemo(
+    () =>
+      sellerPenaltyService.validateBookForFlashSale(
+        orig,
+        sale,
+        lowest30d,
+        isPlatformScope ? platformDiscountPercent : 10,
+      ),
+    [orig, sale, lowest30d, isPlatformScope, platformDiscountPercent],
+  );
+
+  return (
+    <tr
+      className={`transition-colors ${isConflicted
+        ? 'bg-gray-100/60 opacity-60'
+        : isSelected
+          ? 'bg-orange-50/50 hover:bg-orange-50/80 font-medium'
+          : 'hover:bg-gray-50/60'
+        }`}
+    >
+      <td className="py-2.5 px-3 text-center">
+        <input
+          type="checkbox"
+          checked={isSelected}
+          disabled={isConflicted}
+          onChange={() => onToggleSelect(book.id)}
+          title={
+            isConflicted
+              ? `Cuốn sách này đang tham gia đợt "${conflictInfo?.conflictSessionName}" (${conflictInfo?.conflictScope === 'PLATFORM' ? 'Flash Sale Sàn' : 'Flash Sale Shop'}) trong cùng khung giờ`
+              : undefined
+          }
+          className="w-4 h-4 rounded text-orange-600 focus:ring-orange-500 cursor-pointer disabled:cursor-not-allowed disabled:opacity-40"
+        />
+      </td>
+
+      <td className="py-2.5 px-3">
+        <div className="flex items-center gap-2.5">
+          <img
+            src={book.coverImage || book.coverUrl || (book as any).cover || 'https://images.unsplash.com/photo-1544947950-fa07a98d237f?auto=format&fit=crop&w=200&q=80'}
+            alt={book.title}
+            loading="lazy"
+            referrerPolicy="no-referrer"
+            className="w-8 h-11 object-cover rounded-md border border-gray-200 shadow-2xs shrink-0"
+          />
+          <div className="min-w-0">
+            <div className="font-bold text-gray-900 line-clamp-1">{book.title}</div>
+            <div className="text-[10px] text-gray-500">
+              {book.author?.name || (book as any).author || 'Tác giả'} •{' '}
+              <span className="text-gray-400">{book.category?.name || 'Chung'}</span>
+            </div>
+            {isConflicted && (
+              <span
+                title={`Đang tham gia "${conflictInfo?.conflictSessionName}"`}
+                className={`inline-block text-[10px] font-medium px-1.5 py-0.5 rounded-md mt-1 border ${conflictInfo?.conflictScope === 'PLATFORM'
+                  ? 'bg-rose-50/70 text-rose-700 border-rose-200/70'
+                  : 'bg-emerald-50/70 text-emerald-700 border-emerald-200/70'
+                  }`}
+              >
+                {conflictInfo?.conflictScope === 'PLATFORM'
+                  ? 'Đang tham gia Flash Sale Sàn'
+                  : 'Đang tham gia Flash Sale Shop'}
+              </span>
+            )}
+          </div>
+        </div>
+      </td>
+
+      <td className="py-2.5 px-3">
+        {book.format === 'DIGITAL' ? (
+          <span className={`inline-flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-0.5 rounded-md border ${getFlashSaleFormatStyle('DIGITAL').badgeClass}`}>
+            <span className={`w-1.5 h-1.5 rounded-full ${getFlashSaleFormatStyle('DIGITAL').dotClass}`} />
+            <span>Ebook DRM</span>
+          </span>
+        ) : book.format === 'BOTH' ? (
+          <select
+            value={targetFormat}
+            disabled={isConflicted}
+            onChange={(e) => onUpdateTargetFormat(book.id, e.target.value as FlashSaleTargetFormat)}
+            title="Chọn định dạng áp dụng Flash Sale cho cuốn sách Hybrid này"
+            className={`px-2.5 py-1 rounded-md text-[11px] font-medium outline-none cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed border transition-colors ${getFlashSaleFormatStyle(targetFormat).selectClass}`}
+          >
+            <option value="BOTH">Combo (Giấy + Ebook)</option>
+            <option value="PHYSICAL">Chỉ Sách Giấy</option>
+            <option value="DIGITAL">Chỉ Ebook DRM</option>
+          </select>
+        ) : (
+          <span className={`inline-flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-0.5 rounded-md border ${getFlashSaleFormatStyle('PHYSICAL').badgeClass}`}>
+            <span className={`w-1.5 h-1.5 rounded-full ${getFlashSaleFormatStyle('PHYSICAL').dotClass}`} />
+            <span>Sách Giấy</span>
+          </span>
+        )}
+      </td>
+
+      <td className="py-2.5 px-3 font-semibold text-gray-600">
+        {targetFormat === 'DIGITAL' ? 'Không giới hạn' : `${avail} cuốn`}
+      </td>
+
+      <td className="py-2.5 px-3 font-bold text-gray-800">{orig.toLocaleString('vi-VN')} đ</td>
+
+      <td className="py-2.5 px-3">
+        {isPlatformScope ? (
+          <div className="flex items-center gap-1.5">
+            <input
+              type="text"
+              value={`${sale.toLocaleString('vi-VN')} đ`}
+              disabled
+              className="w-28 px-2 py-1 bg-amber-50/70 border border-amber-300 rounded-lg text-xs font-mono font-bold text-red-700 cursor-not-allowed"
+            />
+            <span className="text-[10px] font-bold text-amber-800 bg-amber-100 px-1.5 py-0.5 rounded border border-amber-200 shrink-0">
+              Trợ giá
+            </span>
+          </div>
+        ) : (
+          <input
+            type="number"
+            min={1000}
+            max={orig - 1}
+            value={config?.salePrice ?? defaultSale}
+            onChange={(e) => onUpdateField(book.id, 'salePrice', Number(e.target.value))}
+            disabled={!isSelected}
+            className="w-28 px-2 py-1 bg-white border border-gray-300 rounded-lg text-xs font-bold text-orange-700 outline-none focus:border-orange-500 disabled:opacity-50"
+          />
+        )}
+      </td>
+
+      <td className="py-2.5 px-3">
+        {isPlatformScope ? (
+          <span className="text-[10px] font-black px-2 py-0.5 rounded-md bg-rose-100 text-rose-800 border border-rose-200 whitespace-nowrap">
+            -{platformDiscountPercent}%
+          </span>
+        ) : (
+          <span
+            className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md ${disc >= 50
+              ? 'bg-red-100 text-red-700'
+              : disc >= 30
+                ? 'bg-orange-100 text-orange-700'
+                : disc > 0
+                  ? 'bg-amber-100 text-amber-700'
+                  : 'bg-gray-100 text-gray-500'
+              }`}
+          >
+            -{disc}%
+          </span>
+        )}
+      </td>
+
+      <td className="py-2.5 px-3">
+        <input
+          type="number"
+          min={1}
+          max={avail || 999}
+          value={stockValue || ''}
+          onChange={(e) => onUpdateField(book.id, 'stock', Number(e.target.value))}
+          disabled={!isSelected}
+          className="w-20 px-2 py-1 bg-white border border-gray-300 rounded-lg text-xs font-bold text-gray-900 outline-none focus:border-orange-500 disabled:opacity-50"
+        />
+      </td>
+
+      <td className="py-2.5 px-3">
+        {isPlatformScope ? (
+          <span className="text-[10px] font-black px-2 py-0.5 rounded-md bg-blue-100 text-blue-800 border border-blue-200 whitespace-nowrap">
+            {platformMaxPerUser} cuốn
+          </span>
+        ) : (
+          <select
+            value={maxPerUserValue || 1}
+            onChange={(e) => onUpdateField(book.id, 'maxPerUser', Number(e.target.value))}
+            disabled={!isSelected}
+            className="px-2 py-1 bg-white border border-gray-300 rounded-lg text-[11px] font-medium outline-none disabled:opacity-50"
+          >
+            <option value="1">1 cuốn</option>
+            <option value="2">2 cuốn</option>
+            <option value="5">5 cuốn</option>
+          </select>
+        )}
+      </td>
+
+      <td className="py-2.5 px-3">
+        <div className="flex flex-col gap-0.5">
+          <div className="text-[10px] text-gray-500 font-mono">
+            Min 30d: <strong className="text-gray-800">{lowest30d.toLocaleString('vi-VN')} đ</strong>
+          </div>
+          {antiFakeValidation.isValid ? (
+            <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-700 bg-slate-100 px-2 py-0.5 rounded border border-slate-200 w-fit">
+              <span className="material-symbols-outlined text-[12px] text-slate-500">check_circle</span>
+              <span>Hợp lệ (-{orig > 0 ? Math.round(((orig - sale) / orig) * 100) : 0}%)</span>
+            </span>
+          ) : (
+            <span
+              title={antiFakeValidation.reason}
+              className="inline-flex items-center gap-1 text-[9px] font-bold text-rose-700 bg-rose-50 px-1.5 py-0.5 rounded border border-rose-200 w-fit"
+            >
+              <span className="material-symbols-outlined text-[10px]">warning</span>
+              <span>Cảnh báo giá ảo</span>
+            </span>
+          )}
+        </div>
+      </td>
+    </tr>
+  );
+});
+
 export function SellerFlashSaleView() {
   const { user, activeBusinessId, setActiveBusinessId } = useAuth();
   const { showToast } = useToast();
 
-  const currentStoreId = user?.business?.id || activeBusinessId || 'shop-demo';
+  const currentStoreId =
+    (user?.business as any)?.stores?.[0]?.id ||
+    user?.business?.id ||
+    activeBusinessId ||
+    'default-store';
 
   // Sao Quả Tạ & Platform Flash Sale Eligibility State
   const [penaltyProfile, setPenaltyProfile] = useState<StorePenaltyProfile>(() =>
-    sellerPenaltyService.getProfile(user?.business?.id || activeBusinessId || 'shop-demo')
+    sellerPenaltyService.getProfile(currentStoreId)
   );
   const [isPolicyModalOpen, setIsPolicyModalOpen] = useState(false);
-  const [policyActiveTab, setPolicyActiveTab] = useState<'CHECKLIST' | 'TIERS' | 'APPEALS' | 'SIMULATOR'>('CHECKLIST');
+  const [policyActiveTab, setPolicyActiveTab] = useState<'CHECKLIST' | 'TIERS' | 'APPEALS'>('CHECKLIST');
   const [appealViolationId, setAppealViolationId] = useState<string>('');
   const [appealReason, setAppealReason] = useState<string>('');
   const [appealProof, setAppealProof] = useState<string>('');
   const [appealSubmitting, setAppealSubmitting] = useState(false);
 
-  // Sync Penalty Profile Realtime via SyncBus
+  // Sync Penalty Profile Realtime via Server + SyncBus
   useEffect(() => {
-    const freshProfile = sellerPenaltyService.getProfile(currentStoreId);
-    setPenaltyProfile(freshProfile);
+    const refreshPenalty = () => {
+      setPenaltyProfile(sellerPenaltyService.getProfile(currentStoreId));
+    };
+    refreshPenalty();
+    void sellerPenaltyService.syncFromServer(currentStoreId);
 
+    window.addEventListener('huki_seller_penalty_updated', refreshPenalty);
     const unsubscribe = realtimeSyncBus.subscribe((msg) => {
       if (msg.type === 'SELLER_PENALTY_UPDATED') {
         const payload = msg.payload as any;
         if (!payload?.storeId || payload.storeId === currentStoreId) {
-          setPenaltyProfile(sellerPenaltyService.getProfile(currentStoreId));
+          refreshPenalty();
         }
       }
     });
 
-    return () => unsubscribe();
+    return () => {
+      window.removeEventListener('huki_seller_penalty_updated', refreshPenalty);
+      unsubscribe();
+    };
   }, [currentStoreId]);
 
   // Dynamic Eligibility & Checklist
@@ -96,8 +588,8 @@ export function SellerFlashSaleView() {
 
   const getInitialTimes = () => {
     const now = new Date();
-    // Must be at least 2 minutes in the future for warm-up / teaser period
-    const start = new Date(now.getTime() + 2 * 60 * 1000 + 10 * 1000);
+    // Default start is 1 hour in the future so sellers have plenty of time to configure items (minimum allowed is 2 minutes)
+    const start = new Date(now.getTime() + 60 * 60 * 1000);
     const end = new Date(start.getTime() + 4 * 60 * 60 * 1000); // 4 hours
     const pad = (n: number) => String(n).padStart(2, '0');
     return {
@@ -116,7 +608,7 @@ export function SellerFlashSaleView() {
     const freshTimes = getInitialTimes();
     setCustomStartsAt(freshTimes.startsAt);
     setCustomEndsAt(freshTimes.endsAt);
-    showToast('Đã thiết lập thời gian bắt đầu sau 2 phút (theo quy định công bố tối thiểu)! ⏳', 'info');
+    showToast('Đã thiết lập thời gian bắt đầu sau 1 giờ (có thể tùy chỉnh tối thiểu sau 2 phút)! ⏳', 'info');
   };
 
   const [customStartsAt, setCustomStartsAt] = useState<string>(() => getInitialTimes().startsAt);
@@ -152,23 +644,17 @@ export function SellerFlashSaleView() {
     return null;
   }, [slots, myItems]);
 
-  // Live timestamp ticker for accurate countdowns
-  const [nowMs, setNowMs] = useState<number>(Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNowMs(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, []);
-
   // Platform Flash Sale Slot currently active, registering or scheduled
   const platformSlot = useMemo(() => {
+    const curNow = Date.now();
     return (
       slots.find((s) => {
         const isPlatform = s.scope === 'PLATFORM' || !s.storeId;
         const endsAt = new Date(s.endsAt || 0).getTime();
-        return isPlatform && endsAt > nowMs && s.status !== 'ENDED' && s.status !== 'CANCELLED';
+        return isPlatform && endsAt > curNow && s.status !== 'ENDED' && s.status !== 'CANCELLED';
       }) || null
     );
-  }, [slots, nowMs]);
+  }, [slots]);
 
   // Conflict checker for each book based on active/scheduled sessions
   const bookConflictMap = useMemo(() => {
@@ -202,6 +688,11 @@ export function SellerFlashSaleView() {
 
       const status = fs.status || item.status || 'SCHEDULED';
       if (status === 'ENDED' || status === 'CANCELLED') return;
+
+      const matchedSlot = slots.find((s) => s.id === fsId);
+      if (matchedSlot && (matchedSlot.status === 'ENDED' || matchedSlot.status === 'CANCELLED')) {
+        return;
+      }
 
       const fsStart = new Date(fs.startsAt || item.startsAt || 0).getTime();
       const fsEnd = new Date(fs.endsAt || item.endsAt || 0).getTime();
@@ -282,7 +773,10 @@ export function SellerFlashSaleView() {
   const platformRegisteredMyItems = useMemo(() => {
     if (!platformSlot) return [];
     return myItems.filter(
-      (it) => it.flashSaleId === platformSlot.id || it.flashSale?.id === platformSlot.id,
+      (it) =>
+        (it.flashSaleId === platformSlot.id || it.flashSale?.id === platformSlot.id) &&
+        it.status !== 'CANCELLED' &&
+        it.flashSale?.status !== 'CANCELLED',
     );
   }, [myItems, platformSlot]);
 
@@ -383,10 +877,20 @@ export function SellerFlashSaleView() {
     };
   }, [cancelCountdownState?.itemId, cancelCountdownState?.secondsLeft]);
 
-  // Load All Data
-  const loadData = useCallback(async () => {
+  const hasLoadedOnceRef = useRef(false);
+  const isFetchingRef = useRef(false);
+  const lastSyncAtRef = useRef(0);
+  const skipSelfBusUntilRef = useRef(0);
+
+  // Load All Data (supports silent background refresh without resetting form or flashing skeleton - BUG-051)
+  const loadData = useCallback(async (silent = false) => {
+    if (isFetchingRef.current) return;
+    isFetchingRef.current = true;
+    lastSyncAtRef.current = Date.now();
     try {
-      setLoading(true);
+      if (!silent && !hasLoadedOnceRef.current) {
+        setLoading(true);
+      }
 
       let bizId = user?.business?.id || activeBusinessId;
       if (!bizId) {
@@ -402,7 +906,7 @@ export function SellerFlashSaleView() {
       const [slotsRes, itemsRes, booksSellerRes] = await Promise.all([
         flashSaleApi.getSellerSlots(),
         flashSaleApi.getSellerMyItems(),
-        catalogApi.getSellerBooks({ limit: 100, ...(bizId ? { business: bizId } : {}) }).catch(() => null),
+        catalogApi.getSellerBooks({ limit: 100, status: 'PUBLISHED', ...(bizId ? { business: bizId } : {}) }).catch(() => null),
       ]);
 
       if (slotsRes.success && slotsRes.data) {
@@ -410,10 +914,10 @@ export function SellerFlashSaleView() {
         const slotsData = Array.isArray(raw)
           ? raw
           : Array.isArray(raw.slots)
-          ? raw.slots
-          : Array.isArray(raw.items)
-          ? raw.items
-          : [];
+            ? raw.slots
+            : Array.isArray(raw.items)
+              ? raw.items
+              : [];
         setSlots(slotsData);
         if (slotsData.length > 0) {
           setSelectedSlotId((prev) => prev || slotsData[0].id);
@@ -423,8 +927,8 @@ export function SellerFlashSaleView() {
         const itemsData = Array.isArray(itemsRes.data)
           ? itemsRes.data
           : Array.isArray((itemsRes.data as any)?.items)
-          ? (itemsRes.data as any).items
-          : [];
+            ? (itemsRes.data as any).items
+            : [];
         setMyItems(itemsData);
       }
 
@@ -433,43 +937,84 @@ export function SellerFlashSaleView() {
         books = Array.isArray(booksSellerRes.data)
           ? booksSellerRes.data
           : Array.isArray((booksSellerRes.data as any)?.items)
-          ? (booksSellerRes.data as any).items
-          : [];
+            ? (booksSellerRes.data as any).items
+            : [];
       }
 
-      const finalBooks = bizId
-        ? books.filter((b) => {
-            const bStore = b.storeId || b.businessId || (b as any).business?.id;
-            return !bStore || bStore === bizId;
-          })
-        : books;
-
+      // Only publicly published books can join public Flash Sale campaigns
+      const finalBooks = books.filter((b) => !b.status || b.status === 'PUBLISHED');
       setRawBooks(finalBooks);
 
-      // Initialize Book Config Map for Multi-Selection
-      const initialMap: Record<string, ConfiguredBookItem> = {};
-      finalBooks.forEach((b) => {
-        const origPrice = Number(b.price || 100000);
-        const defaultSale = Math.max(1000, Math.round(origPrice * 0.7)); // default 30% off
-        const avail = Number((b as any).available ?? b.physicalDetails?.stock ?? (b as any).stock ?? 20);
-        initialMap[b.id] = {
-          book: b,
-          isSelected: false,
-          salePrice: defaultSale,
-          stock: Math.min(10, Math.max(1, avail)),
-          maxPerUser: 1,
-        };
+      // Preserve unsaved form selection state during silent background refreshes
+      setBookConfigMap((prevMap) => {
+        const nextMap: Record<string, ConfiguredBookItem> = {};
+        finalBooks.forEach((b) => {
+          if (silent && prevMap[b.id]) {
+            nextMap[b.id] = { ...prevMap[b.id], book: b };
+            return;
+          }
+          const defaultFmt = getDefaultFlashSaleTargetFormat(b);
+          const origPrice = resolveBookOriginalPriceByFormat(b, defaultFmt) || Number(b.price || 100000);
+          const defaultSale = Math.max(1000, Math.round(origPrice * 0.7));
+          const avail = Number((b as any).available ?? b.physicalDetails?.stock ?? (b as any).stock ?? 20);
+          nextMap[b.id] = {
+            book: b,
+            isSelected: false,
+            targetFormat: defaultFmt,
+            salePrice: defaultSale,
+            stock: Math.min(10, Math.max(1, avail)),
+            maxPerUser: 1,
+          };
+        });
+        return nextMap;
       });
-      setBookConfigMap(initialMap);
+      hasLoadedOnceRef.current = true;
     } catch (err: any) {
-      showToast('Không thể tải dữ liệu Flash Sale: ' + (err?.message || 'Lỗi mạng'), 'error');
+      if (!silent) {
+        showToast('Không thể tải dữ liệu Flash Sale: ' + (err?.message || 'Lỗi mạng'), 'error');
+      }
     } finally {
+      isFetchingRef.current = false;
       setLoading(false);
     }
   }, [user, activeBusinessId, setActiveBusinessId, showToast]);
 
   useEffect(() => {
-    loadData();
+    loadData(false);
+
+    const unsub = realtimeSyncBus.subscribe((msg) => {
+      if (Date.now() < skipSelfBusUntilRef.current) return;
+      const notiType = String((msg.payload as any)?.type || '');
+      const isFlashNoti =
+        msg.type === 'FLASH_SALE_UPDATED' ||
+        ((msg.type === 'NOTIFICATIONS_UPDATED' || msg.type === 'ADMIN_NOTIFICATIONS_UPDATED') &&
+          notiType.includes('FLASH_SALE'));
+      if (isFlashNoti) {
+        invalidateFlashSaleCache();
+        loadData(true);
+      }
+    });
+
+    const handleDomUpdate = () => {
+      invalidateFlashSaleCache();
+      loadData(true);
+    };
+    window.addEventListener('huki_flash_sale_updated', handleDomUpdate);
+
+    // Silent background sync only when returning after >= 15s (never wipes UI on tab switch)
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        if (Date.now() - lastSyncAtRef.current < 15000) return;
+        loadData(true);
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      unsub();
+      window.removeEventListener('huki_flash_sale_updated', handleDomUpdate);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
   }, [loadData]);
 
   // Categories list extracted from books
@@ -497,7 +1042,8 @@ export function SellerFlashSaleView() {
       const matchFormat =
         bookFormatFilter === 'ALL' ||
         (bookFormatFilter === 'PHYSICAL' && format === 'PHYSICAL') ||
-        (bookFormatFilter === 'DIGITAL' && (format === 'DIGITAL' || format === 'BOTH'));
+        (bookFormatFilter === 'DIGITAL' && format === 'DIGITAL') ||
+        (bookFormatFilter === 'BOTH' && format === 'BOTH');
 
       return matchSearch && matchCategory && matchFormat;
     });
@@ -513,61 +1059,74 @@ export function SellerFlashSaleView() {
     return studioBooks.every((b) => bookConfigMap[b.id]?.isSelected);
   }, [studioBooks, bookConfigMap]);
 
-  // Toggle single book selection
-  const handleToggleSelectBook = (bookId: string) => {
-    const conflict = bookConflictMap.get(bookId);
-    if (conflict?.hasConflict) {
-      showToast(
-        `Sách này đang tham gia đợt "${conflict.conflictSessionName}" (${conflict.conflictScope === 'PLATFORM' ? 'Flash Sale Sàn' : 'Flash Sale Shop'}) trong cùng khung giờ, không thể chọn!`,
-        'warning'
-      );
-      return;
-    }
+  const selectedBooksCountRef = useRef(0);
+  selectedBooksCountRef.current = selectedBooksList.length;
 
-    const currentItem = bookConfigMap[bookId];
-    // Platform Flash Sale Sao Quả Tạ Eligibility & Quota Guard
-    if (isPlatformScope && currentItem && !currentItem.isSelected) {
-      if (!platformEligibility.eligible) {
+  // Toggle single book selection (stable callback for memoized StudioBookRow)
+  const handleToggleSelectBook = useCallback(
+    (bookId: string) => {
+      const conflict = bookConflictMap.get(bookId);
+      if (conflict?.hasConflict) {
         showToast(
-          platformEligibility.reason || 'Gian hàng không đủ điều kiện tham gia Flash Sale Sàn!',
-          'error'
-        );
-        setIsPolicyModalOpen(true);
-        return;
-      }
-      if (selectedBooksList.length >= penaltyProfile.maxBooksPerPlatformSlot) {
-        showToast(
-          `Cấp Sao Quả Tạ hiện tại của bạn chỉ cho phép tối đa ${penaltyProfile.maxBooksPerPlatformSlot} cuốn sách trong đợt Flash Sale Sàn!`,
-          'warning'
+          `Sách này đang tham gia đợt "${conflict.conflictSessionName}" (${conflict.conflictScope === 'PLATFORM' ? 'Flash Sale Sàn' : 'Flash Sale Shop'}) trong cùng khung giờ, không thể chọn!`,
+          'warning',
         );
         return;
       }
-    }
 
-    setBookConfigMap((prev) => {
-      const current = prev[bookId];
-      if (!current) return prev;
-      const nextSelected = !current.isSelected;
-      let nextSalePrice = current.salePrice;
-      let nextMaxPerUser = current.maxPerUser;
+      setBookConfigMap((prev) => {
+        const current = prev[bookId];
+        if (!current) return prev;
+        const nextSelected = !current.isSelected;
 
-      if (nextSelected && isPlatformScope) {
-        const orig = Number(current.book.price || 0);
-        nextSalePrice = Math.max(1, Math.round(orig * (1 - platformDiscountPercent / 100)));
-        nextMaxPerUser = platformMaxPerUser;
-      }
+        if (isPlatformScope && nextSelected) {
+          if (!platformEligibility.eligible) {
+            showToast(
+              platformEligibility.reason || 'Gian hàng không đủ điều kiện tham gia Flash Sale Sàn!',
+              'error',
+            );
+            setIsPolicyModalOpen(true);
+            return prev;
+          }
+          if (selectedBooksCountRef.current >= penaltyProfile.maxBooksPerPlatformSlot) {
+            showToast(
+              `Cấp Sao Quả Tạ hiện tại của bạn chỉ cho phép tối đa ${penaltyProfile.maxBooksPerPlatformSlot} cuốn sách trong đợt Flash Sale Sàn!`,
+              'warning',
+            );
+            return prev;
+          }
+        }
 
-      return {
-        ...prev,
-        [bookId]: {
-          ...current,
-          isSelected: nextSelected,
-          salePrice: nextSalePrice,
-          maxPerUser: nextMaxPerUser,
-        },
-      };
-    });
-  };
+        let nextSalePrice = current.salePrice;
+        let nextMaxPerUser = current.maxPerUser;
+
+        if (nextSelected && isPlatformScope) {
+          const orig = resolveBookOriginalPriceByFormat(current.book, current.targetFormat);
+          nextSalePrice = Math.max(1, Math.round(orig * (1 - platformDiscountPercent / 100)));
+          nextMaxPerUser = platformMaxPerUser;
+        }
+
+        return {
+          ...prev,
+          [bookId]: {
+            ...current,
+            isSelected: nextSelected,
+            salePrice: nextSalePrice,
+            maxPerUser: nextMaxPerUser,
+          },
+        };
+      });
+    },
+    [
+      bookConflictMap,
+      isPlatformScope,
+      platformEligibility,
+      penaltyProfile.maxBooksPerPlatformSlot,
+      platformDiscountPercent,
+      platformMaxPerUser,
+      showToast,
+    ],
+  );
 
   // Toggle select all in current filtered view (ignoring conflicted books, honoring penalty quota)
   const handleToggleSelectAll = () => {
@@ -594,7 +1153,7 @@ export function SellerFlashSaleView() {
         if (updated[b.id]) {
           if (nextVal) {
             if (selectedCount < maxAllowed) {
-              const orig = Number(updated[b.id].book.price || 0);
+              const orig = resolveBookOriginalPriceByFormat(updated[b.id].book, updated[b.id].targetFormat);
               const nextSalePrice = isPlatformScope
                 ? Math.max(1, Math.round(orig * (1 - platformDiscountPercent / 100)))
                 : updated[b.id].salePrice;
@@ -626,24 +1185,49 @@ export function SellerFlashSaleView() {
     }
   };
 
-  // Update a single field on a book
-  const handleUpdateBookField = (
-    bookId: string,
-    field: 'salePrice' | 'stock' | 'maxPerUser',
-    val: number
-  ) => {
-    if (isPlatformScope && (field === 'salePrice' || field === 'maxPerUser')) {
-      return; // Locked by platform campaign
-    }
-    setBookConfigMap((prev) => {
-      const current = prev[bookId];
-      if (!current) return prev;
-      return {
-        ...prev,
-        [bookId]: { ...current, [field]: val },
-      };
-    });
-  };
+  // Update a single field on a book (stable callback for memoized StudioBookRow)
+  const handleUpdateBookField = useCallback(
+    (
+      bookId: string,
+      field: 'salePrice' | 'stock' | 'maxPerUser',
+      val: number,
+    ) => {
+      if (isPlatformScope && (field === 'salePrice' || field === 'maxPerUser')) {
+        return; // Locked by platform campaign
+      }
+      setBookConfigMap((prev) => {
+        const current = prev[bookId];
+        if (!current) return prev;
+        return {
+          ...prev,
+          [bookId]: { ...current, [field]: val },
+        };
+      });
+    },
+    [isPlatformScope],
+  );
+
+  // Update target format on a Hybrid book and recalculate default prices
+  const handleUpdateTargetFormat = useCallback(
+    (bookId: string, targetFormat: FlashSaleTargetFormat) => {
+      setBookConfigMap((prev) => {
+        const current = prev[bookId];
+        if (!current) return prev;
+        const orig = resolveBookOriginalPriceByFormat(current.book, targetFormat);
+        const pct = isPlatformScope ? platformDiscountPercent : 30;
+        const nextSalePrice = Math.max(1000, Math.round(orig * (1 - pct / 100)));
+        return {
+          ...prev,
+          [bookId]: {
+            ...current,
+            targetFormat,
+            salePrice: nextSalePrice,
+          },
+        };
+      });
+    },
+    [isPlatformScope, platformDiscountPercent],
+  );
 
   // Bulk Apply Percent Discount
   const handleApplyBulkDiscount = (target: 'ALL_SELECTED' | 'BY_CATEGORY', specificPercent?: number) => {
@@ -671,7 +1255,7 @@ export function SellerFlashSaleView() {
         }
 
         if (shouldApply) {
-          const orig = Number(item.book.price || 0);
+          const orig = resolveBookOriginalPriceByFormat(item.book, item.targetFormat);
           const newSale = Math.max(1000, Math.round(orig * (1 - percent / 100)));
           updated[id] = { ...item, salePrice: newSale };
         }
@@ -757,7 +1341,7 @@ export function SellerFlashSaleView() {
         Object.keys(next).forEach((id) => {
           const item = next[id];
           if (item) {
-            const orig = Number(item.book.price || 0);
+            const orig = resolveBookOriginalPriceByFormat(item.book, item.targetFormat);
             next[id] = {
               ...item,
               salePrice: Math.max(1, Math.round(orig * (1 - disc / 100))),
@@ -776,6 +1360,7 @@ export function SellerFlashSaleView() {
   // Submit Batch Registration
   const handleSubmitBatch = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
 
     let targetSlotId = selectedSlotId;
 
@@ -842,7 +1427,7 @@ export function SellerFlashSaleView() {
     }
 
     for (const item of selectedBooksList) {
-      const orig = Number(item.book.price || 0);
+      const orig = resolveBookOriginalPriceByFormat(item.book, item.targetFormat);
       if (item.salePrice <= 0 || item.salePrice >= orig) {
         showToast(
           `Sách "${item.book.title}" có giá Flash Sale (${item.salePrice.toLocaleString('vi-VN')} đ) không hợp lệ so với giá niêm yết (${orig.toLocaleString('vi-VN')} đ)`,
@@ -856,7 +1441,7 @@ export function SellerFlashSaleView() {
       }
 
       // 30-Day Anti-Fake-Discount & Pricing Guard
-      const lowest30d = (item.book as any).lowestPrice30Days || Math.round(orig * 0.95);
+      const lowest30d = (item.book as any).lowestPrice30Days || orig;
       const validation = sellerPenaltyService.validateBookForFlashSale(
         orig,
         item.salePrice,
@@ -895,6 +1480,7 @@ export function SellerFlashSaleView() {
           salePrice: item.salePrice,
           stock: item.stock,
           maxPerUser: item.maxPerUser || 1,
+          targetFormat: item.targetFormat,
         })),
       };
 
@@ -918,12 +1504,13 @@ export function SellerFlashSaleView() {
           });
           return reset;
         });
-        await loadData();
+        invalidateFlashSaleCache();
+        void loadData(true);
       } else {
         if (slotMode === 'CUSTOM' && targetSlotId) {
           try {
             await flashSaleApi.sellerDeleteSlot(targetSlotId);
-          } catch {}
+          } catch { }
         }
         const errorMsg =
           errorsList[0]?.error ||
@@ -937,7 +1524,7 @@ export function SellerFlashSaleView() {
       if (slotMode === 'CUSTOM' && targetSlotId) {
         try {
           await flashSaleApi.sellerDeleteSlot(targetSlotId);
-        } catch {}
+        } catch { }
       }
       showToast(err?.message || (err as any)?.error?.message || 'Có lỗi xảy ra khi đăng ký hàng loạt', 'error');
     } finally {
@@ -959,9 +1546,13 @@ export function SellerFlashSaleView() {
       setCancellingId(itemId);
       const res = await flashSaleApi.sellerCancelItem(itemId);
       if (res.success) {
-        showToast('Đã hủy đăng ký Flash Sale thành công', 'success');
+        showToast('Đã hủy đăng ký Flash Sale thành công! Sách đã trở về trạng thái nguyên bản.', 'success');
         setCancelCountdownState(null);
-        await loadData();
+        setMyItems((prev) => prev.filter((it) => it.id !== itemId));
+        skipSelfBusUntilRef.current = Date.now() + 800;
+        realtimeSyncBus.publish('FLASH_SALE_UPDATED', { itemId });
+        invalidateFlashSaleCache();
+        void loadData(true);
       } else {
         showToast((res as any)?.message || 'Không thể hủy đăng ký', 'error');
       }
@@ -973,21 +1564,55 @@ export function SellerFlashSaleView() {
   };
 
   const [deletingSlotId, setDeletingSlotId] = useState<string | null>(null);
+  const [deleteSlotModal, setDeleteSlotModal] = useState<{ id: string; name?: string } | null>(null);
+  const [endingEarlySlotId, setEndingEarlySlotId] = useState<string | null>(null);
+  const [endEarlySlotModal, setEndEarlySlotModal] = useState<{ id: string; name?: string } | null>(null);
 
-  const handleDeleteSlot = async (slotId: string, slotName?: string) => {
-    if (
-      !window.confirm(
-        `Bạn có chắc chắn muốn xóa đợt Flash Sale "${slotName || 'này'}"? Toàn bộ sách đã đăng ký trong đợt này sẽ bị hủy.`
-      )
-    ) {
-      return;
+  const handleDeleteSlot = (slotId: string, slotName?: string) => {
+    setDeleteSlotModal({ id: slotId, name: slotName });
+  };
+
+  const handleConfirmEndEarlySlot = async () => {
+    if (!endEarlySlotModal) return;
+    const { id: slotId, name: slotName } = endEarlySlotModal;
+    try {
+      setEndingEarlySlotId(slotId);
+      const res = await flashSaleApi.sellerEndEarlySlot(slotId);
+      if (res.success) {
+        showToast(
+          `Đã kích hoạt kết thúc sớm sau 5 phút cho "${slotName || 'đợt Flash Sale'}". Khách hàng đang thanh toán có 5 phút để hoàn tất đơn.`,
+          'success',
+        );
+        setEndEarlySlotModal(null);
+        skipSelfBusUntilRef.current = Date.now() + 800;
+        realtimeSyncBus.publish('FLASH_SALE_UPDATED', { slotId });
+        invalidateFlashSaleCache();
+        void loadData(true);
+      } else {
+        showToast((res as any)?.message || (res as any)?.error?.message || 'Không thể kết thúc sớm đợt Flash Sale', 'error');
+      }
+    } catch (err: any) {
+      showToast(err?.message || 'Có lỗi xảy ra khi kết thúc sớm đợt Flash Sale', 'error');
+    } finally {
+      setEndingEarlySlotId(null);
     }
+  };
+
+  const handleConfirmDeleteSlot = async () => {
+    if (!deleteSlotModal) return;
+    const { id: slotId } = deleteSlotModal;
     try {
       setDeletingSlotId(slotId);
       const res = await flashSaleApi.sellerDeleteSlot(slotId);
       if (res.success) {
         showToast('Đã xóa đợt Flash Sale thành công! ', 'success');
-        await loadData();
+        setDeleteSlotModal(null);
+        setSlots((prev) => prev.filter((s) => s.id !== slotId));
+        setMyItems((prev) => prev.filter((it) => it.flashSaleId !== slotId && it.flashSale?.id !== slotId));
+        skipSelfBusUntilRef.current = Date.now() + 800;
+        realtimeSyncBus.publish('FLASH_SALE_UPDATED', { slotId });
+        invalidateFlashSaleCache();
+        void loadData(true);
       } else {
         showToast((res as any)?.message || 'Không thể xóa đợt Flash Sale', 'error');
       }
@@ -1000,8 +1625,15 @@ export function SellerFlashSaleView() {
 
   // Inline Row Editing Handlers (Zero Popup)
   const handleStartInlineEdit = (item: any) => {
-    const orig = Number(item.originalPrice || item.book?.price || 0);
-    const avail = Number(item.book?.available ?? item.book?.physicalDetails?.stock ?? item.book?.stock ?? 20);
+    const orig = Number(
+      item.originalPrice ||
+      resolveBookOriginalPriceByFormat(item.book, item.targetFormat || item.format),
+    );
+    const targetFmt = item.targetFormat || item.format || item.book?.format || 'PHYSICAL';
+    const avail =
+      targetFmt === 'DIGITAL'
+        ? 999
+        : Number(item.book?.available ?? item.book?.physicalDetails?.stock ?? item.book?.stock ?? 20);
     setEditingRowId(item.id);
     setEditingRowData({
       salePrice: Number(item.salePrice || Math.round(orig * 0.7)),
@@ -1043,9 +1675,22 @@ export function SellerFlashSaleView() {
 
       if (res.success) {
         showToast('Đã cập nhật Flash Sale thành công! ', 'success');
+        setMyItems((prev) =>
+          prev.map((it) =>
+            it.id === itemId
+              ? {
+                ...it,
+                salePrice: editingRowData.salePrice,
+                stock: editingRowData.stock,
+                maxPerUser: editingRowData.maxPerUser,
+              }
+              : it,
+          ),
+        );
         setEditingRowId(null);
         setEditingRowData(null);
-        await loadData();
+        skipSelfBusUntilRef.current = Date.now() + 800;
+        void loadData(true);
       } else {
         showToast((res as any)?.message || 'Cập nhật thất bại', 'error');
       }
@@ -1083,13 +1728,19 @@ export function SellerFlashSaleView() {
 
   // Group My Items by Flash Sale Slot (High-Detail Session Grouping)
   const groupedSessions = useMemo(() => {
-    const currentBizId = user?.business?.id || activeBusinessId;
+    const currentBizId = user?.business?.id || (user as any)?.businessId || (user as any)?.storeId || activeBusinessId;
+    const currentUserId = user?.id || (user as any)?.sub;
     const slotMap = new Map<string, { slot: FlashSaleSlot | any; items: any[] }>();
+
+    const isStoreMatch = (storeId?: string | null) => {
+      if (!storeId || !currentBizId) return true;
+      return storeId === currentBizId || storeId === currentUserId || storeId === activeBusinessId;
+    };
 
     // 1. Initialize with all known SHOP slots belonging to current shop
     slots.forEach((s) => {
       if (s.scope === 'SHOP') {
-        if (currentBizId && s.storeId && s.storeId !== currentBizId) {
+        if (!isStoreMatch(s.storeId)) {
           return;
         }
         slotMap.set(s.id, { slot: s, items: [] });
@@ -1099,7 +1750,7 @@ export function SellerFlashSaleView() {
     // 2. Distribute items into their respective slots (including platform slots only if seller has items in it)
     myItems.forEach((item) => {
       const slotId = item.flashSaleId || item.flashSale?.id;
-      if (item.flashSale?.scope === 'SHOP' && currentBizId && item.flashSale?.storeId && item.flashSale?.storeId !== currentBizId) {
+      if (item.flashSale?.scope === 'SHOP' && !isStoreMatch(item.flashSale?.storeId || item.storeId)) {
         return;
       }
       if (slotId && slotMap.has(slotId)) {
@@ -1137,7 +1788,7 @@ export function SellerFlashSaleView() {
       } else if (slotStatus === 'ACTIVE' && endsAt < now) {
         slotStatus = 'ENDED';
       }
-      
+
       // Tab filter
       if (activeTab === 'ACTIVE' && slotStatus !== 'ACTIVE' && slotStatus !== 'SCHEDULED') return;
       if (activeTab === 'ENDED' && slotStatus !== 'ENDED') return;
@@ -1184,97 +1835,291 @@ export function SellerFlashSaleView() {
     return groupedSessions.slice(start, start + pageSize);
   }, [groupedSessions, currentPage, pageSize]);
 
+  type FlashSaleSessionRow = {
+    id: string;
+    slot: FlashSaleSlot | any;
+    items: any[];
+  };
+
+  const sessionRows: FlashSaleSessionRow[] = useMemo(
+    () =>
+      groupedSessions.map(({ slot, items }) => ({
+        id: slot.id,
+        slot,
+        items,
+      })),
+    [groupedSessions]
+  );
+
+  const sessionColumns: Column<FlashSaleSessionRow>[] = useMemo(
+    () => [
+      {
+        key: 'name',
+        title: 'Đợt Flash Sale & Khung Giờ',
+        width: 300,
+        render: (_val, row) => {
+          const { slot } = row;
+          const startTimeStr = new Date(slot.startsAt).toLocaleTimeString('vi-VN', {
+            hour: '2-digit',
+            minute: '2-digit',
+          });
+          const endTimeStr = new Date(slot.endsAt).toLocaleTimeString('vi-VN', {
+            hour: '2-digit',
+            minute: '2-digit',
+          });
+          const dateStr = new Date(slot.startsAt).toLocaleDateString('vi-VN', {
+            day: '2-digit',
+            month: '2-digit',
+            year: 'numeric',
+          });
+          const isPlatform = slot.scope === 'PLATFORM' || !slot.storeId;
+
+          return (
+            <div className="py-1 space-y-1">
+              <div className="flex items-center gap-2 flex-wrap">
+                <Link
+                  href={`/seller/promotions/flash-sale/${slot.id}`}
+                  className="font-bold text-slate-900 hover:text-[#00875A] transition-colors line-clamp-1"
+                >
+                  {slot.name}
+                </Link>
+                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-600 border border-slate-200/80">
+                  {isPlatform ? 'Sàn HUKI' : 'Shop'}
+                </span>
+              </div>
+              <div className="text-[11px] text-slate-500 flex items-center gap-1.5">
+                <span className="material-symbols-outlined text-[13px] text-slate-400">schedule</span>
+                <span className="font-mono font-medium text-slate-700">
+                  {startTimeStr} – {endTimeStr}
+                </span>
+                <span className="text-slate-400">({dateStr})</span>
+              </div>
+            </div>
+          );
+        },
+      },
+      {
+        key: 'items',
+        title: 'Ấn Phẩm Đăng Ký',
+        width: 240,
+        render: (_val, row) => {
+          const previewTitles = row.items
+            .slice(0, 2)
+            .map((it) => it.book?.title || it.title)
+            .filter(Boolean);
+          return (
+            <div className="py-1 space-y-0.5">
+              <div className="text-xs font-bold text-slate-800">
+                {row.items.length} ấn phẩm
+              </div>
+              {previewTitles.length > 0 ? (
+                <p className="text-[11px] text-slate-500 line-clamp-1">
+                  {previewTitles.join(', ')}
+                  {row.items.length > 2 ? ` (+${row.items.length - 2})` : ''}
+                </p>
+              ) : (
+                <p className="text-[11px] text-slate-400 italic">Chưa có sách đăng ký</p>
+              )}
+            </div>
+          );
+        },
+      },
+      {
+        key: 'progress',
+        title: 'Tiến Độ Bán Hàng',
+        width: 190,
+        render: (_val, row) => {
+          const sold = row.items.reduce((s, i) => s + Number(i.sold || 0), 0);
+          const stock = row.items.reduce((s, i) => s + Number(i.stock || 0), 0);
+          const total = sold + stock;
+          const pct = total > 0 ? Math.min(100, Math.round((sold / total) * 100)) : 0;
+          return (
+            <div className="py-1 space-y-1.5">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="text-slate-600">
+                  Đã bán <strong className="text-slate-900">{sold}</strong>/{total}
+                </span>
+                <span className="font-mono text-slate-500">{pct}%</span>
+              </div>
+              <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                <div className="h-full bg-[#00875A] rounded-full" style={{ width: `${pct}%` }} />
+              </div>
+            </div>
+          );
+        },
+      },
+      {
+        key: 'revenue',
+        title: 'Doanh Thu',
+        width: 140,
+        render: (_val, row) => {
+          const rev = row.items.reduce(
+            (s, i) => s + Number(i.sold || 0) * Number(i.salePrice || 0),
+            0
+          );
+          return (
+            <span className="font-mono text-xs font-bold text-slate-900">
+              {rev.toLocaleString('vi-VN')} đ
+            </span>
+          );
+        },
+      },
+      {
+        key: 'actions',
+        title: 'Trạng Thái & Thao Tác',
+        width: 260,
+        align: 'right',
+        render: (_val, row) => {
+          const { slot } = row;
+          const now = Date.now();
+          const startsAt = new Date(slot.startsAt || 0).getTime();
+          const endsAt = new Date(slot.endsAt || 0).getTime();
+          const isEnded = (endsAt > 0 && endsAt < now) || slot.status === 'ENDED' || slot.status === 'CANCELLED';
+          const isActive = !isEnded && ((now >= startsAt && now <= endsAt) || slot.status === 'ACTIVE');
+          const statusKey = isActive ? 'ACTIVE' : isEnded ? 'CANCELLED' : 'PENDING';
+          const statusLabel = isActive ? 'Đang mở bán' : isEnded ? 'Đã kết thúc' : 'Sắp diễn ra';
+
+          return (
+            <div className="flex items-center justify-end gap-1.5 flex-nowrap whitespace-nowrap">
+              <SellerStatusBadge status={statusKey} label={statusLabel} />
+              <Link href={`/seller/promotions/flash-sale/${slot.id}`}>
+                <SellerActionButton
+                  variant="neutral"
+                  icon="visibility"
+                  label="Chi tiết"
+                  size="sm"
+                />
+              </Link>
+              {!isEnded && (
+                <SellerActionButton
+                  variant="primary"
+                  icon="add"
+                  label="Thêm sách"
+                  size="sm"
+                  onClick={() => handleOpenRegisterForSlot(slot.id)}
+                />
+              )}
+              {(slot.scope === 'SHOP' || slot.storeId) && (
+                isActive ? (
+                  <SellerActionButton
+                    variant="warning"
+                    icon="timer_off"
+                    label="Kết thúc sớm"
+                    title="Kết thúc sớm sau 5 phút để khách đang mua kịp hoàn tất đơn hàng"
+                    size="sm"
+                    loading={endingEarlySlotId === slot.id}
+                    onClick={() => setEndEarlySlotModal({ id: slot.id, name: slot.name })}
+                  />
+                ) : (
+                  <SellerActionButton
+                    variant="danger"
+                    icon="delete"
+                    label="Xóa"
+                    title="Xóa đợt Flash Sale này"
+                    size="sm"
+                    loading={deletingSlotId === slot.id}
+                    onClick={() => handleDeleteSlot(slot.id, slot.name)}
+                  />
+                )
+              )}
+            </div>
+          );
+        },
+      },
+    ],
+    [deletingSlotId, endingEarlySlotId]
+  );
+
   return (
-    <div className="flex flex-col gap-6 w-full max-w-[1600px] mx-auto animate-in fade-in duration-200 font-sans pb-16">
+    <div className="flex flex-col gap-6 w-full max-w-[1600px] mx-auto animate-in fade-in duration-200 font-sans pb-16 min-w-0 max-w-full overflow-hidden">
       {/* 1. Header Section */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-gradient-to-r from-amber-500/10 via-orange-500/5 to-emerald-500/10 p-6 rounded-3xl border border-amber-500/20 shadow-xs">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-white p-5 rounded-2xl border border-slate-200/80 shadow-2xs w-full min-w-0 max-w-full">
         <div className="flex items-center gap-3.5">
-          <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-amber-500 to-orange-600 text-white flex items-center justify-center shadow-md shadow-orange-500/20">
-            <span className="material-symbols-outlined text-2xl animate-pulse">bolt</span>
+          <div className="w-11 h-11 rounded-xl bg-emerald-50 border border-emerald-200/70 text-[#00875A] flex items-center justify-center shrink-0">
+            <span className="material-symbols-outlined text-2xl">bolt</span>
           </div>
           <div>
-            <h1 className="text-xl sm:text-2xl font-black text-gray-900 tracking-tight flex items-center gap-2">
-              <span>Flash Sale Giờ Vàng</span>
-              <span className="text-xs px-2.5 py-0.5 rounded-full bg-amber-500 text-white font-bold tracking-wider uppercase shadow-xs">
-                Chính Thức
-              </span>
+            <h1 className="text-xl font-bold font-editorial text-slate-900 tracking-tight flex items-center gap-2">
+              <span>Quản Lý Flash Sale</span>
             </h1>
-            <p className="text-xs sm:text-sm text-gray-600 mt-0.5">
-              Thiết lập khung giờ Flash Sale riêng của Shop hoặc tham gia khung giờ vàng của Sàn để bùng nổ doanh số
+            <p className="text-xs text-slate-500 mt-0.5">
+              Thiết lập khung giờ Flash Sale riêng của Shop hoặc đăng ký tham gia chiến dịch toàn Sàn HuKi
             </p>
           </div>
         </div>
 
-        <div className="flex flex-col sm:items-end gap-2 shrink-0">
-          <div className="flex items-center gap-2 flex-wrap sm:justify-end">
-            {/* Shop Health & Sao Quả Tạ Badge */}
-            <button
-              type="button"
-              onClick={() => {
-                setPolicyActiveTab('CHECKLIST');
-                setIsPolicyModalOpen(true);
-              }}
-              title="Nhấn để xem chi tiết 5 tiêu chuẩn vận hành và điểm Sao Quả Tạ của Shop"
-              className={`px-3 py-2 rounded-2xl border text-xs font-bold flex items-center gap-2 transition-all cursor-pointer shadow-2xs hover:scale-[1.02] ${
-                penaltyProfile.penaltyPoints === 0
-                  ? 'bg-emerald-50 border-emerald-300 text-emerald-800 hover:bg-emerald-100'
-                  : penaltyProfile.penaltyPoints <= 2
-                  ? 'bg-amber-50 border-amber-300 text-amber-900 hover:bg-amber-100'
-                  : 'bg-rose-50 border-rose-300 text-rose-900 hover:bg-rose-100 animate-pulse'
+        <div className="flex items-center gap-2 flex-wrap justify-end shrink-0 max-w-full">
+          {/* Shop Health & Sao Quả Tạ Badge */}
+          <button
+            type="button"
+            onClick={() => {
+              setPolicyActiveTab('CHECKLIST');
+              setIsPolicyModalOpen(true);
+            }}
+            title="Nhấn để xem chi tiết 5 tiêu chuẩn vận hành và điểm Sao Quả Tạ của Shop"
+            className={`px-3 py-1.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap ${penaltyProfile.penaltyPoints === 0
+              ? 'bg-emerald-50/80 border-emerald-200 text-emerald-800 hover:bg-emerald-100/70'
+              : penaltyProfile.penaltyPoints <= 2
+                ? 'bg-amber-50/80 border-amber-200 text-amber-900 hover:bg-amber-100/70'
+                : 'bg-rose-50/80 border-rose-200 text-rose-900 hover:bg-rose-100/70'
               }`}
-            >
-              <div
-                className={`w-6 h-6 rounded-lg flex items-center justify-center text-white ${
-                  penaltyProfile.penaltyPoints === 0
-                    ? 'bg-emerald-600'
-                    : penaltyProfile.penaltyPoints <= 2
-                    ? 'bg-amber-600'
-                    : 'bg-rose-600'
-                }`}
+          >
+            <span className={`w-2 h-2 rounded-full shrink-0 ${penaltyProfile.penaltyPoints === 0 ? 'bg-emerald-500' : penaltyProfile.penaltyPoints <= 2 ? 'bg-amber-500' : 'bg-rose-500'}`} />
+            <span>Sao Quả Tạ: {penaltyProfile.penaltyPoints}/3 ★</span>
+          </button>
+
+          {/* Platform Flash Sale Criteria Policy Button */}
+          <button
+            type="button"
+            onClick={() => {
+              setPolicyActiveTab('CHECKLIST');
+              setIsPolicyModalOpen(true);
+            }}
+            className="px-3 py-1.5 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 font-semibold text-xs inline-flex items-center gap-1.5 shadow-2xs cursor-pointer transition-colors whitespace-nowrap"
+          >
+            <span className="material-symbols-outlined text-[15px] text-slate-500">verified_user</span>
+            <span>Tiêu chuẩn sàn</span>
+          </button>
+
+          {/* Inline Existing Slot Notification Pill */}
+          {existingShopSlot && !isFormOpen && (
+            <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-50/90 border border-rose-200 text-rose-800 text-xs font-semibold whitespace-nowrap">
+              <span className="material-symbols-outlined text-sm text-rose-600 shrink-0">info</span>
+              <span className="max-w-[170px] truncate" title={`Shop đang có đợt ("${existingShopSlot.name}")`}>
+                Đang có: &ldquo;{existingShopSlot.name}&rdquo;
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  const targetElem = document.getElementById(`slot-card-${existingShopSlot.id}`) || document.querySelector(`[data-slot-id="${existingShopSlot.id}"]`);
+                  if (targetElem) {
+                    targetElem.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                  } else {
+                    handleDeleteSlot(existingShopSlot.id);
+                  }
+                }}
+                className="text-xs font-bold text-rose-700 hover:text-rose-900 underline ml-0.5 cursor-pointer inline-flex items-center gap-0.5"
               >
-                <span className="material-symbols-outlined text-[15px]">
-                  {penaltyProfile.penaltyPoints === 0 ? 'verified' : 'warning'}
-                </span>
-              </div>
-              <div className="text-left">
-                <div className="text-[9.5px] uppercase tracking-wider text-gray-500 font-extrabold leading-none">
-                  Sao Quả Tạ
-                </div>
-                <div className="text-xs font-black">
-                  {penaltyProfile.penaltyPoints} / 3 ★{' '}
-                  <span className="font-semibold text-[10.5px] opacity-80">
-                    ({penaltyProfile.tier === 'TIER_0_GOOD' ? 'Tốt' : penaltyProfile.tier === 'TIER_1_WARNING' ? 'Cảnh Báo' : 'Khóa FS Sàn'})
-                  </span>
-                </div>
-              </div>
-            </button>
+                <span>Xem/Xóa</span>
+                <span className="material-symbols-outlined text-[12px]">arrow_downward</span>
+              </button>
+            </div>
+          )}
 
-            {/* Platform Flash Sale Criteria Policy Button */}
-            <button
-              type="button"
-              onClick={() => {
-                setPolicyActiveTab('CHECKLIST');
-                setIsPolicyModalOpen(true);
-              }}
-              className="px-3.5 py-2.5 rounded-2xl bg-white hover:bg-gray-50 text-gray-700 border border-gray-300 font-bold text-xs flex items-center gap-1.5 shadow-2xs cursor-pointer hover:border-gray-400 transition-all"
-            >
-              <span className="material-symbols-outlined text-sm text-amber-600">policy</span>
-              <span>Tiêu Chuẩn Tham Gia Sàn</span>
-            </button>
-
-            {/* Primary Action Button */}
-            <button
-              type="button"
-              disabled={Boolean(existingShopSlot) && !isFormOpen}
-              onClick={() => {
-                if (existingShopSlot && !isFormOpen) {
-                  showToast(
-                    `Shop hiện đã có 1 đợt Flash Sale "${existingShopSlot.name}". Mỗi shop chỉ được tạo tối đa 1 đợt cùng lúc!`,
-                    'warning'
-                  );
-                  return;
-                }
-                const nextState = !isFormOpen;
+          {/* Primary Action Button */}
+          <button
+            type="button"
+            disabled={Boolean(existingShopSlot) && !isFormOpen}
+            onClick={() => {
+              if (existingShopSlot && !isFormOpen) {
+                showToast(
+                  `Shop hiện đã có 1 đợt Flash Sale "${existingShopSlot.name}". Mỗi shop chỉ được tạo tối đa 1 đợt cùng lúc!`,
+                  'warning'
+                );
+                return;
+              }
+              const nextState = !isFormOpen;
+              React.startTransition(() => {
                 setIsFormOpen(nextState);
                 if (nextState) {
                   const freshTimes = getInitialTimes();
@@ -1284,27 +2129,20 @@ export function SellerFlashSaleView() {
                     setSelectedSlotId(slots[0].id);
                   }
                 }
-              }}
-              className={`px-5 py-3 rounded-2xl font-bold text-xs sm:text-sm flex items-center justify-center gap-2 transition-all ${
-                existingShopSlot && !isFormOpen
-                  ? 'bg-gray-100 text-gray-400 border border-gray-200 cursor-not-allowed shadow-none'
-                  : isFormOpen
-                  ? 'bg-gray-100 hover:bg-gray-200 text-gray-700 border border-gray-300 cursor-pointer shadow-md'
-                  : 'bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-600 hover:to-orange-700 text-white shadow-md shadow-orange-500/25 hover:scale-[1.02] cursor-pointer'
+              });
+            }}
+            className={`px-3.5 py-1.5 rounded-xl font-bold text-xs inline-flex items-center justify-center gap-1.5 transition-all whitespace-nowrap ${existingShopSlot && !isFormOpen
+              ? 'bg-gray-100 text-gray-400 border border-gray-200 cursor-not-allowed shadow-none'
+              : isFormOpen
+                ? 'bg-gray-100 hover:bg-gray-200 text-gray-700 border border-gray-300 cursor-pointer shadow-xs'
+                : 'bg-emerald-700 hover:bg-emerald-800 text-white shadow-xs cursor-pointer'
               }`}
-            >
-              <span className="material-symbols-outlined text-lg">
-                {isFormOpen ? 'close' : existingShopSlot ? 'lock' : 'bolt'}
-              </span>
-              <span>{isFormOpen ? 'Đóng Công Cụ' : ' Tạo Flash Sale & Đăng Ký Sách'}</span>
-            </button>
-          </div>
-          {existingShopSlot && !isFormOpen && (
-            <div className="text-[11px] font-semibold text-rose-600 flex items-center gap-1 sm:text-right max-w-sm">
-              <span className="material-symbols-outlined text-xs shrink-0">error</span>
-              <span>Shop đang có 1 đợt Flash Sale hoạt động ("{existingShopSlot.name}"). Vui lòng đợi kết thúc hoặc xóa đợt cũ.</span>
-            </div>
-          )}
+          >
+            <span className="material-symbols-outlined text-[16px]">
+              {isFormOpen ? 'close' : existingShopSlot ? 'lock' : 'bolt'}
+            </span>
+            <span>{isFormOpen ? 'Đóng' : 'Tạo Flash Sale'}</span>
+          </button>
         </div>
       </div>
 
@@ -1368,75 +2206,44 @@ export function SellerFlashSaleView() {
       </div>
 
       {/* 2.5 DEDICATED PLATFORM FLASH SALE SECTION: THAM GIA HUKI FLASH SALE */}
-      <div className="bg-gradient-to-r from-red-50 via-amber-50/70 to-orange-50 rounded-3xl p-6 border-2 border-red-200/80 shadow-xs space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-red-200/60 pb-3.5">
+      <div className="bg-white rounded-2xl p-5 sm:p-6 border border-slate-200/80 shadow-2xs space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3.5">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-[#ac2c19] to-[#c73924] text-white flex items-center justify-center shadow-md shadow-red-500/20 shrink-0">
-              <span className="material-symbols-outlined text-2xl">campaign</span>
+            <div className="w-9 h-9 rounded-xl bg-rose-50 text-rose-700 flex items-center justify-center shrink-0 border border-rose-200/60">
+              <span className="material-symbols-outlined text-xl">campaign</span>
             </div>
             <div>
               <div className="flex items-center gap-2 flex-wrap">
-                <h2 className="text-base sm:text-lg font-black text-gray-900 tracking-tight">
+                <h2 className="text-sm sm:text-base font-bold text-slate-900 tracking-tight">
                   Tham Gia Huki Flash Sale
                 </h2>
-                <span className="px-2.5 py-0.5 rounded-full bg-[#ac2c19] text-white text-[10.5px] font-bold uppercase tracking-wider shadow-2xs">
+                <span className="px-2 py-0.5 rounded-md bg-rose-50 text-rose-700 text-[10.5px] font-semibold border border-rose-200/70">
                   Sàn Tài Trợ
                 </span>
               </div>
-              <p className="text-xs text-gray-600 mt-0.5">
+              <p className="text-xs text-slate-500 mt-0.5">
                 Chương trình Flash Sale tập trung toàn sàn do HuKi điều phối và đẩy traffic tối đa
               </p>
             </div>
           </div>
-
-          <span className="text-xs font-mono font-bold text-amber-800 bg-amber-100/70 px-3 py-1 rounded-xl border border-amber-200 self-start sm:self-auto flex items-center gap-1.5">
-            <span className="material-symbols-outlined text-sm text-amber-600">verified</span>
-            <span>Chính Sách Giờ Vàng Toàn Sàn</span>
-          </span>
         </div>
 
         {/* Realtime Shop Health & Platform Flash Sale Eligibility Banner */}
-        <div
-          className={`p-4 rounded-2xl border flex flex-col md:flex-row md:items-center justify-between gap-3 ${
-            platformEligibility.eligible
-              ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-950'
-              : 'bg-rose-500/10 border-rose-500/30 text-rose-950'
-          }`}
-        >
-          <div className="flex items-center gap-3">
-            <div
-              className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                platformEligibility.eligible ? 'bg-emerald-600 text-white' : 'bg-rose-600 text-white'
-              }`}
-            >
-              <span className="material-symbols-outlined text-lg">
-                {platformEligibility.eligible ? 'verified' : 'gavel'}
-              </span>
-            </div>
-            <div>
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="font-bold text-xs sm:text-sm">
-                  {platformEligibility.eligible
-                    ? 'Gian Hàng Đủ Tiêu Chuẩn Tham Gia Flash Sale Sàn'
-                    : 'Gian Hàng Bị Giới Hạn Tham Gia Flash Sale Sàn'}
-                </span>
-                <span
-                  className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${
-                    penaltyProfile.tier === 'TIER_0_GOOD'
-                      ? 'bg-emerald-100 text-emerald-800'
-                      : penaltyProfile.tier === 'TIER_1_WARNING'
-                      ? 'bg-amber-100 text-amber-900'
-                      : 'bg-rose-100 text-rose-800'
-                  }`}
-                >
-                  Sao Quả Tạ: {penaltyProfile.penaltyPoints}/3 ★ ({PENALTY_TIER_CONFIG[penaltyProfile.tier].name})
-                </span>
-              </div>
-              <p className="text-[11px] text-gray-600 mt-0.5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl bg-slate-50/80 border border-slate-200/70 text-xs">
+          <div className="flex items-center gap-2.5">
+            <span className={`w-2 h-2 rounded-full shrink-0 ${platformEligibility.eligible ? 'bg-emerald-600' : 'bg-rose-600'}`} />
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="font-semibold text-slate-800">
                 {platformEligibility.eligible
-                  ? `Hạn mức đăng ký: Tối đa ${penaltyProfile.maxBooksPerPlatformSlot} cuốn sách / slot Flash Sale toàn sàn.`
-                  : `${platformEligibility.reason}. Bạn có thể gửi đơn khiếu nại để được Ban Quản Trị thẩm định.`}
-              </p>
+                  ? 'Gian Hàng Đủ Tiêu Chuẩn Tham Gia'
+                  : 'Gian Hàng Bị Giới Hạn Tham Gia'}
+              </span>
+              <span className="text-slate-400">·</span>
+              <span className="text-slate-500">
+                {platformEligibility.eligible
+                  ? `Hạn mức tối đa ${penaltyProfile.maxBooksPerPlatformSlot} cuốn / đợt Flash Sale sàn`
+                  : platformEligibility.reason}
+              </span>
             </div>
           </div>
 
@@ -1446,211 +2253,32 @@ export function SellerFlashSaleView() {
               setPolicyActiveTab(platformEligibility.eligible ? 'CHECKLIST' : 'APPEALS');
               setIsPolicyModalOpen(true);
             }}
-            className="px-3.5 py-1.5 rounded-xl bg-white hover:bg-gray-50 border border-gray-300 text-gray-800 font-bold text-xs shadow-2xs cursor-pointer self-start md:self-auto flex items-center gap-1.5 shrink-0"
+            className="text-[11.5px] font-semibold text-[#00875A] hover:text-[#00704A] hover:underline cursor-pointer self-start sm:self-auto shrink-0 transition-colors"
           >
-            <span className="material-symbols-outlined text-xs">
-              {platformEligibility.eligible ? 'policy' : 'rate_review'}
-            </span>
-            <span>{platformEligibility.eligible ? 'Xem 5 Tiêu Chuẩn Sàn' : 'Gửi Khiếu Nại / Xem Chi Tiết'}</span>
+            {platformEligibility.eligible ? 'Xem 5 Tiêu Chuẩn Sàn →' : 'Gửi Khiếu Nại / Xem Chi Tiết →'}
           </button>
         </div>
 
-        {platformSlot ? (() => {
-          const regStart = new Date(platformSlot.registrationStartsAt || platformSlot.startsAt).getTime();
-          const regEnd = new Date(platformSlot.registrationEndsAt || platformSlot.startsAt).getTime();
-          const startAt = new Date(platformSlot.startsAt).getTime();
-          const endAt = new Date(platformSlot.endsAt).getTime();
-
-          const isRegUpcoming = nowMs < regStart;
-          const isRegOpen = nowMs >= regStart && nowMs <= regEnd;
-          const isTeaser = nowMs > regEnd && nowMs < startAt;
-          const isSaleLive = nowMs >= startAt && nowMs <= endAt;
-
-          const maxStores = platformSlot.maxStores || 10;
-          const minStores = platformSlot.minStores || 1;
-          const participatingCount = platformSlot.participatingStoresCount || 0;
-          const isStoreParticipating = Boolean(
-            platformSlot.isUserStoreParticipating || platformRegisteredMyItems.length > 0,
-          );
-          const isStoreFull = participatingCount >= maxStores && !isStoreParticipating;
-          const progressPct = Math.min(100, Math.round((participatingCount / maxStores) * 100));
-
-          const regRemainingSeconds = Math.max(0, Math.floor((regEnd - nowMs) / 1000));
-          const startRemainingSeconds = Math.max(0, Math.floor((startAt - nowMs) / 1000));
-
-          return (
-            <div className="bg-white/95 rounded-2xl p-5 border border-red-100 shadow-xs space-y-4">
-              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-                <div className="space-y-1.5 flex-1">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <h3 className="text-base font-extrabold text-gray-900 flex items-center gap-2">
-                      <span className="material-symbols-outlined text-red-600 text-lg">bolt</span>
-                      <span>{platformSlot.name}</span>
-                    </h3>
-                    {isRegOpen && !isStoreFull && (
-                      <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300 text-[10.5px] font-bold flex items-center gap-1">
-                        <span className="w-2 h-2 rounded-full bg-emerald-600 animate-ping"></span>
-                        ĐANG MỞ ĐĂNG KÝ
-                      </span>
-                    )}
-                    {isRegOpen && isStoreFull && (
-                      <span className="px-2.5 py-0.5 rounded-full bg-rose-100 text-rose-800 border border-rose-300 text-[10.5px] font-bold flex items-center gap-1">
-                        <span className="material-symbols-outlined text-xs">lock</span>
-                        ĐÃ ĐỦ SỐ LƯỢNG SHOP ({maxStores}/{maxStores})
-                      </span>
-                    )}
-                    {isTeaser && (
-                      <span className="px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300 text-[10.5px] font-bold flex items-center gap-1">
-                        <span className="material-symbols-outlined text-xs animate-spin">hourglass_top</span>
-                        ĐÃ ĐÓNG ĐĂNG KÝ - ĐANG CÔNG BỐ TRƯỚC
-                      </span>
-                    )}
-                    {isSaleLive && (
-                      <span className="px-2.5 py-0.5 rounded-full bg-rose-600 text-white text-[10.5px] font-bold flex items-center gap-1 shadow-xs animate-pulse">
-                        <span className="material-symbols-outlined text-xs">local_fire_department</span>
-                        ĐANG MỞ BÁN 
-                      </span>
-                    )}
-                    {isRegUpcoming && (
-                      <span className="px-2.5 py-0.5 rounded-full bg-gray-100 text-gray-700 border border-gray-300 text-[10.5px] font-bold">
-                        SẮP MỞ ĐĂNG KÝ
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-xs text-gray-600">
-                    {platformSlot.description || 'Tham gia cùng hàng ngàn độc giả săn sách giá sốc trong sự kiện Flash Sale quy mô toàn sàn!'}
-                  </p>
-                </div>
-
-                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 shrink-0">
-                  {isRegOpen && (
-                    <div className="px-3.5 py-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-mono text-center">
-                      <span className="text-[10px] text-amber-700 block uppercase font-sans font-bold">Hạn Chót Đăng Ký</span>
-                      <span className="font-black text-sm text-red-600">{formatCountdown(regRemainingSeconds)}</span>
-                    </div>
-                  )}
-                  {isTeaser && (
-                    <div className="px-3.5 py-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-mono text-center">
-                      <span className="text-[10px] text-amber-700 block uppercase font-sans font-bold">Mở Bán Chính Thức Sau</span>
-                      <span className="font-black text-sm text-red-600">{formatCountdown(startRemainingSeconds)}</span>
-                    </div>
-                  )}
-
-                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
-                    {isStoreParticipating ? (
-                      <>
-                        <button
-                          type="button"
-                          disabled
-                          className="px-4 py-2.5 rounded-xl font-bold text-xs bg-gray-100 text-gray-500 border border-gray-200 cursor-not-allowed shadow-none flex items-center justify-center gap-1.5"
-                        >
-                          <span className="material-symbols-outlined text-sm">lock</span>
-                          <span> Đã Đăng Ký Tham Gia</span>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => setViewPlatformDetailSlot(platformSlot)}
-                          className="px-4 py-2.5 rounded-xl font-bold text-xs bg-gradient-to-r from-emerald-600 to-teal-700 hover:from-emerald-700 hover:to-teal-800 text-white shadow-sm flex items-center justify-center gap-1.5 transition-all cursor-pointer hover:scale-[1.02]"
-                        >
-                          <span className="material-symbols-outlined text-sm">visibility</span>
-                          <span>🔍 Xem Chi Tiết ({platformRegisteredMyItems.length} Sách)</span>
-                        </button>
-                      </>
-                    ) : (
-                      <button
-                        type="button"
-                        disabled={!platformEligibility.eligible ? false : (!isRegOpen || isStoreFull)}
-                        onClick={() => {
-                          if (!platformEligibility.eligible) {
-                            showToast(platformEligibility.reason || 'Gian hàng không đủ điều kiện tham gia Flash Sale Sàn do Sao Quả Tạ!', 'error');
-                            setPolicyActiveTab('APPEALS');
-                            setIsPolicyModalOpen(true);
-                            return;
-                          }
-                          handleOpenRegisterForSlot(platformSlot.id);
-                        }}
-                        className={`px-5 py-2.5 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 transition-all shadow-xs ${
-                          !platformEligibility.eligible
-                            ? 'bg-rose-100 hover:bg-rose-200 text-rose-800 border border-rose-300 cursor-pointer animate-pulse'
-                            : !isRegOpen || isStoreFull
-                            ? 'bg-gray-200 text-gray-400 border border-gray-300 cursor-not-allowed'
-                            : 'bg-[#ac2c19] hover:bg-[#8f2415] text-white cursor-pointer hover:scale-[1.02]'
-                        }`}
-                      >
-                        <span className="material-symbols-outlined text-sm">
-                          {!platformEligibility.eligible ? 'gavel' : !isRegOpen || isStoreFull ? 'lock' : 'bolt'}
-                        </span>
-                        <span>
-                          {!platformEligibility.eligible
-                            ? ' Tạm Khóa (Sao Quả Tạ >= 3)'
-                            : isStoreFull
-                            ? `Đã Đủ Số Lượng Shop (${maxStores}/${maxStores})`
-                            : isTeaser
-                            ? 'Đã Đóng Cổng Đăng Ký'
-                            : isSaleLive
-                            ? 'Đã Hết Hạn Đăng Ký'
-                            : ' Đăng Ký Tham Gia Sàn Ngay'}
-                        </span>
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              {/* Progress and Timelines */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-3 border-t border-gray-100">
-                {/* Store Limit Quota Progress */}
-                <div className="p-3 bg-gray-50/80 rounded-xl border border-gray-200/70 space-y-2">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-bold text-gray-700 flex items-center gap-1">
-                      <span className="material-symbols-outlined text-sm text-emerald-700">storefront</span>
-                      <span>Tiến Độ Cửa Hàng Tham Gia:</span>
-                    </span>
-                    <span className="font-mono font-black text-gray-900">
-                      {participatingCount} / {maxStores} Shop (Tối thiểu: {minStores} Shop)
-                    </span>
-                  </div>
-                  <div className="w-full h-2.5 bg-gray-200 rounded-full overflow-hidden">
-                    <div
-                      className={`h-full transition-all duration-500 rounded-full ${
-                        isStoreFull ? 'bg-rose-500' : progressPct >= 70 ? 'bg-amber-500' : 'bg-emerald-500'
-                      }`}
-                      style={{ width: `${progressPct}%` }}
-                    ></div>
-                  </div>
-                  <div className="flex items-center justify-between text-[10.5px] text-gray-500">
-                    <span>{isStoreFull ? 'Đã đạt giới hạn tối đa' : `Còn lại ${Math.max(0, maxStores - participatingCount)} suất đăng ký`}</span>
-                    <span>{progressPct}% Quota</span>
-                  </div>
-                </div>
-
-                {/* Timelines Info */}
-                <div className="p-3 bg-gray-50/80 rounded-xl border border-gray-200/70 text-xs space-y-1.5 font-mono">
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span className="text-gray-500 font-sans font-medium">Thời gian mở đăng ký:</span>
-                    <strong className="text-gray-800">
-                      {new Date(regStart).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })} - {new Date(regEnd).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' })}
-                    </strong>
-                  </div>
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span className="text-gray-500 font-sans font-medium">Thời gian mở bán:</span>
-                    <strong className="text-red-700">
-                      {new Date(startAt).toLocaleString('vi-VN')} - {new Date(endAt).toLocaleString('vi-VN')}
-                    </strong>
-                  </div>
-                </div>
-              </div>
-            </div>
-          );
-        })() : (
-          <div className="p-6 bg-white/80 rounded-2xl border border-amber-200/60 text-center space-y-1.5">
-            <span className="material-symbols-outlined text-3xl text-amber-500">notifications_active</span>
-            <h4 className="text-xs sm:text-sm font-bold text-gray-800">
+        {platformSlot ? (
+          <PlatformSlotCountdownCard
+            platformSlot={platformSlot}
+            platformEligibility={platformEligibility}
+            platformRegisteredMyItems={platformRegisteredMyItems}
+            setViewPlatformDetailSlot={setViewPlatformDetailSlot}
+            showToast={showToast}
+            setPolicyActiveTab={setPolicyActiveTab}
+            setIsPolicyModalOpen={setIsPolicyModalOpen}
+            handleOpenRegisterForSlot={handleOpenRegisterForSlot}
+            formatCountdown={formatCountdown}
+          />
+        ) : (
+          <div className="py-8 px-4 text-center space-y-1.5">
+            <span className="material-symbols-outlined text-2xl text-slate-300">event_available</span>
+            <p className="text-xs font-semibold text-slate-700">
               Hiện tại chưa có đợt Flash Sale toàn sàn nào mở đăng ký
-            </h4>
-            <p className="text-[11px] text-gray-500 max-w-lg mx-auto">
-              Ban Quản Trị Sàn sẽ thông báo khi có đợt khuyến mãi giờ vàng mới. Bạn có thể tự tạo đợt Flash Sale riêng của Shop bằng nút " Tạo Flash Sale & Đăng Ký Sách" ở phía trên.
+            </p>
+            <p className="text-[11px] text-slate-400 max-w-md mx-auto leading-relaxed">
+              Ban Quản Trị Sàn sẽ thông báo khi có đợt mới. Bạn có thể tự tạo đợt Flash Sale riêng của Shop bằng nút &quot;Tạo Flash Sale &amp; Đăng Ký Sách&quot; ở trên.
             </p>
           </div>
         )}
@@ -1706,11 +2334,10 @@ export function SellerFlashSaleView() {
                   <button
                     type="button"
                     onClick={() => setSlotMode('CUSTOM')}
-                    className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-                      slotMode === 'CUSTOM'
-                        ? 'bg-white text-orange-600 shadow-xs ring-1 ring-orange-400/30'
-                        : 'text-gray-600 hover:text-gray-900'
-                    }`}
+                    className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${slotMode === 'CUSTOM'
+                      ? 'bg-white text-orange-600 shadow-xs ring-1 ring-orange-400/30'
+                      : 'text-gray-600 hover:text-gray-900'
+                      }`}
                   >
                     <span className="material-symbols-outlined text-sm">tune</span>
                     <span>Tự Tạo Giờ Riêng</span>
@@ -1718,11 +2345,10 @@ export function SellerFlashSaleView() {
                   <button
                     type="button"
                     onClick={() => setSlotMode('EXISTING')}
-                    className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-                      slotMode === 'EXISTING'
-                        ? 'bg-white text-orange-600 shadow-xs ring-1 ring-orange-400/30'
-                        : 'text-gray-600 hover:text-gray-900'
-                    }`}
+                    className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${slotMode === 'EXISTING'
+                      ? 'bg-white text-orange-600 shadow-xs ring-1 ring-orange-400/30'
+                      : 'text-gray-600 hover:text-gray-900'
+                      }`}
                   >
                     <span className="material-symbols-outlined text-sm">event_available</span>
                     <span>Chọn Khung Giờ Sàn ({slots.length})</span>
@@ -1780,7 +2406,7 @@ export function SellerFlashSaleView() {
                             onClick={handleSetStartNow}
                             className="text-[10px] text-orange-600 hover:text-orange-700 font-bold underline cursor-pointer"
                           >
-                            ⏳ Sau 2 phút
+                            ⏳ Sau 1 giờ
                           </button>
                         )}
                       </div>
@@ -2017,25 +2643,23 @@ export function SellerFlashSaleView() {
                     <div className="flex gap-1 ml-auto">
                       {isPlatformScope ? (
                         <span className="text-[10px] px-2 py-1 rounded-md font-bold bg-blue-100 text-blue-800 border border-blue-200">
-                           Max {platformMaxPerUser}
+                          Max {platformMaxPerUser}
                         </span>
                       ) : (
                         <>
                           <button
                             type="button"
                             onClick={() => handleApplyBulkMaxPerUser(1)}
-                            className={`text-[10px] px-2 py-1 rounded-md font-bold transition-colors cursor-pointer ${
-                              bulkMaxPerUser === '1' ? 'bg-orange-600 text-white' : 'bg-gray-100 text-gray-700'
-                            }`}
+                            className={`text-[10px] px-2 py-1 rounded-md font-bold transition-colors cursor-pointer ${bulkMaxPerUser === '1' ? 'bg-orange-600 text-white' : 'bg-gray-100 text-gray-700'
+                              }`}
                           >
                             Max 1
                           </button>
                           <button
                             type="button"
                             onClick={() => handleApplyBulkMaxPerUser(2)}
-                            className={`text-[10px] px-2 py-1 rounded-md font-bold transition-colors cursor-pointer ${
-                              bulkMaxPerUser === '2' ? 'bg-orange-600 text-white' : 'bg-gray-100 text-gray-700'
-                            }`}
+                            className={`text-[10px] px-2 py-1 rounded-md font-bold transition-colors cursor-pointer ${bulkMaxPerUser === '2' ? 'bg-orange-600 text-white' : 'bg-gray-100 text-gray-700'
+                              }`}
                           >
                             Max 2
                           </button>
@@ -2095,6 +2719,7 @@ export function SellerFlashSaleView() {
                     <option value="ALL">Tất cả định dạng</option>
                     <option value="PHYSICAL">Sách giấy</option>
                     <option value="DIGITAL">Sách điện tử Ebook</option>
+                    <option value="BOTH">Combo Hybrid (Cả 2)</option>
                   </select>
                 </div>
               </div>
@@ -2131,232 +2756,20 @@ export function SellerFlashSaleView() {
                         </td>
                       </tr>
                     ) : (
-                      studioBooks.map((book) => {
-                        const orig = Number(book.price || 0);
-                        const defaultSale = isPlatformScope
-                          ? Math.max(1, Math.round(orig * (1 - platformDiscountPercent / 100)))
-                          : Math.round(orig * 0.7);
-                        const defaultMaxUser = isPlatformScope ? platformMaxPerUser : 1;
-
-                        const config = bookConfigMap[book.id] || {
-                          book,
-                          isSelected: false,
-                          salePrice: defaultSale,
-                          stock: 10,
-                          maxPerUser: defaultMaxUser,
-                        };
-                        const sale = isPlatformScope ? defaultSale : config.salePrice;
-                        const disc = isPlatformScope ? platformDiscountPercent : (orig > 0 && sale > 0 && sale < orig ? Math.round(((orig - sale) / orig) * 100) : 0);
-                        const avail = Number((book as any).available ?? book.physicalDetails?.stock ?? (book as any).stock ?? 20);
-
-                        const conflictInfo = bookConflictMap.get(book.id);
-                        const isConflicted = Boolean(conflictInfo?.hasConflict);
-
-                        // 30-Day Anti-Fake-Discount & Pricing Guard
-                        const lowest30d = (book as any).lowestPrice30Days || Math.round(orig * 0.95);
-                        const antiFakeValidation = sellerPenaltyService.validateBookForFlashSale(
-                          orig,
-                          sale,
-                          lowest30d,
-                          isPlatformScope ? platformDiscountPercent : 10
-                        );
-
-                        return (
-                          <tr
-                            key={book.id}
-                            className={`transition-colors ${
-                              isConflicted
-                                ? 'bg-gray-100/60 opacity-60'
-                                : config.isSelected
-                                ? 'bg-orange-50/50 hover:bg-orange-50/80 font-medium'
-                                : 'hover:bg-gray-50/60'
-                            }`}
-                          >
-                            <td className="py-2.5 px-3 text-center">
-                              <input
-                                type="checkbox"
-                                checked={config.isSelected}
-                                disabled={isConflicted}
-                                onChange={() => handleToggleSelectBook(book.id)}
-                                title={
-                                  isConflicted
-                                    ? `Cuốn sách này đang tham gia đợt "${conflictInfo?.conflictSessionName}" (${conflictInfo?.conflictScope === 'PLATFORM' ? 'Flash Sale Sàn' : 'Flash Sale Shop'}) trong cùng khung giờ`
-                                    : undefined
-                                }
-                                className="w-4 h-4 rounded text-orange-600 focus:ring-orange-500 cursor-pointer disabled:cursor-not-allowed disabled:opacity-40"
-                              />
-                            </td>
-
-                            <td className="py-2.5 px-3">
-                              <div className="flex items-center gap-2.5">
-                                <img
-                                  src={book.coverImage || book.coverUrl || (book as any).cover || 'https://images.unsplash.com/photo-1544947950-fa07a98d237f?auto=format&fit=crop&w=200&q=80'}
-                                  alt={book.title}
-                                  className="w-8 h-11 object-cover rounded-md border border-gray-200 shadow-2xs shrink-0"
-                                />
-                                <div className="min-w-0">
-                                  <div className="font-bold text-gray-900 line-clamp-1">{book.title}</div>
-                                  <div className="text-[10px] text-gray-500">
-                                    {book.author?.name || (book as any).author || 'Tác giả'} •{' '}
-                                    <span className="text-gray-400">{book.category?.name || 'Chung'}</span>
-                                  </div>
-                                  {isConflicted && (
-                                    <span
-                                      title={`Đang tham gia "${conflictInfo?.conflictSessionName}"`}
-                                      className={`inline-flex items-center gap-1 text-[9.5px] font-bold px-1.5 py-0.5 rounded-md mt-0.5 ${
-                                        conflictInfo?.conflictScope === 'PLATFORM'
-                                          ? 'bg-rose-100 text-rose-800 border border-rose-200'
-                                          : 'bg-emerald-100 text-emerald-800 border border-emerald-200'
-                                      }`}
-                                    >
-                                      <span className="material-symbols-outlined text-[11px]">lock</span>
-                                      <span>
-                                        {conflictInfo?.conflictScope === 'PLATFORM'
-                                          ? 'Đang tham gia Flash Sale Sàn'
-                                          : 'Đang tham gia Flash Sale Shop'}
-                                      </span>
-                                    </span>
-                                  )}
-                                </div>
-                              </div>
-                            </td>
-
-                            <td className="py-2.5 px-3">
-                              {book.format === 'DIGITAL' ? (
-                                <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
-                                  <span className="material-symbols-outlined text-[12px]">bolt</span>
-                                  <span>Ebook DRM</span>
-                                </span>
-                              ) : book.format === 'BOTH' ? (
-                                <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-purple-50 text-purple-800 border border-purple-200">
-                                  <span className="material-symbols-outlined text-[12px]">auto_stories</span>
-                                  <span>Hybrid (Cả 2)</span>
-                                </span>
-                              ) : (
-                                <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
-                                  <span className="material-symbols-outlined text-[12px]">inventory_2</span>
-                                  <span>Sách Giấy</span>
-                                </span>
-                              )}
-                            </td>
-
-                            <td className="py-2.5 px-3 font-semibold text-gray-600">
-                              {avail} cuốn
-                            </td>
-
-                            <td className="py-2.5 px-3 font-bold text-gray-800">
-                              {orig.toLocaleString('vi-VN')} đ
-                            </td>
-
-                            <td className="py-2.5 px-3">
-                              {isPlatformScope ? (
-                                <div className="flex items-center gap-1.5">
-                                  <input
-                                    type="text"
-                                    value={`${sale.toLocaleString('vi-VN')} đ`}
-                                    disabled
-                                    className="w-28 px-2 py-1 bg-amber-50/70 border border-amber-300 rounded-lg text-xs font-mono font-bold text-red-700 cursor-not-allowed"
-                                  />
-                                  <span className="text-[10px] font-bold text-amber-800 bg-amber-100 px-1.5 py-0.5 rounded border border-amber-200 shrink-0">
-                                    Trợ giá
-                                  </span>
-                                </div>
-                              ) : (
-                                <input
-                                  type="number"
-                                  min={1000}
-                                  max={orig - 1}
-                                  value={config.salePrice || ''}
-                                  onChange={(e) =>
-                                    handleUpdateBookField(book.id, 'salePrice', Number(e.target.value))
-                                  }
-                                  disabled={!config.isSelected}
-                                  className="w-28 px-2 py-1 bg-white border border-gray-300 rounded-lg text-xs font-bold text-orange-700 outline-none focus:border-orange-500 disabled:opacity-50"
-                                />
-                              )}
-                            </td>
-
-                            <td className="py-2.5 px-3">
-                              {isPlatformScope ? (
-                                <span className="text-[10px] font-black px-2 py-0.5 rounded-md bg-rose-100 text-rose-800 border border-rose-200 whitespace-nowrap">
-                                   -{platformDiscountPercent}%
-                                </span>
-                              ) : (
-                                <span
-                                  className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md ${
-                                    disc >= 50
-                                      ? 'bg-red-100 text-red-700'
-                                      : disc >= 30
-                                      ? 'bg-orange-100 text-orange-700'
-                                      : disc > 0
-                                      ? 'bg-amber-100 text-amber-700'
-                                      : 'bg-gray-100 text-gray-500'
-                                  }`}
-                                >
-                                  -{disc}%
-                                </span>
-                              )}
-                            </td>
-
-                            <td className="py-2.5 px-3">
-                              <input
-                                type="number"
-                                min={1}
-                                max={avail || 999}
-                                value={config.stock || ''}
-                                onChange={(e) =>
-                                  handleUpdateBookField(book.id, 'stock', Number(e.target.value))
-                                }
-                                disabled={!config.isSelected}
-                                className="w-20 px-2 py-1 bg-white border border-gray-300 rounded-lg text-xs font-bold text-gray-900 outline-none focus:border-orange-500 disabled:opacity-50"
-                              />
-                            </td>
-
-                            <td className="py-2.5 px-3">
-                              {isPlatformScope ? (
-                                <span className="text-[10px] font-black px-2 py-0.5 rounded-md bg-blue-100 text-blue-800 border border-blue-200 whitespace-nowrap">
-                                   {platformMaxPerUser} cuốn
-                                </span>
-                              ) : (
-                                <select
-                                  value={config.maxPerUser || 1}
-                                  onChange={(e) =>
-                                    handleUpdateBookField(book.id, 'maxPerUser', Number(e.target.value))
-                                  }
-                                  disabled={!config.isSelected}
-                                  className="px-2 py-1 bg-white border border-gray-300 rounded-lg text-[11px] font-medium outline-none disabled:opacity-50"
-                                >
-                                  <option value="1">1 cuốn</option>
-                                  <option value="2">2 cuốn</option>
-                                  <option value="5">5 cuốn</option>
-                                </select>
-                              )}
-                            </td>
-
-                            <td className="py-2.5 px-3">
-                              <div className="flex flex-col gap-0.5">
-                                <div className="text-[10px] text-gray-500 font-mono">
-                                  Min 30d: <strong className="text-gray-800">{lowest30d.toLocaleString('vi-VN')} đ</strong>
-                                </div>
-                                {antiFakeValidation.isValid ? (
-                                  <span className="inline-flex items-center gap-1 text-[9px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200 w-fit">
-                                    <span className="material-symbols-outlined text-[10px]">verified</span>
-                                    <span>Hợp lệ (-{orig > 0 ? Math.round(((orig - sale) / orig) * 100) : 0}%)</span>
-                                  </span>
-                                ) : (
-                                  <span
-                                    title={antiFakeValidation.reason}
-                                    className="inline-flex items-center gap-1 text-[9px] font-bold text-rose-700 bg-rose-50 px-1.5 py-0.5 rounded border border-rose-200 w-fit"
-                                  >
-                                    <span className="material-symbols-outlined text-[10px]">warning</span>
-                                    <span>Cảnh báo giá ảo</span>
-                                  </span>
-                                )}
-                              </div>
-                            </td>
-                          </tr>
-                        );
-                      })
+                      studioBooks.map((book) => (
+                        <StudioBookRow
+                          key={book.id}
+                          book={book}
+                          config={bookConfigMap[book.id]}
+                          isPlatformScope={isPlatformScope}
+                          platformDiscountPercent={platformDiscountPercent}
+                          platformMaxPerUser={platformMaxPerUser}
+                          conflictInfo={bookConflictMap.get(book.id)}
+                          onToggleSelect={handleToggleSelectBook}
+                          onUpdateField={handleUpdateBookField}
+                          onUpdateTargetFormat={handleUpdateTargetFormat}
+                        />
+                      ))
                     )}
                   </tbody>
                 </table>
@@ -2398,19 +2811,19 @@ export function SellerFlashSaleView() {
                   }
                   className="px-6 py-2.5 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-600 hover:to-orange-700 disabled:opacity-50 text-white font-bold text-xs sm:text-sm shadow-md shadow-orange-500/20 flex items-center gap-2 transition-all cursor-pointer hover:scale-[1.02]"
                 >
-                  <span className="material-symbols-outlined text-base">
+                  <span className={`material-symbols-outlined text-base ${submitting ? 'animate-spin' : ''}`}>
                     {submitting ? 'progress_activity' : isPlatformScope && !platformEligibility.eligible ? 'gavel' : 'bolt'}
                   </span>
                   <span>
                     {submitting
                       ? 'Đang Đăng Ký...'
                       : slotMode === 'CUSTOM' && existingShopSlot
-                      ? 'Đã Có 1 Đợt Đang Hoạt Động'
-                      : isPlatformScope && !platformEligibility.eligible
-                      ? 'Khóa Đăng Ký (Sao Quả Tạ >= 3)'
-                      : isPlatformScope && selectedBooksList.length > penaltyProfile.maxBooksPerPlatformSlot
-                      ? `Vượt Quá Hạn Mức (${selectedBooksList.length}/${penaltyProfile.maxBooksPerPlatformSlot})`
-                      : `Xác Nhận Đăng Ký (${selectedBooksList.length} Sách)`}
+                        ? 'Đã Có 1 Đợt Đang Hoạt Động'
+                        : isPlatformScope && !platformEligibility.eligible
+                          ? 'Khóa Đăng Ký (Sao Quả Tạ >= 3)'
+                          : isPlatformScope && selectedBooksList.length > penaltyProfile.maxBooksPerPlatformSlot
+                            ? `Vượt Quá Hạn Mức (${selectedBooksList.length}/${penaltyProfile.maxBooksPerPlatformSlot})`
+                            : `Xác Nhận Đăng Ký (${selectedBooksList.length} Sách)`}
                   </span>
                 </button>
               </div>
@@ -2424,8 +2837,8 @@ export function SellerFlashSaleView() {
         <SellerFilterTabs
           tabs={[
             { key: 'ALL', label: 'Tất Cả Khung Giờ' },
-            { key: 'ACTIVE', label: 'Đang Mở Bán ' },
-            { key: 'ENDED', label: 'Đã Kết Thúc 🏁' },
+            { key: 'ACTIVE', label: 'Đang Mở Bán' },
+            { key: 'ENDED', label: 'Đã Kết Thúc' },
           ]}
           activeTab={activeTab}
           onChange={(tab) => setActiveTab(tab)}
@@ -2445,506 +2858,81 @@ export function SellerFlashSaleView() {
         </div>
       </div>
 
-      {/* 6. High-Detail Session-Based Flash Sale Accordions & Tables */}
-      <div className="space-y-6 w-full max-w-full min-w-0">
-        {loading ? (
-          <div className="bg-white rounded-3xl p-12 text-center text-gray-400 border border-gray-100 shadow-xs">
-            <span className="material-symbols-outlined text-3xl animate-spin text-orange-500 mb-2">
-              progress_activity
-            </span>
-            <div className="font-medium text-sm">Đang tải chi tiết các phiên Flash Sale...</div>
-          </div>
-        ) : groupedSessions.length === 0 ? (
-          <div className="bg-white rounded-3xl p-12 text-center text-gray-400 border border-gray-100 shadow-xs">
-            <span className="material-symbols-outlined text-4xl text-gray-300 mb-2">
-              bolt
-            </span>
-            <div className="font-bold text-gray-700 text-sm">Chưa có dữ liệu Flash Sale trong mục này</div>
-            <p className="text-xs text-gray-400 mt-1">Bấm nút "Đăng Ký Sách Hàng Loạt" ở trên để đưa sách tham gia giờ vàng.</p>
-          </div>
-        ) : (
-          paginatedSessions.map(({ slot, items }) => {
-            const now = Date.now();
-            const startsAt = new Date(slot.startsAt || 0).getTime();
-            const endsAt = new Date(slot.endsAt || 0).getTime();
-            const isEnded = (endsAt > 0 && endsAt < now) || slot.status === 'ENDED';
-            const isActive = !isEnded && ((now >= startsAt && now <= endsAt) || slot.status === 'ACTIVE');
-            const isScheduled = !isEnded && !isActive;
-
-            const startTimeStr = new Date(slot.startsAt).toLocaleTimeString('vi-VN', {
-              hour: '2-digit',
-              minute: '2-digit',
-            });
-            const endTimeStr = new Date(slot.endsAt).toLocaleTimeString('vi-VN', {
-              hour: '2-digit',
-              minute: '2-digit',
-            });
-            const dateStr = new Date(slot.startsAt).toLocaleDateString('vi-VN', {
-              day: '2-digit',
-              month: '2-digit',
-              year: 'numeric',
-            });
-
-            const sessionTotalSold = items.reduce((s, i) => s + Number(i.sold || 0), 0);
-            const sessionTotalStock = items.reduce((s, i) => s + Number(i.stock || 0), 0);
-            const sessionRevenue = items.reduce((s, i) => s + Number(i.sold || 0) * Number(i.salePrice || 0), 0);
-
-            return (
-              <div
-                key={slot.id}
-                className={`w-full max-w-full min-w-0 bg-white rounded-3xl border transition-all overflow-hidden shadow-xs ${
-                  isActive
-                    ? 'border-orange-500/40 ring-2 ring-orange-500/10'
-                    : isScheduled
-                    ? 'border-blue-200'
-                    : 'border-gray-200 opacity-80'
-                }`}
-              >
-                {/* Session Header Card */}
-                <div
-                  className={`p-5 sm:p-6 border-b flex flex-col lg:flex-row lg:items-center justify-between gap-4 ${
-                    isActive
-                      ? 'bg-gradient-to-r from-orange-500/15 via-amber-500/10 to-red-500/5 border-orange-500/20'
-                      : isScheduled
-                      ? 'bg-gradient-to-r from-blue-500/10 via-indigo-500/5 to-slate-50 border-blue-100'
-                      : 'bg-gray-50 border-gray-200'
-                  }`}
-                >
-                  <div className="flex items-start sm:items-center gap-3.5">
-                    <div
-                      className={`w-12 h-12 rounded-2xl flex items-center justify-center font-bold text-white shadow-md shrink-0 ${
-                        isActive
-                          ? 'bg-gradient-to-br from-orange-500 to-red-600 shadow-orange-500/30 animate-pulse'
-                          : isScheduled
-                          ? 'bg-gradient-to-br from-blue-600 to-indigo-700 shadow-blue-500/20'
-                          : 'bg-gray-500 shadow-none'
-                      }`}
-                    >
-                      <span className="material-symbols-outlined text-2xl">
-                        {isActive ? 'local_fire_department' : isScheduled ? 'alarm_on' : 'check_circle'}
-                      </span>
-                    </div>
-
-                    <div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h3 className="font-title-md text-base sm:text-lg font-black text-gray-900">
-                          {slot.name}
-                        </h3>
-
-                        <span
-                          className={`text-[10px] font-black px-2.5 py-0.5 rounded-full uppercase tracking-wider inline-flex items-center gap-1 ${
-                            isActive
-                              ? 'bg-orange-600 text-white animate-pulse'
-                              : isScheduled
-                              ? 'bg-blue-600 text-white'
-                              : 'bg-gray-200 text-gray-700'
-                          }`}
-                        >
-                          <span className="material-symbols-outlined text-xs">
-                            {isActive ? 'bolt' : isScheduled ? 'schedule' : 'done'}
-                          </span>
-                          {isActive ? 'ĐANG MỞ BÁN' : isScheduled ? 'SẮP DIỄN RA' : 'ĐÃ KẾT THÚC'}
-                        </span>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-gray-500 mt-1 font-medium">
-                        <span className="flex items-center gap-1 text-gray-700 font-bold">
-                          <span className="material-symbols-outlined text-sm text-gray-400">schedule</span>
-                          <span>{startTimeStr} - {endTimeStr}</span>
-                          <span className="text-gray-400 font-normal">({dateStr})</span>
-                        </span>
-
-                        <span>•</span>
-                        <span>{slot.description || 'Khung giờ giá sốc chính thức của Sàn HuKi'}</span>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Session Metrics & Actions */}
-                  <div className="flex flex-wrap items-center gap-3 sm:gap-4 self-start lg:self-auto">
-                    {/* Stat Badges */}
-                    <div className="flex items-center gap-2 text-xs">
-                      <div className="px-3 py-1.5 rounded-xl bg-white/80 border border-gray-200 shadow-2xs">
-                        <span className="text-gray-400 font-medium">Sách: </span>
-                        <strong className="text-gray-900 font-black">{items.length}</strong>
-                      </div>
-
-                      <div className="px-3 py-1.5 rounded-xl bg-white/80 border border-gray-200 shadow-2xs">
-                        <span className="text-gray-400 font-medium">Đã bán: </span>
-                        <strong className="text-emerald-700 font-black">{sessionTotalSold}</strong>
-                        <span className="text-gray-400">/{sessionTotalStock + sessionTotalSold}</span>
-                      </div>
-
-                      <div className="px-3 py-1.5 rounded-xl bg-white/80 border border-gray-200 shadow-2xs">
-                        <span className="text-gray-400 font-medium">Doanh thu: </span>
-                        <strong className="text-blue-700 font-black">{sessionRevenue.toLocaleString('vi-VN')} đ</strong>
-                      </div>
-                    </div>
-
-                    {!isEnded && (
-                      <button
-                        type="button"
-                        onClick={() => handleOpenRegisterForSlot(slot.id)}
-                        className="px-3.5 py-2 rounded-xl bg-orange-600 hover:bg-orange-700 text-white font-bold text-xs flex items-center gap-1.5 shadow-sm transition-transform hover:scale-105 cursor-pointer"
-                      >
-                        <span className="material-symbols-outlined text-sm">add_circle</span>
-                        <span>Thêm sách</span>
-                      </button>
-                    )}
-
-                    {(slot.scope === 'SHOP' || slot.storeId) && (
-                      <button
-                        type="button"
-                        disabled={deletingSlotId === slot.id}
-                        onClick={() => handleDeleteSlot(slot.id, slot.name)}
-                        className="px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 font-bold text-xs flex items-center gap-1 shadow-2xs transition-colors cursor-pointer"
-                        title="Xóa đợt Flash Sale này"
-                      >
-                        <span className="material-symbols-outlined text-sm">delete</span>
-                        <span className="hidden sm:inline">Xóa đợt</span>
-                      </button>
-                    )}
-                  </div>
+      {/* 6. Standardized GroupedDataTable Session Overview (BUG-056) */}
+      <div className="w-full max-w-full min-w-0">
+        <GroupedDataTable<FlashSaleSessionRow>
+          columns={sessionColumns}
+          data={sessionRows}
+          keyField="id"
+          loading={loading}
+          emptyTitle="Chưa có dữ liệu Flash Sale"
+          emptyMessage='Bấm nút "Tạo Flash Sale & Đăng Ký Sách" ở trên để tạo khung giờ riêng hoặc tham gia chiến dịch sàn.'
+          emptyIcon="bolt"
+          pagination={true}
+          expandable={true}
+          expandedRowRender={(row) => (
+            <div className="p-4 bg-slate-50/70 rounded-xl border border-slate-200/70 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-xs font-bold text-slate-800">
+                  Xem nhanh danh sách ấn phẩm ({row.items.length} sách)
                 </div>
-
-                {/* Session Table Container - 5 Gold Columns Chuẩn Hóa Không Cuộn Ngang */}
-                <div className="w-full overflow-hidden rounded-xl border border-gray-200">
-                  <table className="w-full text-left text-xs border-collapse">
-                    <thead className="bg-gray-50/95 text-gray-600 uppercase text-[10px] font-bold tracking-wider border-b border-gray-200">
-                      <tr>
-                        <th className="py-3 px-3 w-8"></th>
-                        <th className="py-3 px-3 min-w-[240px]">Sản Phẩm & Phân Loại</th>
-                        <th className="py-3 px-3 w-[180px]">Giá Flash Sale (-%)</th>
-                        <th className="py-3 px-3 w-[180px]">Tiến Độ Bán Hàng</th>
-                        <th className="py-3 px-3 w-[130px] text-center">Trạng Thái</th>
-                        <th className="py-3 px-4 w-[140px] text-right">Thao Tác</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-gray-100 text-gray-700">
-                      {items.length === 0 ? (
-                        <tr>
-                          <td colSpan={6} className="py-8 text-center text-gray-400 bg-gray-50/30">
-                            Chưa có cuốn sách nào của shop đăng ký trong khung giờ này.{' '}
-                            {!isEnded && (
-                              <button
-                                type="button"
-                                onClick={() => handleOpenRegisterForSlot(slot.id)}
-                                className="text-orange-600 font-bold hover:underline ml-1 cursor-pointer"
-                              >
-                                Bấm vào đây để thêm ngay
-                              </button>
-                            )}
-                          </td>
-                        </tr>
-                      ) : (
-                        items.map((item) => {
-                          const orig = Number(item.originalPrice || 0);
-                          const sale = Number(item.salePrice || 0);
-                          const disc = orig > 0 ? Math.round(((orig - sale) / orig) * 100) : 0;
-                          const savings = orig > sale ? orig - sale : 0;
-                          const sold = Number(item.sold || 0);
-                          const quota = Number(item.stock || 0);
-                          const totalAlloc = quota + sold;
-                          const percent = totalAlloc > 0 ? Math.round((sold / totalAlloc) * 100) : 0;
-                          const revenue = sold * sale;
-                          const isSoldOut = quota <= 0 && sold > 0;
-                          const isEditing = editingRowId === item.id;
-                          const isCancellingThis = cancelCountdownState?.itemId === item.id;
-                          const isCountdownActive = isCancellingThis && (cancelCountdownState?.secondsLeft ?? 0) > 0;
-                          const isItemExpanded = !!expandedItemIds[item.id];
-
-                          return (
-                            <React.Fragment key={item.id}>
-                              <tr
-                                onClick={() => !isEditing && toggleExpandItem(item.id)}
-                                className={`transition-colors cursor-pointer ${
-                                  isEditing
-                                    ? 'bg-amber-50/60 ring-2 ring-amber-400/40'
-                                    : isItemExpanded
-                                    ? 'bg-orange-50/40'
-                                    : 'hover:bg-orange-50/20'
-                                }`}
-                              >
-                                {/* 0. Expand Arrow */}
-                                <td className="py-3 px-2 text-center align-middle" onClick={(e) => { e.stopPropagation(); toggleExpandItem(item.id); }}>
-                                  <button
-                                    type="button"
-                                    className="w-5 h-5 rounded text-gray-400 hover:text-orange-600 flex items-center justify-center transition-transform"
-                                  >
-                                    <span className={`material-symbols-outlined text-[16px] transition-transform duration-200 ${isItemExpanded ? 'rotate-90 text-orange-600' : ''}`}>
-                                      chevron_right
-                                    </span>
-                                  </button>
-                                </td>
-
-                                {/* 1. Sản Phẩm */}
-                                <td className="py-3 px-3 align-middle">
-                                  <div className="flex items-center gap-2.5">
-                                    <img
-                                      src={item.book?.coverImage || item.book?.coverUrl || (item.book as any)?.cover || 'https://images.unsplash.com/photo-1544947950-fa07a98d237f?auto=format&fit=crop&w=200&q=80'}
-                                      alt={item.book?.title || 'Book'}
-                                      className="w-9 h-12 object-cover rounded-lg border border-gray-200 shadow-2xs shrink-0"
-                                    />
-                                    <div className="min-w-0">
-                                      <div
-                                        className="font-bold text-gray-900 break-words line-clamp-2 leading-snug text-xs hover:text-orange-600 transition-colors"
-                                        title={item.book?.title || item.bookTitle}
-                                      >
-                                        {item.book?.title || item.bookTitle || 'Sách tham gia Flash Sale'}
-                                      </div>
-                                      <div className="text-[11px] text-gray-400 mt-0.5 truncate">
-                                        Tác giả: {item.book?.author || 'Tác giả'}
-                                      </div>
-                                    </div>
-                                  </div>
-                                </td>
-
-                                {/* 2. Giá Flash Sale */}
-                                <td className="py-3 px-3 align-middle">
-                                  {isEditing ? (
-                                    <div className="space-y-1" onClick={(e) => e.stopPropagation()}>
-                                      <div className="relative">
-                                        <input
-                                          type="number"
-                                          min={1000}
-                                          max={orig - 1}
-                                          value={editingRowData?.salePrice || ''}
-                                          onChange={(e) =>
-                                            setEditingRowData((prev) =>
-                                              prev ? { ...prev, salePrice: Number(e.target.value) } : null
-                                            )
-                                          }
-                                          className="w-28 pl-2 pr-6 py-1 bg-white border-2 border-orange-500 rounded-lg text-xs font-black text-orange-600 outline-none shadow-2xs"
-                                        />
-                                        <span className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[10px] font-bold text-gray-400">đ</span>
-                                      </div>
-                                      <div className="text-[10px] font-bold text-orange-600">
-                                        -{orig > 0 && editingRowData ? Math.round(((orig - editingRowData.salePrice) / orig) * 100) : 0}%
-                                      </div>
-                                    </div>
-                                  ) : (
-                                    <div className="flex flex-col gap-0.5">
-                                      <div className="flex items-center gap-1.5">
-                                        <span className="font-black text-orange-600 text-xs">
-                                          {sale.toLocaleString('vi-VN')} đ
-                                        </span>
-                                        <span className="text-[10px] font-black px-1.5 py-0.2 rounded bg-orange-100 text-orange-700 shrink-0">
-                                          -{disc}%
-                                        </span>
-                                      </div>
-                                      <div className="text-[10.5px] text-gray-400 line-through">
-                                        {orig.toLocaleString('vi-VN')} đ
-                                      </div>
-                                    </div>
-                                  )}
-                                </td>
-
-                                {/* 3. Tiến Độ Bán Hàng */}
-                                <td className="py-3 px-3 align-middle">
-                                  <div className="space-y-1">
-                                    <div className="flex justify-between text-[10px] font-bold">
-                                      <span className={sold > 0 ? 'text-orange-600' : 'text-gray-500'}>
-                                        Đã bán {sold} / {totalAlloc}
-                                      </span>
-                                      <span className="text-gray-400">{percent}%</span>
-                                    </div>
-                                    <div className="w-full bg-gray-200 rounded-full h-1.5 overflow-hidden">
-                                      <div
-                                        className={`h-1.5 rounded-full transition-all ${
-                                          percent >= 80
-                                            ? 'bg-gradient-to-r from-orange-500 to-red-600 animate-pulse'
-                                            : 'bg-gradient-to-r from-amber-400 to-orange-500'
-                                        }`}
-                                        style={{ width: `${Math.min(100, Math.max(percent, 0))}%` }}
-                                      />
-                                    </div>
-                                  </div>
-                                </td>
-
-                                {/* 4. Trạng Thái */}
-                                <td className="py-3 px-3 align-middle text-center">
-                                  {isSoldOut ? (
-                                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-red-100 text-red-700 uppercase">
-                                      CHÁY HÀNG
-                                    </span>
-                                  ) : isActive ? (
-                                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-orange-100 text-orange-700 uppercase inline-flex items-center gap-1">
-                                      <span className="w-1.5 h-1.5 rounded-full bg-orange-600 animate-ping"></span>
-                                      ĐANG BÁN
-                                    </span>
-                                  ) : isScheduled ? (
-                                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-100 text-blue-700 uppercase">
-                                      ĐÃ LÊN LỊCH
-                                    </span>
-                                  ) : (
-                                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-gray-100 text-gray-600 uppercase">
-                                      ĐÃ KẾT THÚC
-                                    </span>
-                                  )}
-                                </td>
-
-                                {/* 5. Thao Tác */}
-                                <td className="py-3 px-4 align-middle text-right" onClick={(e) => e.stopPropagation()}>
-                                  {isEditing ? (
-                                    <div className="inline-flex items-center gap-1.5 justify-end">
-                                      <button
-                                        type="button"
-                                        onClick={() => handleSaveInlineEdit(item.id)}
-                                        disabled={savingRowId === item.id}
-                                        className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-xs transition-colors cursor-pointer inline-flex items-center gap-1"
-                                      >
-                                        <span className="material-symbols-outlined text-sm">
-                                          {savingRowId === item.id ? 'progress_activity' : 'check'}
-                                        </span>
-                                        <span>Lưu</span>
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={handleCancelInlineEdit}
-                                        className="px-2 py-1 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-700 font-semibold text-xs transition-colors cursor-pointer"
-                                      >
-                                        Hủy
-                                      </button>
-                                    </div>
-                                  ) : isCountdownActive ? (
-                                    <div className="inline-flex items-center gap-1 justify-end animate-pulse">
-                                      <span className="text-[10px] font-bold text-red-600">
-                                        Hủy sau {cancelCountdownState?.secondsLeft ?? 0}s
-                                      </span>
-                                      <button
-                                        type="button"
-                                        onClick={handleAbortCancel}
-                                        className="px-2 py-0.5 rounded bg-emerald-600 text-white font-bold text-[10px] hover:bg-emerald-700 transition-colors cursor-pointer"
-                                      >
-                                        Hoàn tác
-                                      </button>
-                                    </div>
-                                  ) : (
-                                    <div className="inline-flex items-center gap-1 justify-end">
-                                      {!isEnded && (
-                                        <button
-                                          type="button"
-                                          onClick={() => handleStartInlineEdit(item)}
-                                          className="p-1 rounded-lg hover:bg-orange-100 text-gray-600 hover:text-orange-700 transition-colors cursor-pointer"
-                                          title="Sửa nhanh giá & quota"
-                                        >
-                                          <span className="material-symbols-outlined text-[16px]">edit</span>
-                                        </button>
-                                      )}
-                                      <button
-                                        type="button"
-                                        disabled={deletingSlotId === item.id}
-                                        onClick={() => handleInitiateCancel(item.id)}
-                                        className="p-1 rounded-lg hover:bg-red-100 text-gray-400 hover:text-red-600 transition-colors cursor-pointer"
-                                        title="Hủy khỏi Flash Sale"
-                                      >
-                                        <span className="material-symbols-outlined text-[16px]">delete</span>
-                                      </button>
-                                    </div>
-                                  )}
-                                </td>
-                              </tr>
-
-                              {/* Master-Detail Expandable Drawer */}
-                              {isItemExpanded && (
-                                <tr className="bg-orange-50/20">
-                                  <td colSpan={6} className="p-4 border-t border-b border-orange-200/70">
-                                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5 bg-white rounded-xl p-4 border border-orange-200/80 shadow-2xs">
-                                      {/* Card 1: Quota & Giới Hạn Mua */}
-                                      <div className="space-y-2 text-xs">
-                                        <div className="flex items-center gap-1.5 font-bold text-slate-800 text-[11px] uppercase tracking-wider border-b border-slate-100 pb-1.5">
-                                          <span className="material-symbols-outlined text-[15px] text-orange-600">inventory_2</span>
-                                          <span>Quota & Giới Hạn</span>
-                                        </div>
-                                        <div className="space-y-1 text-xs">
-                                          <div className="flex justify-between">
-                                            <span className="text-slate-500">Kho khả dụng:</span>
-                                            <span className="font-semibold text-slate-900">{item.book?.available ?? 20} cuốn</span>
-                                          </div>
-                                          <div className="flex justify-between">
-                                            <span className="text-slate-500">Quota mở bán:</span>
-                                            <span className="font-bold text-orange-600">{quota} cuốn</span>
-                                          </div>
-                                          <div className="flex justify-between">
-                                            <span className="text-slate-500">Giới hạn / khách:</span>
-                                            <span className="font-medium text-slate-800">Tối đa {item.maxPerUser || 1} cuốn</span>
-                                          </div>
-                                        </div>
-                                      </div>
-
-                                      {/* Card 2: Doanh Thu & Hiệu Quả */}
-                                      <div className="space-y-2 text-xs">
-                                        <div className="flex items-center gap-1.5 font-bold text-slate-800 text-[11px] uppercase tracking-wider border-b border-slate-100 pb-1.5">
-                                          <span className="material-symbols-outlined text-[15px] text-emerald-600">payments</span>
-                                          <span>Doanh Thu & Hiệu Suất</span>
-                                        </div>
-                                        <div className="space-y-1 text-xs">
-                                          <div className="flex justify-between">
-                                            <span className="text-slate-500">Doanh thu thu về:</span>
-                                            <span className="font-mono font-bold text-emerald-700">{revenue.toLocaleString('vi-VN')} đ</span>
-                                          </div>
-                                          <div className="flex justify-between">
-                                            <span className="text-slate-500">Tiết kiệm cho khách:</span>
-                                            <span className="font-mono font-semibold text-rose-600">{(savings * sold).toLocaleString('vi-VN')} đ</span>
-                                          </div>
-                                          <div className="flex justify-between">
-                                            <span className="text-slate-500">Tỷ lệ chốt đơn:</span>
-                                            <span className="font-bold text-slate-900">{percent}%</span>
-                                          </div>
-                                        </div>
-                                      </div>
-
-                                      {/* Card 3: Thao Tác & Trạng Thái */}
-                                      <div className="space-y-2 flex flex-col justify-between text-xs">
-                                        <div>
-                                          <div className="flex items-center gap-1.5 font-bold text-slate-800 text-[11px] uppercase tracking-wider border-b border-slate-100 pb-1.5">
-                                            <span className="material-symbols-outlined text-[15px] text-blue-600">info</span>
-                                            <span>Trạng Thái Phiên</span>
-                                          </div>
-                                          <p className="text-[11px] text-slate-500 mt-2">
-                                            {isSoldOut
-                                              ? 'Ấn phẩm đã bán hết toàn bộ Quota phân bổ.'
-                                              : isActive
-                                              ? 'Đang trong khung giờ vàng diễn ra sự kiện.'
-                                              : isScheduled
-                                              ? 'Đã chuẩn bị sẵn sàng mở bán khi đến giờ.'
-                                              : 'Khung giờ Flash Sale đã kết thúc.'}
-                                          </p>
-                                        </div>
-                                        <div className="pt-2">
-                                          {!isEnded && (
-                                            <button
-                                              type="button"
-                                              onClick={() => handleStartInlineEdit(item)}
-                                              className="w-full py-2 px-3 bg-orange-600 hover:bg-orange-700 text-white rounded-xl font-semibold text-xs transition-colors flex items-center justify-center gap-1 cursor-pointer shadow-xs"
-                                            >
-                                              <span className="material-symbols-outlined text-[15px]">edit</span>
-                                              <span>Chỉnh Sửa Giá & Quota</span>
-                                            </button>
-                                          )}
-                                        </div>
-                                      </div>
-                                    </div>
-                                  </td>
-                                </tr>
-                              )}
-                            </React.Fragment>
-                          );
-                        })
-                      )}
-                    </tbody>
-                  </table>                </div>
+                <Link
+                  href={`/seller/promotions/flash-sale/${row.slot.id}`}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-[#00875A] hover:underline"
+                >
+                  <span>Mở trang chi tiết &amp; chỉnh sửa đợt</span>
+                  <span className="material-symbols-outlined text-[15px]">arrow_forward</span>
+                </Link>
               </div>
-            );
-          })
-        )}
 
-        <SellerPagination
-          currentPage={currentPage}
-          totalPages={Math.ceil(groupedSessions.length / pageSize) || 1}
-          totalItems={groupedSessions.length}
-          pageSize={pageSize}
-          onPageChange={setCurrentPage}
+              {row.items.length === 0 ? (
+                <p className="text-xs text-slate-500">
+                  Chưa có sản phẩm nào trong khung giờ này. Vào trang chi tiết hoặc bấm &quot;Thêm sách&quot; để đăng ký.
+                </p>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                  {row.items.slice(0, 6).map((item) => {
+                    const orig = Number(item.originalPrice || item.book?.price || 0);
+                    const sale = Number(item.salePrice || 0);
+                    const sold = Number(item.sold || 0);
+                    const stock = Number(item.stock || 0);
+                    return (
+                      <div
+                        key={item.id}
+                        className="flex items-center justify-between gap-3 p-2.5 rounded-xl bg-white border border-slate-200/80 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <p className="font-semibold text-slate-900 truncate">
+                            {item.book?.title || item.bookTitle || 'Ấn phẩm HUKI'}
+                          </p>
+                          <p className="text-[11px] text-slate-500 font-mono mt-0.5">
+                            {sale.toLocaleString('vi-VN')} đ
+                            {orig > sale ? ` (gốc ${orig.toLocaleString('vi-VN')} đ)` : ''}
+                          </p>
+                        </div>
+                        <span className="text-[11px] font-mono text-slate-600 shrink-0">
+                          {sold}/{sold + stock}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {row.items.length > 6 && (
+                <p className="text-[11px] text-slate-500">
+                  Và {row.items.length - 6} sản phẩm khác —{' '}
+                  <Link
+                    href={`/seller/promotions/flash-sale/${row.slot.id}`}
+                    className="font-semibold text-[#00875A] hover:underline"
+                  >
+                    xem toàn bộ tại trang chi tiết
+                  </Link>
+                  .
+                </p>
+              )}
+            </div>
+          )}
         />
       </div>
 
@@ -3046,6 +3034,7 @@ export function SellerFlashSaleView() {
                                 <img
                                   src={item.book?.coverImage || item.book?.coverUrl || (item.book as any)?.cover || 'https://images.unsplash.com/photo-1544947950-fa07a98d237f?auto=format&fit=crop&w=200&q=80'}
                                   alt={item.book?.title || 'Book'}
+                                  referrerPolicy="no-referrer"
                                   className="w-10 h-14 object-cover rounded-lg border border-gray-200 shadow-2xs shrink-0"
                                 />
                                 <div className="min-w-0 max-w-[220px]">
@@ -3173,7 +3162,7 @@ export function SellerFlashSaleView() {
       {/* 6. SAO QUẢ TẠ TRANSPARENCY, ELIGIBILITY CRITERIA & APPEAL MODAL */}
       {isPolicyModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto animate-in fade-in duration-150">
-          <div className="bg-white rounded-3xl max-w-4xl w-full border border-gray-200 shadow-2xl flex flex-col max-h-[92vh] overflow-hidden animate-in zoom-in-95 duration-150">
+          <div className="bg-white rounded-3xl max-w-6xl w-full border border-gray-200 shadow-2xl flex flex-col max-h-[92vh] overflow-hidden animate-in zoom-in-95 duration-150">
             {/* Modal Header */}
             <div className="p-5 sm:p-6 bg-gradient-to-r from-amber-500/10 via-orange-500/5 to-rose-500/10 border-b border-gray-100 flex items-start justify-between gap-4">
               <div className="flex items-center gap-3.5">
@@ -3186,15 +3175,14 @@ export function SellerFlashSaleView() {
                       Quy Chế Sao Quả Tạ & Tiêu Chuẩn Tham Gia Flash Sale Sàn
                     </h2>
                     <span
-                      className={`text-[10px] font-black px-2.5 py-0.5 rounded-full ${
-                        penaltyProfile.tier === 'TIER_0_GOOD'
-                          ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
-                          : penaltyProfile.tier === 'TIER_1_WARNING'
+                      className={`text-[10px] font-black px-2.5 py-0.5 rounded-full ${penaltyProfile.tier === 'TIER_0_GOOD'
+                        ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                        : penaltyProfile.tier === 'TIER_1_WARNING'
                           ? 'bg-amber-100 text-amber-900 border border-amber-300'
                           : 'bg-rose-100 text-rose-800 border border-rose-300'
-                      }`}
+                        }`}
                     >
-                      Hiện tại: {penaltyProfile.penaltyPoints}/3 ★ ({PENALTY_TIER_CONFIG[penaltyProfile.tier].name})
+                      Hiện tại: {penaltyProfile.penaltyPoints}/3 ★ ({PENALTY_TIER_CONFIG[penaltyProfile.tier]?.name || penaltyProfile.tierLabel})
                     </span>
                   </div>
                   <p className="text-xs text-gray-600 mt-1">
@@ -3218,17 +3206,15 @@ export function SellerFlashSaleView() {
                 { id: 'CHECKLIST', label: '1. 5 Tiêu Chuẩn Vận Hành Sàn', icon: 'checklist' },
                 { id: 'TIERS', label: '2. Ma Trận Sao Quả Tạ (5 Cấp)', icon: 'stairs' },
                 { id: 'APPEALS', label: `3. Vi Phạm & Khiếu Nại (${penaltyProfile.violationHistory.length})`, icon: 'rate_review' },
-                { id: 'SIMULATOR', label: '4. 🧪 Trình Thử Nghiệm Sao Quả Tạ', icon: 'science' },
               ].map((tab) => (
                 <button
                   key={tab.id}
                   type="button"
                   onClick={() => setPolicyActiveTab(tab.id as any)}
-                  className={`px-4 py-2.5 rounded-t-xl text-xs font-bold flex items-center gap-2 border-b-2 transition-all cursor-pointer whitespace-nowrap ${
-                    policyActiveTab === tab.id
-                      ? 'border-orange-600 text-orange-600 bg-white shadow-2xs'
-                      : 'border-transparent text-gray-500 hover:text-gray-900 hover:bg-gray-100'
-                  }`}
+                  className={`px-4 py-2.5 rounded-t-xl text-xs font-bold flex items-center gap-2 border-b-2 transition-all cursor-pointer whitespace-nowrap ${policyActiveTab === tab.id
+                    ? 'border-orange-600 text-orange-600 bg-white shadow-2xs'
+                    : 'border-transparent text-gray-500 hover:text-gray-900 hover:bg-gray-100'
+                    }`}
                 >
                   <span className="material-symbols-outlined text-base">{tab.icon}</span>
                   <span>{tab.label}</span>
@@ -3243,16 +3229,14 @@ export function SellerFlashSaleView() {
                 <div className="space-y-5">
                   {/* Overall Status Banner */}
                   <div
-                    className={`p-4 rounded-2xl border flex items-start gap-3.5 ${
-                      eligibilityChecklist.isEligible
-                        ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                        : 'bg-rose-50 border-rose-200 text-rose-900'
-                    }`}
+                    className={`p-4 rounded-2xl border flex items-start gap-3.5 ${eligibilityChecklist.isEligible
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                      : 'bg-rose-50 border-rose-200 text-rose-900'
+                      }`}
                   >
                     <span
-                      className={`material-symbols-outlined text-2xl mt-0.5 shrink-0 ${
-                        eligibilityChecklist.isEligible ? 'text-emerald-600' : 'text-rose-600'
-                      }`}
+                      className={`material-symbols-outlined text-2xl mt-0.5 shrink-0 ${eligibilityChecklist.isEligible ? 'text-emerald-600' : 'text-rose-600'
+                        }`}
                     >
                       {eligibilityChecklist.isEligible ? 'check_circle' : 'cancel'}
                     </span>
@@ -3279,18 +3263,16 @@ export function SellerFlashSaleView() {
                     {eligibilityChecklist.items.map((item, idx) => (
                       <div
                         key={item.id}
-                        className={`p-4 rounded-2xl border transition-all ${
-                          item.passed
-                            ? 'bg-white border-gray-200 shadow-2xs'
-                            : 'bg-rose-50/50 border-rose-200 shadow-xs'
-                        }`}
+                        className={`p-4 rounded-2xl border transition-all ${item.passed
+                          ? 'bg-white border-gray-200 shadow-2xs'
+                          : 'bg-rose-50/50 border-rose-200 shadow-xs'
+                          }`}
                       >
                         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                           <div className="flex items-start gap-3">
                             <div
-                              className={`w-8 h-8 rounded-xl flex items-center justify-center font-bold text-xs shrink-0 mt-0.5 ${
-                                item.passed ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'
-                              }`}
+                              className={`w-8 h-8 rounded-xl flex items-center justify-center font-bold text-xs shrink-0 mt-0.5 ${item.passed ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'
+                                }`}
                             >
                               <span className="material-symbols-outlined text-base">
                                 {item.passed ? 'check' : 'close'}
@@ -3313,11 +3295,10 @@ export function SellerFlashSaleView() {
                               <span className="text-gray-400 font-normal">/ {item.benchmark}</span>
                             </div>
                             <span
-                              className={`text-[10.5px] font-black px-2.5 py-1 rounded-xl ${
-                                item.passed
-                                  ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
-                                  : 'bg-rose-100 text-rose-800 border border-rose-300 animate-pulse'
-                              }`}
+                              className={`text-[10.5px] font-black px-2.5 py-1 rounded-xl ${item.passed
+                                ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                                : 'bg-rose-100 text-rose-800 border border-rose-300 animate-pulse'
+                                }`}
                             >
                               {item.passed ? 'ĐẠT CHUẨN ✅' : 'CHƯA ĐẠT ❌'}
                             </span>
@@ -3347,15 +3328,15 @@ export function SellerFlashSaleView() {
                   </div>
 
                   {/* Tier Matrix Table */}
-                  <div className="border border-gray-200 rounded-2xl overflow-hidden shadow-2xs">
+                  <div className="border border-gray-200 rounded-2xl overflow-x-auto min-w-0 shadow-2xs">
                     <table className="w-full text-left text-xs">
-                      <thead className="bg-gray-50 text-gray-600 uppercase text-[10px] font-bold tracking-wider border-b border-gray-200">
+                      <thead className="bg-[#003B2B] text-white uppercase text-[10.5px] font-bold tracking-wider border-b border-[#00281D]">
                         <tr>
-                          <th className="py-2.5 px-3 text-white">Cấp Bậc</th>
-                          <th className="py-2.5 px-3 text-white">Điểm Sao</th>
-                          <th className="py-2.5 px-3 text-white">Quyền Lợi Flash Sale Sàn</th>
-                          <th className="py-2.5 px-3 text-white">Quyền Hiển Thị Tìm Kiếm</th>
-                          <th className="py-2.5 px-3 text-white">Thanh Toán & Rút Tiền</th>
+                          <th className="py-2.5 px-3">Cấp Bậc</th>
+                          <th className="py-2.5 px-3">Điểm Sao</th>
+                          <th className="py-2.5 px-3">Quyền Lợi Flash Sale Sàn</th>
+                          <th className="py-2.5 px-3">Quyền Hiển Thị Tìm Kiếm</th>
+                          <th className="py-2.5 px-3">Thanh Toán &amp; Rút Tiền</th>
                           <th className="py-3 px-4 text-center">Trạng Thái Shop</th>
                         </tr>
                       </thead>
@@ -3413,21 +3394,23 @@ export function SellerFlashSaleView() {
                               key={row.key}
                               className={`${row.bg} ${isCurrent ? 'ring-2 ring-orange-500 font-bold' : ''}`}
                             >
-                              <td className="py-3 px-4 font-bold text-gray-900 flex items-center gap-1.5">
-                                <span>{row.tier}</span>
-                                {isCurrent && (
-                                  <span className="text-[9.5px] px-2 py-0.5 rounded-full bg-orange-600 text-white font-extrabold uppercase">
-                                    Hiện Tại
-                                  </span>
-                                )}
+                              <td className="py-3.5 px-4 font-bold text-gray-900 whitespace-nowrap">
+                                <div className="flex items-center gap-2">
+                                  <span>{row.tier}</span>
+                                  {isCurrent && (
+                                    <span className="text-[10px] px-2 py-0.5 rounded-md bg-orange-600 text-white font-bold uppercase whitespace-nowrap">
+                                      Hiện Tại
+                                    </span>
+                                  )}
+                                </div>
                               </td>
-                              <td className="py-3 px-4 font-mono font-bold text-gray-800">{row.points}</td>
-                              <td className="py-3 px-4">{row.flashSale}</td>
-                              <td className="py-3 px-4">{row.search}</td>
-                              <td className="py-3 px-4">{row.wallet}</td>
-                              <td className="py-3 px-4 text-center">
+                              <td className="py-3.5 px-4 font-mono font-bold text-gray-800 whitespace-nowrap">{row.points}</td>
+                              <td className="py-3.5 px-4">{row.flashSale}</td>
+                              <td className="py-3.5 px-4">{row.search}</td>
+                              <td className="py-3.5 px-4">{row.wallet}</td>
+                              <td className="py-3.5 px-4 text-center whitespace-nowrap">
                                 {isCurrent ? (
-                                  <span className="text-xs text-orange-600 font-black">★ Đang Áp Dụng</span>
+                                  <span className="text-xs text-orange-600 font-bold whitespace-nowrap">★ Đang Áp Dụng</span>
                                 ) : (
                                   <span className="text-xs text-gray-400">-</span>
                                 )}
@@ -3473,11 +3456,10 @@ export function SellerFlashSaleView() {
                           return (
                             <div
                               key={item.id}
-                              className={`p-4 rounded-2xl border space-y-3 ${
-                                item.status === 'RESOLVED'
-                                  ? 'bg-gray-50/70 border-gray-200 opacity-75'
-                                  : 'bg-white border-rose-200 shadow-2xs'
-                              }`}
+                              className={`p-4 rounded-2xl border space-y-3 ${item.status === 'RESOLVED'
+                                ? 'bg-gray-50/70 border-gray-200 opacity-75'
+                                : 'bg-white border-rose-200 shadow-2xs'
+                                }`}
                             >
                               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-gray-100 pb-2.5">
                                 <div className="flex items-center gap-2 flex-wrap">
@@ -3555,7 +3537,7 @@ export function SellerFlashSaleView() {
                                         className="text-[10px] px-2 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold cursor-pointer transition-colors"
                                         title="Mô phỏng thao tác Admin HuKi chấp thuận khiếu nại"
                                       >
-                                         Demo Admin Duyệt
+                                        Demo Admin Duyệt
                                       </button>
                                       <button
                                         type="button"
@@ -3563,7 +3545,7 @@ export function SellerFlashSaleView() {
                                         className="text-[10px] px-2 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded-lg font-bold cursor-pointer transition-colors"
                                         title="Mô phỏng thao tác Admin HuKi từ chối khiếu nại"
                                       >
-                                         Demo Admin Từ Chối
+                                        Demo Admin Từ Chối
                                       </button>
                                     </div>
                                   )}
@@ -3646,145 +3628,6 @@ export function SellerFlashSaleView() {
                 </div>
               )}
 
-              {/* TAB 4: TRÌNH THỬ NGHIỆM SAO QUẢ TẠ */}
-              {policyActiveTab === 'SIMULATOR' && (
-                <div className="space-y-4">
-                  <div className="p-4 bg-purple-50 border border-purple-200 rounded-2xl flex items-start gap-3 text-purple-900">
-                    <span className="material-symbols-outlined text-purple-600 text-xl shrink-0 mt-0.5">
-                      science
-                    </span>
-                    <div className="text-xs space-y-1">
-                      <div className="font-extrabold text-purple-800">
-                        Phòng Thử Nghiệm Tình Huống Thời Gian Thực (Zero-F5 Simulation)
-                      </div>
-                      <p className="text-purple-700 leading-relaxed">
-                        Nhấn vào các nút bên dưới để mô phỏng ngay lập tức việc cộng điểm phạt, kích hoạt chế tài khóa Flash Sale Sàn (khi đạt từ 3 điểm trở lên), hoặc đặt lại điểm về 0 theo Quý. Toàn bộ giao diện Studio, bảng chọn sách, nút đăng ký và thông báo sẽ cập nhật tức thì qua <strong>SyncBus</strong> mà không cần tải lại trang.
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 pt-2">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        handleSimulateViolation(
-                          'NON_FULFILLMENT',
-                          1,
-                          'Hủy đơn hàng người mua do hết hàng trong kho (NFR vượt 5%)',
-                          'Mã đơn #HK-9921 bị hủy bởi người bán'
-                        )
-                      }
-                      className="p-3.5 rounded-2xl bg-white hover:bg-amber-50 border border-gray-200 hover:border-amber-300 text-left transition-all cursor-pointer shadow-2xs group"
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="font-bold text-xs text-gray-900 group-hover:text-amber-800">
-                          +1 Điểm: Hủy Đơn Hàng Hết Kho
-                        </span>
-                        <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">
-                          +1 Điểm
-                        </span>
-                      </div>
-                      <p className="text-[11px] text-gray-500 mt-1">
-                        Tỷ lệ đơn hàng không thành công NFR vượt ngưỡng 5%
-                      </p>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() =>
-                        handleSimulateViolation(
-                          'LATE_SHIPMENT',
-                          2,
-                          'Giao hàng cho đơn vị vận chuyển trễ hạn quy định (LSR vượt 10%)',
-                          '4 đơn hàng phát sinh quá 48h chưa bàn giao'
-                        )
-                      }
-                      className="p-3.5 rounded-2xl bg-white hover:bg-amber-50 border border-gray-200 hover:border-amber-300 text-left transition-all cursor-pointer shadow-2xs group"
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="font-bold text-xs text-gray-900 group-hover:text-amber-800">
-                          +2 Điểm: Giao Hàng Quá Hạn
-                        </span>
-                        <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">
-                          +2 Điểm
-                        </span>
-                      </div>
-                      <p className="text-[11px] text-gray-500 mt-1">
-                        Kích hoạt Cấp 1 (Cảnh Báo, giới hạn tối đa 3 sách/đợt Flash Sale Sàn)
-                      </p>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() =>
-                        handleSimulateViolation(
-                          'COPYRIGHT_VIOLATION',
-                          3,
-                          'Sách bị báo cáo nghi vấn vi phạm bản quyền / scan lậu',
-                          'Nhà xuất bản gửi công văn khiếu nại bản quyền số #CP-883'
-                        )
-                      }
-                      className="p-3.5 rounded-2xl bg-white hover:bg-rose-50 border border-gray-200 hover:border-rose-300 text-left transition-all cursor-pointer shadow-2xs group"
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="font-bold text-xs text-gray-900 group-hover:text-rose-800">
-                          +3 Điểm: Vi Phạm Bản Quyền Sách
-                        </span>
-                        <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-rose-100 text-rose-800">
-                          +3 Điểm </span>
-                      </div>
-                      <p className="text-[11px] text-gray-500 mt-1">
-                        Kích hoạt ngay Cấp 2: <strong>Khóa tham gia Flash Sale Sàn trong 28 ngày!</strong>
-                      </p>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() =>
-                        handleSimulateViolation(
-                          'PROMOTION_FRAUD',
-                          6,
-                          'Hành vi tăng giá niêm yết trước giờ mở bán để giả giảm giá sâu',
-                          'Audit bot phát hiện tăng giá 150% trước 24h'
-                        )
-                      }
-                      className="p-3.5 rounded-2xl bg-white hover:bg-purple-50 border border-gray-200 hover:border-purple-300 text-left transition-all cursor-pointer shadow-2xs group"
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="font-bold text-xs text-gray-900 group-hover:text-purple-800">
-                          +6 Điểm: Gian Lận Giá Ảo
-                        </span>
-                        <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-purple-100 text-purple-800">
-                          +6 Điểm 
-                        </span>
-                      </div>
-                      <p className="text-[11px] text-gray-500 mt-1">
-                        Kích hoạt Cấp 3: Giảm thứ hạng tìm kiếm & khóa toàn bộ khuyến mãi
-                      </p>
-                    </button>
-                  </div>
-
-                  <div className="p-4 bg-gray-50 rounded-2xl border border-gray-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 mt-2">
-                    <div>
-                      <div className="text-xs font-bold text-gray-900">
-                        Đặt Lại Điểm Phạt Về 0 (Quarterly Reset)
-                      </div>
-                      <p className="text-[11px] text-gray-500">
-                        Mô phỏng ngày đầu tiên của Quý mới để khôi phục quyền tham gia Flash Sale Sàn
-                      </p>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={handleSimulateResetQuarter}
-                      className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs cursor-pointer shadow-xs transition-colors flex items-center gap-1.5 shrink-0"
-                    >
-                      <span className="material-symbols-outlined text-sm">restart_alt</span>
-                      <span>Reset Về 0 Điểm Phạt</span>
-                    </button>
-                  </div>
-                </div>
-              )}
             </div>
 
             {/* Modal Footer */}
@@ -3803,6 +3646,45 @@ export function SellerFlashSaleView() {
           </div>
         </div>
       )}
+
+      <CountdownConfirmModal
+        isOpen={Boolean(deleteSlotModal)}
+        title="Xác nhận xóa đợt Flash Sale"
+        description={
+          <>
+            Bạn có chắc chắn muốn xóa đợt Flash Sale{' '}
+            <strong className="text-slate-900">
+              &ldquo;{deleteSlotModal?.name || 'này'}&rdquo;
+            </strong>
+            ? Toàn bộ sách đã đăng ký trong đợt này sẽ bị hủy và trở về giá niêm yết ban đầu.
+          </>
+        }
+        countdownSeconds={5}
+        confirmLabel="Xác nhận xóa"
+        loading={Boolean(deletingSlotId)}
+        onConfirm={handleConfirmDeleteSlot}
+        onCancel={() => !deletingSlotId && setDeleteSlotModal(null)}
+      />
+
+      <CountdownConfirmModal
+        isOpen={Boolean(endEarlySlotModal)}
+        title="Kết thúc sớm Flash Sale (5 phút)"
+        description={
+          <>
+            Khung giờ{' '}
+            <strong className="text-slate-900">
+              &ldquo;{endEarlySlotModal?.name || 'này'}&rdquo;
+            </strong>{' '}
+            đang diễn ra nên không thể xóa ngang. Hệ thống sẽ đóng phiên sau{' '}
+            <strong className="text-amber-700">5 phút</strong> và thông báo real-time để khách đang mua kịp hoàn tất đơn hàng.
+          </>
+        }
+        countdownSeconds={3}
+        confirmLabel="Kết thúc sau 5 phút"
+        loading={Boolean(endingEarlySlotId)}
+        onConfirm={handleConfirmEndEarlySlot}
+        onCancel={() => !endingEarlySlotId && setEndEarlySlotModal(null)}
+      />
     </div>
   );
 }

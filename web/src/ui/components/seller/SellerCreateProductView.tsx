@@ -10,6 +10,7 @@ import { businessApi } from '@/ui/api/businessApi';
 import { can, PERMISSIONS, PermissionKey } from '@/ui/utils/permissions';
 import { aiAudioService, AiAudioPlan } from '@/ui/services/aiAudioService';
 import { affiliateApi } from '@/lib/affiliate/affiliateApi';
+import { validateBookPricing } from '@/ui/utils/bookPricingValidation';
 
 // Slug Generator Utility
 function generateSlug(text: string) {
@@ -63,14 +64,13 @@ function SellerCreateProductContent({ initialFormat = 'BOTH' }: SellerCreateProd
   const [categories, setCategories] = useState<CategoryData[]>([]);
   const [authors, setAuthors] = useState<CatalogEntity[]>([]);
   const [publishers, setPublishers] = useState<CatalogEntity[]>([]);
+  const [issuingCompanies, setIssuingCompanies] = useState<CatalogEntity[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [activeSection, setActiveSection] = useState('sec-basic');
   const [errors, setErrors] = useState<Record<string, string>>({});
 
   // Category Logic: 'EXISTING' | 'CUSTOM'
   const [categoryMode, setCategoryMode] = useState<'EXISTING' | 'CUSTOM'>('EXISTING');
-  // Publisher Logic: 'SELF' | 'PARTNER'
-  const [publisherMode, setPublisherMode] = useState<'SELF' | 'PARTNER'>('SELF');
   // Author Logic: 'EXISTING' | 'CUSTOM'
   const [authorMode, setAuthorMode] = useState<'EXISTING' | 'CUSTOM'>('EXISTING');
   // SERP Preview Device: 'mobile' | 'desktop'
@@ -90,6 +90,7 @@ function SellerCreateProductContent({ initialFormat = 'BOTH' }: SellerCreateProd
     language: 'Tiếng Việt',
     publishDate: new Date().toISOString().split('T')[0],
     isbn: '',
+    publishingLicenseNumber: '',
     edition: '',
     pages: '',
     sku: '',
@@ -98,9 +99,11 @@ function SellerCreateProductContent({ initialFormat = 'BOTH' }: SellerCreateProd
     authorId: '',
     customAuthorName: '',
     authorName: '',
+    translatorName: '',
     publisherId: '',
+    issuingCompanyId: '',
     customPublisherName: '',
-    publisherName: currentBizName,
+    publisherName: '',
     coverUrl: '',
     physicalPrice: '',
     originalPrice: '',
@@ -139,23 +142,26 @@ function SellerCreateProductContent({ initialFormat = 'BOTH' }: SellerCreateProd
     }
   }, [pathname, searchParams]);
 
-  // Load categories, authors, publishers & AI audio plans from Backend
+  // Load categories, authors, publishers, issuing companies & AI audio plans from Backend
   useEffect(() => {
     const loadData = async () => {
       try {
-        const [categoryRes, authorRes, publisherRes, plans] = await Promise.all([
+        const [categoryRes, authorRes, publisherRes, issuingRes, plans] = await Promise.all([
           catalogApi.getCategories(),
           catalogApi.getAuthors(),
           catalogApi.getPublishers(),
+          catalogApi.getIssuingCompanies(),
           aiAudioService.getPlans().catch(() => []),
         ]);
         const categoryData = categoryRes.success && Array.isArray(categoryRes.data) ? categoryRes.data : [];
         const authorData = authorRes.success && Array.isArray(authorRes.data) ? authorRes.data : [];
         const publisherData = publisherRes.success && Array.isArray(publisherRes.data) ? publisherRes.data : [];
-        
+        const issuingData = issuingRes.success && Array.isArray(issuingRes.data) ? issuingRes.data : [];
+
         setCategories(categoryData);
         setAuthors(authorData);
         setPublishers(publisherData);
+        setIssuingCompanies(issuingData);
 
         const activePlans = plans.filter((p) => p.status === 'ACTIVE');
         setAiAudioPlans(activePlans);
@@ -163,13 +169,12 @@ function SellerCreateProductContent({ initialFormat = 'BOTH' }: SellerCreateProd
           const defaultPlan = activePlans.find((p) => p.price === 100000) || activePlans[0];
           setSelectedAiPlanId(defaultPlan.id);
         }
-        
+
         setForm(prev => ({
           ...prev,
           categoryId: prev.categoryId || '',
           authorId: prev.authorId || '',
           authorName: prev.authorName || '',
-          publisherName: currentBizName,
         }));
       } catch (err) {
         console.warn('Could not load catalog master data', err);
@@ -182,13 +187,19 @@ function SellerCreateProductContent({ initialFormat = 'BOTH' }: SellerCreateProd
   const handleFillDemoData = () => {
     setCategoryMode('EXISTING');
     setAuthorMode('EXISTING');
-    setPublisherMode('SELF');
+    const matchedPub = publishers.find(p => p.name.toLowerCase().includes('tổng hợp')) || publishers[0];
+    const matchedIssuing = issuingCompanies.find(c => c.name.toLowerCase().includes('first news'));
     setForm(prev => ({
       ...prev,
       title: 'Đắc Nhân Tâm – Nghệ Thuật Thu Phục Lòng Người',
       teaser: 'Tác phẩm kinh điển vượt thời gian về nghệ thuật giao tiếp và xây dựng các mối quan hệ bền vững.',
       description: 'Đắc Nhân Tâm là cuốn sách đầu tiên và hay nhất của mọi thời đại về nghệ thuật đối nhân xử thế, đem lại thành công và hạnh phúc cho hàng triệu độc giả trên toàn thế giới.',
       isbn: '978-604-58-1234-5',
+      publishingLicenseNumber: '2456/QĐ-NXBTH',
+      translatorName: 'Nguyễn Hiến Lê',
+      publisherId: matchedPub?.id || prev.publisherId,
+      publisherName: matchedPub?.name || prev.publisherName,
+      issuingCompanyId: matchedIssuing?.id || prev.issuingCompanyId,
       pages: '320',
       edition: 'Tái bản lần 1',
       coverUrl: 'https://lh3.googleusercontent.com/aida-public/AB6AXuBldhgYiC5r8pQXi4qeHSTCtWbbqbNG3on0MvhA1aDlNqhPWUc0vxDN66WP08gQOhujNyn9ioDRAdk0WMZ2kusBW1UaNz_drE-pr1z6kDX__xWCUYXEou-HgS4oTKLU_PdZUYQU71wmsMrkWVQ2QQQ9TpzYAwBodRXxIwHfqU3BdZALmt5R3bfLCpA0TV9C5YDY7LX8yfeFuJj3ZWernvxTjnpvNMG56GL6j2j-E-XC_WY454GWEaLicw',
@@ -486,7 +497,6 @@ function SellerCreateProductContent({ initialFormat = 'BOTH' }: SellerCreateProd
 
       setCategoryMode('EXISTING');
       setAuthorMode('CUSTOM');
-      setPublisherMode('SELF');
       setErrors({});
 
       showToast?.(` Trích xuất thành công: "${foundData.title}" (${foundData.source || 'Metadata'})! Đã điền tự động toàn bộ thông tin & ảnh bìa.`, 'success');
@@ -590,6 +600,29 @@ function SellerCreateProductContent({ initialFormat = 'BOTH' }: SellerCreateProd
     return null;
   }, [selectedFormat, form.physicalPrice, form.ebookPrice, form.comboPrice]);
 
+  // Cash Flow Breakdown Helper (Dự toán dòng tiền thực nhận ví người bán)
+  const cashFlowPreview = useMemo(() => {
+    let sellingPrice = 0;
+    if (selectedFormat === 'BOTH' && form.comboPrice) {
+      sellingPrice = Number(form.comboPrice);
+    } else if (selectedFormat === 'PHYSICAL' && form.physicalPrice) {
+      sellingPrice = Number(form.physicalPrice);
+    } else if (selectedFormat === 'DIGITAL' && form.ebookPrice) {
+      sellingPrice = Number(form.ebookPrice);
+    } else {
+      sellingPrice = Number(form.physicalPrice || form.ebookPrice || form.comboPrice || 0);
+    }
+    const feeRate = 0.05; // 5% phí sàn cố định HUKI
+    const platformFee = Math.round(sellingPrice * feeRate);
+    const sellerNet = Math.max(0, sellingPrice - platformFee);
+    return {
+      sellingPrice,
+      platformFee,
+      sellerNet,
+      platformFeeRatePercent: 5,
+    };
+  }, [selectedFormat, form.physicalPrice, form.ebookPrice, form.comboPrice]);
+
   const scrollToSection = (id: string) => {
     setActiveSection(id);
     const element = document.getElementById(id);
@@ -626,8 +659,13 @@ function SellerCreateProductContent({ initialFormat = 'BOTH' }: SellerCreateProd
       newErrors.customAuthorName = 'Vui lòng nhập tên tác giả.';
     }
 
-    if (publisherMode === 'PARTNER' && !form.publisherId && !form.customPublisherName?.trim()) {
-      newErrors.publisherId = 'Vui lòng chọn hoặc nhập tên Nhà xuất bản cấp phép liên kết.';
+    if (!form.publisherId) {
+      newErrors.publisherId = 'Vui lòng chọn Nhà xuất bản (đơn vị cấp phép) từ danh sách chuẩn.';
+    }
+
+    const rawPages = String(form.pages || '').trim();
+    if (rawPages && (!/^\d+$/.test(rawPages) || Number(rawPages) <= 0)) {
+      newErrors.pages = 'Số trang bắt buộc phải là số nguyên dương (Integer > 0).';
     }
 
     if (!form.coverUrl || !form.coverUrl.trim()) {
@@ -642,31 +680,15 @@ function SellerCreateProductContent({ initialFormat = 'BOTH' }: SellerCreateProd
       newErrors.coverUrl = 'Ảnh bìa không hợp lệ. Vui lòng chọn tệp ảnh từ máy tính.';
     }
 
-    if (selectedFormat === 'PHYSICAL') {
-      if (!form.physicalPrice || Number(form.physicalPrice) <= 0) {
-        newErrors.physicalPrice = 'Vui lòng nhập giá sách in lớn hơn 0 ₫.';
-      }
-    } else if (selectedFormat === 'DIGITAL') {
-      if (!form.ebookPrice || Number(form.ebookPrice) <= 0) {
-        newErrors.ebookPrice = 'Vui lòng nhập giá Ebook DRM lớn hơn 0 ₫.';
-      }
-    } else if (selectedFormat === 'BOTH') {
-      const phys = Number(form.physicalPrice) || 0;
-      const eb = Number(form.ebookPrice) || 0;
-      const combo = Number(form.comboPrice) || 0;
-
-      if (!form.comboPrice || combo <= 0) {
-        newErrors.comboPrice = 'Vui lòng nhập giá bán Combo Hybrid lớn hơn 0 ₫.';
-      } else if (phys > 0 && eb > 0 && combo > (phys + eb)) {
-        newErrors.comboPrice = `Giá Combo Hybrid (${combo.toLocaleString('vi-VN')} ₫) không được vượt quá tổng giá gốc của sách giấy và ebook (${(phys + eb).toLocaleString('vi-VN')} ₫).`;
-      }
-      if (!form.physicalPrice || phys <= 0) {
-        newErrors.physicalPrice = 'Vui lòng nhập giá sách in riêng lẻ.';
-      }
-      if (!form.ebookPrice || eb <= 0) {
-        newErrors.ebookPrice = 'Vui lòng nhập giá Ebook DRM riêng lẻ.';
-      }
-    }
+    Object.assign(
+      newErrors,
+      validateBookPricing({
+        format: selectedFormat,
+        physicalPrice: form.physicalPrice,
+        ebookPrice: form.ebookPrice,
+        comboPrice: form.comboPrice,
+      })
+    );
 
     if (hasPhysical) {
       if (form.stock === undefined || form.stock === null || String(form.stock) === '' || Number(form.stock) < 0) {
@@ -691,7 +713,7 @@ function SellerCreateProductContent({ initialFormat = 'BOTH' }: SellerCreateProd
     setErrors(newErrors);
 
     if (Object.keys(newErrors).length > 0) {
-      if (newErrors.title || newErrors.description) {
+      if (newErrors.title || newErrors.description || newErrors.pages) {
         scrollToSection('sec-basic');
       } else if (newErrors.categoryId || newErrors.customCategoryName || newErrors.authorId || newErrors.customAuthorName || newErrors.publisherId) {
         scrollToSection('sec-taxonomy');
@@ -794,23 +816,29 @@ function SellerCreateProductContent({ initialFormat = 'BOTH' }: SellerCreateProd
         }
       }
 
-      let resolvedPublisherId: string | undefined = undefined;
-      if (publisherMode === 'PARTNER' && form.publisherId) {
-        const pub = publishers.find(p => p.id === form.publisherId);
-        if (pub) {
-          resolvedPublisherId = pub.id;
-        }
-      }
+      const resolvedPublisherId = publishers.find(p => p.id === form.publisherId)?.id;
+      const resolvedIssuingCompanyId = issuingCompanies.find(c => c.id === form.issuingCompanyId)?.id;
+      const parsedPageCount = form.pages && /^\d+$/.test(form.pages.trim()) && Number(form.pages.trim()) > 0
+        ? Number(form.pages.trim())
+        : undefined;
 
       const payload = {
         title: form.title.trim(),
         isbn: form.isbn?.trim() || undefined,
+        publishingLicenseNumber: form.publishingLicenseNumber?.trim() || undefined,
+        language: form.language?.trim() || 'Tiếng Việt',
         description: form.description?.trim() || form.teaser?.trim(),
         price: Number(sellingPrice),
+        pricePaper: hasPhysical && form.physicalPrice ? Number(form.physicalPrice) : undefined,
+        priceEbook: hasDigital && form.ebookPrice ? Number(form.ebookPrice) : undefined,
+        priceCombo: selectedFormat === 'BOTH' && form.comboPrice ? Number(form.comboPrice) : undefined,
         format: selectedFormat,
         categoryId: resolvedCategoryId || undefined,
         authorId: resolvedAuthorId || undefined,
         publisherId: resolvedPublisherId,
+        issuingCompanyId: resolvedIssuingCompanyId,
+        translatorName: form.translatorName?.trim() || undefined,
+        pageCount: parsedPageCount,
         coverUrl: form.coverUrl?.trim() || undefined,
         businessId,
         enableAffiliate: Boolean(enableAffiliate),
@@ -821,6 +849,7 @@ function SellerCreateProductContent({ initialFormat = 'BOTH' }: SellerCreateProd
             length: Number(form.length || 20.5),
             width: Number(form.width || 14.5),
             height: Number(form.height || 2.0),
+            pageCount: parsedPageCount,
             physicalEnabled: true,
           }
         }),
@@ -875,9 +904,19 @@ function SellerCreateProductContent({ initialFormat = 'BOTH' }: SellerCreateProd
             const uploadRes = await catalogApi.uploadBookFile(bookId, form.ebookFile);
             if (!uploadRes.success) {
               console.warn('Upload ebook file warning:', uploadRes.error);
+              showToast?.(
+                uploadRes.error?.message
+                  ? `Lưu ý tệp Ebook: ${uploadRes.error.message}`
+                  : 'Chưa tải được tệp PDF lên máy chủ lưu trữ. Bạn có thể cập nhật lại tệp trong mục sửa sách.',
+                'warning'
+              );
             }
-          } catch (e) {
+          } catch (e: any) {
             console.warn('Could not upload ebook file', e);
+            showToast?.(
+              `Cảnh báo tệp PDF: ${e?.message || 'Không thể gửi tệp lên máy chủ'}. Hãy kiểm tra kích thước tệp hoặc tải lại sau.`,
+              'warning'
+            );
           }
         }
 
@@ -933,7 +972,7 @@ function SellerCreateProductContent({ initialFormat = 'BOTH' }: SellerCreateProd
 
   // Section Error Helpers
   const sectionErrors = useMemo(() => ({
-    basic: Boolean(errors.title || errors.description),
+    basic: Boolean(errors.title || errors.description || errors.pages),
     taxonomy: Boolean(errors.categoryId || errors.customCategoryName || errors.authorId || errors.customAuthorName || errors.publisherId),
     media: Boolean(errors.coverUrl),
     pricing: Boolean(errors.physicalPrice || errors.ebookPrice || errors.comboPrice),
@@ -1003,7 +1042,7 @@ function SellerCreateProductContent({ initialFormat = 'BOTH' }: SellerCreateProd
   };
 
   const displayAuthorName = authorMode === 'EXISTING' ? (form.authorName || 'Chưa chọn tác giả') : (form.customAuthorName || 'Tác giả mới');
-  const displayPublisherName = publisherMode === 'SELF' ? currentBizName : (form.customPublisherName || form.publisherName || currentBizName);
+  const displayPublisherName = publishers.find(p => p.id === form.publisherId)?.name || form.publisherName || 'Chưa chọn NXB';
 
   if (!canCreateProduct) {
     return (
@@ -1028,8 +1067,8 @@ function SellerCreateProductContent({ initialFormat = 'BOTH' }: SellerCreateProd
   }
 
   return (
-    <div className="w-full bg-background text-on-surface font-body-md text-body-md antialiased min-h-screen pt-4 pb-0 flex flex-col justify-between">
-      <main className="w-full max-w-[1600px] mx-auto px-3 sm:px-5 lg:px-6 space-y-4 flex-1 pb-8">
+    <div className="w-full max-w-full min-w-0 overflow-x-hidden bg-background text-on-surface font-body-md text-body-md antialiased min-h-screen pt-4 pb-0 flex flex-col justify-between">
+      <main className="w-full max-w-[1600px] mx-auto px-3 sm:px-5 lg:px-6 space-y-4 flex-1 pb-8 min-w-0 max-w-full overflow-hidden">
 
         {/* Top Header & Breadcrumbs */}
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-theme-border/60 pb-3.5">
@@ -1199,7 +1238,7 @@ function SellerCreateProductContent({ initialFormat = 'BOTH' }: SellerCreateProd
         </div>
 
         {/* Setup Stepper Navigation (Order Status / Timeline Style) */}
-        <div className="bg-surface-container-lowest rounded-2xl p-4 sm:p-5 border border-theme-border/70 shadow-xs">
+        <div className="bg-surface-container-lowest rounded-2xl p-3 sm:p-5 border border-theme-border/70 shadow-xs w-full max-w-full overflow-x-auto no-scrollbar">
           <div className="flex items-start justify-between w-full">
             {[
               { id: 'sec-basic', num: '1', title: 'Thông Tin Cơ Bản', short: 'Cơ Bản', done: !!form.title && !!form.description, hasError: sectionErrors.basic },
@@ -1238,6 +1277,12 @@ function SellerCreateProductContent({ initialFormat = 'BOTH' }: SellerCreateProd
                   {/* Numbered Step Circle */}
                   <button
                     type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      scrollToSection(step.id);
+                    }}
+                    title={`Chuyển đến Bước ${step.num}: ${step.title}`}
+                    aria-label={`Chuyển đến Bước ${step.num}: ${step.title}`}
                     className={`relative z-10 w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center font-bold text-xs sm:text-sm transition-all duration-200 cursor-pointer ${
                       step.hasError
                         ? 'bg-rose-500 text-white ring-4 ring-rose-200 shadow-rose-200 shadow-md animate-pulse'
@@ -1484,15 +1529,20 @@ function SellerCreateProductContent({ initialFormat = 'BOTH' }: SellerCreateProd
                 )}
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-on-surface mb-1">Ngôn Ngữ</label>
-                  <input 
-                    type="text"
+                  <select
                     value={form.language}
                     onChange={(e) => handleChange('language', e.target.value)}
-                    className="w-full px-3 py-2 text-xs rounded-xl bg-surface-container-lowest border border-theme-border text-on-surface focus:outline-hidden focus:border-primary"
-                  />
+                    className="w-full px-3 py-2 text-xs rounded-xl bg-surface-container-lowest border border-theme-border text-on-surface focus:outline-hidden focus:border-primary cursor-pointer"
+                  >
+                    <option value="Tiếng Việt">Tiếng Việt</option>
+                    <option value="Tiếng Anh">Tiếng Anh (English)</option>
+                    <option value="Song ngữ Việt - Anh">Song ngữ Việt - Anh</option>
+                    <option value="Tiếng Pháp">Tiếng Pháp</option>
+                    <option value="Tiếng Nhật">Tiếng Nhật</option>
+                  </select>
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-on-surface mb-1">Mã ISBN Quốc Tế</label>
@@ -1505,14 +1555,32 @@ function SellerCreateProductContent({ initialFormat = 'BOTH' }: SellerCreateProd
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-on-surface mb-1">Số Trang</label>
-                  <input 
-                    type="number"
-                    value={form.pages}
-                    onChange={(e) => handleChange('pages', e.target.value)}
-                    placeholder="VD: 250"
+                  <label className="block text-xs font-semibold text-on-surface mb-1">Số Giấy Phép Xuất Bản</label>
+                  <input
+                    type="text"
+                    value={form.publishingLicenseNumber}
+                    onChange={(e) => handleChange('publishingLicenseNumber', e.target.value)}
+                    placeholder="VD: 1234/QĐ-NXBTH"
                     className="w-full px-3 py-2 text-xs rounded-xl bg-surface-container-lowest border border-theme-border text-on-surface focus:outline-hidden focus:border-primary"
                   />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-on-surface mb-1">Số Trang (Số nguyên dương)</label>
+                  <input 
+                    type="number"
+                    min={1}
+                    step={1}
+                    inputMode="numeric"
+                    value={form.pages}
+                    onChange={(e) => handleChange('pages', e.target.value.replace(/[^\d]/g, ''))}
+                    placeholder="VD: 320"
+                    className={`w-full px-3 py-2 text-xs rounded-xl bg-surface-container-lowest border ${
+                      errors.pages ? 'border-rose-400 bg-rose-50/20 text-rose-900' : 'border-theme-border'
+                    } text-on-surface focus:outline-hidden focus:border-primary`}
+                  />
+                  {errors.pages && (
+                    <p className="text-[11px] text-rose-600 font-medium mt-1">{errors.pages}</p>
+                  )}
                 </div>
               </div>
 
@@ -1768,56 +1836,78 @@ function SellerCreateProductContent({ initialFormat = 'BOTH' }: SellerCreateProd
                 )}
               </div>
 
-              {/* Publisher Mode */}
+              {/* Dịch giả (Translator - tách riêng khỏi tác giả) */}
               <div>
                 <label className="block text-xs font-semibold text-on-surface mb-1">
-                  Đơn Vị Phát Hành / Nhà Xuất Bản Liên Kết
+                  Dịch Giả <span className="text-[11px] font-normal text-on-surface-variant">(Nếu là sách dịch)</span>
                 </label>
-                <div className="grid grid-cols-2 gap-2 mb-2">
-                  <button
-                    type="button"
-                    onClick={() => setPublisherMode('SELF')}
-                    className={`px-3 py-2 rounded-xl text-xs font-medium border text-left flex items-center gap-2 cursor-pointer transition-all ${
-                      publisherMode === 'SELF' ? 'border-primary bg-primary/5 text-primary' : 'border-theme-border bg-surface-container-lowest text-on-surface'
-                    }`}
+                <input
+                  type="text"
+                  value={form.translatorName}
+                  onChange={(e) => handleChange('translatorName', e.target.value)}
+                  placeholder="VD: Nguyễn Hiến Lê, Dương Tường..."
+                  className="w-full px-3 py-2 text-xs rounded-xl bg-surface-container-lowest border border-theme-border text-on-surface focus:outline-hidden focus:border-primary"
+                />
+              </div>
+
+              {/* Nhà xuất bản (Cấp phép - Master Data bắt buộc) & Đơn vị phát hành */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-semibold text-on-surface mb-1">
+                    Nhà Xuất Bản (Cấp phép) <span className="text-rose-500">*</span>
+                  </label>
+                  <select
+                    value={form.publisherId}
+                    onChange={(e) => {
+                      const pub = publishers.find(p => p.id === e.target.value);
+                      setForm(prev => ({
+                        ...prev,
+                        publisherId: e.target.value,
+                        publisherName: pub?.name || '',
+                      }));
+                      if (errors.publisherId) {
+                        setErrors(prev => {
+                          const next = { ...prev };
+                          delete next.publisherId;
+                          return next;
+                        });
+                      }
+                    }}
+                    className={`w-full px-3 py-2 text-xs rounded-xl bg-surface-container-lowest border ${
+                      errors.publisherId ? 'border-rose-400 bg-rose-50/20 text-rose-900 focus:border-rose-500' : 'border-theme-border'
+                    } text-on-surface focus:outline-hidden focus:border-primary cursor-pointer`}
                   >
-                    <span className="material-symbols-outlined text-sm">storefront</span>
-                    <span>Chính gian hàng ({currentBizName})</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setPublisherMode('PARTNER')}
-                    className={`px-3 py-2 rounded-xl text-xs font-medium border text-left flex items-center gap-2 cursor-pointer transition-all ${
-                      publisherMode === 'PARTNER' ? 'border-primary bg-primary/5 text-primary' : 'border-theme-border bg-surface-container-lowest text-on-surface'
-                    }`}
-                  >
-                    <span className="material-symbols-outlined text-sm">handshake</span>
-                    <span>Liên kết NXB cấp quyền</span>
-                  </button>
+                    <option value="">-- Chọn Nhà xuất bản hợp pháp tại VN --</option>
+                    {publishers.map(p => (
+                      <option key={p.id} value={p.id}>{p.name}</option>
+                    ))}
+                  </select>
+                  {errors.publisherId && (
+                    <p className="text-[11px] text-rose-600 font-medium mt-1.5 flex items-center gap-1">
+                      <span className="material-symbols-outlined text-[14px]">error</span>
+                      <span>{errors.publisherId}</span>
+                    </p>
+                  )}
                 </div>
 
-                {publisherMode === 'PARTNER' && (
-                  <div>
-                    <select 
-                      value={form.publisherId}
-                      onChange={(e) => handleChange('publisherId', e.target.value)}
-                      className={`w-full px-3 py-2 text-xs rounded-xl bg-surface-container-lowest border ${
-                        errors.publisherId ? 'border-rose-400 bg-rose-50/20 text-rose-900 focus:border-rose-500' : 'border-theme-border'
-                      } text-on-surface focus:outline-hidden focus:border-primary cursor-pointer`}
-                    >
-                      <option value="">-- Chọn Nhà xuất bản đối tác --</option>
-                      {publishers.map(p => (
-                        <option key={p.id} value={p.id}>{p.name}</option>
-                      ))}
-                    </select>
-                    {errors.publisherId && (
-                      <p className="text-[11px] text-rose-600 font-medium mt-1.5 flex items-center gap-1">
-                        <span className="material-symbols-outlined text-[14px]">error</span>
-                        <span>{errors.publisherId}</span>
-                      </p>
-                    )}
-                  </div>
-                )}
+                <div>
+                  <label className="block text-xs font-semibold text-on-surface mb-1">
+                    Đơn Vị Phát Hành / Công Ty Sách <span className="text-[11px] font-normal text-on-surface-variant">(Tùy chọn)</span>
+                  </label>
+                  <select
+                    value={form.issuingCompanyId}
+                    onChange={(e) => handleChange('issuingCompanyId', e.target.value)}
+                    className="w-full px-3 py-2 text-xs rounded-xl bg-surface-container-lowest border border-theme-border text-on-surface focus:outline-hidden focus:border-primary cursor-pointer"
+                  >
+                    <option value="">-- NXB tự phát hành / Không có --</option>
+                    {issuingCompanies.map(c => (
+                      <option key={c.id} value={c.id}>{c.name}</option>
+                    ))}
+                  </select>
+                  <p className="text-[10.5px] text-on-surface-variant mt-1">
+                    VD: First News - Trí Việt, Nhã Nam, Alpha Books... (để trống nếu NXB tự phát hành).
+                  </p>
+                </div>
               </div>
             </section>
 
@@ -2069,6 +2159,58 @@ function SellerCreateProductContent({ initialFormat = 'BOTH' }: SellerCreateProd
                   <span>{comboSavings.isDiscounted ? `Tiết kiệm: ${comboSavings.saved.toLocaleString('vi-VN')} ₫ (${comboSavings.percent}%)` : 'Combo chưa có ưu đãi'}</span>
                 </div>
               )}
+
+              {/* BẢNG DỰ TOÁN DÒNG TIỀN & VÍ DOANH THU (CASH FLOW PREVIEW) */}
+              {cashFlowPreview.sellingPrice > 0 && (
+                <div className="mt-3 p-4 rounded-xl bg-gradient-to-br from-emerald-50/60 to-slate-50 dark:from-emerald-950/20 dark:to-surface-container-lowest border border-emerald-200/80 dark:border-emerald-800/50 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <span className="w-6 h-6 rounded-md bg-emerald-100 dark:bg-emerald-900/60 text-emerald-800 dark:text-emerald-200 flex items-center justify-center font-bold text-xs">
+                        ₫
+                      </span>
+                      <span className="text-xs font-bold text-on-surface">
+                        Dự Toán Dòng Tiền &amp; Thực Nhận Ví Shop (Cash Flow Breakdown)
+                      </span>
+                    </div>
+                    <span className="text-[10.5px] font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-100/60 dark:bg-emerald-900/40 px-2 py-0.5 rounded-full">
+                      Khấu trừ cố định 5%
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <div className="p-3 bg-white dark:bg-surface-container-lowest rounded-lg border border-theme-border/80 shadow-2xs">
+                      <span className="text-[11px] text-on-surface-variant block mb-0.5">Doanh Thu Bán Sách (100% GMV)</span>
+                      <span className="text-sm font-bold font-mono text-on-surface">
+                        {cashFlowPreview.sellingPrice.toLocaleString('vi-VN')} ₫
+                      </span>
+                      <span className="text-[10px] text-on-surface-variant block mt-0.5">Giá khách thanh toán</span>
+                    </div>
+
+                    <div className="p-3 bg-white dark:bg-surface-container-lowest rounded-lg border border-theme-border/80 shadow-2xs">
+                      <span className="text-[11px] text-on-surface-variant block mb-0.5">Phí Sàn HUKI (5%)</span>
+                      <span className="text-sm font-bold font-mono text-rose-600">
+                        -{cashFlowPreview.platformFee.toLocaleString('vi-VN')} ₫
+                      </span>
+                      <span className="text-[10px] text-on-surface-variant block mt-0.5">Phí vận hành &amp; bản quyền DRM</span>
+                    </div>
+
+                    <div className="p-3 bg-white dark:bg-surface-container-lowest rounded-lg border border-emerald-300 dark:border-emerald-700 shadow-2xs bg-emerald-50/30 dark:bg-emerald-950/20">
+                      <span className="text-[11px] text-emerald-700 dark:text-emerald-300 font-semibold block mb-0.5">Thực Nhận Ví Shop (95%)</span>
+                      <span className="text-sm font-bold font-mono text-emerald-700 dark:text-emerald-300">
+                        +{cashFlowPreview.sellerNet.toLocaleString('vi-VN')} ₫
+                      </span>
+                      <span className="text-[10px] text-emerald-600 dark:text-emerald-400 block mt-0.5">Doanh thu ròng của Shop</span>
+                    </div>
+                  </div>
+
+                  <div className="text-[11px] text-on-surface-variant flex items-start gap-1.5 pt-1 border-t border-theme-border/60">
+                    <span className="material-symbols-outlined text-[15px] text-emerald-600 shrink-0 mt-0.5">verified_user</span>
+                    <span>
+                      <strong>Bảo chứng Escrow:</strong> Tiền sau khi bán sách được tạm giữ an toàn trong <em>Ký quỹ đổi trả</em> (2 phút trên UAT / 3 ngày Production) trước khi tự động giải ngân sang <em>Số dư Khả dụng Ví Shop</em> để rút về tài khoản ngân hàng.
+                    </span>
+                  </div>
+                </div>
+              )}
             </section>
 
             {/* 05. Affiliate Marketing Choice (Mandatory Radio - Not pre-selected) */}
@@ -2199,8 +2341,8 @@ function SellerCreateProductContent({ initialFormat = 'BOTH' }: SellerCreateProd
                       05
                     </div>
                     <div>
-                      <h3 className="font-title-md text-sm font-bold text-on-surface">Tồn Kho & Kích Thước Đóng Gói</h3>
-                      <p className="text-[11px] text-on-surface-variant">Thông số để tính cước vận chuyển tự động.</p>
+                      <h3 className="font-title-md text-sm font-bold text-on-surface">Tồn Kho Sách In & Kích Thước Đóng Gói</h3>
+                      <p className="text-[11px] text-on-surface-variant">Thông số để quản lý kho sách in và tính cước vận chuyển. (Ấn phẩm số Ebook DRM phát hành không giới hạn số lượng).</p>
                     </div>
                   </div>
                 </div>
@@ -2208,7 +2350,7 @@ function SellerCreateProductContent({ initialFormat = 'BOTH' }: SellerCreateProd
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                   <div>
                     <label className="block text-xs font-semibold text-on-surface mb-1">
-                      Số Lượng Tồn Kho <span className="text-rose-500">*</span>
+                      Số Lượng Tồn Kho (Sách in) <span className="text-rose-500">*</span>
                     </label>
                     <input 
                       type="number"
@@ -2539,7 +2681,7 @@ function SellerCreateProductContent({ initialFormat = 'BOTH' }: SellerCreateProd
       </main>
 
       {/* Sticky Bottom Action Bar */}
-      <footer className="sticky bottom-0 z-30 bg-surface-container-lowest/95 backdrop-blur-md border-t border-theme-border py-2.5 sm:py-3 px-3 sm:px-6 lg:px-8 flex items-center justify-between shadow-lg gap-2">
+      <footer className="sticky bottom-0 z-30 bg-surface-container-lowest/95 backdrop-blur-md border-t border-theme-border py-2.5 sm:py-3 px-3 sm:px-6 lg:px-8 flex items-center justify-between shadow-lg gap-2 w-full max-w-full min-w-0 overflow-hidden">
         <div className="hidden md:flex items-center gap-2 text-xs text-on-surface-variant font-medium shrink-0">
           <span className="material-symbols-outlined text-primary text-base">cloud_done</span>
           <span>Dữ liệu lưu trực tiếp vào CSDL Sàn HUKI</span>
@@ -2562,7 +2704,7 @@ function SellerCreateProductContent({ initialFormat = 'BOTH' }: SellerCreateProd
             type="button"
             disabled={isSubmitting}
             onClick={() => handleSubmit(false)}
-            className="px-3 sm:px-6 py-2 sm:py-2.5 rounded-xl bg-primary hover:opacity-90 text-white font-title-md text-xs font-bold tracking-wide transition-all shadow-md hover:shadow-lg flex items-center justify-center gap-1.5 sm:gap-2 cursor-pointer disabled:opacity-60 whitespace-nowrap shrink-0"
+            className="px-2.5 sm:px-5 py-2 sm:py-2.5 rounded-xl bg-primary hover:opacity-90 text-white font-title-md text-xs font-bold tracking-wide transition-all shadow-md hover:shadow-lg flex items-center justify-center gap-1.5 sm:gap-2 cursor-pointer disabled:opacity-60 whitespace-nowrap shrink-0"
           >
             {isSubmitting ? (
               <span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></span>

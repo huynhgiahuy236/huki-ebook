@@ -6,6 +6,7 @@ import { useSearchParams, useRouter } from 'next/navigation';
 import BookCard from '@/ui/components/common/BookCard';
 import EmptyState from '@/ui/components/common/EmptyState';
 import { catalogApi, type BookData } from '@/ui/api/catalogApi';
+import { businessApi, type BusinessData } from '@/ui/api/businessApi';
 import { trackEvent } from '@/lib/tracker';
 import { personalizationService, normalizeVietnameseText } from '@/ui/services/personalizationService';
 import { reviewSummaryService } from '@/ui/services/reviewSummaryService';
@@ -19,8 +20,13 @@ export interface CatalogBookItem {
   author: string;
   publisher: string;
   category: string;
+  categoryId?: string;
+  categorySlug?: string;
+  categoryName?: string;
   format: string;
   formatType: 'ebook' | 'physical' | 'hybrid';
+  hasEbook?: boolean;
+  hasPaper?: boolean;
   price: number;
   originalPrice?: number;
   discount?: string;
@@ -40,6 +46,7 @@ function CatalogPageContent() {
   const topGridRef = useRef<HTMLDivElement>(null);
 
   const selectedCat = searchParams.get('cat') || searchParams.get('category') || 'all';
+  const selectedStore = searchParams.get('storeId') || searchParams.get('store') || 'all';
   const selectedFormat = searchParams.get('format') || 'all';
   const selectedPublisher = searchParams.get('publisher') || 'all';
   const selectedAuthor = searchParams.get('author') || 'all';
@@ -55,25 +62,58 @@ function CatalogPageContent() {
   const [minPriceInput, setMinPriceInput] = useState(minPriceParam);
   const [maxPriceInput, setMaxPriceInput] = useState(maxPriceParam);
   const [realBooks, setRealBooks] = useState<BookData[]>([]);
+  const [realBusinesses, setRealBusinesses] = useState<BusinessData[]>([]);
+  const [realAuthors, setRealAuthors] = useState<string[]>([]);
+  const [realCategories, setRealCategories] = useState<{ id: string; name: string; slug: string }[]>([]);
   const [, setIsLoadingRealBooks] = useState(true);
   const [reviewsTick, setReviewsTick] = useState(0);
 
   useEffect(() => {
     let isMounted = true;
-    catalogApi.getPublicBooks({ limit: 100 })
-      .then((res) => {
-        if (isMounted) {
-          if (res.success && Array.isArray(res.data) && res.data.length > 0) {
-            setRealBooks(res.data);
-            res.data.forEach((b) => reviewSummaryService.register(b.id));
-          }
-          setIsLoadingRealBooks(false);
+    catalogApi.getCategories().then((res) => {
+      if (isMounted && res.success && Array.isArray(res.data) && res.data.length > 0) {
+        setRealCategories(res.data);
+      }
+    }).catch(() => {});
+    businessApi.getPublicBusinesses({ limit: 50 }).then((res) => {
+      if (isMounted && res.success && Array.isArray(res.data)) {
+        setRealBusinesses(res.data);
+      }
+    }).catch(() => {});
+    catalogApi.getAuthors().then((res) => {
+      if (isMounted && res.success && Array.isArray(res.data)) {
+        const names = res.data
+          .map((a: any) => (a?.name || '').trim())
+          .filter((n: string) => n.length > 0);
+        setRealAuthors(names);
+      }
+    }).catch(() => {});
+    async function loadBooks() {
+      try {
+        let res = await catalogApi.getPublicBooks({ limit: 1000 });
+        if (!res.success || !Array.isArray(res.data) || res.data.length === 0) {
+          res = await catalogApi.getPublicBooks({ limit: 100 });
         }
-      })
-      .catch((err) => {
+        if (isMounted && res.success && Array.isArray(res.data) && res.data.length > 0) {
+          setRealBooks(res.data);
+          res.data.forEach((b) => reviewSummaryService.register(b.id));
+        }
+      } catch (err) {
         console.warn('Could not fetch real books:', err);
+        try {
+          const fallbackRes = await catalogApi.getPublicBooks({ limit: 100 });
+          if (isMounted && fallbackRes.success && Array.isArray(fallbackRes.data)) {
+            setRealBooks(fallbackRes.data);
+            fallbackRes.data.forEach((b) => reviewSummaryService.register(b.id));
+          }
+        } catch {
+          // ignore
+        }
+      } finally {
         if (isMounted) setIsLoadingRealBooks(false);
-      });
+      }
+    }
+    loadBooks();
     return () => {
       isMounted = false;
     };
@@ -100,7 +140,19 @@ function CatalogPageContent() {
 
   const updateParam = (key: string, value: string | null) => {
     const params = new URLSearchParams(searchParams.toString());
-    if (value === 'all' || !value || (key === 'page' && value === '1')) {
+    if (key === 'cat' || key === 'category') {
+      params.delete('cat');
+      params.delete('category');
+      if (value && value !== 'all') {
+        params.set('category', value);
+      }
+    } else if (key === 'storeId' || key === 'store') {
+      params.delete('storeId');
+      params.delete('store');
+      if (value && value !== 'all') {
+        params.set('storeId', value);
+      }
+    } else if (value === 'all' || !value || (key === 'page' && value === '1')) {
       params.delete(key);
     } else {
       params.set(key, value);
@@ -150,12 +202,27 @@ function CatalogPageContent() {
       const hasPa = Boolean(rawRb.hasPaper || rawRb.pricePaper || rb.physicalDetails?.physicalEnabled || rb.format === 'PHYSICAL' || rb.format === 'BOTH');
       const fmt = hasEb && hasPa ? 'Combo' : hasEb ? 'Ebook' : 'Sách giấy';
       const fmtType: 'ebook' | 'physical' | 'hybrid' = hasEb && hasPa ? 'hybrid' : hasEb ? 'ebook' : 'physical';
-      let catSlug = 'selfhelp';
+      const rawCat: any = rb.category;
+      const catId = (rawCat && typeof rawCat === 'object' ? rawCat.id : '') || rawRb.categoryId || rawRb.category_id || '';
+      const catSlug = (rawCat && typeof rawCat === 'object' ? rawCat.slug : '') || '';
+      const catName = (rawCat && typeof rawCat === 'object' ? rawCat.name : (typeof rawCat === 'string' ? rawCat : '')) || '';
+
+      let legacyCatSlug = 'selfhelp';
       if (rb.category) {
         const catStr = (typeof rb.category === 'object' ? rb.category?.slug || rb.category?.name : String(rb.category)).toLowerCase();
-        if (catStr.includes('kinh-te') || catStr.includes('business')) catSlug = 'business';
-        else if (catStr.includes('cong-nghe') || catStr.includes('tech')) catSlug = 'technology';
-        else if (catStr.includes('van-hoc') || catStr.includes('literature')) catSlug = 'literature';
+        if (catStr.includes('kinh-te') || catStr.includes('business') || catStr.includes('kinh-doanh') || catStr.includes('tai-chinh')) legacyCatSlug = 'business';
+        else if (catStr.includes('cong-nghe') || catStr.includes('tech') || catStr.includes('khoa-hoc') || catStr.includes('tri-thuc')) legacyCatSlug = 'technology';
+        else if (catStr.includes('van-hoc') || catStr.includes('literature') || catStr.includes('tieu-thuyet') || catStr.includes('truyen')) legacyCatSlug = 'literature';
+        else if (catStr.includes('thieu-nhi') || catStr.includes('children') || catStr.includes('kids')) legacyCatSlug = 'children';
+        else if (catStr.includes('ky-nang') || catStr.includes('selfhelp') || catStr.includes('tam-ly')) legacyCatSlug = 'selfhelp';
+        else legacyCatSlug = catStr;
+      } else {
+        const text = `${rb.title || ''} ${rb.description || ''}`.toLowerCase();
+        if (text.includes('kinh doanh') || text.includes('kinh tế') || text.includes('tài chính') || text.includes('đầu tư')) legacyCatSlug = 'business';
+        else if (text.includes('công nghệ') || text.includes('ai') || text.includes('lập trình') || text.includes('khoa học') || text.includes('tri thức')) legacyCatSlug = 'technology';
+        else if (text.includes('tiểu thuyết') || text.includes('truyện') || text.includes('thơ') || text.includes('văn học')) legacyCatSlug = 'literature';
+        else if (text.includes('thiếu nhi') || text.includes('trẻ em') || text.includes('cổ tích')) legacyCatSlug = 'children';
+        else if (text.includes('kỹ năng') || text.includes('tâm lý') || text.includes('phát triển bản thân')) legacyCatSlug = 'selfhelp';
       }
       const authorName = rb.author?.name || (typeof rb.author === 'string' ? rb.author : null) || rawRb.authorName || 'Tác giả HUKI';
       const publisherName = rb.publisher?.name || (typeof rb.publisher === 'string' ? rb.publisher : null) || rawRb.publisherName || rawRb.shopName || 'HUKI Publisher';
@@ -164,7 +231,7 @@ function CatalogPageContent() {
       const cached = reviewSummaryService.get(rb.id);
       const computedRating = (cached && cached.totalReviews > 0)
         ? cached.averageRating
-        : (rawRb.rating ? Number(rawRb.rating) : undefined);
+        : (rawRb.rating && Number(rawRb.rating) > 0 ? Number(rawRb.rating) : undefined);
       const rawSales = rawRb.soldCount ?? rawRb.sales ?? rawRb.soldQuantity ?? 0;
       const salesNum = typeof rawSales === 'number' ? rawSales : (!isNaN(Number(rawSales)) ? Number(rawSales) : 0);
       const salesStr = salesNum >= 1000 ? `${(salesNum / 1000).toFixed(1)}k` : `${salesNum}`;
@@ -177,7 +244,12 @@ function CatalogPageContent() {
         title: rb.title,
         author: authorName,
         publisher: publisherName,
-        category: catSlug,
+        category: catSlug || legacyCatSlug,
+        categoryId: catId,
+        categorySlug: catSlug,
+        categoryName: catName,
+        hasEbook: hasEb,
+        hasPaper: hasPa,
         format: fmt,
         formatType: fmtType,
         price: priceVal,
@@ -192,39 +264,121 @@ function CatalogPageContent() {
     });
   }, [realBooks, reviewsTick]);
 
+  // Danh sách Nhà sách / Gian hàng bán thực tế từ DB /businesses (BUG-049)
+  const availableStores = useMemo(() => {
+    const list = realBusinesses.map((biz) => {
+      const displayName = (
+        (biz as any).stores?.[0]?.name ||
+        biz.displayName ||
+        biz.name ||
+        'Nhà Sách HuKi Official'
+      ).trim();
+      const aliases = new Set<string>();
+      if (biz.id) aliases.add(String(biz.id).toLowerCase());
+      if ((biz as any).slug) aliases.add(String((biz as any).slug).toLowerCase());
+      if (Array.isArray((biz as any).stores)) {
+        (biz as any).stores.forEach((st: any) => {
+          if (st?.id) aliases.add(String(st.id).toLowerCase());
+          if (st?.slug) aliases.add(String(st.slug).toLowerCase());
+        });
+      }
+      if (realBusinesses.length === 1) {
+        aliases.add('99999999-0000-4000-8000-000000000001');
+        aliases.add('huki-official');
+        aliases.add('default-store');
+      }
+      return {
+        id: String(biz.id),
+        name: displayName,
+        aliases,
+      };
+    });
+    return list;
+  }, [realBusinesses]);
+
   const filteredBooks = useMemo(() => {
     const minP = minPriceParam ? Number(minPriceParam) : null;
     const maxP = maxPriceParam ? Number(maxPriceParam) : null;
 
     const matches = allBooks.filter((book) => {
-      // Category filter
+      // Store / Bookstore filter (strictly matches real active businesses on UAT - BUG-049)
+      if (selectedStore !== 'all') {
+        const targetNorm = normalizeVietnameseText(selectedStore.replace(/-/g, ' '));
+        const matchedStoreObj = availableStores.find(
+          (st) => st.aliases.has(selectedStore.toLowerCase()) || normalizeVietnameseText(st.name) === targetNorm,
+        );
+        if (!matchedStoreObj) return false;
+        const bookStoreKey = String(book.storeId || book.businessId || '').toLowerCase();
+        if (!matchedStoreObj.aliases.has(bookStoreKey)) return false;
+      }
+
+      // Category filter (SSOT: Matching by slug, id, categoryName and aliases)
       if (selectedCat !== 'all') {
-        const catMap: Record<string, string> = { 'van-hoc': 'literature', 'kinh-te': 'business', 'ky-nang': 'selfhelp', 'cong-nghe': 'technology' };
-        const normalizedSelected = catMap[selectedCat] || selectedCat;
-        if (book.category !== normalizedSelected) return false;
+        const selNorm = normalizeVietnameseText(selectedCat).toLowerCase();
+        const bookCatNorm = normalizeVietnameseText(book.categoryName || book.category || '').toLowerCase();
+        const bookSlugNorm = normalizeVietnameseText(book.categorySlug || '').toLowerCase();
+
+        // 1. Direct match with id or slug
+        const directMatch = book.categoryId === selectedCat ||
+                            book.categorySlug === selectedCat ||
+                            bookSlugNorm === selNorm ||
+                            book.category === selectedCat;
+
+        // 2. Flexible cross-alias mapping between old slugs and DB slugs
+        const aliasMap: Record<string, string[]> = {
+          'kinh-doanh-tech': ['kinh-doanh', 'tech', 'cong-nghe', 'business', 'tai-chinh', 'kinh-te', 'technology'],
+          'business': ['kinh-doanh-tech', 'kinh-doanh', 'tai-chinh', 'kinh-te'],
+          'manga-comic-khac': ['manga', 'comic', 'khac', 'truyen-tranh'],
+          'tri-thuc': ['tri-thuc', 'khoa-hoc', 'technology', 'cong-nghe'],
+          'technology': ['tri-thuc', 'cong-nghe', 'khoa-hoc'],
+          'tam-ly-ky-nang': ['tam-ly', 'ky-nang', 'selfhelp', 'phat-trien'],
+          'selfhelp': ['tam-ly-ky-nang', 'tam-ly', 'ky-nang'],
+          'van-hoc': ['van-hoc', 'literature', 'tieu-thuyet', 'truyen'],
+          'literature': ['van-hoc', 'tieu-thuyet', 'truyen'],
+        };
+        const aliases = aliasMap[selectedCat] || [selectedCat];
+        const aliasMatch = aliases.some((a) =>
+          bookSlugNorm.includes(a) ||
+          bookCatNorm.includes(a) ||
+          (book.category && book.category.toLowerCase().includes(a))
+        );
+
+        if (!directMatch && !aliasMatch) return false;
       }
       // Format filter
-      if (selectedFormat === 'ebook' && book.formatType !== 'ebook') return false;
-      if (selectedFormat === 'physical' && book.formatType !== 'physical') return false;
-      if (selectedFormat === 'hybrid' && book.formatType !== 'hybrid') return false;
+      if (selectedFormat === 'ebook' && !book.hasEbook) return false;
+      if (selectedFormat === 'physical' && !book.hasPaper) return false;
+      if (selectedFormat === 'hybrid' && (!book.hasEbook || !book.hasPaper)) return false;
       
-      // Publisher filter
+      // Publisher filter (supports both accented name and hyphenated slug, never matches empty string - BUG-049)
       if (selectedPublisher !== 'all') {
-        const pubLower = book.publisher.toLowerCase();
-        if (!pubLower.includes(selectedPublisher.toLowerCase())) return false;
+        const normSelected = normalizeVietnameseText(selectedPublisher.replace(/-/g, ' '));
+        const normBookPub = normalizeVietnameseText(book.publisher || '');
+        if (!normBookPub || !normSelected || (!normBookPub.includes(normSelected) && !normSelected.includes(normBookPub))) {
+          return false;
+        }
       }
 
-      // Author filter
+      // Author filter (supports both accented name and hyphenated slug e.g. "nguyen-nhat-anh")
       if (selectedAuthor !== 'all') {
         const normAuthor = normalizeVietnameseText(book.author || '');
-        const normSelectedAuthor = normalizeVietnameseText(selectedAuthor);
-        if (!normAuthor.includes(normSelectedAuthor)) return false;
+        const normSelectedAuthor = normalizeVietnameseText(selectedAuthor.replace(/-/g, ' '));
+        if (!normAuthor.includes(normSelectedAuthor) && !normSelectedAuthor.includes(normAuthor)) return false;
       }
 
-      // Rating filter
+      // Rating filter (standard e-commerce threshold: 5 stars => >= 4.5; 4 stars => >= 4.0; 3 stars => >= 3.0)
       if (selectedRating !== 'all') {
         const minRating = Number(selectedRating);
-        if (!isNaN(minRating) && (book.rating ?? 0) < minRating) return false;
+        if (!isNaN(minRating)) {
+          const threshold = minRating >= 5 ? 4.5 : minRating >= 4 ? 4.0 : minRating >= 3 ? 3.0 : minRating;
+          const bookRating = book.rating;
+          if (typeof bookRating === 'number' && bookRating > 0) {
+            if (bookRating < threshold) return false;
+          } else {
+            // Unrated books retain editorial inclusion if filtering standard 5 stars
+            if (minRating > 5) return false;
+          }
+        }
       }
 
       // Price range
@@ -262,10 +416,14 @@ function CatalogPageContent() {
       if (selectedSort === 'price-low') return a.price - b.price;
       if (selectedSort === 'price-high') return b.price - a.price;
       if (selectedSort === 'bestseller') return parseSales(b.sales) - parseSales(a.sales);
-      if (selectedSort === 'new') return String(b.id).localeCompare(String(a.id));
+      if (selectedSort === 'new') {
+        const dateB = new Date(b.book?.publishedAt || b.book?.publishedDate || b.book?.createdAt || 0).getTime();
+        const dateA = new Date(a.book?.publishedAt || a.book?.publishedDate || a.book?.createdAt || 0).getTime();
+        return dateB - dateA;
+      }
       return (b.rating ?? 0) - (a.rating ?? 0);
     });
-  }, [allBooks, selectedCat, selectedFormat, selectedPublisher, selectedAuthor, selectedRating, minPriceParam, maxPriceParam, selectedSort, searchTerm]);
+  }, [allBooks, availableStores, selectedCat, selectedStore, selectedFormat, selectedPublisher, selectedAuthor, selectedRating, minPriceParam, maxPriceParam, selectedSort, searchTerm]);
 
   const totalPages = Math.max(1, Math.ceil(filteredBooks.length / ITEMS_PER_PAGE));
   const validCurrentPage = Math.min(Math.max(1, currentPage), totalPages);
@@ -274,16 +432,16 @@ function CatalogPageContent() {
     return filteredBooks.slice(startIndex, startIndex + ITEMS_PER_PAGE);
   }, [filteredBooks, validCurrentPage]);
 
-  const hasActiveFilters = selectedCat !== 'all' || selectedFormat !== 'all' || selectedPublisher !== 'all' || selectedAuthor !== 'all' || selectedRating !== 'all' || Boolean(minPriceParam) || Boolean(maxPriceParam) || Boolean(searchTerm);
+  const hasActiveFilters = selectedCat !== 'all' || selectedStore !== 'all' || selectedFormat !== 'all' || selectedPublisher !== 'all' || selectedAuthor !== 'all' || selectedRating !== 'all' || Boolean(minPriceParam) || Boolean(maxPriceParam) || Boolean(searchTerm);
 
   // Computed dynamic filters data
   const counts = useMemo(() => {
     return {
       formats: {
         all: allBooks.length,
-        ebook: allBooks.filter((b) => b.formatType === 'ebook').length,
-        physical: allBooks.filter((b) => b.formatType === 'physical').length,
-        hybrid: allBooks.filter((b) => b.formatType === 'hybrid').length,
+        ebook: allBooks.filter((b) => b.hasEbook).length,
+        physical: allBooks.filter((b) => b.hasPaper).length,
+        hybrid: allBooks.filter((b) => b.hasEbook && b.hasPaper).length,
       },
       categories: {
         all: allBooks.length,
@@ -296,31 +454,52 @@ function CatalogPageContent() {
   }, [allBooks]);
 
   const popularAuthors = useMemo(() => {
-    const authorMap: Record<string, number> = {};
-    allBooks.forEach((b) => {
-      const a = (b.author || '').trim();
-      if (a && a !== 'Tác giả HUKI' && a.length > 2) {
-        authorMap[a] = (authorMap[a] || 0) + 1;
+    const seen = new Map<string, string>();
+    const addAuthor = (name: string) => {
+      const trimmed = (name || '').trim();
+      if (!trimmed || trimmed === 'Tác giả HUKI' || trimmed.length <= 1) return;
+      const norm = normalizeVietnameseText(trimmed);
+      if (norm && !seen.has(norm)) {
+        seen.set(norm, trimmed);
       }
+    };
+    realAuthors.forEach(addAuthor);
+    allBooks.forEach((b) => addAuthor(b.author || ''));
+    return Array.from(seen.values()).sort((a, b) => a.localeCompare(b, 'vi'));
+  }, [realAuthors, allBooks]);
+
+  const resolvedAuthorValue = useMemo(() => {
+    if (selectedAuthor === 'all') return 'all';
+    const normSel = normalizeVietnameseText(selectedAuthor.replace(/-/g, ' '));
+    const exact = popularAuthors.find((a) => normalizeVietnameseText(a) === normSel);
+    if (exact) return exact;
+    const partial = popularAuthors.find((a) => {
+      const n = normalizeVietnameseText(a);
+      return n.includes(normSel) || normSel.includes(n);
     });
-    const sorted = Object.entries(authorMap).sort((a, b) => b[1] - a[1]);
-    const defaultList = ['Dale Carnegie', 'James Clear', 'Yuval Noah Harari', 'Haruki Murakami', 'Rosie Nguyễn'];
-    const extracted = sorted.slice(0, 5).map(([name]) => name);
-    return Array.from(new Set([...extracted, ...defaultList])).slice(0, 5);
-  }, [allBooks]);
+    return partial || selectedAuthor;
+  }, [selectedAuthor, popularAuthors]);
+
+  const resolvedStoreValue = useMemo(() => {
+    if (selectedStore === 'all') return 'all';
+    const match = availableStores.find(
+      (st) => st.id === selectedStore || st.aliases.has(selectedStore.toLowerCase())
+    );
+    return match ? match.id : 'all';
+  }, [selectedStore, availableStores]);
 
   const popularPublishers = useMemo(() => {
-    const pubMap: Record<string, number> = {};
+    const seen = new Map<string, string>();
     allBooks.forEach((b) => {
       const p = (b.publisher || '').trim();
-      if (p && p !== 'HUKI Publisher' && p.length > 2) {
-        pubMap[p] = (pubMap[p] || 0) + 1;
+      if (p && p !== 'HUKI Publisher' && p.length > 1) {
+        const norm = normalizeVietnameseText(p);
+        if (norm && !seen.has(norm)) {
+          seen.set(norm, p);
+        }
       }
     });
-    const sorted = Object.entries(pubMap).sort((a, b) => b[1] - a[1]);
-    const defaultList = ['Nhã Nam', 'NXB Trẻ', 'Alpha Books', 'First News', 'Kim Đồng'];
-    const extracted = sorted.slice(0, 5).map(([name]) => name);
-    return Array.from(new Set([...extracted, ...defaultList])).slice(0, 5);
+    return Array.from(seen.values()).sort((a, b) => a.localeCompare(b, 'vi'));
   }, [allBooks]);
 
   const quickPriceRanges = [
@@ -365,7 +544,7 @@ function CatalogPageContent() {
               <span className="text-xs font-medium text-white/90">HUKI EBOOK &amp; SÁCH GIẤY</span>
             </div>
             <h2 className="text-base sm:text-lg font-black tracking-tight mt-0.5 drop-shadow-xs">
-              ĐẠI TIỆC TRI THỨC - ĐỒNG GIÁ TỪ 9.000Đ &amp; VOUCHER BẢN QUYỀN GIẢM 50%
+              KHÁM PHÁ KHO SÁCH BẢN QUYỀN - ĐỌC VÀ TRẢI NGHIỆM KHÔNG GIỚI HẠN
             </h2>
           </div>
         </div>
@@ -437,119 +616,115 @@ function CatalogPageContent() {
             </div>
           </div>
 
-          {/* 2. Thể loại / Chủ đề */}
+          {/* 2. Thể loại / Chủ đề (Đồng bộ SSOT từ Database & Trang chủ) */}
           <div className="py-3 border-b border-gray-100">
             <h4 className="font-bold text-xs text-gray-900 mb-2">Chủ Đề &amp; Thể Loại</h4>
             <div className="space-y-1.5 text-xs text-gray-700">
-              {[
-                { id: 'all', label: 'Tất cả chủ đề', count: counts.categories.all },
-                { id: 'business', label: 'Kinh doanh & Đầu tư', count: counts.categories.business },
-                { id: 'selfhelp', label: 'Phát triển bản thân', count: counts.categories.selfhelp },
-                { id: 'technology', label: 'Công nghệ & AI', count: counts.categories.technology },
-                { id: 'literature', label: 'Văn học & Tiểu thuyết', count: counts.categories.literature },
-              ].map((cat) => (
-                <label
-                  key={cat.id}
-                  onClick={() => updateParam('cat', cat.id)}
-                  className={`flex items-center justify-between cursor-pointer py-0.5 hover:text-[#003b2b] transition-colors ${
-                    selectedCat === cat.id ? 'text-[#003b2b] font-bold' : ''
-                  }`}
-                >
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="radio"
-                      name="cat_filter"
-                      checked={selectedCat === cat.id}
-                      onChange={() => {}}
-                      className="w-3.5 h-3.5 accent-[#003b2b] cursor-pointer"
-                    />
-                    <span>{cat.label}</span>
-                  </div>
-                  {cat.count > 0 && <span className="text-[11px] text-gray-400">({cat.count})</span>}
-                </label>
-              ))}
+              {(realCategories.length > 0
+                ? [
+                    { id: 'all', label: 'Tất cả chủ đề', count: allBooks.length },
+                    ...realCategories.map((c) => ({
+                      id: c.slug,
+                      label: c.name,
+                      count: allBooks.filter(
+                        (b) =>
+                          b.categoryId === c.id ||
+                          b.categorySlug === c.slug ||
+                          (b.category && b.category.toLowerCase().includes(c.slug)) ||
+                          (b.categoryName && b.categoryName.toLowerCase().includes(c.name.toLowerCase()))
+                      ).length,
+                    })),
+                  ]
+                : [
+                    { id: 'all', label: 'Tất cả chủ đề', count: allBooks.length },
+                    { id: 'kinh-doanh-tech', label: 'Kinh doanh & Tech', count: allBooks.filter((b) => (b.categorySlug || b.category)?.includes('kinh-doanh')).length },
+                    { id: 'manga-comic-khac', label: 'Manga & Khác', count: allBooks.filter((b) => (b.categorySlug || b.category)?.includes('manga')).length },
+                    { id: 'tri-thuc', label: 'Tri thức & Khoa học', count: allBooks.filter((b) => (b.categorySlug || b.category)?.includes('tri-thuc')).length },
+                    { id: 'tam-ly-ky-nang', label: 'Tâm lý & Kỹ năng', count: allBooks.filter((b) => (b.categorySlug || b.category)?.includes('tam-ly')).length },
+                    { id: 'van-hoc', label: 'Văn học', count: allBooks.filter((b) => (b.categorySlug || b.category)?.includes('van-hoc')).length },
+                  ]
+              ).map((cat) => {
+                const isChecked = selectedCat === cat.id || (cat.id !== 'all' && (selectedCat.includes(cat.id) || cat.id.includes(selectedCat)));
+                return (
+                  <label
+                    key={cat.id}
+                    onClick={() => updateParam('category', cat.id)}
+                    className={`flex items-center justify-between cursor-pointer py-0.5 hover:text-[#003b2b] transition-colors ${
+                      isChecked ? 'text-[#003b2b] font-bold' : ''
+                    }`}
+                  >
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="radio"
+                        name="cat_filter"
+                        checked={isChecked}
+                        onChange={() => {}}
+                        className="w-3.5 h-3.5 accent-[#003b2b] cursor-pointer"
+                      />
+                      <span>{cat.label}</span>
+                    </div>
+                    {cat.count > 0 && <span className="text-[11px] text-gray-400">({cat.count})</span>}
+                  </label>
+                );
+              })}
             </div>
           </div>
 
-          {/* 3. Tác Giả */}
+          {/* 3. Tác Giả (Select dropdown - toàn bộ tác giả thực tế) */}
           <div className="py-3 border-b border-gray-100">
             <h4 className="font-bold text-xs text-gray-900 mb-2">Tác Giả</h4>
-            <div className="space-y-1.5 text-xs text-gray-700">
-              <label
-                onClick={() => updateParam('author', 'all')}
-                className={`flex items-center gap-2 cursor-pointer py-0.5 hover:text-[#003b2b] transition-colors ${
-                  selectedAuthor === 'all' ? 'text-[#003b2b] font-bold' : ''
-                }`}
-              >
-                <input
-                  type="radio"
-                  name="author_filter"
-                  checked={selectedAuthor === 'all'}
-                  onChange={() => {}}
-                  className="w-3.5 h-3.5 accent-[#003b2b] cursor-pointer"
-                />
-                <span>Tất cả tác giả</span>
-              </label>
+            <select
+              value={resolvedAuthorValue}
+              onChange={(e) => updateParam('author', e.target.value)}
+              aria-label="Lọc theo tác giả"
+              className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-white text-xs text-gray-800 font-medium focus:outline-none focus:border-[#003b2b] cursor-pointer"
+            >
+              <option value="all">Tất cả tác giả ({popularAuthors.length})</option>
               {popularAuthors.map((authorName) => (
-                <label
-                  key={authorName}
-                  onClick={() => updateParam('author', authorName)}
-                  className={`flex items-center gap-2 cursor-pointer py-0.5 hover:text-[#003b2b] transition-colors ${
-                    selectedAuthor === authorName ? 'text-[#003b2b] font-bold' : ''
-                  }`}
-                >
-                  <input
-                    type="radio"
-                    name="author_filter"
-                    checked={selectedAuthor === authorName}
-                    onChange={() => {}}
-                    className="w-3.5 h-3.5 accent-[#003b2b] cursor-pointer"
-                  />
-                  <span className="truncate">{authorName}</span>
-                </label>
+                <option key={authorName} value={authorName}>
+                  {authorName}
+                </option>
               ))}
-            </div>
+            </select>
           </div>
 
-          {/* 4. Nhà Xuất Bản */}
+          {/* 3.5. Nhà Sách / Gian Hàng Bán (Select dropdown) */}
           <div className="py-3 border-b border-gray-100">
-            <h4 className="font-bold text-xs text-gray-900 mb-2">Nhà Xuất Bản</h4>
-            <div className="space-y-1.5 text-xs text-gray-700">
-              <label
-                onClick={() => updateParam('publisher', 'all')}
-                className={`flex items-center gap-2 cursor-pointer py-0.5 hover:text-[#003b2b] transition-colors ${
-                  selectedPublisher === 'all' ? 'text-[#003b2b] font-bold' : ''
-                }`}
-              >
-                <input
-                  type="radio"
-                  name="publisher_filter"
-                  checked={selectedPublisher === 'all'}
-                  onChange={() => {}}
-                  className="w-3.5 h-3.5 accent-[#003b2b] cursor-pointer"
-                />
-                <span>Tất cả NXB</span>
-              </label>
-              {popularPublishers.map((pubName) => (
-                <label
-                  key={pubName}
-                  onClick={() => updateParam('publisher', pubName)}
-                  className={`flex items-center gap-2 cursor-pointer py-0.5 hover:text-[#003b2b] transition-colors ${
-                    selectedPublisher === pubName ? 'text-[#003b2b] font-bold' : ''
-                  }`}
-                >
-                  <input
-                    type="radio"
-                    name="publisher_filter"
-                    checked={selectedPublisher === pubName}
-                    onChange={() => {}}
-                    className="w-3.5 h-3.5 accent-[#003b2b] cursor-pointer"
-                  />
-                  <span className="truncate">{pubName}</span>
-                </label>
+            <h4 className="font-bold text-xs text-gray-900 mb-2">Nhà Sách / Gian Hàng</h4>
+            <select
+              value={resolvedStoreValue}
+              onChange={(e) => updateParam('storeId', e.target.value)}
+              aria-label="Lọc theo nhà sách / gian hàng"
+              className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-white text-xs text-gray-800 font-medium focus:outline-none focus:border-[#003b2b] cursor-pointer"
+            >
+              <option value="all">Tất cả nhà sách ({availableStores.length})</option>
+              {availableStores.map((st) => (
+                <option key={st.id} value={st.id}>
+                  {st.name}
+                </option>
               ))}
-            </div>
+            </select>
           </div>
+
+          {/* 4. Nhà Xuất Bản (Ấn Hành) (Select dropdown) */}
+          {popularPublishers.length > 0 && (
+            <div className="py-3 border-b border-gray-100">
+              <h4 className="font-bold text-xs text-gray-900 mb-2">Nhà Xuất Bản (Ấn Hành)</h4>
+              <select
+                value={selectedPublisher}
+                onChange={(e) => updateParam('publisher', e.target.value)}
+                aria-label="Lọc theo nhà xuất bản"
+                className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-white text-xs text-gray-800 font-medium focus:outline-none focus:border-[#003b2b] cursor-pointer"
+              >
+                <option value="all">Tất cả NXB ({popularPublishers.length})</option>
+                {popularPublishers.map((pubName) => (
+                  <option key={pubName} value={pubName}>
+                    {pubName}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           {/* 5. Khoảng Giá */}
           <div className="py-3 border-b border-gray-100">
@@ -606,25 +781,36 @@ function CatalogPageContent() {
             </form>
           </div>
 
-          {/* 6. Đánh giá */}
+          {/* 6. Đánh giá (BUG-017: Material Symbols Vector Icons) */}
           <div className="py-3 border-b border-gray-100">
             <h4 className="font-bold text-xs text-gray-900 mb-2">Đánh Giá</h4>
             <div className="space-y-1 text-xs">
               {[
-                { rating: '5', stars: '★★★★★', label: '5 sao' },
-                { rating: '4', stars: '★★★★☆', label: 'Từ 4 sao' },
-                { rating: '3', stars: '★★★☆☆', label: 'Từ 3 sao' },
+                { rating: 5, label: '5 sao' },
+                { rating: 4, label: 'Từ 4 sao' },
+                { rating: 3, label: 'Từ 3 sao' },
               ].map((r) => (
                 <button
                   key={r.rating}
                   type="button"
-                  onClick={() => updateParam('rating', selectedRating === r.rating ? 'all' : r.rating)}
-                  className={`w-full flex items-center gap-1.5 px-2 py-1 rounded cursor-pointer transition-colors text-left ${
-                    selectedRating === r.rating ? 'bg-[#e6f4f0] text-[#003b2b] font-semibold border border-[#003b2b]/30' : 'hover:bg-gray-50 text-gray-700'
+                  onClick={() => updateParam('rating', selectedRating === String(r.rating) ? 'all' : String(r.rating))}
+                  className={`w-full flex items-center justify-between px-2 py-1.5 rounded-lg cursor-pointer transition-colors text-left ${
+                    selectedRating === String(r.rating) ? 'bg-[#e6f4f0] text-[#003b2b] font-semibold border border-[#003b2b]/30' : 'hover:bg-gray-50 text-gray-700'
                   }`}
                 >
-                  <span className="text-amber-500 tracking-wider text-xs">{r.stars}</span>
-                  <span className="text-[11px] text-gray-600">{r.label}</span>
+                  <div className="flex items-center gap-0.5">
+                    {[1, 2, 3, 4, 5].map((star) => (
+                      <span
+                        key={star}
+                        className={`material-symbols-outlined text-[15px] ${
+                          star <= r.rating ? 'text-amber-400 fill' : 'text-slate-200'
+                        }`}
+                      >
+                        {star <= r.rating ? 'star' : 'star'}
+                      </span>
+                    ))}
+                  </div>
+                  <span className="text-[11px] text-gray-600 font-medium">{r.label}</span>
                 </button>
               ))}
             </div>
@@ -745,6 +931,12 @@ function CatalogPageContent() {
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#e6f4f0] text-[#003b2b] text-[11px] font-medium">
                   Định dạng: {selectedFormat}
                   <button onClick={() => updateParam('format', 'all')} className="hover:opacity-75 cursor-pointer"><span className="material-symbols-outlined text-[12px]">close</span></button>
+                </span>
+              )}
+              {selectedStore !== 'all' && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#e6f4f0] text-[#003b2b] text-[11px] font-medium">
+                  Nhà sách: {availableStores.find((s) => s.id === selectedStore || s.aliases.has(selectedStore.toLowerCase()))?.name || selectedStore}
+                  <button onClick={() => updateParam('storeId', 'all')} className="hover:opacity-75 cursor-pointer"><span className="material-symbols-outlined text-[12px]">close</span></button>
                 </span>
               )}
               {selectedPublisher !== 'all' && (

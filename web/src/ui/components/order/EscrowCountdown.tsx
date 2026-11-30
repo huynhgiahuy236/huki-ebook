@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
+import { ESCROW_CONFIG } from '@/ui/constants/escrowConfig';
 
 export interface EscrowCountdownProps {
   orderId?: string;
@@ -27,7 +28,7 @@ export default function EscrowCountdown({
   subOrderId,
   storeName = 'Gian Hàng',
   amount = 0,
-  initialSeconds = 120,
+  initialSeconds = ESCROW_CONFIG.HOLD_DURATION_SECONDS,
   startTime,
   isFrozen = false,
   isEbook = false,
@@ -39,7 +40,7 @@ export default function EscrowCountdown({
   const router = useRouter();
 
   const calculateRemainingSeconds = useCallback(() => {
-    const totalDuration = initialSeconds || 120;
+    const totalDuration = initialSeconds || ESCROW_CONFIG.HOLD_DURATION_SECONDS;
 
     let startTimestamp: number | null = null;
     if (startTime) {
@@ -49,7 +50,7 @@ export default function EscrowCountdown({
       }
     }
 
-    // LocalStorage fallback based on orderId/subOrderId to preserve countdown on page reload
+    // Fallback based on localStorage only when server timestamp is unavailable
     const storageKey = `huki_escrow_timer_${orderId || ''}_${subOrderId || ''}`;
     if (!startTimestamp && typeof window !== 'undefined' && (orderId || subOrderId)) {
       const stored = localStorage.getItem(storageKey);
@@ -72,7 +73,7 @@ export default function EscrowCountdown({
     return Math.max(0, totalDuration - elapsed);
   }, [startTime, initialSeconds, orderId, subOrderId]);
 
-  const [secondsLeft, setSecondsLeft] = useState<number>(120);
+  const [secondsLeft, setSecondsLeft] = useState<number>(initialSeconds || ESCROW_CONFIG.HOLD_DURATION_SECONDS);
   const [isCompleted, setIsCompleted] = useState(false);
   const [frozen, setFrozen] = useState(isFrozen);
   const hasTriggeredReleaseRef = useRef(false);
@@ -82,9 +83,7 @@ export default function EscrowCountdown({
   useEffect(() => {
     const initial = calculateRemainingSeconds();
     setSecondsLeft(initial);
-    if (initial <= 0) {
-      setIsCompleted(true);
-    }
+    setIsCompleted(initial <= 0);
   }, [calculateRemainingSeconds]);
 
   useEffect(() => {
@@ -92,24 +91,32 @@ export default function EscrowCountdown({
   }, [isFrozen]);
 
   useEffect(() => {
-    if (frozen || isCompleted || secondsLeft <= 0) {
+    if (frozen || isCompleted) {
       if (timerRef.current) clearInterval(timerRef.current);
       return;
     }
 
-    timerRef.current = setInterval(() => {
-      setSecondsLeft((prev) => {
-        if (prev <= 1) {
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
+    const syncRemaining = () => {
+      const next = calculateRemainingSeconds();
+      setSecondsLeft(next);
+      if (next <= 0) {
+        if (timerRef.current) clearInterval(timerRef.current);
+      }
+    };
+
+    syncRemaining();
+    timerRef.current = setInterval(syncRemaining, 1000);
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', syncRemaining);
+    }
 
     return () => {
       if (timerRef.current) clearInterval(timerRef.current);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', syncRemaining);
+      }
     };
-  }, [frozen, isCompleted, secondsLeft]);
+  }, [frozen, isCompleted, calculateRemainingSeconds]);
 
   // When countdown finishes, automatically release escrow funds to seller (Zero-F5 Shopee flow)
   useEffect(() => {
@@ -128,7 +135,8 @@ export default function EscrowCountdown({
     return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
   };
 
-  const percent = Math.max(0, Math.min(100, (secondsLeft / 120) * 100));
+  const totalDuration = initialSeconds || ESCROW_CONFIG.HOLD_DURATION_SECONDS;
+  const percent = Math.max(0, Math.min(100, (secondsLeft / totalDuration) * 100));
 
   const handleInstantConfirm = () => {
     if (timerRef.current) clearInterval(timerRef.current);
@@ -152,30 +160,27 @@ export default function EscrowCountdown({
 
   if (frozen) {
     return (
-      <div className={`p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200 flex items-center justify-between gap-3 shadow-xs ${className}`}>
+      <div className={`px-4 py-3 rounded-xl bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${className}`}>
         <div className="flex items-center gap-2.5">
-          <span className="material-symbols-outlined text-[26px] text-amber-600 dark:text-amber-400 animate-pulse">
+          <span className="material-symbols-outlined text-[20px] text-amber-600 dark:text-amber-400 shrink-0">
             lock_clock
           </span>
-          <div>
-            <div className="text-xs font-black uppercase tracking-wider text-amber-800 dark:text-amber-300 flex items-center gap-1.5">
-              <span>Đã Đóng Băng Ký Quỹ (Escrow Frozen)</span>
-              <span className="px-1.5 py-0.2 rounded-full bg-amber-200 dark:bg-amber-800 text-amber-950 dark:text-amber-100 text-[10px] font-bold">
-                Tạm Dừng Giải Ngân
-              </span>
-            </div>
-            <div className="text-xs text-amber-800/80 dark:text-amber-300/80 mt-0.5">
-              Đơn hàng đang có yêu cầu đổi trả/hoàn tiền. Tiền ký quỹ ({Number(amount).toLocaleString('vi-VN')}₫) đang được Sàn tạm giữ an toàn để bảo vệ quyền lợi của bạn.
-            </div>
+          <div className="text-xs">
+            <span className="font-semibold text-amber-900 dark:text-amber-200">
+              Đang tạm giữ ký quỹ ({Number(amount).toLocaleString('vi-VN')}đ):
+            </span>{' '}
+            <span className="text-amber-800/85 dark:text-amber-300/85">
+              Đơn hàng đang có yêu cầu đổi trả — tiền được Sàn bảo vệ trong lúc xử lý.
+            </span>
           </div>
         </div>
         <button
           type="button"
           onClick={() => router.push(`/returns?orderId=${orderId}&subOrderId=${subOrderId}`)}
-          className="px-3.5 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold transition-all shrink-0 cursor-pointer shadow-xs inline-flex items-center gap-1"
+          className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-medium transition-colors shrink-0 cursor-pointer inline-flex items-center gap-1 self-start sm:self-center"
         >
-          <span className="material-symbols-outlined text-[15px]">history_edu</span>
-          <span>Xem Tiến Trình</span>
+          <span className="material-symbols-outlined text-[14px]">history_edu</span>
+          <span>Xem tiến trình</span>
         </button>
       </div>
     );
@@ -193,7 +198,7 @@ export default function EscrowCountdown({
               Hết Hạn Đổi Trả (Dispute Window Closed)
             </div>
             <div className="text-xs text-slate-600 dark:text-slate-400">
-              Thời hạn kiểm tra và đổi trả 2 phút đã kết thúc. Tiền ký quỹ ({Number(amount).toLocaleString('vi-VN')}₫) đang được Sàn xử lý bàn giao cho {storeName}.
+              Thời hạn kiểm tra và đổi trả {ESCROW_CONFIG.DURATION_LABEL} đã kết thúc. Tiền ký quỹ ({Number(amount).toLocaleString('vi-VN')}₫) đang được Sàn xử lý bàn giao cho {storeName}.
             </div>
           </div>
         </div>
@@ -211,7 +216,7 @@ export default function EscrowCountdown({
           </span>
           <div>
             <span className="text-xs font-black uppercase tracking-wider text-[var(--theme-primary,#003B2B)]">
-              Ký Quỹ Đổi Trả 2 Phút (HUKI Escrow Holding)
+              Ký Quỹ Đổi Trả {ESCROW_CONFIG.DURATION_LABEL} (HUKI Escrow Holding)
             </span>
             <p className="text-[11px] text-[var(--theme-text-muted,#49454f)]">
               Tiền của gian hàng <strong className="text-[var(--theme-text,#1c1b1f)]">{storeName}</strong> được bảo vệ tại Sàn trong thời gian quý khách kiểm tra sách.

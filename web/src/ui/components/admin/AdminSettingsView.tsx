@@ -15,7 +15,7 @@ export function AdminSettingsView() {
   const [platformSettings, setPlatformSettings] = useState({
     platformName: 'HUKI Ebook & Sách Giấy Chính Hãng',
     supportHotline: '1900 6868',
-    defaultCommission: 15,
+    defaultCommission: 5,
     maxDevicesPerUser: 5,
     watermarkEnabled: true,
     blockScreenshots: true,
@@ -65,6 +65,14 @@ export function AdminSettingsView() {
           <h1 className="text-xl sm:text-2xl font-bold text-gray-900 tracking-tight font-editorial">
             Cài Đặt Hệ Thống &amp; Chính Sách DRM
           </h1>
+
+          <div className="flex items-center gap-2 mt-1">
+            <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-amber-50 text-amber-700 border border-amber-200">
+              Chế độ xem mẫu (UI Prototype)
+            </span>
+          </div>
+
+
           <p className="text-xs text-gray-500 mt-0.5">Thiết lập tham số bản quyền, phí hoa hồng sàn và theo dõi nhật ký kiểm toán</p>
         </div>
 
@@ -165,7 +173,7 @@ export function AdminSettingsView() {
                   onChange={(e: any) => setPlatformSettings({ ...platformSettings, defaultCommission: Number(e.target.value) })}
                   className="w-full p-2.5 rounded-xl border border-gray-200 bg-gray-50 text-gray-900 font-bold"
                 />
-                <span className="text-[10px] text-gray-400 mt-0.5 block">NXB nhận 85% - Sàn nhận 15%</span>
+                <span className="text-[10px] text-gray-400 mt-0.5 block">NXB nhận {100 - (Number(platformSettings.defaultCommission) || 5)}% - Sàn nhận {Number(platformSettings.defaultCommission) || 5}%</span>
               </div>
 
               <div>

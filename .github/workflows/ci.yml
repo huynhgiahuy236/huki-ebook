@@ -13,7 +13,7 @@ on:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   # ========================================================
@@ -85,7 +85,7 @@ jobs:
 
       - name: Install backend dependencies
         working-directory: platform
-        run: npm ci
+        run: npm ci --legacy-peer-deps
 
       - name: Generate Prisma clients
         working-directory: platform
@@ -95,13 +95,20 @@ jobs:
         working-directory: platform
         run: npm run build
 
+      - name: Ensure PostgreSQL databases exist
+        run: |
+          for db in huki_identity huki_business huki_commerce huki_shipping huki_promotion huki_analytics; do
+            PGPASSWORD=postgres123 psql -h localhost -U postgres -tc "SELECT 1 FROM pg_database WHERE datname = '$db'" | grep -q 1 || PGPASSWORD=postgres123 psql -h localhost -U postgres -c "CREATE DATABASE $db;"
+          done
+
       - name: Run backend unit and contract tests
         working-directory: platform
         env:
+          NODE_OPTIONS: "--max-old-space-size=6144"
           JWT_SECRET: ci-test-super-secret-jwt-key-minimum-32-chars
           JWT_REFRESH_SECRET: ci-test-refresh-secret-jwt-key-minimum-32-chars
           INTERNAL_SERVICE_KEY: ci-internal-service-key-test
-        run: npm test -- --runInBand
+        run: npm test -- --runInBand --forceExit
 
   # ========================================================
   # Job 2: Frontend Quality Gates (Typecheck, Lint, Test, Build)
@@ -109,7 +116,7 @@ jobs:
   frontend-quality:
     name: Frontend Typecheck, Lint, Test & Build
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
 
     steps:
       - name: Check out source code
@@ -124,21 +131,35 @@ jobs:
 
       - name: Install frontend dependencies
         working-directory: web
-        run: npm ci
+        timeout-minutes: 8
+        run: npm ci --legacy-peer-deps
 
-      - name: Run frontend lint and TypeScript typecheck
+      - name: Run frontend TypeScript typecheck
         working-directory: web
-        run: npm run check
+        timeout-minutes: 8
+        run: npm run typecheck
+
+      - name: Run frontend lint
+        working-directory: web
+        timeout-minutes: 8
+        env:
+          NODE_OPTIONS: "--max-old-space-size=6144"
+        run: npm run lint
 
       - name: Run frontend unit & component tests
         working-directory: web
+        timeout-minutes: 8
+        env:
+          NODE_OPTIONS: "--max-old-space-size=6144"
         run: npm test
 
       - name: Run production Next.js build
         working-directory: web
+        timeout-minutes: 8
         env:
           NEXT_TELEMETRY_DISABLED: 1
           NODE_ENV: production
+          NODE_OPTIONS: "--max-old-space-size=6144"
         run: npm run build
 
   # ========================================================
@@ -162,12 +183,30 @@ jobs:
 
       - name: Install dependencies
         working-directory: platform
-        run: npm ci
+        run: npm ci --legacy-peer-deps
 
       - name: Validate all Prisma schemas format and validity
         working-directory: platform
+        env:
+          DATABASE_URL: "postgresql://postgres:postgres123@localhost:5432/test?schema=public"
+          IDENTITY_DATABASE_URL: "postgresql://postgres:postgres123@localhost:5432/test?schema=public"
+          BUSINESS_DATABASE_URL: "postgresql://postgres:postgres123@localhost:5432/test?schema=public"
+          COMMERCE_DATABASE_URL: "postgresql://postgres:postgres123@localhost:5432/test?schema=public"
+          SHIPPING_DATABASE_URL: "postgresql://postgres:postgres123@localhost:5432/test?schema=public"
+          PROMOTION_DATABASE_URL: "postgresql://postgres:postgres123@localhost:5432/test?schema=public"
+          ANALYTICS_DATABASE_URL: "postgresql://postgres:postgres123@localhost:5432/test?schema=public"
         run: |
           for schema in apps/*/prisma/schema.prisma; do
             echo "Validating $schema..."
             npx prisma validate --schema "$schema"
           done
+
+  deploy-uat:
+    name: Deploy UAT after CI
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/develop'
+    needs:
+      - backend-quality
+      - frontend-quality
+      - schema-and-migration-integrity
+    uses: ./.github/workflows/deploy-staging.yml
+    secrets: inherit

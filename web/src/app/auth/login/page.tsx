@@ -8,15 +8,54 @@ import { useToast } from '@/ui/context/ToastContext';
 import { loginSchema } from '@/ui/utils/authValidation';
 import { formatAuthError, authApi } from '@/ui/api/authApi';
 import { useGoogleAuth } from '@/hooks/useGoogleAuth';
+import { AuthEditorialPanel } from '@/components/auth/AuthEditorialPanel';
 
 function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { login, user, isLoggedIn } = useAuth();
+  const { login, loginWithGoogle, user, isLoggedIn } = useAuth();
   const { showToast } = useToast();
 
   const redirectTarget = searchParams.get('redirect') || searchParams.get('from') || '/';
   const { triggerGoogleLogin, isGoogleLoading } = useGoogleAuth(redirectTarget);
+
+  // BUG-022: Handle Mobile Google OAuth redirect return (from URL hash / query)
+  React.useEffect(() => {
+    if (typeof window === 'undefined') return;
+
+    // 1. Check URL hash (e.g., #access_token=...&id_token=...&state=...)
+    const hash = window.location.hash.substring(1);
+    if (hash) {
+      const hashParams = new URLSearchParams(hash);
+      const accessToken = hashParams.get('access_token');
+      const idToken = hashParams.get('id_token');
+      const stateParam = hashParams.get('state');
+
+      if (accessToken || idToken) {
+        setIsLoading(true);
+        // Clean URL hash immediately from browser URL bar for clean UX
+        window.history.replaceState(null, '', window.location.pathname + window.location.search);
+        loginWithGoogle({ accessToken: accessToken || undefined, idToken: idToken || undefined }).then((res) => {
+          setIsLoading(false);
+          if (res.success && res.user) {
+            showToast({
+              title: 'Đăng nhập Google thành công',
+              message: `Chào mừng ${res.user.fullName || res.user.email} đến với HUKI EBOOK!`,
+              type: 'success',
+            });
+            const target = stateParam ? decodeURIComponent(stateParam) : redirectTarget;
+            router.replace(target);
+          } else {
+            showToast({
+              title: 'Đăng nhập thất bại',
+              message: res.error || 'Không thể xác thực tài khoản Google.',
+              type: 'warning',
+            });
+          }
+        });
+      }
+    }
+  }, [loginWithGoogle, redirectTarget, router, showToast]);
 
   React.useEffect(() => {
     if (isLoggedIn && (user?.role === 'DELIVERY_STAFF' || user?.role === 'SHIPPER')) {
@@ -27,7 +66,7 @@ function LoginForm() {
   const [emailOrPhone, setEmailOrPhone] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [rememberMe, setRememberMe] = useState(true);
+  const [rememberMe, setRememberMe] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
@@ -152,71 +191,20 @@ function LoginForm() {
     <main id="main-content" tabIndex={-1} className="min-h-dvh w-full bg-white outline-none">
       <div className="grid min-h-dvh w-full grid-cols-1 overflow-hidden bg-white lg:grid-cols-12">
         {/* Left Column: Brand & Editorial Identity */}
-        <section
-          className="relative hidden min-h-dvh flex-col justify-between overflow-hidden p-12 text-white lg:col-span-5 lg:flex xl:p-16 2xl:p-20"
-          style={{
-            background:
-              'linear-gradient(to bottom right, var(--theme-hero-from, #003B2B), var(--theme-hero-via, #002f22), var(--theme-hero-to, #001f17))',
-          }}
-        >
-          {/* Background Ambient Blur */}
-          <div className="absolute top-0 right-0 -mr-16 -mt-16 w-80 h-80 rounded-full bg-[#94f5d6]/10 blur-3xl pointer-events-none"></div>
-          <div className="absolute bottom-0 left-0 -ml-16 -mb-16 w-80 h-80 rounded-full bg-[#ac2c19]/15 blur-3xl pointer-events-none"></div>
-
-          {/* Center Brand Identity */}
-          <div className="relative z-10 my-auto py-8">
-            <Link href="/" className="inline-flex items-center gap-3.5 group mb-10">
-              <div className="w-12 h-12 rounded-2xl bg-white/10 backdrop-blur-md flex items-center justify-center text-white border border-white/20 group-hover:scale-105 transition-transform shadow-inner">
-                <span className="material-symbols-outlined text-2xl text-[#94f5d6]">menu_book</span>
-              </div>
-              <div>
-                <span className="font-editorial text-2xl font-bold tracking-tight text-white block">
-                  HUKI EBOOK
-                </span>
-                <span className="text-[10px] uppercase tracking-widest text-[#94f5d6] font-semibold">
-                  Khởi Nguồn Tri Thức
-                </span>
-              </div>
-            </Link>
-
-            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white/10 border border-white/15 text-[#94f5d6] text-xs font-semibold mb-6 backdrop-blur-xs">
-              <span className="material-symbols-outlined text-sm">verified</span>
-              <span>Bảo vệ bản quyền DRM Tiêu chuẩn</span>
-            </div>
-
-            <h1 className="font-editorial text-3xl xl:text-4xl font-bold leading-tight mb-4 text-white">
-              Chào mừng bạn <br />
-              <span className="text-[#94f5d6] italic">trở lại với HUKI</span>.
-            </h1>
-            <p className="text-white/80 text-sm leading-relaxed font-light max-w-md mb-8">
-              Đăng nhập để tiếp tục khám phá tri thức, đọc sách và quản lý các đơn hàng của bạn.
-            </p>
-
-            <div className="space-y-3.5 pt-1">
-              <div className="flex items-center gap-3 text-xs sm:text-sm text-white/90">
-                <div className="w-6 h-6 rounded-full bg-[#94f5d6]/20 flex items-center justify-center text-[#94f5d6] shrink-0">
-                  <span className="material-symbols-outlined text-sm">check</span>
-                </div>
-                <span>Tủ sách cá nhân &amp; đồng bộ đa thiết bị</span>
-              </div>
-              <div className="flex items-center gap-3 text-xs sm:text-sm text-white/90">
-                <div className="w-6 h-6 rounded-full bg-[#94f5d6]/20 flex items-center justify-center text-[#94f5d6] shrink-0">
-                  <span className="material-symbols-outlined text-sm">check</span>
-                </div>
-                <span>Ưu đãi hội viên &amp; tích điểm độc quyền</span>
-              </div>
-            </div>
-          </div>
-
-          {/* Bottom: Stat & Version */}
-          <div className="relative z-10 pt-6 border-t border-white/15 text-xs text-white/70 flex items-center justify-between">
-            <span>Hơn 45.000+ độc giả tin dùng</span>
-            <span className="font-semibold text-white/90">HUKI v2.4</span>
-          </div>
-        </section>
+        <AuthEditorialPanel
+          eyebrow="Thư viện sách & bản quyền số"
+          titleLine1="Chào mừng bạn"
+          titleAccent="trở lại với HUKI."
+          description="Đăng nhập để tiếp tục khám phá tri thức, đồng bộ tủ sách cá nhân và theo dõi các đơn hàng của bạn."
+          highlights={[
+            'Tủ sách cá nhân & đồng bộ tiến độ đọc đa thiết bị',
+            'Bảo vệ bản quyền DRM chuẩn quốc tế',
+            'Ưu đãi hội viên & tích điểm độc quyền',
+          ]}
+        />
 
         {/* Right Column: Authentication Form */}
-        <section className="flex min-h-dvh flex-col justify-between bg-white px-6 py-8 sm:px-12 sm:py-10 lg:col-span-7 lg:px-14 xl:px-20 2xl:px-28">
+        <section className="flex min-h-dvh flex-col justify-between bg-white px-4 py-6 sm:px-10 sm:py-10 lg:col-span-7 lg:px-14 xl:px-20 2xl:px-28">
           <div className="max-w-xl mx-auto w-full my-auto py-2">
             {/* Header */}
             <div className="flex items-start justify-between mb-6 pb-3 border-b border-slate-100">
@@ -397,6 +385,7 @@ function LoginForm() {
             </div>
             <Link
               href="/seller/register"
+              prefetch={false}
               className="font-semibold text-[#ac2c19] hover:underline inline-flex items-center gap-1"
             >
               <span className="material-symbols-outlined text-base">storefront</span>

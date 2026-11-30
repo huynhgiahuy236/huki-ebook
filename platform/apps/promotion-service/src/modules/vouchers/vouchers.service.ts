@@ -28,7 +28,43 @@ export interface VoucherValidationResult {
 
 @Injectable()
 export class VouchersService {
-  constructor(private readonly prisma: PrismaService) {}
+  private readonly pgPools = new Map<string, any>();
+  private readonly relatedIdsCache = new Map<string, { ids: string[]; expiresAt: number }>();
+
+  constructor(private readonly prisma: PrismaService) { }
+
+  private resolveCrossServiceDbUrl(service: 'business' | 'commerce'): string {
+    const envVar = service === 'business' ? process.env.BUSINESS_DATABASE_URL : process.env.COMMERCE_DATABASE_URL;
+    if (envVar) return envVar;
+    const defaultDb = `huki_${service}`;
+    if (process.env.DATABASE_URL) {
+      return process.env.DATABASE_URL.replace(/\/[^\/\?]+(\?.*)?$/, (match: string, p1?: string) => {
+        const query = p1 || '';
+        if (match.includes('_uat_')) return `/huki_uat_${service}${query}`;
+        if (match.includes('_prod_')) return `/huki_prod_${service}${query}`;
+        return `/${defaultDb}${query}`;
+      });
+    }
+    return `postgresql://postgres:postgres123@localhost:5432/${defaultDb}`;
+  }
+
+  private getPgPool(connectionString: string) {
+    let pool = this.pgPools.get(connectionString);
+    if (!pool) {
+      const { Pool } = require('pg');
+      pool = new Pool({
+        connectionString,
+        max: 5,
+        idleTimeoutMillis: 30_000,
+        connectionTimeoutMillis: 3_000,
+      });
+      pool.on('error', () => {
+        // Ignore idle client errors on cross-service helper pool
+      });
+      this.pgPools.set(connectionString, pool);
+    }
+    return pool;
+  }
 
   async onApplicationBootstrap() {
     // Disabled automatic sample vouchers seeding as requested
@@ -280,16 +316,27 @@ export class VouchersService {
     }
 
     // Check usage limit
-    if (voucher.totalUsage > 0 && voucher.currentUsage >= voucher.totalUsage) {
+    const activeHolds = await this.prisma.voucherReservation.count({
+      where: { voucherId: voucher.id, status: 'HELD', expiresAt: { gt: now } },
+    });
+    if (voucher.totalUsage > 0 && voucher.currentUsage + activeHolds >= voucher.totalUsage) {
       return { valid: false, reason: 'Voucher usage limit reached' };
     }
 
     // Check per-user usage limit
     if (voucher.maxUsagePerUser) {
-      const userUsage = await this.prisma.voucherUsage.count({
-        where: { voucherId: voucher.id, userId },
-      });
-      if (userUsage >= voucher.maxUsagePerUser) {
+      const [userUsage, userHolds] = await Promise.all([
+        this.prisma.voucherUsage.count({ where: { voucherId: voucher.id, userId } }),
+        this.prisma.voucherReservation.count({
+          where: {
+            voucherId: voucher.id,
+            userId,
+            status: 'HELD',
+            expiresAt: { gt: now },
+          },
+        }),
+      ]);
+      if (userUsage + userHolds >= voucher.maxUsagePerUser) {
         return {
           valid: false,
           reason: `You have already used this voucher ${voucher.maxUsagePerUser} time(s)`,
@@ -371,6 +418,9 @@ export class VouchersService {
         break;
     }
 
+    // Ensure discount never exceeds orderSubtotal (prevents negative order amount)
+    discount = Math.min(discount, Math.max(0, dto.orderSubtotal));
+
     return {
       valid: true,
       voucher: {
@@ -388,45 +438,279 @@ export class VouchersService {
     };
   }
 
+  async reserveForCheckout(
+    userId: string,
+    checkoutSessionId: string,
+    orderId: string,
+    inputs: Array<{ code: string; discountAmount: number }>,
+  ) {
+    if (!userId || !checkoutSessionId || !orderId) {
+      throwBadRequest(ErrorCode.VALIDATION_REQUIRED);
+    }
+
+    const normalized = Array.from(
+      new Map(
+        inputs
+          .filter((input) => input.code?.trim())
+          .map((input) => [input.code.trim().toUpperCase(), input]),
+      ).values(),
+    );
+    if (normalized.length === 0) return { reserved: 0 };
+
+    return this.prisma.$transaction(async (tx) => {
+      const vouchers = await tx.voucher.findMany({
+        where: { code: { in: normalized.map((input) => input.code.toUpperCase()) } },
+        select: { id: true, code: true },
+      });
+      if (vouchers.length !== normalized.length) {
+        throwNotFound(ErrorCode.VOUCHER_NOT_FOUND);
+      }
+
+      const voucherByCode = new Map(vouchers.map((voucher: any) => [voucher.code, voucher]));
+      const orderedVouchers = normalized
+        .map((input) => ({ input, voucher: voucherByCode.get(input.code.trim().toUpperCase()) }))
+        .filter((item) => item.voucher)
+        .sort((a, b) => a.voucher!.id.localeCompare(b.voucher!.id));
+
+      // Serialize quota decisions per voucher. The row lock makes the reservation count
+      // and the per-user limit check safe against concurrent checkouts.
+      for (const { voucher } of orderedVouchers) {
+        await tx.$queryRaw`SELECT id FROM vouchers WHERE id = ${voucher!.id} FOR UPDATE`;
+      }
+
+      const now = new Date();
+      const expiresAt = new Date(now.getTime() + 30 * 60 * 1000);
+      let reserved = 0;
+
+      for (const { input, voucher: row } of orderedVouchers) {
+        const voucher = await tx.voucher.findUnique({ where: { id: row!.id } });
+        if (!voucher || voucher.status !== 'ACTIVE' || voucher.startsAt > now || voucher.expiresAt < now) {
+          throwBadRequest(ErrorCode.VOUCHER_USAGE_FAILED, 'Voucher is not available for reservation');
+        }
+
+        await tx.voucherReservation.updateMany({
+          where: {
+            voucherId: voucher.id,
+            status: 'HELD',
+            expiresAt: { lte: now },
+          },
+          data: { status: 'EXPIRED' },
+        });
+
+        const existing = await tx.voucherReservation.findUnique({
+          where: {
+            checkoutSessionId_voucherId: {
+              checkoutSessionId,
+              voucherId: voucher.id,
+            },
+          },
+        });
+        if (existing?.status === 'CONSUMED') {
+          if (existing.orderId !== orderId) {
+            throwBadRequest(ErrorCode.VOUCHER_USAGE_FAILED, 'Checkout session is already linked to another order');
+          }
+          reserved += 1;
+          continue;
+        }
+        if (existing?.status === 'HELD' && existing.expiresAt > now) {
+          if (existing.orderId && existing.orderId !== orderId) {
+            throwBadRequest(ErrorCode.VOUCHER_USAGE_FAILED, 'Checkout session is already linked to another order');
+          }
+          reserved += 1;
+          continue;
+        }
+
+        const activeHolds = await tx.voucherReservation.count({
+          where: { voucherId: voucher.id, status: 'HELD', expiresAt: { gt: now } },
+        });
+        if (voucher.totalUsage > 0 && voucher.currentUsage + activeHolds >= voucher.totalUsage) {
+          throwBadRequest(ErrorCode.VOUCHER_USAGE_FAILED, 'Voucher usage limit reached');
+        }
+
+        if (voucher.maxUsagePerUser) {
+          const [usedByUser, heldByUser] = await Promise.all([
+            tx.voucherUsage.count({ where: { voucherId: voucher.id, userId } }),
+            tx.voucherReservation.count({
+              where: {
+                voucherId: voucher.id,
+                userId,
+                status: 'HELD',
+                expiresAt: { gt: now },
+                checkoutSessionId: { not: checkoutSessionId },
+              },
+            }),
+          ]);
+          if (usedByUser + heldByUser >= voucher.maxUsagePerUser) {
+            throwBadRequest(ErrorCode.VOUCHER_USAGE_FAILED, 'Voucher per-user usage limit reached');
+          }
+        }
+
+        if (existing) {
+          await tx.voucherReservation.update({
+            where: { id: existing.id },
+            data: {
+              userId,
+              discount: Math.max(0, input.discountAmount || 0),
+              status: 'HELD',
+              orderId,
+              expiresAt,
+            },
+          });
+        } else {
+          await tx.voucherReservation.create({
+            data: {
+              voucherId: voucher.id,
+              userId,
+              checkoutSessionId,
+              orderId,
+              discount: Math.max(0, input.discountAmount || 0),
+              expiresAt,
+            },
+          });
+        }
+        reserved += 1;
+      }
+
+      return { reserved };
+    });
+  }
+
+  async confirmCheckoutReservations(checkoutSessionId: string, orderId: string) {
+    return this.prisma.$transaction(async (tx) => {
+      const reservations = await tx.voucherReservation.findMany({
+        where: { checkoutSessionId, status: 'HELD' },
+        orderBy: { voucherId: 'asc' },
+      });
+      for (const reservation of reservations) {
+        await tx.$queryRaw`SELECT id FROM vouchers WHERE id = ${reservation.voucherId} FOR UPDATE`;
+
+        const current = await tx.voucherReservation.findUnique({
+          where: { id: reservation.id },
+        });
+        if (!current || current.status !== 'HELD') continue;
+        if (current.orderId && current.orderId !== orderId) {
+          throwBadRequest(ErrorCode.VOUCHER_USAGE_FAILED, 'Reservation is already linked to another order');
+        }
+
+        const existingUsage = await tx.voucherUsage.findFirst({
+          where: { voucherId: current.voucherId, orderId },
+        });
+        if (!existingUsage) {
+          const voucher = await tx.voucher.findUnique({ where: { id: current.voucherId } });
+          if (!voucher) throwNotFound(ErrorCode.VOUCHER_NOT_FOUND);
+          await tx.voucherUsage.create({
+            data: {
+              voucherId: current.voucherId,
+              userId: current.userId,
+              orderId,
+              discount: current.discount,
+            },
+          });
+          const updated = await tx.voucher.update({
+            where: { id: current.voucherId },
+            data: { currentUsage: { increment: 1 } },
+          });
+          if (updated.totalUsage > 0 && updated.currentUsage >= updated.totalUsage) {
+            await tx.voucher.update({
+              where: { id: current.voucherId },
+              data: { status: 'USED_UP' },
+            });
+          }
+        }
+
+        await tx.voucherReservation.update({
+          where: { id: current.id },
+          data: { status: 'CONSUMED', orderId },
+        });
+      }
+      return { confirmed: reservations.length };
+    });
+  }
+
+  async releaseCheckoutReservations(checkoutSessionId: string) {
+    const result = await this.prisma.voucherReservation.updateMany({
+      where: { checkoutSessionId, status: 'HELD' },
+      data: { status: 'RELEASED' },
+    });
+    return { released: result.count };
+  }
+
   async apply(
     userId: string,
     voucherId: string,
     orderId: string,
     discountAmount: number,
   ) {
-    const voucher = await this.prisma.voucher.findUnique({
-      where: { id: voucherId },
+    return this.prisma.$transaction(async (tx) => {
+      return this.consumeVoucherUsage(tx, voucherId, userId, orderId, discountAmount);
     });
+  }
+
+  private async consumeVoucherUsage(
+    tx: any,
+    voucherId: string,
+    userId: string,
+    orderId: string,
+    discountAmount: number,
+  ) {
+    await tx.$queryRaw`SELECT id FROM vouchers WHERE id = ${voucherId} FOR UPDATE`;
+    const voucher = await tx.voucher.findUnique({ where: { id: voucherId } });
     if (!voucher) throwNotFound(ErrorCode.VOUCHER_NOT_FOUND);
 
-    return this.prisma.$transaction(async (tx) => {
-      // Create usage record
-      await tx.voucherUsage.create({
-        data: {
-          voucherId,
-          userId,
-          orderId,
-          discount: discountAmount,
-        },
-      });
+    const existingUsage = await tx.voucherUsage.findFirst({
+      where: { voucherId, orderId },
+    });
+    if (existingUsage) return existingUsage;
 
-      // Update usage count
+    const now = new Date();
+    const activeHolds = await tx.voucherReservation.count({
+      where: { voucherId, status: 'HELD', expiresAt: { gt: now } },
+    });
+    if (
+      voucher.status !== 'ACTIVE' ||
+      voucher.startsAt > now ||
+      voucher.expiresAt < now ||
+      (voucher.totalUsage > 0 && voucher.currentUsage + activeHolds >= voucher.totalUsage)
+    ) {
+      throwBadRequest(ErrorCode.VOUCHER_USAGE_FAILED, 'Voucher usage limit reached or voucher is unavailable');
+    }
+
+    if (voucher.maxUsagePerUser) {
+      const [usedByUser, heldByUser] = await Promise.all([
+        tx.voucherUsage.count({ where: { voucherId, userId } }),
+        tx.voucherReservation.count({
+          where: {
+            voucherId,
+            userId,
+            status: 'HELD',
+            expiresAt: { gt: now },
+          },
+        }),
+      ]);
+      if (usedByUser + heldByUser >= voucher.maxUsagePerUser) {
+        throwBadRequest(ErrorCode.VOUCHER_USAGE_FAILED, 'Voucher per-user usage limit reached');
+      }
+    }
+
+    const usage = await tx.voucherUsage.create({
+      data: {
+        voucherId,
+        userId,
+        orderId,
+        discount: Math.max(0, discountAmount),
+      },
+    });
+    const updated = await tx.voucher.update({
+      where: { id: voucherId },
+      data: { currentUsage: { increment: 1 } },
+    });
+    if (updated.totalUsage > 0 && updated.currentUsage >= updated.totalUsage) {
       await tx.voucher.update({
         where: { id: voucherId },
-        data: { currentUsage: { increment: 1 } },
+        data: { status: 'USED_UP' },
       });
-
-      // Check if reached limit
-      if (
-        voucher!.totalUsage > 0 &&
-        voucher!.currentUsage + 1 >= voucher!.totalUsage
-      ) {
-        await tx.voucher.update({
-          where: { id: voucherId },
-          data: { status: 'USED_UP' },
-        });
-      }
-    });
+    }
+    return usage;
   }
 
   async isUserEligible(userId: string | undefined, voucher: any): Promise<boolean> {
@@ -434,14 +718,25 @@ export class VouchersService {
     const now = new Date();
     if (voucher.startsAt && new Date(voucher.startsAt) > now) return false;
     if (voucher.expiresAt && new Date(voucher.expiresAt) < now) return false;
-    if (voucher.totalUsage > 0 && voucher.currentUsage >= voucher.totalUsage) return false;
+    const activeHolds = await this.prisma.voucherReservation.count({
+      where: { voucherId: voucher.id, status: 'HELD', expiresAt: { gt: now } },
+    });
+    if (voucher.totalUsage > 0 && voucher.currentUsage + activeHolds >= voucher.totalUsage) return false;
 
     // Check user usage limit if user is known
     if (userId && userId !== 'anonymous' && voucher.maxUsagePerUser) {
-      const userUsage = await this.prisma.voucherUsage.count({
-        where: { voucherId: voucher.id, userId },
-      });
-      if (userUsage >= voucher.maxUsagePerUser) {
+      const [userUsage, userHolds] = await Promise.all([
+        this.prisma.voucherUsage.count({ where: { voucherId: voucher.id, userId } }),
+        this.prisma.voucherReservation.count({
+          where: {
+            voucherId: voucher.id,
+            userId,
+            status: 'HELD',
+            expiresAt: { gt: now },
+          },
+        }),
+      ]);
+      if (userUsage + userHolds >= voucher.maxUsagePerUser) {
         return false;
       }
     }
@@ -633,7 +928,28 @@ export class VouchersService {
     }
     const eligible = await this.isUserEligible(userId, voucher);
     if (!eligible) {
-      throwBadRequest(ErrorCode.VOUCHER_NOT_APPLICABLE, 'Bạn chưa đủ điều kiện để lưu voucher này');
+      if (voucher.scope === 'STORE' && voucher.targetAudience === 'FOLLOWERS_ONLY') {
+        if (voucher.minFollowDays && voucher.minFollowDays > 0) {
+          throwBadRequest(
+            ErrorCode.VOUCHER_NOT_APPLICABLE,
+            `Mã voucher yêu cầu theo dõi Shop tối thiểu ${voucher.minFollowDays} ngày`,
+          );
+        }
+        throwBadRequest(
+          ErrorCode.VOUCHER_NOT_APPLICABLE,
+          'Mã voucher này chỉ dành cho Người theo dõi Shop. Hãy nhấn "Theo dõi" Shop để lưu và sử dụng!',
+        );
+      }
+      if (voucher.targetAudience === 'NEW_CUSTOMERS_ONLY') {
+        throwBadRequest(
+          ErrorCode.VOUCHER_NOT_APPLICABLE,
+          'Mã voucher này chỉ áp dụng cho Khách hàng mới chưa từng mua hàng',
+        );
+      }
+      throwBadRequest(
+        ErrorCode.VOUCHER_NOT_APPLICABLE,
+        'Voucher đã hết hạn, hết lượt sử dụng hoặc bạn đã dùng hết lượt tối đa',
+      );
     }
     await this.prisma.userSavedVoucher.upsert({
       where: { userId_voucherId: { userId, voucherId } },
@@ -668,26 +984,34 @@ export class VouchersService {
     });
 
     const now = new Date();
-    const validSaved = savedRecords.filter((record) => {
-      const v = record.voucher;
-      if (!v) return false;
-      if (v.status !== 'ACTIVE') return false;
-      if (v.startsAt && new Date(v.startsAt) > now) return false;
-      if (v.expiresAt && new Date(v.expiresAt) < now) return false;
-      if (v.totalUsage > 0 && v.currentUsage >= v.totalUsage) return false;
-      return true;
-    });
-
-    // Also verify per-user max usage limit
     const validVouchers: any[] = [];
-    for (const record of validSaved) {
+    for (const record of savedRecords) {
       const v = record.voucher;
-      if (v.maxUsagePerUser) {
-        const count = await this.prisma.voucherUsage.count({
-          where: { voucherId: v.id, userId },
-        });
-        if (count >= v.maxUsagePerUser) continue;
-      }
+      if (!v || v.status !== 'ACTIVE') continue;
+      if (v.startsAt && new Date(v.startsAt) > now) continue;
+      if (v.expiresAt && new Date(v.expiresAt) < now) continue;
+
+      const [usageCount, holdCount] = await Promise.all([
+        this.prisma.voucherUsage.count({ where: { voucherId: v.id, userId } }),
+        this.prisma.voucherReservation.count({
+          where: {
+            voucherId: v.id,
+            userId,
+            status: 'HELD',
+            expiresAt: { gt: now },
+          },
+        }),
+      ]);
+      if (
+        v.maxUsagePerUser &&
+        usageCount + holdCount >= v.maxUsagePerUser
+      ) continue;
+
+      const allHolds = await this.prisma.voucherReservation.count({
+        where: { voucherId: v.id, status: 'HELD', expiresAt: { gt: now } },
+      });
+      if (v.totalUsage > 0 && v.currentUsage + allHolds >= v.totalUsage) continue;
+
       validVouchers.push({ ...v, savedAt: record.savedAt, isSaved: true });
     }
 
@@ -750,41 +1074,19 @@ export class VouchersService {
     orderId: string,
     discountAmount: number,
   ) {
-    const voucher = await this.prisma.voucher.findUnique({
-      where: { code: code.toUpperCase() },
-    });
-    if (!voucher) {
-      throwNotFound(ErrorCode.VOUCHER_NOT_FOUND);
-    }
-
-    const v = voucher;
     return this.prisma.$transaction(async (tx) => {
-      // Create usage record
-      await tx.voucherUsage.create({
-        data: {
-          voucherId: v.id,
-          userId,
-          orderId,
-          discount: discountAmount,
-        },
+      const voucher = await tx.voucher.findUnique({
+        where: { code: code.trim().toUpperCase() },
+        select: { id: true },
       });
-
-      // Update usage count
-      await tx.voucher.update({
-        where: { id: v.id },
-        data: { currentUsage: { increment: 1 } },
-      });
-
-      // Check if reached limit
-      if (
-        v.totalUsage > 0 &&
-        v.currentUsage + 1 >= v.totalUsage
-      ) {
-        await tx.voucher.update({
-          where: { id: v.id },
-          data: { status: 'USED_UP' },
-        });
-      }
+      if (!voucher) throwNotFound(ErrorCode.VOUCHER_NOT_FOUND);
+      return this.consumeVoucherUsage(
+        tx,
+        voucher.id,
+        userId,
+        orderId,
+        discountAmount,
+      );
     });
   }
 
@@ -804,23 +1106,54 @@ export class VouchersService {
    * Rollback voucher usages for a cancelled/refunded order
    */
   async rollbackByOrderId(orderId: string) {
-    const usages = await this.prisma.voucherUsage.findMany({
-      where: { orderId },
-    });
-    if (!usages.length) return { rolledBack: 0 };
-
     return this.prisma.$transaction(async (tx) => {
-      for (const usage of usages) {
+      const reservations = await tx.voucherReservation.findMany({
+        where: { orderId, status: { in: ['HELD', 'CONSUMED'] } },
+        orderBy: { voucherId: 'asc' },
+      });
+      for (const reservation of reservations) {
+        await tx.$queryRaw`SELECT id FROM vouchers WHERE id = ${reservation.voucherId} FOR UPDATE`;
+      }
+
+      let currentUsages = await tx.voucherUsage.findMany({
+        where: { orderId },
+        orderBy: { voucherId: 'asc' },
+      });
+      const reservationVoucherIds = new Set(reservations.map((reservation) => reservation.voucherId));
+      const additionalVoucherIds = Array.from(
+        new Set(currentUsages.map((usage) => usage.voucherId).filter((id) => !reservationVoucherIds.has(id))),
+      ).sort();
+      for (const voucherId of additionalVoucherIds) {
+        await tx.$queryRaw`SELECT id FROM vouchers WHERE id = ${voucherId} FOR UPDATE`;
+      }
+      if (additionalVoucherIds.length > 0) {
+        currentUsages = await tx.voucherUsage.findMany({
+          where: { orderId },
+          orderBy: { voucherId: 'asc' },
+        });
+      }
+
+      for (const usage of currentUsages) {
+        const updated = await tx.voucher.update({
+          where: { id: usage.voucherId },
+          data: { currentUsage: { decrement: 1 } },
+        });
+        const restoredStatus =
+          updated.status === 'USED_UP' &&
+            (updated.totalUsage === 0 || updated.currentUsage < updated.totalUsage)
+            ? 'ACTIVE'
+            : updated.status;
         await tx.voucher.update({
           where: { id: usage.voucherId },
-          data: {
-            currentUsage: { decrement: 1 },
-            status: 'ACTIVE',
-          },
+          data: { status: restoredStatus },
         });
       }
       await tx.voucherUsage.deleteMany({ where: { orderId } });
-      return { rolledBack: usages.length };
+      await tx.voucherReservation.updateMany({
+        where: { orderId, status: { in: ['HELD', 'CONSUMED'] } },
+        data: { status: 'RELEASED' },
+      });
+      return { rolledBack: currentUsages.length };
     });
   }
 
@@ -919,27 +1252,36 @@ export class VouchersService {
       throwBadRequest(ErrorCode.VOUCHER_EXPIRED);
     }
 
-    return this.prisma.voucher.create({
-      data: {
-        code: dto.code.toUpperCase(),
-        name: dto.name,
-        description: dto.description,
-        type: dto.type as any,
-        value: dto.value,
-        minOrderAmount: dto.minOrderAmount ?? 0,
-        maxDiscountAmount: dto.maxDiscountAmount,
-        scope: 'STORE',
-        storeId: dto.storeId,
-        targetAudience: (dto.targetAudience as any) ?? 'ALL',
-        minFollowDays: dto.minFollowDays ?? 0,
-        totalUsage: dto.totalUsage ?? 0,
-        maxUsagePerUser: dto.maxUsagePerUser,
-        currentUsage: 0,
-        startsAt,
-        expiresAt,
-        status: 'ACTIVE',
-      },
-    });
+    const createData: any = {
+      code: dto.code.toUpperCase(),
+      name: dto.name,
+      description: dto.description,
+      type: dto.type as any,
+      value: dto.value,
+      minOrderAmount: dto.minOrderAmount ?? 0,
+      maxDiscountAmount: dto.maxDiscountAmount,
+      scope: 'STORE',
+      storeId: dto.storeId || businessId,
+      targetAudience: (dto.targetAudience as any) ?? 'ALL',
+      minFollowDays: dto.minFollowDays ?? 0,
+      totalUsage: dto.totalUsage ?? 0,
+      maxUsagePerUser: dto.maxUsagePerUser,
+      currentUsage: 0,
+      startsAt,
+      expiresAt,
+      status: 'ACTIVE',
+    };
+
+    try {
+      return await this.prisma.voucher.create({ data: createData });
+    } catch (e: any) {
+      if (e?.message?.includes('target_audience') || e?.message?.includes('min_follow_days')) {
+        delete createData.targetAudience;
+        delete createData.minFollowDays;
+        return await this.prisma.voucher.create({ data: createData });
+      }
+      throw e;
+    }
   }
 
   /**
@@ -977,23 +1319,21 @@ export class VouchersService {
 
   private async getRelatedStoreAndBusinessIds(id?: string | null): Promise<string[]> {
     if (!id) return [];
+    const cached = this.relatedIdsCache.get(id);
+    if (cached && Date.now() < cached.expiresAt) {
+      return cached.ids;
+    }
     const inputIds = id.split(',').map((s) => s.trim()).filter(Boolean);
     if (!inputIds.length) return [];
     try {
-      const { Client } = require('pg');
-      const bizDbUrl =
-        process.env.BUSINESS_DATABASE_URL ||
-        'postgresql://postgres:postgres123@localhost:5432/huki_business';
-      const pgClient = new Client({ connectionString: bizDbUrl });
-      await pgClient.connect();
-      const res = await pgClient.query(
+      const pool = this.getPgPool(this.resolveCrossServiceDbUrl('business'));
+      const res = await pool.query(
         `SELECT s.id as store_id, s.business_id, b.owner_id
          FROM stores s
          LEFT JOIN businesses b ON s.business_id = b.id
          WHERE s.id = ANY($1::text[]) OR s.business_id = ANY($1::text[]) OR b.id = ANY($1::text[]) OR b.owner_id = ANY($1::text[])`,
         [inputIds],
       );
-      await pgClient.end();
       const ids = new Set<string>(inputIds);
       if (res.rows && res.rows.length > 0) {
         for (const row of res.rows) {
@@ -1002,7 +1342,9 @@ export class VouchersService {
           if (row.owner_id) ids.add(row.owner_id);
         }
       }
-      return Array.from(ids);
+      const result = Array.from(ids);
+      this.relatedIdsCache.set(id, { ids: result, expiresAt: Date.now() + 30_000 });
+      return result;
     } catch {
       return inputIds;
     }
@@ -1012,19 +1354,13 @@ export class VouchersService {
     if (!userId || userId === 'anonymous' || !storeId) return { isFollower: false, daysFollowed: 0 };
     try {
       const relatedIds = await this.getRelatedStoreAndBusinessIds(storeId);
-      const { Client } = require('pg');
-      const bizDbUrl =
-        process.env.BUSINESS_DATABASE_URL ||
-        'postgresql://postgres:postgres123@localhost:5432/huki_business';
-      const pgClient = new Client({ connectionString: bizDbUrl });
-      await pgClient.connect();
-      const res = await pgClient.query(
+      const pool = this.getPgPool(this.resolveCrossServiceDbUrl('business'));
+      const res = await pool.query(
         `SELECT bf.id, bf.created_at FROM business_followers bf
          WHERE bf.business_id = ANY($1) AND bf.user_id = $2
          LIMIT 1`,
         [relatedIds, userId],
       );
-      await pgClient.end();
 
       if (res.rows && res.rows.length > 0) {
         const createdAt = new Date(res.rows[0].created_at);
@@ -1044,18 +1380,11 @@ export class VouchersService {
     if (!userId) return false;
     try {
       const relatedIds = await this.getRelatedStoreAndBusinessIds(storeId);
-      const { Client } = require('pg');
-      const commerceDbUrl =
-        process.env.COMMERCE_DATABASE_URL ||
-        process.env.DATABASE_URL?.replace(/\/[^\/]+$/, '/huki_commerce') ||
-        'postgresql://postgres:postgres123@localhost:5432/huki_commerce';
-      const pgClient = new Client({ connectionString: commerceDbUrl });
-      await pgClient.connect();
-      const res = await pgClient.query(
+      const pool = this.getPgPool(this.resolveCrossServiceDbUrl('commerce'));
+      const res = await pool.query(
         `SELECT id FROM orders WHERE user_id = $1 ${relatedIds.length > 0 ? 'AND (store_id = ANY($2) OR business_id = ANY($2))' : ''} AND status NOT IN ('CANCELLED', 'PAYMENT_FAILED') LIMIT 1`,
         relatedIds.length > 0 ? [userId, relatedIds] : [userId],
       );
-      await pgClient.end();
       return res.rows.length === 0;
     } catch {
       return true;
@@ -1139,17 +1468,11 @@ export class VouchersService {
     const map = new Map<string, any>();
     if (!storeIds || !storeIds.length) return map;
     try {
-      const { Client } = require('pg');
-      const bizDbUrl =
-        process.env.BUSINESS_DATABASE_URL ||
-        'postgresql://postgres:postgres123@localhost:5432/huki_business';
-      const pgClient = new Client({ connectionString: bizDbUrl });
-      await pgClient.connect();
-      const res = await pgClient.query(
+      const pool = this.getPgPool(this.resolveCrossServiceDbUrl('business'));
+      const res = await pool.query(
         `SELECT id, name, slug, logo, business_id FROM stores WHERE id = ANY($1) OR business_id = ANY($1)`,
         [storeIds],
       );
-      await pgClient.end();
       if (res.rows && res.rows.length > 0) {
         for (const row of res.rows) {
           const info = {
@@ -1174,20 +1497,14 @@ export class VouchersService {
   private async getUserFollowedStoreAndBusinessIds(userId: string): Promise<string[]> {
     if (!userId || userId === 'anonymous') return [];
     try {
-      const { Client } = require('pg');
-      const bizDbUrl =
-        process.env.BUSINESS_DATABASE_URL ||
-        'postgresql://postgres:postgres123@localhost:5432/huki_business';
-      const pgClient = new Client({ connectionString: bizDbUrl });
-      await pgClient.connect();
-      const res = await pgClient.query(
+      const pool = this.getPgPool(this.resolveCrossServiceDbUrl('business'));
+      const res = await pool.query(
         `SELECT bf.business_id, s.id as store_id 
          FROM business_followers bf
          LEFT JOIN stores s ON s.business_id = bf.business_id
          WHERE bf.user_id = $1`,
         [userId],
       );
-      await pgClient.end();
       const ids = new Set<string>();
       if (res.rows && res.rows.length > 0) {
         for (const row of res.rows) {

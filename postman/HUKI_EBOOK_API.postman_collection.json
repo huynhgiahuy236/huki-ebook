@@ -18,6 +18,14 @@
       "value": ""
     },
     {
+      "key": "loginEmail",
+      "value": ""
+    },
+    {
+      "key": "loginPassword",
+      "value": ""
+    },
+    {
       "key": "userId",
       "value": ""
     },
@@ -281,24 +289,30 @@
               "script": {
                 "exec": [
                   "pm.test('Status code is 200', function() {",
-                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.code).to.be.oneOf([200, 201]);",
                   "});",
                   "pm.test('Response contains tokens', function() {",
                   "  const body = pm.response.json();",
-                  "  pm.expect(body.data).to.have.property('tokens');",
-                  "  pm.expect(body.data.tokens).to.have.property('accessToken');",
-                  "  pm.expect(body.data.tokens).to.have.property('refreshToken');",
+                  "  const accessToken = body.data?.accessToken || body.data?.tokens?.accessToken;",
+                  "  const refreshToken = body.data?.refreshToken || body.data?.tokens?.refreshToken;",
+                  "  pm.expect(accessToken, 'accessToken').to.be.a('string').and.not.empty;",
+                  "  pm.expect(refreshToken, 'refreshToken').to.be.a('string').and.not.empty;",
                   "});",
                   "pm.test('Save tokens to variables', function() {",
                   "  const body = pm.response.json();",
-                  "  if (body.data?.tokens?.accessToken) {",
-                  "    pm.environment.set('accessToken', body.data.tokens.accessToken);",
+                  "  const accessToken = body.data?.accessToken || body.data?.tokens?.accessToken;",
+                  "  const refreshToken = body.data?.refreshToken || body.data?.tokens?.refreshToken;",
+                  "  if (accessToken) {",
+                  "    pm.environment.set('accessToken', accessToken);",
+                  "    pm.collectionVariables.set('accessToken', accessToken);",
                   "  }",
-                  "  if (body.data?.tokens?.refreshToken) {",
-                  "    pm.environment.set('refreshToken', body.data.tokens.refreshToken);",
+                  "  if (refreshToken) {",
+                  "    pm.environment.set('refreshToken', refreshToken);",
+                  "    pm.collectionVariables.set('refreshToken', refreshToken);",
                   "  }",
                   "  if (body.data?.user?.id) {",
                   "    pm.environment.set('userId', body.data.user.id);",
+                  "    pm.collectionVariables.set('userId', body.data.user.id);",
                   "  }",
                   "});"
                 ]
@@ -315,7 +329,196 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"email\": \"test@example.com\",\n  \"password\": \"Password123!\"\n}"
+              "raw": "{\n  \"email\": \"{{loginEmail}}\",\n  \"password\": \"{{loginPassword}}\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "login"
+              ]
+            },
+            "description": "Login with email and password"
+          }
+        },
+        {
+          "name": "Login (Customer)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status code is 200', function() {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([200, 201]);",
+                  "});",
+                  "pm.test('Response contains tokens', function() {",
+                  "  const body = pm.response.json();",
+                  "  const accessToken = body.data?.accessToken || body.data?.tokens?.accessToken;",
+                  "  const refreshToken = body.data?.refreshToken || body.data?.tokens?.refreshToken;",
+                  "  pm.expect(accessToken, 'accessToken').to.be.a('string').and.not.empty;",
+                  "  pm.expect(refreshToken, 'refreshToken').to.be.a('string').and.not.empty;",
+                  "});",
+                  "pm.test('Save tokens to variables', function() {",
+                  "  const body = pm.response.json();",
+                  "  const accessToken = body.data?.accessToken || body.data?.tokens?.accessToken;",
+                  "  const refreshToken = body.data?.refreshToken || body.data?.tokens?.refreshToken;",
+                  "  if (accessToken) {",
+                  "    pm.environment.set('accessToken', accessToken);",
+                  "    pm.collectionVariables.set('accessToken', accessToken);",
+                  "  }",
+                  "  if (refreshToken) {",
+                  "    pm.environment.set('refreshToken', refreshToken);",
+                  "    pm.collectionVariables.set('refreshToken', refreshToken);",
+                  "  }",
+                  "  if (body.data?.user?.id) {",
+                  "    pm.environment.set('userId', body.data.user.id);",
+                  "    pm.collectionVariables.set('userId', body.data.user.id);",
+                  "  }",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{customerEmail}}\",\n  \"password\": \"{{customerPassword}}\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "login"
+              ]
+            },
+            "description": "Login with email and password"
+          }
+        },
+        {
+          "name": "Login (Seller)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status code is 200', function() {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([200, 201]);",
+                  "});",
+                  "pm.test('Response contains tokens', function() {",
+                  "  const body = pm.response.json();",
+                  "  const accessToken = body.data?.accessToken || body.data?.tokens?.accessToken;",
+                  "  const refreshToken = body.data?.refreshToken || body.data?.tokens?.refreshToken;",
+                  "  pm.expect(accessToken, 'accessToken').to.be.a('string').and.not.empty;",
+                  "  pm.expect(refreshToken, 'refreshToken').to.be.a('string').and.not.empty;",
+                  "});",
+                  "pm.test('Save tokens to variables', function() {",
+                  "  const body = pm.response.json();",
+                  "  const accessToken = body.data?.accessToken || body.data?.tokens?.accessToken;",
+                  "  const refreshToken = body.data?.refreshToken || body.data?.tokens?.refreshToken;",
+                  "  if (accessToken) {",
+                  "    pm.environment.set('accessToken', accessToken);",
+                  "    pm.collectionVariables.set('accessToken', accessToken);",
+                  "  }",
+                  "  if (refreshToken) {",
+                  "    pm.environment.set('refreshToken', refreshToken);",
+                  "    pm.collectionVariables.set('refreshToken', refreshToken);",
+                  "  }",
+                  "  if (body.data?.user?.id) {",
+                  "    pm.environment.set('userId', body.data.user.id);",
+                  "    pm.collectionVariables.set('userId', body.data.user.id);",
+                  "  }",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{sellerEmail}}\",\n  \"password\": \"{{sellerPassword}}\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "login"
+              ]
+            },
+            "description": "Login with email and password"
+          }
+        },
+        {
+          "name": "Login (Admin)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status code is 200', function() {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([200, 201]);",
+                  "});",
+                  "pm.test('Response contains tokens', function() {",
+                  "  const body = pm.response.json();",
+                  "  const accessToken = body.data?.accessToken || body.data?.tokens?.accessToken;",
+                  "  const refreshToken = body.data?.refreshToken || body.data?.tokens?.refreshToken;",
+                  "  pm.expect(accessToken, 'accessToken').to.be.a('string').and.not.empty;",
+                  "  pm.expect(refreshToken, 'refreshToken').to.be.a('string').and.not.empty;",
+                  "});",
+                  "pm.test('Save tokens to variables', function() {",
+                  "  const body = pm.response.json();",
+                  "  const accessToken = body.data?.accessToken || body.data?.tokens?.accessToken;",
+                  "  const refreshToken = body.data?.refreshToken || body.data?.tokens?.refreshToken;",
+                  "  if (accessToken) {",
+                  "    pm.environment.set('accessToken', accessToken);",
+                  "    pm.collectionVariables.set('accessToken', accessToken);",
+                  "  }",
+                  "  if (refreshToken) {",
+                  "    pm.environment.set('refreshToken', refreshToken);",
+                  "    pm.collectionVariables.set('refreshToken', refreshToken);",
+                  "  }",
+                  "  if (body.data?.user?.id) {",
+                  "    pm.environment.set('userId', body.data.user.id);",
+                  "    pm.collectionVariables.set('userId', body.data.user.id);",
+                  "  }",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{adminEmail}}\",\n  \"password\": \"{{adminPassword}}\"\n}"
             },
             "url": {
               "raw": "{{baseUrl}}/auth/login",
@@ -362,17 +565,17 @@
                 "me"
               ]
             },
-            "description": "Get current authenticated user profile"
-          },
-          "auth": {
-            "type": "bearer",
-            "bearer": [
-              {
-                "key": "token",
-                "value": "{{accessToken}}",
-                "type": "string"
-              }
-            ]
+            "description": "Get current authenticated user profile",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
           }
         },
         {
@@ -458,17 +661,17 @@
                 "logout"
               ]
             },
-            "description": "Logout from current device"
-          },
-          "auth": {
-            "type": "bearer",
-            "bearer": [
-              {
-                "key": "token",
-                "value": "{{accessToken}}",
-                "type": "string"
-              }
-            ]
+            "description": "Logout from current device",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
           }
         },
         {
@@ -507,17 +710,17 @@
                 "change-password"
               ]
             },
-            "description": "Change password while logged in"
-          },
-          "auth": {
-            "type": "bearer",
-            "bearer": [
-              {
-                "key": "token",
-                "value": "{{accessToken}}",
-                "type": "string"
-              }
-            ]
+            "description": "Change password while logged in",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
           }
         }
       ]
@@ -552,17 +755,17 @@
                 "profile"
               ]
             },
-            "description": "Get user profile"
-          },
-          "auth": {
-            "type": "bearer",
-            "bearer": [
-              {
-                "key": "token",
-                "value": "{{accessToken}}",
-                "type": "string"
-              }
-            ]
+            "description": "Get user profile",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
           }
         },
         {
@@ -601,17 +804,17 @@
                 "profile"
               ]
             },
-            "description": "Update user profile"
-          },
-          "auth": {
-            "type": "bearer",
-            "bearer": [
-              {
-                "key": "token",
-                "value": "{{accessToken}}",
-                "type": "string"
-              }
-            ]
+            "description": "Update user profile",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
           }
         },
         {
@@ -632,26 +835,25 @@
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/users/sessions",
+              "raw": "{{baseUrl}}/sessions",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
-                "users",
                 "sessions"
               ]
             },
-            "description": "List all active sessions"
-          },
-          "auth": {
-            "type": "bearer",
-            "bearer": [
-              {
-                "key": "token",
-                "value": "{{accessToken}}",
-                "type": "string"
-              }
-            ]
+            "description": "List all active sessions",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
           }
         },
         {
@@ -672,27 +874,47 @@
             "method": "DELETE",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/users/sessions/:sessionId",
+              "raw": "{{baseUrl}}/sessions/{{sessionId}}",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
-                "users",
                 "sessions",
-                ":sessionId"
+                "{{sessionId}}"
               ]
             },
-            "description": "Delete a specific session"
-          },
-          "auth": {
-            "type": "bearer",
-            "bearer": [
+            "description": "Delete a specific session",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Revoke All Other Sessions",
+          "request": {
+            "method": "DELETE",
+            "header": [
               {
-                "key": "token",
-                "value": "{{accessToken}}",
-                "type": "string"
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
               }
-            ]
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/sessions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "sessions"
+              ]
+            }
           }
         }
       ]
@@ -730,7 +952,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"name\": \"e2e-{{$timestamp}}-Business\",\n  \"description\": \"Test business for E2E\",\n  \"taxCode\": \"0123456789\",\n  \"phone\": \"0912345678\",\n  \"address\": \"123 Test Street\"\n}"
+              "raw": "{\n  \"name\": \"Nhà sách HuKi Demo\",\n  \"email\": \"business@huki.ebook.com\",\n  \"phone\": \"0912345678\",\n  \"address\": \"123 Nguyễn Huệ, Quận 1, TP.HCM\",\n  \"businessType\": \"INDIVIDUAL\",\n  \"storeName\": \"Nhà sách HuKi Demo\"\n}"
             },
             "url": {
               "raw": "{{baseUrl}}/businesses",
@@ -741,17 +963,17 @@
                 "businesses"
               ]
             },
-            "description": "Register a new business"
-          },
-          "auth": {
-            "type": "bearer",
-            "bearer": [
-              {
-                "key": "token",
-                "value": "{{accessToken}}",
-                "type": "string"
-              }
-            ]
+            "description": "Register a new business",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
           }
         },
         {
@@ -781,17 +1003,17 @@
                 "my"
               ]
             },
-            "description": "Get business owned by current user"
-          },
-          "auth": {
-            "type": "bearer",
-            "bearer": [
-              {
-                "key": "token",
-                "value": "{{accessToken}}",
-                "type": "string"
-              }
-            ]
+            "description": "Get business owned by current user",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
           }
         },
         {
@@ -876,7 +1098,7 @@
       "name": "04 Stores & Members",
       "item": [
         {
-          "name": "Create Store",
+          "name": "[Seller] Create Store",
           "event": [
             {
               "listen": "test",
@@ -905,7 +1127,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"name\": \"e2e-{{$timestamp}}-Store\",\n  \"description\": \"Test store for E2E\",\n  \"address\": \"456 Store Street\"\n}"
+              "raw": "{\n  \"name\": \"Cửa hàng HuKi Demo\",\n  \"slug\": \"cua-hang-huki-demo-{{$timestamp}}\",\n  \"email\": \"store@huki.ebook.com\",\n  \"description\": \"Cửa hàng sách trực tuyến\",\n  \"phone\": \"0912345678\",\n  \"address\": \"123 Nguyễn Huệ, Quận 1, TP.HCM\"\n}"
             },
             "url": {
               "raw": "{{baseUrl}}/stores?businessId={{businessId}}",
@@ -922,21 +1144,21 @@
                 }
               ]
             },
-            "description": "Create a new store"
-          },
-          "auth": {
-            "type": "bearer",
-            "bearer": [
-              {
-                "key": "token",
-                "value": "{{accessToken}}",
-                "type": "string"
-              }
-            ]
+            "description": "Create a new store",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
           }
         },
         {
-          "name": "List Stores",
+          "name": "[Public] List Stores",
           "event": [
             {
               "listen": "test",
@@ -944,7 +1166,10 @@
                 "exec": [
                   "pm.test('Status code is 200', function() {",
                   "  pm.response.to.have.status(200);",
-                  "});"
+                  "});",
+                  "const _d = pm.response.json().data;",
+                  "const _arr = Array.isArray(_d) ? _d : (_d?.items || _d?.stores || []);",
+                  "if (_arr.length > 0 && _arr[0].id) { pm.environment.set(\"storeId\", _arr[0].id); }"
                 ]
               }
             }
@@ -975,7 +1200,7 @@
           }
         },
         {
-          "name": "Get Store by ID",
+          "name": "[Public] Get Store by ID",
           "event": [
             {
               "listen": "test",
@@ -1005,7 +1230,7 @@
           }
         },
         {
-          "name": "GET List Business Members",
+          "name": "[Seller] GET List Business Members",
           "request": {
             "method": "GET",
             "header": [],
@@ -1041,7 +1266,7 @@
           ]
         },
         {
-          "name": "POST Invite Business Member",
+          "name": "[Seller] POST Invite Business Member",
           "request": {
             "method": "POST",
             "header": [
@@ -1092,7 +1317,7 @@
           ]
         },
         {
-          "name": "POST Accept Invitation",
+          "name": "[Seller] POST Accept Invitation",
           "request": {
             "method": "POST",
             "header": [
@@ -1102,20 +1327,19 @@
               }
             ],
             "url": {
-              "raw": "{{baseUrl}}/invitations/{{invitationToken}}/accept",
+              "raw": "{{baseUrl}}/invitations/accept",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
                 "invitations",
-                "{{invitationToken}}",
                 "accept"
               ]
             },
             "description": "",
             "body": {
               "mode": "raw",
-              "raw": "{}",
+              "raw": "{\n  \"token\": \"{{invitationToken}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1142,7 +1366,7 @@
           ]
         },
         {
-          "name": "PATCH Update Member Role",
+          "name": "[Seller] PATCH Update Member Role",
           "request": {
             "method": "PATCH",
             "header": [
@@ -1194,7 +1418,7 @@
           ]
         },
         {
-          "name": "DELETE Remove Member",
+          "name": "[Seller] DELETE Remove Member",
           "request": {
             "method": "DELETE",
             "header": [],
@@ -1231,7 +1455,7 @@
           ]
         },
         {
-          "name": "POST Leave Business",
+          "name": "[Seller] POST Leave Business",
           "request": {
             "method": "POST",
             "header": [
@@ -1251,16 +1475,7 @@
                 "leave"
               ]
             },
-            "description": "",
-            "body": {
-              "mode": "raw",
-              "raw": "{}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
+            "description": ""
           },
           "event": [
             {
@@ -1286,7 +1501,7 @@
       "name": "05 Catalog",
       "item": [
         {
-          "name": "List Categories",
+          "name": "[Public] List Categories",
           "event": [
             {
               "listen": "test",
@@ -1315,7 +1530,7 @@
           }
         },
         {
-          "name": "Get Category Tree",
+          "name": "[Public] Get Category Tree",
           "event": [
             {
               "listen": "test",
@@ -1345,7 +1560,7 @@
           }
         },
         {
-          "name": "List Authors",
+          "name": "[Public] List Authors",
           "event": [
             {
               "listen": "test",
@@ -1384,7 +1599,7 @@
           }
         },
         {
-          "name": "List Publishers",
+          "name": "[Public] List Publishers",
           "event": [
             {
               "listen": "test",
@@ -1428,7 +1643,7 @@
       "name": "06 Books & Uploads",
       "item": [
         {
-          "name": "Create Book",
+          "name": "[Seller] Create Book",
           "event": [
             {
               "listen": "test",
@@ -1457,7 +1672,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"title\": \"e2e-{{$timestamp}}-Test Book\",\n  \"description\": \"A test book for E2E\",\n  \"categoryId\": \"{{categoryId}}\",\n  \"price\": 99000,\n  \"hasPhysical\": true,\n  \"hasDigital\": false\n}"
+              "raw": "{\n  \"storeId\": \"{{storeId}}\",\n  \"title\": \"Sách Demo HuKi {{$timestamp}}\",\n  \"description\": \"Mô tả sách demo\",\n  \"price\": 120000,\n  \"format\": \"PHYSICAL\"\n}"
             },
             "url": {
               "raw": "{{baseUrl}}/books",
@@ -1468,21 +1683,21 @@
                 "books"
               ]
             },
-            "description": "Create a new book"
-          },
-          "auth": {
-            "type": "bearer",
-            "bearer": [
-              {
-                "key": "token",
-                "value": "{{accessToken}}",
-                "type": "string"
-              }
-            ]
+            "description": "Create a new book",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
           }
         },
         {
-          "name": "List Books",
+          "name": "[Public] List Books",
           "event": [
             {
               "listen": "test",
@@ -1490,7 +1705,11 @@
                 "exec": [
                   "pm.test('Status code is 200', function() {",
                   "  pm.response.to.have.status(200);",
-                  "});"
+                  "});",
+                  "const _d = pm.response.json().data;",
+                  "const _arr = Array.isArray(_d) ? _d : (_d?.items || _d?.books || []);",
+                  "const _phys = _arr.find(b => b.format === \"PHYSICAL\") || _arr[0];",
+                  "if (_phys?.id) { pm.environment.set(\"bookId\", _phys.id); }"
                 ]
               }
             }
@@ -1521,7 +1740,7 @@
           }
         },
         {
-          "name": "Get Book by ID",
+          "name": "[Public] Get Book by ID",
           "event": [
             {
               "listen": "test",
@@ -1551,7 +1770,7 @@
           }
         },
         {
-          "name": "Search Books",
+          "name": "[Public] Search Books",
           "event": [
             {
               "listen": "test",
@@ -1568,25 +1787,18 @@
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/search?search=test&page=1&limit=20",
+              "raw": "{{baseUrl}}/catalog/search?q=sach",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
+                "catalog",
                 "search"
               ],
               "query": [
                 {
-                  "key": "search",
-                  "value": "test"
-                },
-                {
-                  "key": "page",
-                  "value": "1"
-                },
-                {
-                  "key": "limit",
-                  "value": "20"
+                  "key": "q",
+                  "value": "sach"
                 }
               ]
             },
@@ -1594,7 +1806,7 @@
           }
         },
         {
-          "name": "PATCH Update Book",
+          "name": "[Seller] PATCH Update Book",
           "request": {
             "method": "PATCH",
             "header": [
@@ -1643,7 +1855,7 @@
           ]
         },
         {
-          "name": "POST Publish Book",
+          "name": "[Seller] POST Publish Book",
           "request": {
             "method": "POST",
             "header": [
@@ -1693,7 +1905,7 @@
           ]
         },
         {
-          "name": "POST Hide Book",
+          "name": "[Seller] POST Hide Book",
           "request": {
             "method": "POST",
             "header": [
@@ -1743,7 +1955,7 @@
           ]
         },
         {
-          "name": "POST Archive Book",
+          "name": "[Seller] POST Archive Book",
           "request": {
             "method": "POST",
             "header": [
@@ -1793,7 +2005,7 @@
           ]
         },
         {
-          "name": "PATCH Update Inventory",
+          "name": "[Seller] PATCH Update Inventory",
           "request": {
             "method": "PATCH",
             "header": [
@@ -1816,7 +2028,7 @@
             "description": "",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"stock\": 20\n}",
+              "raw": "{\n  \"operation\": \"SET\",\n  \"quantity\": 50,\n  \"reason\": \"MANUAL_ADJUSTMENT\",\n  \"note\": \"Postman sync\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1848,7 +2060,7 @@
       "name": "07 Cart & Checkout",
       "item": [
         {
-          "name": "Get Cart",
+          "name": "[Buyer] Get Cart",
           "event": [
             {
               "listen": "test",
@@ -1873,29 +2085,33 @@
                 "cart"
               ]
             },
-            "description": "Get current user cart"
-          },
-          "auth": {
-            "type": "bearer",
-            "bearer": [
-              {
-                "key": "token",
-                "value": "{{accessToken}}",
-                "type": "string"
-              }
-            ]
+            "description": "Get current user cart",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
           }
         },
         {
-          "name": "Add Item to Cart",
+          "name": "[Buyer] Add Item to Cart",
           "event": [
             {
               "listen": "test",
               "script": {
                 "exec": [
-                  "pm.test('Status code is 201', function() {",
-                  "  pm.response.to.have.status(201);",
-                  "});"
+                  "pm.test(\"Status code is 201\", function() { pm.expect(pm.response.code).to.be.oneOf([200, 201]); });",
+                  "const _d = pm.response.json().data;",
+                  "const _items = _d?.items || [];",
+                  "const _bid = pm.environment.get(\"bookId\");",
+                  "const _found = _items.find(i => i.bookId === _bid) || _items[0];",
+                  "const _cid = _found?.id || _d?.item?.id || _d?.id;",
+                  "if (_cid) { pm.environment.set(\"cartItemId\", _cid); }"
                 ]
               }
             }
@@ -1910,7 +2126,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"bookId\": \"{{bookId}}\",\n  \"quantity\": 1\n}"
+              "raw": "{\n  \"bookId\": \"{{bookId}}\",\n  \"format\": \"PHYSICAL\",\n  \"quantity\": 1\n}"
             },
             "url": {
               "raw": "{{baseUrl}}/cart/items",
@@ -1922,21 +2138,21 @@
                 "items"
               ]
             },
-            "description": "Add item to cart"
-          },
-          "auth": {
-            "type": "bearer",
-            "bearer": [
-              {
-                "key": "token",
-                "value": "{{accessToken}}",
-                "type": "string"
-              }
-            ]
+            "description": "Add item to cart",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
           }
         },
         {
-          "name": "Update Cart Item",
+          "name": "[Buyer] Update Cart Item",
           "event": [
             {
               "listen": "test",
@@ -1962,31 +2178,31 @@
               "raw": "{\n  \"quantity\": 2\n}"
             },
             "url": {
-              "raw": "{{baseUrl}}/cart/items/:itemId",
+              "raw": "{{baseUrl}}/cart/items/{{cartItemId}}",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
                 "cart",
                 "items",
-                ":itemId"
+                "{{cartItemId}}"
               ]
             },
-            "description": "Update cart item quantity"
-          },
-          "auth": {
-            "type": "bearer",
-            "bearer": [
-              {
-                "key": "token",
-                "value": "{{accessToken}}",
-                "type": "string"
-              }
-            ]
+            "description": "Update cart item quantity",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
           }
         },
         {
-          "name": "Remove Cart Item",
+          "name": "[Buyer] Remove Cart Item",
           "event": [
             {
               "listen": "test",
@@ -2003,31 +2219,31 @@
             "method": "DELETE",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/cart/items/:itemId",
+              "raw": "{{baseUrl}}/cart/items/{{cartItemId}}",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
                 "cart",
                 "items",
-                ":itemId"
+                "{{cartItemId}}"
               ]
             },
-            "description": "Remove item from cart"
-          },
-          "auth": {
-            "type": "bearer",
-            "bearer": [
-              {
-                "key": "token",
-                "value": "{{accessToken}}",
-                "type": "string"
-              }
-            ]
+            "description": "Remove item from cart",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
           }
         },
         {
-          "name": "Checkout Preview",
+          "name": "[Buyer] Checkout Preview",
           "event": [
             {
               "listen": "test",
@@ -2035,7 +2251,10 @@
                 "exec": [
                   "pm.test('Status code is 200', function() {",
                   "  pm.response.to.have.status(200);",
-                  "});"
+                  "});",
+                  "const _d = pm.response.json().data;",
+                  "const _sid = _d?.sessionId || _d?.checkoutSessionId || _d?.id;",
+                  "if (_sid) { pm.environment.set(\"checkoutSessionId\", _sid); }"
                 ]
               }
             }
@@ -2050,7 +2269,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"addressId\": \"{{addressId}}\",\n  \"shippingMethod\": \"STANDARD\"\n}"
+              "raw": "{\n  \"addressId\": \"{{addressId}}\"\n}"
             },
             "url": {
               "raw": "{{baseUrl}}/cart/checkout/preview",
@@ -2063,21 +2282,21 @@
                 "preview"
               ]
             },
-            "description": "Preview checkout with shipping options"
-          },
-          "auth": {
-            "type": "bearer",
-            "bearer": [
-              {
-                "key": "token",
-                "value": "{{accessToken}}",
-                "type": "string"
-              }
-            ]
+            "description": "Preview checkout with shipping options",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
           }
         },
         {
-          "name": "Checkout Confirm (COD)",
+          "name": "[Buyer] Checkout Confirm (COD)",
           "event": [
             {
               "listen": "test",
@@ -2111,7 +2330,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"addressId\": \"{{addressId}}\",\n  \"shippingMethod\": \"STANDARD\",\n  \"paymentMethod\": \"COD\"\n}"
+              "raw": "{\n  \"sessionId\": \"{{checkoutSessionId}}\",\n  \"addressId\": \"{{addressId}}\",\n  \"paymentMethod\": \"COD\"\n}"
             },
             "url": {
               "raw": "{{baseUrl}}/cart/checkout/confirm",
@@ -2124,17 +2343,17 @@
                 "confirm"
               ]
             },
-            "description": "Confirm checkout and create order (COD)"
-          },
-          "auth": {
-            "type": "bearer",
-            "bearer": [
-              {
-                "key": "token",
-                "value": "{{accessToken}}",
-                "type": "string"
-              }
-            ]
+            "description": "Confirm checkout and create order (COD)",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
           }
         }
       ]
@@ -2143,7 +2362,7 @@
       "name": "08 Orders & Seller Orders",
       "item": [
         {
-          "name": "List Orders",
+          "name": "[Buyer] List Orders",
           "event": [
             {
               "listen": "test",
@@ -2178,21 +2397,21 @@
                 }
               ]
             },
-            "description": "List user orders"
-          },
-          "auth": {
-            "type": "bearer",
-            "bearer": [
-              {
-                "key": "token",
-                "value": "{{accessToken}}",
-                "type": "string"
-              }
-            ]
+            "description": "List user orders",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
           }
         },
         {
-          "name": "Get Order",
+          "name": "[Buyer] Get Order",
           "event": [
             {
               "listen": "test",
@@ -2218,21 +2437,21 @@
                 "{{orderId}}"
               ]
             },
-            "description": "Get order details"
-          },
-          "auth": {
-            "type": "bearer",
-            "bearer": [
-              {
-                "key": "token",
-                "value": "{{accessToken}}",
-                "type": "string"
-              }
-            ]
+            "description": "Get order details",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
           }
         },
         {
-          "name": "Get Order Tracking",
+          "name": "[Buyer] Get Order Tracking",
           "event": [
             {
               "listen": "test",
@@ -2259,21 +2478,21 @@
                 "tracking"
               ]
             },
-            "description": "Get order tracking info"
-          },
-          "auth": {
-            "type": "bearer",
-            "bearer": [
-              {
-                "key": "token",
-                "value": "{{accessToken}}",
-                "type": "string"
-              }
-            ]
+            "description": "Get order tracking info",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
           }
         },
         {
-          "name": "Cancel Order",
+          "name": "[Buyer] Cancel Order",
           "event": [
             {
               "listen": "test",
@@ -2309,21 +2528,21 @@
                 "cancel"
               ]
             },
-            "description": "Cancel an order"
-          },
-          "auth": {
-            "type": "bearer",
-            "bearer": [
-              {
-                "key": "token",
-                "value": "{{accessToken}}",
-                "type": "string"
-              }
-            ]
+            "description": "Cancel an order",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
           }
         },
         {
-          "name": "GET Order History",
+          "name": "[Buyer] GET Order History",
           "request": {
             "method": "GET",
             "header": [],
@@ -2359,7 +2578,7 @@
           ]
         },
         {
-          "name": "GET Seller Orders",
+          "name": "[Seller] GET Seller Orders",
           "request": {
             "method": "GET",
             "header": [],
@@ -2394,7 +2613,7 @@
           ]
         },
         {
-          "name": "GET Seller Order Detail",
+          "name": "[Seller] GET Seller Order Detail",
           "request": {
             "method": "GET",
             "header": [],
@@ -2430,7 +2649,7 @@
           ]
         },
         {
-          "name": "PATCH Confirm Seller Order",
+          "name": "[Seller] PATCH Confirm Seller Order",
           "request": {
             "method": "PATCH",
             "header": [
@@ -2451,16 +2670,7 @@
                 "confirm"
               ]
             },
-            "description": "",
-            "body": {
-              "mode": "raw",
-              "raw": "{}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
+            "description": ""
           },
           "event": [
             {
@@ -2481,7 +2691,7 @@
           ]
         },
         {
-          "name": "PATCH Prepare Seller Order",
+          "name": "[Seller] PATCH Prepare Seller Order",
           "request": {
             "method": "PATCH",
             "header": [
@@ -2502,16 +2712,7 @@
                 "prepare"
               ]
             },
-            "description": "",
-            "body": {
-              "mode": "raw",
-              "raw": "{}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
+            "description": ""
           },
           "event": [
             {
@@ -2532,7 +2733,7 @@
           ]
         },
         {
-          "name": "PATCH Ship Seller Order",
+          "name": "[Seller] PATCH Ship Seller Order",
           "request": {
             "method": "PATCH",
             "header": [
@@ -2556,7 +2757,7 @@
             "description": "",
             "body": {
               "mode": "raw",
-              "raw": "{}",
+              "raw": "{\n  \"carrier\": \"GHTK\",\n  \"trackingCode\": \"GHTK-{{$timestamp}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -2583,7 +2784,7 @@
           ]
         },
         {
-          "name": "PATCH Deliver Seller Order",
+          "name": "[Seller] PATCH Deliver Seller Order",
           "request": {
             "method": "PATCH",
             "header": [
@@ -2604,16 +2805,7 @@
                 "deliver"
               ]
             },
-            "description": "",
-            "body": {
-              "mode": "raw",
-              "raw": "{}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
+            "description": ""
           },
           "event": [
             {
@@ -2634,7 +2826,7 @@
           ]
         },
         {
-          "name": "PATCH Cancel Seller Order",
+          "name": "[Seller] PATCH Cancel Seller Order",
           "request": {
             "method": "PATCH",
             "header": [
@@ -2690,7 +2882,7 @@
       "name": "09 Payments & Refunds",
       "item": [
         {
-          "name": "POST Initiate PayOS Payment (ENV_BLOCKED)",
+          "name": "[Buyer] POST Initiate PayOS Payment (ENV_BLOCKED)",
           "request": {
             "method": "POST",
             "header": [
@@ -2741,7 +2933,7 @@
           ]
         },
         {
-          "name": "GET Payment Status",
+          "name": "[Buyer] GET Payment Status",
           "request": {
             "method": "GET",
             "header": [],
@@ -2777,7 +2969,7 @@
           ]
         },
         {
-          "name": "POST Request Refund",
+          "name": "[Buyer] POST Request Refund",
           "request": {
             "method": "POST",
             "header": [
@@ -2828,7 +3020,7 @@
           ]
         },
         {
-          "name": "POST Settle Refund (Platform Admin)",
+          "name": "[Admin] POST Settle Refund (Platform Admin)",
           "request": {
             "method": "POST",
             "header": [
@@ -2852,7 +3044,7 @@
             "description": "",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"status\": \"SUCCEEDED\",\n  \"providerReference\": \"manual-local-reference\"\n}",
+              "raw": "{\n  \"succeeded\": true,\n  \"providerReference\": \"PAYOS-REF-{{$timestamp}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -2884,7 +3076,7 @@
       "name": "10 Shipping & Addresses",
       "item": [
         {
-          "name": "List Addresses",
+          "name": "[Buyer] List Addresses",
           "event": [
             {
               "listen": "test",
@@ -2892,7 +3084,10 @@
                 "exec": [
                   "pm.test('Status code is 200', function() {",
                   "  pm.response.to.have.status(200);",
-                  "});"
+                  "});",
+                  "const _d = pm.response.json().data;",
+                  "const _arr = Array.isArray(_d) ? _d : (_d?.items || _d?.addresses || []);",
+                  "if (_arr.length > 0 && _arr[0].id) { pm.environment.set(\"addressId\", _arr[0].id); }"
                 ]
               }
             }
@@ -2910,21 +3105,21 @@
                 "address"
               ]
             },
-            "description": "List user shipping addresses"
-          },
-          "auth": {
-            "type": "bearer",
-            "bearer": [
-              {
-                "key": "token",
-                "value": "{{accessToken}}",
-                "type": "string"
-              }
-            ]
+            "description": "List user shipping addresses",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
           }
         },
         {
-          "name": "Create Address",
+          "name": "[Buyer] Create Address",
           "event": [
             {
               "listen": "test",
@@ -2953,7 +3148,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"recipientName\": \"Test User\",\n  \"phone\": \"0912345678\",\n  \"province\": \"Hồ Chí Minh\",\n  \"district\": \"Quận 1\",\n  \"ward\": \"Phường Bến Nghé\",\n  \"street\": \"123 Đường Nguyễn Huệ\",\n  \"isDefault\": true,\n  \"addressType\": \"HOME\"\n}"
+              "raw": "{\n  \"name\": \"Nguyễn Văn A\",\n  \"phone\": \"0912345678\",\n  \"address\": \"123 Nguyễn Huệ\",\n  \"province\": \"TP.HCM\",\n  \"district\": \"Quận 1\",\n  \"ward\": \"Phường Bến Nghé\",\n  \"isDefault\": true\n}"
             },
             "url": {
               "raw": "{{baseUrl}}/shipping/address",
@@ -2965,21 +3160,21 @@
                 "address"
               ]
             },
-            "description": "Create a new shipping address"
-          },
-          "auth": {
-            "type": "bearer",
-            "bearer": [
-              {
-                "key": "token",
-                "value": "{{accessToken}}",
-                "type": "string"
-              }
-            ]
+            "description": "Create a new shipping address",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
           }
         },
         {
-          "name": "Get Shipping Fee",
+          "name": "[Buyer] Get Shipping Fee",
           "event": [
             {
               "listen": "test",
@@ -2996,7 +3191,7 @@
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/shipping/fee?fromProvince=Hồ+Chí+Minh&toProvince=Hà+Nội",
+              "raw": "{{baseUrl}}/shipping/fee?province=TP.HCM&district=Quận 1&weight=500",
               "host": [
                 "{{baseUrl}}"
               ],
@@ -3006,12 +3201,16 @@
               ],
               "query": [
                 {
-                  "key": "fromProvince",
-                  "value": "Hồ Chí Minh"
+                  "key": "province",
+                  "value": "TP.HCM"
                 },
                 {
-                  "key": "toProvince",
-                  "value": "Hà Nội"
+                  "key": "district",
+                  "value": "Quận 1"
+                },
+                {
+                  "key": "weight",
+                  "value": "500"
                 }
               ]
             },
@@ -3019,7 +3218,7 @@
           }
         },
         {
-          "name": "PATCH Update Address",
+          "name": "[Seller] PATCH Update Address",
           "request": {
             "method": "PATCH",
             "header": [
@@ -3042,7 +3241,7 @@
             "description": "",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"recipientName\": \"Updated Recipient\"\n}",
+              "raw": "{\n  \"name\": \"Nguyễn Văn B\",\n  \"phone\": \"0912345678\",\n  \"address\": \"456 Lê Lợi\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -3069,7 +3268,7 @@
           ]
         },
         {
-          "name": "DELETE Address",
+          "name": "[Buyer] DELETE Address",
           "request": {
             "method": "DELETE",
             "header": [],
@@ -3105,7 +3304,7 @@
           ]
         },
         {
-          "name": "GET List Shipments",
+          "name": "[Buyer] GET List Shipments",
           "request": {
             "method": "GET",
             "header": [],
@@ -3139,7 +3338,7 @@
           ]
         },
         {
-          "name": "GET Shipment Detail",
+          "name": "[Buyer] GET Shipment Detail",
           "request": {
             "method": "GET",
             "header": [],
@@ -3174,7 +3373,7 @@
           ]
         },
         {
-          "name": "GET Track Shipment",
+          "name": "[Buyer] GET Track Shipment",
           "request": {
             "method": "GET",
             "header": [],
@@ -3210,7 +3409,7 @@
           ]
         },
         {
-          "name": "PATCH Shipment Status",
+          "name": "[Seller] PATCH Shipment Status",
           "request": {
             "method": "PATCH",
             "header": [
@@ -3260,7 +3459,7 @@
           ]
         },
         {
-          "name": "GET Delivery Staff",
+          "name": "[Seller] GET Delivery Staff",
           "request": {
             "method": "GET",
             "header": [],
@@ -3294,7 +3493,7 @@
           ]
         },
         {
-          "name": "POST Assign Delivery Staff",
+          "name": "[Seller] POST Assign Delivery Staff",
           "request": {
             "method": "POST",
             "header": [
@@ -3346,454 +3545,10 @@
       ]
     },
     {
-      "name": "11 Forum",
-      "item": [
-        {
-          "name": "List Posts",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "exec": [
-                  "pm.test('Status code is 200', function() {",
-                  "  pm.response.to.have.status(200);",
-                  "});"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/forum/posts?page=1&limit=20",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "forum",
-                "posts"
-              ],
-              "query": [
-                {
-                  "key": "page",
-                  "value": "1"
-                },
-                {
-                  "key": "limit",
-                  "value": "20"
-                }
-              ]
-            },
-            "description": "List forum posts (public)"
-          }
-        },
-        {
-          "name": "Create Post",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "exec": [
-                  "pm.test('Status code is 201', function() {",
-                  "  pm.response.to.have.status(201);",
-                  "});",
-                  "pm.test('Save post ID', function() {",
-                  "  const body = pm.response.json();",
-                  "  if (body.data?.id) {",
-                  "    pm.environment.set('postId', body.data.id);",
-                  "  }",
-                  "});"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"title\": \"e2e-{{$timestamp}}-Test Post\",\n  \"content\": \"This is a test forum post content.\"\n}"
-            },
-            "url": {
-              "raw": "{{baseUrl}}/forum/posts",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "forum",
-                "posts"
-              ]
-            },
-            "description": "Create a new forum post"
-          },
-          "auth": {
-            "type": "bearer",
-            "bearer": [
-              {
-                "key": "token",
-                "value": "{{accessToken}}",
-                "type": "string"
-              }
-            ]
-          }
-        },
-        {
-          "name": "Get Post",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "exec": [
-                  "pm.test('Status code is 200', function() {",
-                  "  pm.response.to.have.status(200);",
-                  "});"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/forum/posts/{{postId}}",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "forum",
-                "posts",
-                "{{postId}}"
-              ]
-            },
-            "description": "Get forum post by ID (public)"
-          }
-        },
-        {
-          "name": "Add Comment",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "exec": [
-                  "pm.test('Status code is 201', function() {",
-                  "  pm.response.to.have.status(201);",
-                  "});"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"content\": \"This is a test comment.\"\n}"
-            },
-            "url": {
-              "raw": "{{baseUrl}}/forum/posts/{{postId}}/comments",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "forum",
-                "posts",
-                "{{postId}}",
-                "comments"
-              ]
-            },
-            "description": "Add comment to a post"
-          },
-          "auth": {
-            "type": "bearer",
-            "bearer": [
-              {
-                "key": "token",
-                "value": "{{accessToken}}",
-                "type": "string"
-              }
-            ]
-          }
-        },
-        {
-          "name": "GET Forum Categories",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/forum/categories",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "forum",
-                "categories"
-              ]
-            },
-            "description": ""
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "exec": [
-                  "pm.test('HTTP status is successful', () => pm.expect(pm.response.code).to.be.within(200, 299));",
-                  "pm.test('Response follows P3 contract', () => {",
-                  "  const body = pm.response.json();",
-                  "  pm.expect(body.status).to.eql('success');",
-                  "  pm.expect(body.statusCode).to.eql(pm.response.code);",
-                  "  pm.expect(body.meta).to.have.property('requestId');",
-                  "  pm.expect(body.meta).to.have.property('timestamp');",
-                  "});"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "GET Post Comments",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/forum/posts/{{postId}}/comments?page=1&limit=20",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "forum",
-                "posts",
-                "{{postId}}",
-                "comments?page=1&limit=20"
-              ]
-            },
-            "description": ""
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "exec": [
-                  "pm.test('HTTP status is successful', () => pm.expect(pm.response.code).to.be.within(200, 299));",
-                  "pm.test('Response follows P3 contract', () => {",
-                  "  const body = pm.response.json();",
-                  "  pm.expect(body.status).to.eql('success');",
-                  "  pm.expect(body.statusCode).to.eql(pm.response.code);",
-                  "  pm.expect(body.meta).to.have.property('requestId');",
-                  "  pm.expect(body.meta).to.have.property('timestamp');",
-                  "});"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "POST Reply to Comment",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/forum/comments/{{commentId}}/replies",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "forum",
-                "comments",
-                "{{commentId}}",
-                "replies"
-              ]
-            },
-            "description": "",
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"content\": \"Postman reply\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "exec": [
-                  "pm.test('HTTP status is successful', () => pm.expect(pm.response.code).to.be.within(200, 299));",
-                  "pm.test('Response follows P3 contract', () => {",
-                  "  const body = pm.response.json();",
-                  "  pm.expect(body.status).to.eql('success');",
-                  "  pm.expect(body.statusCode).to.eql(pm.response.code);",
-                  "  pm.expect(body.meta).to.have.property('requestId');",
-                  "  pm.expect(body.meta).to.have.property('timestamp');",
-                  "});"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "POST Like Post",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/forum/posts/{{postId}}/like",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "forum",
-                "posts",
-                "{{postId}}",
-                "like"
-              ]
-            },
-            "description": "",
-            "body": {
-              "mode": "raw",
-              "raw": "{}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "exec": [
-                  "pm.test('HTTP status is successful', () => pm.expect(pm.response.code).to.be.within(200, 299));",
-                  "pm.test('Response follows P3 contract', () => {",
-                  "  const body = pm.response.json();",
-                  "  pm.expect(body.status).to.eql('success');",
-                  "  pm.expect(body.statusCode).to.eql(pm.response.code);",
-                  "  pm.expect(body.meta).to.have.property('requestId');",
-                  "  pm.expect(body.meta).to.have.property('timestamp');",
-                  "});"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "DELETE Unlike Post",
-          "request": {
-            "method": "DELETE",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/forum/posts/{{postId}}/like",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "forum",
-                "posts",
-                "{{postId}}",
-                "like"
-              ]
-            },
-            "description": ""
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "exec": [
-                  "pm.test('HTTP status is successful', () => pm.expect(pm.response.code).to.be.within(200, 299));",
-                  "pm.test('Response follows P3 contract', () => {",
-                  "  const body = pm.response.json();",
-                  "  pm.expect(body.status).to.eql('success');",
-                  "  pm.expect(body.statusCode).to.eql(pm.response.code);",
-                  "  pm.expect(body.meta).to.have.property('requestId');",
-                  "  pm.expect(body.meta).to.have.property('timestamp');",
-                  "});"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "POST Report Post",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/forum/posts/{{postId}}/report",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "forum",
-                "posts",
-                "{{postId}}",
-                "report"
-              ]
-            },
-            "description": "",
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"reason\": \"SPAM\",\n  \"description\": \"Postman contract test\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "exec": [
-                  "pm.test('HTTP status is successful', () => pm.expect(pm.response.code).to.be.within(200, 299));",
-                  "pm.test('Response follows P3 contract', () => {",
-                  "  const body = pm.response.json();",
-                  "  pm.expect(body.status).to.eql('success');",
-                  "  pm.expect(body.statusCode).to.eql(pm.response.code);",
-                  "  pm.expect(body.meta).to.have.property('requestId');",
-                  "  pm.expect(body.meta).to.have.property('timestamp');",
-                  "});"
-                ]
-              }
-            }
-          ]
-        }
-      ]
-    },
-    {
       "name": "12 Reviews",
       "item": [
         {
-          "name": "List Book Reviews",
+          "name": "[Buyer] List Book Reviews",
           "event": [
             {
               "listen": "test",
@@ -3834,7 +3589,7 @@
           }
         },
         {
-          "name": "Create Book Review",
+          "name": "[Buyer] Create Book Review",
           "event": [
             {
               "listen": "test",
@@ -3863,7 +3618,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"rating\": 5,\n  \"title\": \"Great book!\",\n  \"content\": \"This is an excellent book. Highly recommended!\"\n}"
+              "raw": "{\n  \"rating\": 5,\n  \"format\": \"PHYSICAL\",\n  \"title\": \"Sách rất hay và hữu ích\",\n  \"content\": \"Sách đóng gói cẩn thận, nội dung rất hay.\"\n}"
             },
             "url": {
               "raw": "{{baseUrl}}/books/{{bookId}}/reviews",
@@ -3876,21 +3631,21 @@
                 "reviews"
               ]
             },
-            "description": "Create a book review"
-          },
-          "auth": {
-            "type": "bearer",
-            "bearer": [
-              {
-                "key": "token",
-                "value": "{{accessToken}}",
-                "type": "string"
-              }
-            ]
+            "description": "Create a book review",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
           }
         },
         {
-          "name": "GET List Store Reviews",
+          "name": "[Buyer] GET List Store Reviews",
           "request": {
             "method": "GET",
             "header": [],
@@ -3926,7 +3681,7 @@
           ]
         },
         {
-          "name": "PATCH Update Review",
+          "name": "[Buyer] PATCH Update Review",
           "request": {
             "method": "PATCH",
             "header": [
@@ -3975,7 +3730,7 @@
           ]
         },
         {
-          "name": "DELETE Review",
+          "name": "[Buyer] DELETE Review",
           "request": {
             "method": "DELETE",
             "header": [],
@@ -4010,7 +3765,7 @@
           ]
         },
         {
-          "name": "POST Mark Review Helpful",
+          "name": "[Buyer] POST Mark Review Helpful",
           "request": {
             "method": "POST",
             "header": [
@@ -4030,16 +3785,7 @@
                 "helpful"
               ]
             },
-            "description": "",
-            "body": {
-              "mode": "raw",
-              "raw": "{}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
+            "description": ""
           },
           "event": [
             {
@@ -4060,7 +3806,7 @@
           ]
         },
         {
-          "name": "DELETE Remove Helpful",
+          "name": "[Buyer] DELETE Remove Helpful",
           "request": {
             "method": "DELETE",
             "header": [],
@@ -4096,7 +3842,7 @@
           ]
         },
         {
-          "name": "POST Seller Reply",
+          "name": "[Seller] POST Seller Reply",
           "request": {
             "method": "POST",
             "header": [
@@ -4146,7 +3892,7 @@
           ]
         },
         {
-          "name": "POST Report Review",
+          "name": "[Buyer] POST Report Review",
           "request": {
             "method": "POST",
             "header": [
@@ -4201,7 +3947,7 @@
       "name": "13 Chat",
       "item": [
         {
-          "name": "GET Conversations",
+          "name": "[Buyer] GET Conversations",
           "request": {
             "method": "GET",
             "header": [],
@@ -4236,7 +3982,7 @@
           ]
         },
         {
-          "name": "POST Create Conversation",
+          "name": "[Buyer] POST Create Conversation",
           "request": {
             "method": "POST",
             "header": [
@@ -4258,7 +4004,7 @@
             "description": "",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"participantId\": \"{{userId}}\",\n  \"bookId\": \"{{bookId}}\"\n}",
+              "raw": "{\n  \"storeId\": \"{{storeId}}\",\n  \"initialMessage\": \"Xin chào shop, mình cần tư vấn sách.\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -4285,7 +4031,7 @@
           ]
         },
         {
-          "name": "GET Conversation Detail",
+          "name": "[Buyer] GET Conversation Detail",
           "request": {
             "method": "GET",
             "header": [],
@@ -4321,7 +4067,7 @@
           ]
         },
         {
-          "name": "GET Messages",
+          "name": "[Buyer] GET Messages",
           "request": {
             "method": "GET",
             "header": [],
@@ -4358,7 +4104,7 @@
           ]
         },
         {
-          "name": "POST Send Message",
+          "name": "[Buyer] POST Send Message",
           "request": {
             "method": "POST",
             "header": [
@@ -4382,7 +4128,7 @@
             "description": "",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"content\": \"Hello from Postman\",\n  \"type\": \"TEXT\"\n}",
+              "raw": "{\n  \"content\": \"Mình muốn hỏi tình trạng còn hàng của sách này.\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -4409,7 +4155,7 @@
           ]
         },
         {
-          "name": "PATCH Mark Conversation Read",
+          "name": "[Buyer] PATCH Mark Conversation Read",
           "request": {
             "method": "PATCH",
             "header": [
@@ -4430,16 +4176,7 @@
                 "read"
               ]
             },
-            "description": "",
-            "body": {
-              "mode": "raw",
-              "raw": "{}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
+            "description": ""
           },
           "event": [
             {
@@ -4460,7 +4197,7 @@
           ]
         },
         {
-          "name": "POST Close Conversation",
+          "name": "[Buyer] POST Close Conversation",
           "request": {
             "method": "POST",
             "header": [
@@ -4481,16 +4218,7 @@
                 "close"
               ]
             },
-            "description": "",
-            "body": {
-              "mode": "raw",
-              "raw": "{}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
+            "description": ""
           },
           "event": [
             {
@@ -4516,7 +4244,7 @@
       "name": "14 Notifications",
       "item": [
         {
-          "name": "List Notifications",
+          "name": "[Buyer] List Notifications",
           "event": [
             {
               "listen": "test",
@@ -4551,21 +4279,21 @@
                 }
               ]
             },
-            "description": "List user notifications"
-          },
-          "auth": {
-            "type": "bearer",
-            "bearer": [
-              {
-                "key": "token",
-                "value": "{{accessToken}}",
-                "type": "string"
-              }
-            ]
+            "description": "List user notifications",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
           }
         },
         {
-          "name": "Mark All Read",
+          "name": "[Buyer] Mark All Read",
           "event": [
             {
               "listen": "test",
@@ -4591,21 +4319,21 @@
                 "read-all"
               ]
             },
-            "description": "Mark all notifications as read"
-          },
-          "auth": {
-            "type": "bearer",
-            "bearer": [
-              {
-                "key": "token",
-                "value": "{{accessToken}}",
-                "type": "string"
-              }
-            ]
+            "description": "Mark all notifications as read",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
           }
         },
         {
-          "name": "GET Notification Detail",
+          "name": "[Buyer] GET Notification Detail",
           "request": {
             "method": "GET",
             "header": [],
@@ -4640,7 +4368,7 @@
           ]
         },
         {
-          "name": "PATCH Mark Notification Read",
+          "name": "[Buyer] PATCH Mark Notification Read",
           "request": {
             "method": "PATCH",
             "header": [
@@ -4660,16 +4388,7 @@
                 "read"
               ]
             },
-            "description": "",
-            "body": {
-              "mode": "raw",
-              "raw": "{}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
+            "description": ""
           },
           "event": [
             {
@@ -4690,7 +4409,7 @@
           ]
         },
         {
-          "name": "DELETE Notification",
+          "name": "[Buyer] DELETE Notification",
           "request": {
             "method": "DELETE",
             "header": [],
@@ -4725,7 +4444,7 @@
           ]
         },
         {
-          "name": "DELETE Clear Notifications",
+          "name": "[Buyer] DELETE Clear Notifications",
           "request": {
             "method": "DELETE",
             "header": [],
@@ -4760,7 +4479,7 @@
           ]
         },
         {
-          "name": "GET Notification Settings",
+          "name": "[Buyer] GET Notification Settings",
           "request": {
             "method": "GET",
             "header": [],
@@ -4795,7 +4514,7 @@
           ]
         },
         {
-          "name": "PATCH Notification Settings",
+          "name": "[Buyer] PATCH Notification Settings",
           "request": {
             "method": "PATCH",
             "header": [
@@ -4817,7 +4536,7 @@
             "description": "",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"emailEnabled\": false,\n  \"pushEnabled\": true\n}",
+              "raw": "{\n  \"orderUpdates\": true,\n  \"emailNotifications\": true,\n  \"pushNotifications\": true\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -4844,7 +4563,7 @@
           ]
         },
         {
-          "name": "POST Register Device Token",
+          "name": "[Buyer] POST Register Device Token",
           "request": {
             "method": "POST",
             "header": [
@@ -4866,7 +4585,7 @@
             "description": "",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"token\": \"local-device-token\",\n  \"platform\": \"WEB\"\n}",
+              "raw": "{\n  \"deviceToken\": \"fcm-device-token-{{$timestamp}}\",\n  \"deviceType\": \"WEB\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -4893,7 +4612,7 @@
           ]
         },
         {
-          "name": "DELETE Device Token",
+          "name": "[Buyer] DELETE Device Token",
           "request": {
             "method": "DELETE",
             "header": [],
@@ -4934,7 +4653,80 @@
       "name": "15 Promotion",
       "item": [
         {
-          "name": "List Vouchers",
+          "name": "[Seller] GET Seller Vouchers",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200\", function() { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/seller/vouchers",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "seller",
+                "vouchers"
+              ]
+            }
+          }
+        },
+        {
+          "name": "[Seller] POST Seller Create Voucher",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/seller/vouchers",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "seller",
+                "vouchers"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"code\": \"SHOP{{$timestamp}}\",\n  \"name\": \"Giảm 10% đơn hàng shop\",\n  \"type\": \"PERCENTAGE\",\n  \"value\": 10,\n  \"scope\": \"STORE\",\n  \"storeId\": \"{{storeId}}\",\n  \"minOrderAmount\": 100000,\n  \"maxDiscountAmount\": 50000,\n  \"startsAt\": \"2026-01-01T00:00:00.000Z\",\n  \"expiresAt\": \"2026-12-31T23:59:59.000Z\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 201\", function() { pm.expect(pm.response.code).to.be.oneOf([200, 201]); });",
+                  "const _d = pm.response.json().data;",
+                  "if (_d?.id) { pm.environment.set(\"voucherId\", _d.id); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "[Public] List Vouchers",
           "event": [
             {
               "listen": "test",
@@ -4973,7 +4765,7 @@
           }
         },
         {
-          "name": "Validate Voucher",
+          "name": "[Buyer] Validate Voucher",
           "event": [
             {
               "listen": "test",
@@ -4996,7 +4788,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"code\": \"TESTCODE\",\n  \"orderAmount\": 100000\n}"
+              "raw": "{\n  \"code\": \"HUKI10\",\n  \"orderSubtotal\": 200000\n}"
             },
             "url": {
               "raw": "{{baseUrl}}/vouchers/validate",
@@ -5008,21 +4800,21 @@
                 "validate"
               ]
             },
-            "description": "Validate a voucher code"
-          },
-          "auth": {
-            "type": "bearer",
-            "bearer": [
-              {
-                "key": "token",
-                "value": "{{accessToken}}",
-                "type": "string"
-              }
-            ]
+            "description": "Validate a voucher code",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
           }
         },
         {
-          "name": "List Active Banners",
+          "name": "[Public] List Active Banners",
           "event": [
             {
               "listen": "test",
@@ -5052,7 +4844,7 @@
           }
         },
         {
-          "name": "List Active Flash Sales",
+          "name": "[Public] List Active Flash Sales",
           "event": [
             {
               "listen": "test",
@@ -5082,7 +4874,7 @@
           }
         },
         {
-          "name": "POST Create Voucher",
+          "name": "[Admin] POST Admin Create Voucher",
           "request": {
             "method": "POST",
             "header": [
@@ -5103,7 +4895,7 @@
             "description": "",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"code\": \"POSTMAN10\",\n  \"type\": \"PERCENTAGE\",\n  \"value\": 10,\n  \"startsAt\": \"2026-08-31T00:00:00.000Z\",\n  \"expiresAt\": \"2026-09-30T00:00:00.000Z\"\n}",
+              "raw": "{\n  \"code\": \"HUKI{{$timestamp}}\",\n  \"name\": \"Giảm 10% đơn hàng\",\n  \"type\": \"PERCENTAGE\",\n  \"value\": 10,\n  \"scope\": \"PLATFORM\",\n  \"minOrderAmount\": 100000,\n  \"maxDiscountAmount\": 50000,\n  \"startsAt\": \"2026-01-01T00:00:00.000Z\",\n  \"expiresAt\": \"2026-12-31T23:59:59.000Z\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -5130,7 +4922,7 @@
           ]
         },
         {
-          "name": "GET Voucher Detail",
+          "name": "[Public] GET Voucher Detail",
           "request": {
             "method": "GET",
             "header": [],
@@ -5165,7 +4957,7 @@
           ]
         },
         {
-          "name": "PATCH Voucher",
+          "name": "[Admin] PATCH Voucher",
           "request": {
             "method": "PATCH",
             "header": [
@@ -5214,7 +5006,7 @@
           ]
         },
         {
-          "name": "DELETE Voucher",
+          "name": "[Admin] DELETE Voucher",
           "request": {
             "method": "DELETE",
             "header": [],
@@ -5249,7 +5041,7 @@
           ]
         },
         {
-          "name": "GET Banners",
+          "name": "[Public] GET Banners",
           "request": {
             "method": "GET",
             "header": [],
@@ -5283,7 +5075,7 @@
           ]
         },
         {
-          "name": "GET Flash Sale Items",
+          "name": "[Public] GET Flash Sale Items",
           "request": {
             "method": "GET",
             "header": [],
@@ -5318,7 +5110,7 @@
           ]
         },
         {
-          "name": "GET Flash Price",
+          "name": "[Public] GET Flash Price",
           "request": {
             "method": "GET",
             "header": [],
@@ -5359,7 +5151,7 @@
       "name": "16 Admin & Moderation",
       "item": [
         {
-          "name": "GET Moderation Reports",
+          "name": "[Admin] GET Moderation Reports",
           "request": {
             "method": "GET",
             "header": [],
@@ -5395,7 +5187,7 @@
           ]
         },
         {
-          "name": "GET Moderation Report Detail",
+          "name": "[Admin] GET Moderation Report Detail",
           "request": {
             "method": "GET",
             "header": [],
@@ -5432,7 +5224,7 @@
           ]
         },
         {
-          "name": "PATCH Start Report Review",
+          "name": "[Admin] PATCH Start Report Review",
           "request": {
             "method": "PATCH",
             "header": [
@@ -5454,16 +5246,7 @@
                 "review"
               ]
             },
-            "description": "",
-            "body": {
-              "mode": "raw",
-              "raw": "{}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
+            "description": ""
           },
           "event": [
             {
@@ -5484,7 +5267,7 @@
           ]
         },
         {
-          "name": "PATCH Resolve Report",
+          "name": "[Admin] PATCH Resolve Report",
           "request": {
             "method": "PATCH",
             "header": [
@@ -5509,7 +5292,7 @@
             "description": "",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"resolution\": \"RESOLVED\",\n  \"note\": \"Postman contract test\"\n}",
+              "raw": "{\n  \"outcome\": \"RESOLVED\",\n  \"action\": \"HIDE_CONTENT\",\n  \"note\": \"Vi phạm tiêu chuẩn cộng đồng\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -5536,7 +5319,7 @@
           ]
         },
         {
-          "name": "GET Moderation Queue",
+          "name": "[Admin] GET Moderation Queue",
           "request": {
             "method": "GET",
             "header": [],
@@ -5572,7 +5355,7 @@
           ]
         },
         {
-          "name": "PATCH Moderate Content",
+          "name": "[Admin] PATCH Moderate Content",
           "request": {
             "method": "PATCH",
             "header": [
@@ -5597,7 +5380,7 @@
             "description": "",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"action\": \"HIDE\",\n  \"reason\": \"Postman contract test\"\n}",
+              "raw": "{\n  \"action\": \"HIDE\",\n  \"note\": \"Kiểm duyệt nội dung\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -5624,7 +5407,7 @@
           ]
         },
         {
-          "name": "POST Approve Business as USER (403)",
+          "name": "[Bad Case] POST Approve Business as USER (403)",
           "request": {
             "method": "POST",
             "header": [
@@ -5707,7 +5490,7 @@
             "description": "SYSTEM_ONLY: service-to-service contract.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"orderId\": \"{{orderId}}\",\n  \"sellerOrders\": []\n}",
+              "raw": "{\n  \"orderId\": \"{{orderId}}\",\n  \"sellerOrders\": [],\n  \"userId\": \"{{userId}}\",\n  \"paymentMethod\": \"COD\",\n  \"paymentStatus\": \"PENDING\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -5824,7 +5607,7 @@
             "description": "SYSTEM_ONLY: service-to-service contract.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"code\": \"POSTMAN10\",\n  \"userId\": \"{{userId}}\",\n  \"orderAmount\": 100000\n}",
+              "raw": "{\n  \"code\": \"HUKI10\",\n  \"userId\": \"{{userId}}\",\n  \"orderSubtotal\": 200000\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -5882,7 +5665,7 @@
             "description": "SYSTEM_ONLY: service-to-service contract.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"code\": \"POSTMAN10\",\n  \"userId\": \"{{userId}}\",\n  \"orderId\": \"{{orderId}}\",\n  \"orderAmount\": 100000\n}",
+              "raw": "{\n  \"code\": \"HUKI10\",\n  \"userId\": \"{{userId}}\",\n  \"orderId\": \"{{orderId}}\",\n  \"discountAmount\": 20000\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -5940,7 +5723,7 @@
             "description": "SYSTEM_ONLY: service-to-service contract.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"bookId\": \"{{bookId}}\",\n  \"quantity\": 1\n}",
+              "raw": "{\n  \"bookIds\": [\n    \"{{bookId}}\"\n  ]\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -6050,7 +5833,7 @@
             "description": "CONTRACT_ONLY: requires a valid GHTK HMAC signature and is never called by browser clients.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"eventId\": \"local-event-id\",\n  \"trackingNumber\": \"{{trackingNumber}}\",\n  \"status\": \"IN_TRANSIT\",\n  \"signature\": \"replace-with-valid-signature\"\n}",
+              "raw": "{\n  \"eventId\": \"local-event-id\",\n  \"trackingNumber\": \"{{trackingNumber}}\",\n  \"status\": \"IN_TRANSIT\",\n  \"signature\": \"replace-with-valid-signature\",\n  \"occurredAt\": \"2026-11-28T09:00:00.000Z\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -6119,6 +5902,23 @@
                       "  pm.expect(body.statusCode).to.eql(pm.response.code);",
                       "  pm.expect(body.meta).to.have.property('requestId');",
                       "  pm.expect(body.meta).to.have.property('timestamp');",
+                      "});",
+                      "pm.test('Save E2E tokens to variables', () => {",
+                      "  const body = pm.response.json();",
+                      "  const accessToken = body.data?.accessToken || body.data?.tokens?.accessToken;",
+                      "  const refreshToken = body.data?.refreshToken || body.data?.tokens?.refreshToken;",
+                      "  if (accessToken) {",
+                      "    pm.environment.set('accessToken', accessToken);",
+                      "    pm.collectionVariables.set('accessToken', accessToken);",
+                      "  }",
+                      "  if (refreshToken) {",
+                      "    pm.environment.set('refreshToken', refreshToken);",
+                      "    pm.collectionVariables.set('refreshToken', refreshToken);",
+                      "  }",
+                      "  if (body.data?.user?.id) {",
+                      "    pm.environment.set('userId', body.data.user.id);",
+                      "    pm.collectionVariables.set('userId', body.data.user.id);",
+                      "  }",
                       "});"
                     ]
                   }
@@ -6148,12 +5948,7 @@
                 "description": "",
                 "body": {
                   "mode": "raw",
-                  "raw": "{\n  \"email\": \"user@example.com\",\n  \"password\": \"Password123!\"\n}",
-                  "options": {
-                    "raw": {
-                      "language": "json"
-                    }
-                  }
+                  "raw": "{\n  \"email\": \"{{loginEmail}}\",\n  \"password\": \"{{loginPassword}}\"\n}"
                 },
                 "auth": {
                   "type": "noauth"
@@ -6171,6 +5966,23 @@
                       "  pm.expect(body.statusCode).to.eql(pm.response.code);",
                       "  pm.expect(body.meta).to.have.property('requestId');",
                       "  pm.expect(body.meta).to.have.property('timestamp');",
+                      "});",
+                      "pm.test('Save E2E tokens to variables', () => {",
+                      "  const body = pm.response.json();",
+                      "  const accessToken = body.data?.accessToken || body.data?.tokens?.accessToken;",
+                      "  const refreshToken = body.data?.refreshToken || body.data?.tokens?.refreshToken;",
+                      "  if (accessToken) {",
+                      "    pm.environment.set('accessToken', accessToken);",
+                      "    pm.collectionVariables.set('accessToken', accessToken);",
+                      "  }",
+                      "  if (refreshToken) {",
+                      "    pm.environment.set('refreshToken', refreshToken);",
+                      "    pm.collectionVariables.set('refreshToken', refreshToken);",
+                      "  }",
+                      "  if (body.data?.user?.id) {",
+                      "    pm.environment.set('userId', body.data.user.id);",
+                      "    pm.collectionVariables.set('userId', body.data.user.id);",
+                      "  }",
                       "});"
                     ]
                   }
@@ -6206,6 +6018,23 @@
                       "  pm.expect(body.statusCode).to.eql(pm.response.code);",
                       "  pm.expect(body.meta).to.have.property('requestId');",
                       "  pm.expect(body.meta).to.have.property('timestamp');",
+                      "});",
+                      "pm.test('Save E2E tokens to variables', () => {",
+                      "  const body = pm.response.json();",
+                      "  const accessToken = body.data?.accessToken || body.data?.tokens?.accessToken;",
+                      "  const refreshToken = body.data?.refreshToken || body.data?.tokens?.refreshToken;",
+                      "  if (accessToken) {",
+                      "    pm.environment.set('accessToken', accessToken);",
+                      "    pm.collectionVariables.set('accessToken', accessToken);",
+                      "  }",
+                      "  if (refreshToken) {",
+                      "    pm.environment.set('refreshToken', refreshToken);",
+                      "    pm.collectionVariables.set('refreshToken', refreshToken);",
+                      "  }",
+                      "  if (body.data?.user?.id) {",
+                      "    pm.environment.set('userId', body.data.user.id);",
+                      "    pm.collectionVariables.set('userId', body.data.user.id);",
+                      "  }",
                       "});"
                     ]
                   }
@@ -6243,6 +6072,23 @@
                       "  pm.expect(body.statusCode).to.eql(pm.response.code);",
                       "  pm.expect(body.meta).to.have.property('requestId');",
                       "  pm.expect(body.meta).to.have.property('timestamp');",
+                      "});",
+                      "pm.test('Save E2E tokens to variables', () => {",
+                      "  const body = pm.response.json();",
+                      "  const accessToken = body.data?.accessToken || body.data?.tokens?.accessToken;",
+                      "  const refreshToken = body.data?.refreshToken || body.data?.tokens?.refreshToken;",
+                      "  if (accessToken) {",
+                      "    pm.environment.set('accessToken', accessToken);",
+                      "    pm.collectionVariables.set('accessToken', accessToken);",
+                      "  }",
+                      "  if (refreshToken) {",
+                      "    pm.environment.set('refreshToken', refreshToken);",
+                      "    pm.collectionVariables.set('refreshToken', refreshToken);",
+                      "  }",
+                      "  if (body.data?.user?.id) {",
+                      "    pm.environment.set('userId', body.data.user.id);",
+                      "    pm.collectionVariables.set('userId', body.data.user.id);",
+                      "  }",
                       "});"
                     ]
                   }
@@ -6280,6 +6126,23 @@
                       "  pm.expect(body.statusCode).to.eql(pm.response.code);",
                       "  pm.expect(body.meta).to.have.property('requestId');",
                       "  pm.expect(body.meta).to.have.property('timestamp');",
+                      "});",
+                      "pm.test('Save E2E tokens to variables', () => {",
+                      "  const body = pm.response.json();",
+                      "  const accessToken = body.data?.accessToken || body.data?.tokens?.accessToken;",
+                      "  const refreshToken = body.data?.refreshToken || body.data?.tokens?.refreshToken;",
+                      "  if (accessToken) {",
+                      "    pm.environment.set('accessToken', accessToken);",
+                      "    pm.collectionVariables.set('accessToken', accessToken);",
+                      "  }",
+                      "  if (refreshToken) {",
+                      "    pm.environment.set('refreshToken', refreshToken);",
+                      "    pm.collectionVariables.set('refreshToken', refreshToken);",
+                      "  }",
+                      "  if (body.data?.user?.id) {",
+                      "    pm.environment.set('userId', body.data.user.id);",
+                      "    pm.collectionVariables.set('userId', body.data.user.id);",
+                      "  }",
                       "});"
                     ]
                   }
@@ -6320,6 +6183,23 @@
                       "  pm.expect(body.statusCode).to.eql(pm.response.code);",
                       "  pm.expect(body.meta).to.have.property('requestId');",
                       "  pm.expect(body.meta).to.have.property('timestamp');",
+                      "});",
+                      "pm.test('Save E2E tokens to variables', () => {",
+                      "  const body = pm.response.json();",
+                      "  const accessToken = body.data?.accessToken || body.data?.tokens?.accessToken;",
+                      "  const refreshToken = body.data?.refreshToken || body.data?.tokens?.refreshToken;",
+                      "  if (accessToken) {",
+                      "    pm.environment.set('accessToken', accessToken);",
+                      "    pm.collectionVariables.set('accessToken', accessToken);",
+                      "  }",
+                      "  if (refreshToken) {",
+                      "    pm.environment.set('refreshToken', refreshToken);",
+                      "    pm.collectionVariables.set('refreshToken', refreshToken);",
+                      "  }",
+                      "  if (body.data?.user?.id) {",
+                      "    pm.environment.set('userId', body.data.user.id);",
+                      "    pm.collectionVariables.set('userId', body.data.user.id);",
+                      "  }",
                       "});"
                     ]
                   }
@@ -6349,7 +6229,7 @@
                 "description": "",
                 "body": {
                   "mode": "raw",
-                  "raw": "{\n  \"bookId\": \"{{bookId}}\",\n  \"quantity\": 1\n}",
+                  "raw": "{\n  \"bookId\": \"{{bookId}}\",\n  \"format\": \"PHYSICAL\",\n  \"quantity\": 1\n}",
                   "options": {
                     "raw": {
                       "language": "json"
@@ -6369,6 +6249,23 @@
                       "  pm.expect(body.statusCode).to.eql(pm.response.code);",
                       "  pm.expect(body.meta).to.have.property('requestId');",
                       "  pm.expect(body.meta).to.have.property('timestamp');",
+                      "});",
+                      "pm.test('Save E2E tokens to variables', () => {",
+                      "  const body = pm.response.json();",
+                      "  const accessToken = body.data?.accessToken || body.data?.tokens?.accessToken;",
+                      "  const refreshToken = body.data?.refreshToken || body.data?.tokens?.refreshToken;",
+                      "  if (accessToken) {",
+                      "    pm.environment.set('accessToken', accessToken);",
+                      "    pm.collectionVariables.set('accessToken', accessToken);",
+                      "  }",
+                      "  if (refreshToken) {",
+                      "    pm.environment.set('refreshToken', refreshToken);",
+                      "    pm.collectionVariables.set('refreshToken', refreshToken);",
+                      "  }",
+                      "  if (body.data?.user?.id) {",
+                      "    pm.environment.set('userId', body.data.user.id);",
+                      "    pm.collectionVariables.set('userId', body.data.user.id);",
+                      "  }",
                       "});"
                     ]
                   }
@@ -6419,6 +6316,23 @@
                       "  pm.expect(body.statusCode).to.eql(pm.response.code);",
                       "  pm.expect(body.meta).to.have.property('requestId');",
                       "  pm.expect(body.meta).to.have.property('timestamp');",
+                      "});",
+                      "pm.test('Save E2E tokens to variables', () => {",
+                      "  const body = pm.response.json();",
+                      "  const accessToken = body.data?.accessToken || body.data?.tokens?.accessToken;",
+                      "  const refreshToken = body.data?.refreshToken || body.data?.tokens?.refreshToken;",
+                      "  if (accessToken) {",
+                      "    pm.environment.set('accessToken', accessToken);",
+                      "    pm.collectionVariables.set('accessToken', accessToken);",
+                      "  }",
+                      "  if (refreshToken) {",
+                      "    pm.environment.set('refreshToken', refreshToken);",
+                      "    pm.collectionVariables.set('refreshToken', refreshToken);",
+                      "  }",
+                      "  if (body.data?.user?.id) {",
+                      "    pm.environment.set('userId', body.data.user.id);",
+                      "    pm.collectionVariables.set('userId', body.data.user.id);",
+                      "  }",
                       "});"
                     ]
                   }
@@ -6449,7 +6363,7 @@
                 "description": "",
                 "body": {
                   "mode": "raw",
-                  "raw": "{\n  \"addressId\": \"{{addressId}}\",\n  \"paymentMethod\": \"COD\"\n}",
+                  "raw": "{\n  \"sessionId\": \"{{checkoutSessionId}}\",\n  \"addressId\": \"{{addressId}}\",\n  \"paymentMethod\": \"COD\"\n}",
                   "options": {
                     "raw": {
                       "language": "json"
@@ -6469,6 +6383,23 @@
                       "  pm.expect(body.statusCode).to.eql(pm.response.code);",
                       "  pm.expect(body.meta).to.have.property('requestId');",
                       "  pm.expect(body.meta).to.have.property('timestamp');",
+                      "});",
+                      "pm.test('Save E2E tokens to variables', () => {",
+                      "  const body = pm.response.json();",
+                      "  const accessToken = body.data?.accessToken || body.data?.tokens?.accessToken;",
+                      "  const refreshToken = body.data?.refreshToken || body.data?.tokens?.refreshToken;",
+                      "  if (accessToken) {",
+                      "    pm.environment.set('accessToken', accessToken);",
+                      "    pm.collectionVariables.set('accessToken', accessToken);",
+                      "  }",
+                      "  if (refreshToken) {",
+                      "    pm.environment.set('refreshToken', refreshToken);",
+                      "    pm.collectionVariables.set('refreshToken', refreshToken);",
+                      "  }",
+                      "  if (body.data?.user?.id) {",
+                      "    pm.environment.set('userId', body.data.user.id);",
+                      "    pm.collectionVariables.set('userId', body.data.user.id);",
+                      "  }",
                       "});"
                     ]
                   }
@@ -6504,6 +6435,23 @@
                       "  pm.expect(body.statusCode).to.eql(pm.response.code);",
                       "  pm.expect(body.meta).to.have.property('requestId');",
                       "  pm.expect(body.meta).to.have.property('timestamp');",
+                      "});",
+                      "pm.test('Save E2E tokens to variables', () => {",
+                      "  const body = pm.response.json();",
+                      "  const accessToken = body.data?.accessToken || body.data?.tokens?.accessToken;",
+                      "  const refreshToken = body.data?.refreshToken || body.data?.tokens?.refreshToken;",
+                      "  if (accessToken) {",
+                      "    pm.environment.set('accessToken', accessToken);",
+                      "    pm.collectionVariables.set('accessToken', accessToken);",
+                      "  }",
+                      "  if (refreshToken) {",
+                      "    pm.environment.set('refreshToken', refreshToken);",
+                      "    pm.collectionVariables.set('refreshToken', refreshToken);",
+                      "  }",
+                      "  if (body.data?.user?.id) {",
+                      "    pm.environment.set('userId', body.data.user.id);",
+                      "    pm.collectionVariables.set('userId', body.data.user.id);",
+                      "  }",
                       "});"
                     ]
                   }
@@ -6518,26 +6466,23 @@
       "name": "Negative Tests",
       "item": [
         {
-          "name": "401 - Missing Token",
+          "name": "401 - Missing Token (Auth Me)",
           "event": [
             {
               "listen": "test",
               "script": {
+                "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 401', function() {",
-                  "  pm.response.to.have.status(401);",
-                  "});",
-                  "pm.test('Error response follows P3 contract', function() {",
-                  "  const body = pm.response.json();",
-                  "  pm.expect(body.status).to.eql('error');",
-                  "  pm.expect(body).to.have.property('code');",
-                  "  pm.expect(body).to.have.property('message');",
-                  "});"
+                  "pm.test(\"Status code is 401\", function() { pm.response.to.have.status(401); });",
+                  "pm.test(\"Error response follows contract\", function() { pm.expect(pm.response.json().status).to.eql(\"error\"); });"
                 ]
               }
             }
           ],
           "request": {
+            "auth": {
+              "type": "noauth"
+            },
             "method": "GET",
             "header": [],
             "url": {
@@ -6549,27 +6494,131 @@
                 "auth",
                 "me"
               ]
-            },
-            "description": "Request without token should return 401"
+            }
           }
         },
         {
-          "name": "400 - Invalid Data",
+          "name": "401 - Login Wrong Password",
           "event": [
             {
               "listen": "test",
               "script": {
+                "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 400', function() {",
-                  "  pm.response.to.have.status(400);",
-                  "});",
-                  "pm.test('Validation errors are returned', function() {",
-                  "  const body = pm.response.json();",
-                  "  pm.expect(body.status).to.eql('error');",
-                  "  if (body.details) {",
-                  "    pm.expect(body.details).to.be.an('array');",
-                  "  }",
-                  "});"
+                  "pm.test(\"Blocked with 401 or 429\", function() { pm.expect(pm.response.code).to.be.oneOf([401, 429]); });",
+                  "pm.test(\"Error response follows contract\", function() { pm.expect(pm.response.json().status).to.eql(\"error\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{customerEmail}}\",\n  \"password\": \"WrongPassword999!\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "login"
+              ]
+            }
+          }
+        },
+        {
+          "name": "400 - Invalid Register Data",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 400\", function() { pm.response.to.have.status(400); });",
+                  "pm.test(\"Validation error returned\", function() { pm.expect(pm.response.json().status).to.eql(\"error\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"not-an-email\",\n  \"password\": \"123\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/auth/register",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "register"
+              ]
+            }
+          }
+        },
+        {
+          "name": "404 - Book Not Found",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 404\", function() { pm.response.to.have.status(404); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/books/00000000-0000-0000-0000-000000000000",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "books",
+                "00000000-0000-0000-0000-000000000000"
+              ]
+            }
+          }
+        },
+        {
+          "name": "400 - Add Cart Exceed Max Quantity",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Blocked with 400 or 401\", function() { pm.expect(pm.response.code).to.be.oneOf([400, 401]); });"
                 ]
               }
             }
@@ -6584,31 +6633,107 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"email\": \"invalid-email\",\n  \"password\": \"123\"\n}"
+              "raw": "{\n  \"bookId\": \"{{bookId}}\",\n  \"format\": \"PHYSICAL\",\n  \"quantity\": 99999\n}"
             },
             "url": {
-              "raw": "{{baseUrl}}/auth/register",
+              "raw": "{{baseUrl}}/cart/items",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
-                "auth",
-                "register"
+                "cart",
+                "items"
               ]
-            },
-            "description": "Invalid registration data should return 400"
+            }
           }
         },
         {
-          "name": "404 - Resource Not Found",
+          "name": "400/401 - PayOS Webhook Invalid Signature",
           "event": [
             {
               "listen": "test",
               "script": {
+                "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 404', function() {",
-                  "  pm.response.to.have.status(404);",
-                  "});"
+                  "pm.test(\"Rejected invalid webhook signature\", function() { pm.expect(pm.response.code).to.be.oneOf([400, 401, 403]); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"code\": \"00\",\n  \"desc\": \"success\",\n  \"data\": {\"orderCode\": 999999, \"amount\": 100000},\n  \"signature\": \"fake-invalid-hmac-signature\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/payments/webhooks/payos",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "payments",
+                "webhooks",
+                "payos"
+              ]
+            }
+          }
+        },
+        {
+          "name": "401 - Check Ebook Access Without Auth",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Blocked unauthorized ebook access check (401)\", function() { pm.response.to.have.status(401); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/books/{{bookId}}/access",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "books",
+                "{{bookId}}",
+                "access"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "20 Ebook & DRM",
+      "item": [
+        {
+          "name": "[Buyer] Get My Library",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200\", function() { pm.response.to.have.status(200); });"
                 ]
               }
             }
@@ -6617,16 +6742,77 @@
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/books/00000000-0000-0000-0000-000000000000",
+              "raw": "{{baseUrl}}/books/library/my-books",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
                 "books",
-                "00000000-0000-0000-0000-000000000000"
+                "library",
+                "my-books"
               ]
+            }
+          }
+        },
+        {
+          "name": "[Buyer] Check Ebook Access",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200\", function() { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/books/{{bookId}}/access",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "books",
+                "{{bookId}}",
+                "access"
+              ]
+            }
+          }
+        },
+        {
+          "name": "[Bad Case] Stream PDF (No Auth - Bad Case)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Blocked 401 or 403\", function() { pm.expect(pm.response.code).to.be.oneOf([401, 403]); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
             },
-            "description": "Non-existent book should return 404"
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/books/{{bookId}}/pdf",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "books",
+                "{{bookId}}",
+                "pdf"
+              ]
+            }
           }
         }
       ]

@@ -105,10 +105,33 @@ export default function AdminUsersView() {
   const [creatingUser, setCreatingUser] = useState(false);
 
   // 1. Fetch Real Users from PostgreSQL via API
-  const loadUsers = useCallback(async () => {
-    setLoading(true);
+  const loadUsers = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
-      const res = await adminApi.getUsers();
+      const [res, escrowRes] = await Promise.all([
+        adminApi.getUsers(),
+        adminApi.getEscrowItems().catch(() => null),
+      ]);
+
+      const purchaseByUserId = new Map<string, { spent: number; books: number }>();
+      const purchaseByEmailOrName = new Map<string, { spent: number; books: number }>();
+      if (escrowRes?.success && Array.isArray(escrowRes.data)) {
+        escrowRes.data.forEach((it: any) => {
+          const amt = Number(it.subtotal || it.orderGrandTotal || 0);
+          const qty = Number(it.quantity || 1);
+          const uid = it.userId || it.buyerId || it.customerId;
+          if (uid) {
+            const cur = purchaseByUserId.get(uid) || { spent: 0, books: 0 };
+            purchaseByUserId.set(uid, { spent: cur.spent + amt, books: cur.books + qty });
+          }
+          const cname = (it.customerName || '').trim().toLowerCase();
+          if (cname) {
+            const cur = purchaseByEmailOrName.get(cname) || { spent: 0, books: 0 };
+            purchaseByEmailOrName.set(cname, { spent: cur.spent + amt, books: cur.books + qty });
+          }
+        });
+      }
+
       if (res.success && Array.isArray(res.data)) {
         const rawUsers = res.data;
         const mapped: AdminUser[] = rawUsers.map((u: any) => {
@@ -118,6 +141,8 @@ export default function AdminUsersView() {
           const isLocked = rawStatus === 'LOCKED' || rawStatus === 'BLOCKED';
           const isPending = rawStatus === 'PENDING';
 
+          const rawRole = String(u.role || 'CUSTOMER').toUpperCase();
+          const isRegularBuyer = rawRole === 'CUSTOMER' || rawRole === 'BUYER' || rawRole === 'USER';
           let status: 'active' | 'warning' | 'locked' | 'pending' | 'pending_deletion' | 'deleted' = 'active';
           let statusLabel = 'Hoạt động tốt';
 
@@ -130,9 +155,12 @@ export default function AdminUsersView() {
           } else if (isLocked) {
             status = 'locked';
             statusLabel = 'Đã bị khóa tài khoản';
-          } else if (isPending) {
+          } else if (isPending && !isRegularBuyer) {
             status = 'warning';
             statusLabel = 'Chờ xác thực';
+          } else if (isPending) {
+            status = 'active';
+            statusLabel = 'Hoạt động tốt';
           }
 
           // Determine role & tier
@@ -152,6 +180,11 @@ export default function AdminUsersView() {
 
           const defaultAvatar = `https://ui-avatars.com/api/?name=${encodeURIComponent(u.fullName || 'User')}&background=00875A&color=fff&size=120`;
 
+          const purchaseStats =
+            purchaseByUserId.get(u.id) ||
+            purchaseByEmailOrName.get((u.fullName || '').trim().toLowerCase()) ||
+            { spent: Number(u.totalSpent || 0), books: Number(u.ordersCount || 0) };
+
           return {
             id: u.id,
             name: u.fullName || 'Độc Giả Chưa Đặt Tên',
@@ -162,8 +195,8 @@ export default function AdminUsersView() {
             roleLabel: u.roleLabel || (role === 'CUSTOMER' ? 'Khách hàng' : role),
             tier,
             tierLabel,
-            spent: 0,
-            booksOwned: 0,
+            spent: purchaseStats.spent,
+            booksOwned: purchaseStats.books,
             ebooksCount: 0,
             physicalCount: 0,
             devicesCount: 1,
@@ -199,7 +232,7 @@ export default function AdminUsersView() {
       showToast?.('Không thể tải danh sách người dùng từ hệ thống', 'error');
       setUsers([]);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [showToast]);
 
@@ -241,115 +274,28 @@ export default function AdminUsersView() {
         setLastLiveEvent(`${eventText} (${new Date(msg.timestamp).toLocaleTimeString('vi-VN')})`);
         showToast?.(eventText, 'info');
 
-        // Automatically refresh from DB
-        loadUsersRef.current();
+        // Automatically refresh silently from DB
+        void loadUsersRef.current(true);
       }
     });
 
-    // 2. Realtime sync on Window Focus & Tab Visibility change
+    // 2. Silent background sync on Window Focus & Tab Visibility change (no skeleton jitter)
     const onFocus = () => {
-      loadUsersRef.current();
+      void loadUsersRef.current(true);
     };
     window.addEventListener('focus', onFocus);
     const onVisibility = () => {
       if (document.visibilityState === 'visible') {
-        loadUsersRef.current();
+        void loadUsersRef.current(true);
       }
     };
     document.addEventListener('visibilitychange', onVisibility);
 
-    // 3. Heartbeat background polling every 3 seconds for guaranteed real-time across different browsers
+    // 3. Silent background sync every 5 seconds when tab is visible (preserves order stats & works across browsers)
     const pollInterval = window.setInterval(() => {
-      adminApi.getUsers().then((res) => {
-        if (res.success && Array.isArray(res.data)) {
-          const rawUsers = res.data;
-          const mapped: AdminUser[] = rawUsers.map((u: any) => {
-            const rawStatus = (u.status || '').toUpperCase();
-            const isPendingDeletion = rawStatus === 'PENDING_DELETION';
-            const isDeleted = rawStatus === 'DELETED' || Boolean(u.deletedAt);
-            const isLocked = rawStatus === 'LOCKED' || rawStatus === 'BLOCKED';
-            const isPending = rawStatus === 'PENDING';
-
-            let status: 'active' | 'warning' | 'locked' | 'pending' | 'pending_deletion' | 'deleted' = 'active';
-            let statusLabel = 'Hoạt động tốt';
-
-            if (isPendingDeletion) {
-              status = 'pending_deletion';
-              statusLabel = `Chờ xóa (${u.remainingDays ?? 7} ngày)`;
-            } else if (isDeleted) {
-              status = 'deleted';
-              statusLabel = 'Đã xóa tài khoản';
-            } else if (isLocked) {
-              status = 'locked';
-              statusLabel = 'Đã bị khóa tài khoản';
-            } else if (isPending) {
-              status = 'warning';
-              statusLabel = 'Chờ xác thực';
-            }
-
-            const role = u.role || 'CUSTOMER';
-            let tier: 'diamond' | 'gold' | 'silver' | 'bronze' = 'bronze';
-            let tierLabel = 'Đồng';
-            if (role === 'PLATFORM_ADMIN') {
-              tier = 'diamond';
-              tierLabel = 'Quản Trị';
-            } else if (role === 'BUSINESS' || role === 'SELLER_ADMIN') {
-              tier = 'gold';
-              tierLabel = 'Đối Tác NXB';
-            } else if (role === 'DELIVERY_STAFF') {
-              tier = 'silver';
-              tierLabel = 'Bưu Tá';
-            }
-
-            const defaultAvatar = `https://ui-avatars.com/api/?name=${encodeURIComponent(u.fullName || 'User')}&background=00875A&color=fff&size=120`;
-
-            return {
-              id: u.id,
-              name: u.fullName || 'Độc Giả Chưa Đặt Tên',
-              email: u.email || 'N/A',
-              phone: u.phone || 'Chưa cập nhật',
-              avatar: u.avatar || defaultAvatar,
-              role,
-              roleLabel: u.roleLabel || (role === 'CUSTOMER' ? 'Khách hàng' : role),
-              tier,
-              tierLabel,
-              spent: 0,
-              booksOwned: 0,
-              ebooksCount: 0,
-              physicalCount: 0,
-              devicesCount: 1,
-              devicesList: [
-                {
-                  id: `DEV-${u.id.substring(0, 4)}`,
-                  name: 'Trình duyệt Web (HUKI Desktop)',
-                  type: 'Windows Web',
-                  lastActive: 'Hôm nay',
-                },
-              ],
-              points: 100,
-              joinedDate: formatVietnamDate(u.createdAt),
-              status,
-              statusLabel,
-              storeName: u.storeName,
-              rawStatus,
-              deletionScheduledAt: u.deletionScheduledAt,
-              deletionRequestedAt: u.deletionRequestedAt,
-              deletionCount: u.deletionCount || 0,
-              remainingDays: u.remainingDays,
-              deletedAt: u.deletedAt,
-              originalEmail: u.originalEmail,
-            };
-          });
-
-          // Check if data changed to avoid re-rendering unnecessarily
-          setUsers((prev) => {
-            const prevStr = JSON.stringify(prev.map(p => ({ id: p.id, status: p.status, remainingDays: p.remainingDays })));
-            const nextStr = JSON.stringify(mapped.map(m => ({ id: m.id, status: m.status, remainingDays: m.remainingDays })));
-            return prevStr !== nextStr ? mapped : prev;
-          });
-        }
-      }).catch(() => {});
-    }, 3000);
+      if (typeof document !== 'undefined' && document.hidden) return;
+      void loadUsersRef.current(true);
+    }, 5000);
 
     return () => {
       unsubscribe();
@@ -407,7 +353,7 @@ export default function AdminUsersView() {
     try {
       const res = await adminApi.toggleLockUser(userId);
       if (res.success) {
-        showToast?.('Đã cập nhật trạng thái tài khoản thành công trong cơ sở dữ liệu.', 'success');
+        showToast?.('Đã cập nhật trạng thái tài khoản thành công.', 'success');
         // Refresh from DB
         loadUsers();
         if (inspectingUser && inspectingUser.id === userId) {
@@ -415,10 +361,10 @@ export default function AdminUsersView() {
           setInspectingUser((prev) =>
             prev
               ? {
-                  ...prev,
-                  status: nextStatus,
-                  statusLabel: nextStatus === 'locked' ? 'Đã bị khóa tài khoản' : 'Hoạt động tốt',
-                }
+                ...prev,
+                status: nextStatus,
+                statusLabel: nextStatus === 'locked' ? 'Đã bị khóa tài khoản' : 'Hoạt động tốt',
+              }
               : null
           );
         }
@@ -516,7 +462,7 @@ export default function AdminUsersView() {
             }
           }
         }
-        showToast?.(`Đã cập nhật trạng thái cho ${count} tài khoản trong CSDL.`, 'success');
+        showToast?.(`Đã cập nhật trạng thái cho ${count} tài khoản thành công.`, 'success');
         loadUsers();
       } else if (actionValue === 'REWARD_POINTS') {
         setUsers((prev) =>
@@ -608,8 +554,10 @@ export default function AdminUsersView() {
 
     return users.filter((user) => {
       if (activeTab === 'customer' && user.role !== 'CUSTOMER' && user.role !== 'USER') return false;
+      if (activeTab === 'no_orders' && ((user.role !== 'CUSTOMER' && user.role !== 'USER') || user.booksOwned > 0 || user.spent > 0)) return false;
       if (activeTab === 'business' && user.role !== 'BUSINESS' && user.role !== 'SELLER_ADMIN') return false;
       if (activeTab === 'staff' && user.role !== 'DELIVERY_STAFF') return false;
+      if (activeTab === 'admin' && user.role !== 'PLATFORM_ADMIN') return false;
       if (activeTab === 'pending_deletion' && user.status !== 'pending_deletion') return false;
       if (activeTab === 'deleted' && user.status !== 'deleted') return false;
       if (activeTab === 'warning' && user.status !== 'warning' && user.status !== 'locked') return false;
@@ -641,8 +589,10 @@ export default function AdminUsersView() {
   const kpiStats = useMemo(() => {
     const totalUsers = users.length;
     const customerCount = users.filter((u) => u.role === 'CUSTOMER' || u.role === 'USER').length;
+    const noOrdersCount = users.filter((u) => (u.role === 'CUSTOMER' || u.role === 'USER') && u.booksOwned === 0 && u.spent === 0).length;
     const businessCount = users.filter((u) => u.role === 'BUSINESS' || u.role === 'SELLER_ADMIN').length;
     const staffCount = users.filter((u) => u.role === 'DELIVERY_STAFF').length;
+    const adminCount = users.filter((u) => u.role === 'PLATFORM_ADMIN').length;
     const lockedOrPendingCount = users.filter((u) => u.status === 'locked' || u.status === 'warning').length;
     const pendingDeletionCount = users.filter((u) => u.status === 'pending_deletion').length;
     const deletedCount = users.filter((u) => u.status === 'deleted').length;
@@ -650,8 +600,10 @@ export default function AdminUsersView() {
     return {
       totalUsers,
       customerCount,
+      noOrdersCount,
       businessCount,
       staffCount,
+      adminCount,
       lockedOrPendingCount,
       pendingDeletionCount,
       deletedCount,
@@ -684,7 +636,7 @@ export default function AdminUsersView() {
               <span className="font-bold text-gray-900 group-hover:text-[#00875A] transition-colors">
                 {user.name}
               </span>
-              
+
             </div>
           </div>
         ),
@@ -707,30 +659,24 @@ export default function AdminUsersView() {
         align: 'center',
         sortable: true,
         className: 'whitespace-nowrap',
-        render: (_val, user) => (
-          <span
-            className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10.5px] font-bold ${
-              user.role === 'PLATFORM_ADMIN'
-                ? 'bg-rose-50 text-rose-800 border border-rose-200'
-                : user.role === 'BUSINESS' || user.role === 'SELLER_ADMIN'
-                ? 'bg-amber-50 text-amber-800 border border-amber-200'
+        render: (_val, user) => {
+          const roleStyles =
+            user.role === 'PLATFORM_ADMIN'
+              ? { wrap: 'bg-rose-50 text-rose-700', dot: 'bg-rose-500' }
+              : user.role === 'BUSINESS' || user.role === 'SELLER_ADMIN'
+                ? { wrap: 'bg-amber-50 text-amber-700', dot: 'bg-amber-500' }
                 : user.role === 'DELIVERY_STAFF'
-                ? 'bg-blue-50 text-blue-800 border border-blue-200'
-                : 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-            }`}
-          >
-            <span className="material-symbols-outlined text-[13px]">
-              {user.role === 'PLATFORM_ADMIN'
-                ? 'admin_panel_settings'
-                : user.role === 'BUSINESS' || user.role === 'SELLER_ADMIN'
-                ? 'storefront'
-                : user.role === 'DELIVERY_STAFF'
-                ? 'local_shipping'
-                : 'person'}
+                  ? { wrap: 'bg-blue-50 text-blue-700', dot: 'bg-blue-500' }
+                  : { wrap: 'bg-emerald-50 text-emerald-700', dot: 'bg-emerald-500' };
+          return (
+            <span
+              className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-xs font-semibold whitespace-nowrap ${roleStyles.wrap}`}
+            >
+              <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${roleStyles.dot}`} />
+              <span>{user.roleLabel}</span>
             </span>
-            <span>{user.roleLabel}</span>
-          </span>
-        ),
+          );
+        },
       },
       {
         key: 'joinedDate',
@@ -748,23 +694,42 @@ export default function AdminUsersView() {
         render: (_val: string, user: AdminUser) => {
           if (user.status === 'pending_deletion') {
             return (
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-extrabold bg-amber-50 text-amber-800 border border-amber-300">
-                <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse"></span>
-                <span>Chờ xóa (${user.remainingDays ?? 7} ngày)</span>
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-xs font-semibold bg-amber-50 text-amber-700 whitespace-nowrap">
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse shrink-0" />
+                <span>{`Chờ xóa (${user.remainingDays ?? 7} ngày)`}</span>
               </span>
             );
           }
           if (user.status === 'deleted') {
             return (
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-extrabold bg-rose-50 text-rose-800 border border-rose-300">
-                <span className="w-1.5 h-1.5 rounded-full bg-rose-500"></span>
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-xs font-semibold bg-rose-50 text-rose-700 whitespace-nowrap">
+                <span className="w-1.5 h-1.5 rounded-full bg-rose-500 shrink-0" />
                 <span>Đã xóa</span>
               </span>
             );
           }
-          if (user.status === 'active') return <AdminStatusBadge status="success" label="Hoạt động" icon="check_circle" />;
-          if (user.status === 'warning') return <AdminStatusBadge status="warning" label="Chờ duyệt" icon="warning" />;
-          return <AdminStatusBadge status="danger" label="Đã khóa" icon="lock" />;
+          if (user.status === 'active') {
+            return (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-xs font-semibold bg-emerald-50 text-emerald-700 whitespace-nowrap">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+                <span>Hoạt động</span>
+              </span>
+            );
+          }
+          if (user.status === 'warning') {
+            return (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-xs font-semibold bg-amber-50 text-amber-700 whitespace-nowrap">
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
+                <span>Chờ xác thực</span>
+              </span>
+            );
+          }
+          return (
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-xs font-semibold bg-rose-50 text-rose-700 whitespace-nowrap">
+              <span className="w-1.5 h-1.5 rounded-full bg-rose-500 shrink-0" />
+              <span>Đã khóa</span>
+            </span>
+          );
         },
       },
       {
@@ -786,11 +751,10 @@ export default function AdminUsersView() {
             ) : (
               <button
                 onClick={() => handleToggleLock(user.id)}
-                className={`px-2 py-1 rounded-lg text-[10.5px] font-bold transition-all cursor-pointer border ${
-                  user.status === 'locked'
-                    ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-200'
-                    : 'bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-200'
-                }`}
+                className={`px-2 py-1 rounded-lg text-[10.5px] font-bold transition-all cursor-pointer border ${user.status === 'locked'
+                  ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-200'
+                  : 'bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-200'
+                  }`}
                 title={user.status === 'locked' ? 'Mở khóa tài khoản' : 'Khóa tài khoản trong CSDL'}
               >
                 {user.status === 'locked' ? 'Mở Khóa' : 'Khóa'}
@@ -844,19 +808,12 @@ export default function AdminUsersView() {
           <button
             onClick={() => {
               loadUsers();
-              showToast?.('Đã làm mới danh sách người dùng từ Database', 'success');
+              showToast?.('Đã làm mới danh sách người dùng thành công.', 'success');
             }}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-700 hover:bg-slate-600 text-xs font-semibold text-white transition-all cursor-pointer"
           >
             <span className="material-symbols-outlined text-[16px]">refresh</span>
             <span>Làm Mới</span>
-          </button>
-          <button
-            onClick={() => setShowCreateModal(true)}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-xs font-bold text-white transition-all cursor-pointer shadow-xs"
-          >
-            <span className="material-symbols-outlined text-[16px]">person_add</span>
-            <span>Thêm Bạn Đọc</span>
           </button>
           <button
             onClick={handleExportCsv}
@@ -940,12 +897,14 @@ export default function AdminUsersView() {
       <DataTableFilterBar
         tabs={[
           { key: 'all', label: 'Tất cả người dùng', count: users.length },
-          { key: 'customer', label: 'Độc giả (Customer)', count: kpiStats.customerCount },
-          { key: 'business', label: 'Nhà bán sách (Business)', count: kpiStats.businessCount },
+          { key: 'customer', label: 'Khách hàng', count: kpiStats.customerCount },
+          { key: 'no_orders', label: 'Khách chưa mua hàng', count: kpiStats.noOrdersCount },
+          { key: 'business', label: 'Gian hàng (Seller)', count: kpiStats.businessCount },
           { key: 'staff', label: 'Bưu tá (Shipper)', count: kpiStats.staffCount },
+          { key: 'admin', label: 'Quản trị viên', count: kpiStats.adminCount },
           { key: 'pending_deletion', label: 'Chờ xóa (7 ngày)', count: kpiStats.pendingDeletionCount },
           { key: 'deleted', label: 'Đã xóa', count: kpiStats.deletedCount },
-          { key: 'warning', label: 'Khóa / Chờ duyệt', count: kpiStats.lockedOrPendingCount },
+          { key: 'warning', label: 'Đã khóa', count: kpiStats.lockedOrPendingCount },
         ]}
         activeTab={activeTab}
         onTabChange={(tab) => {
@@ -1115,22 +1074,20 @@ export default function AdminUsersView() {
             <button
               type="button"
               onClick={() => setUserTab('info')}
-              className={`px-3 py-1.5 text-xs font-bold rounded-xl transition-all cursor-pointer ${
-                userTab === 'info'
-                  ? 'bg-[#00875A] text-white shadow-xs'
-                  : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
-              }`}
+              className={`px-3 py-1.5 text-xs font-bold rounded-xl transition-all cursor-pointer ${userTab === 'info'
+                ? 'bg-[#00875A] text-white shadow-xs'
+                : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
+                }`}
             >
               Thông Tin Tài Khoản Thực Tế
             </button>
             <button
               type="button"
               onClick={() => setUserTab('history')}
-              className={`px-3 py-1.5 text-xs font-bold rounded-xl transition-all cursor-pointer ${
-                userTab === 'history'
-                  ? 'bg-[#00875A] text-white shadow-xs'
-                  : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
-              }`}
+              className={`px-3 py-1.5 text-xs font-bold rounded-xl transition-all cursor-pointer ${userTab === 'history'
+                ? 'bg-[#00875A] text-white shadow-xs'
+                : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
+                }`}
             >
               Lịch Sử Kiểm Toán (Governance Audit)
             </button>
@@ -1170,11 +1127,10 @@ export default function AdminUsersView() {
                   {inspectingUser.status !== 'deleted' && inspectingUser.status !== 'pending_deletion' && (
                     <button
                       onClick={() => handleToggleLock(inspectingUser.id)}
-                      className={`px-3 py-1.5 rounded-xl font-bold text-xs cursor-pointer flex items-center gap-1 shadow-2xs ${
-                        inspectingUser.status === 'locked'
-                          ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100'
-                          : 'bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100'
-                      }`}
+                      className={`px-3 py-1.5 rounded-xl font-bold text-xs cursor-pointer flex items-center gap-1 shadow-2xs ${inspectingUser.status === 'locked'
+                        ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100'
+                        : 'bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100'
+                        }`}
                     >
                       <span className="material-symbols-outlined text-[15px]">
                         {inspectingUser.status === 'locked' ? 'lock_open' : 'lock'}

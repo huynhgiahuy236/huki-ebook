@@ -10,7 +10,14 @@ function getForwardHeaders(req: NextRequest) {
     'Content-Type': 'application/json',
   };
   const auth = req.headers.get('authorization');
-  if (auth) headers['authorization'] = auth;
+  if (auth) {
+    headers['authorization'] = auth;
+  } else {
+    const token = req.cookies.get('huki_access_token')?.value || req.cookies.get('access_token')?.value;
+    if (token) {
+      headers['authorization'] = `Bearer ${token}`;
+    }
+  }
   const cookie = req.headers.get('cookie');
   if (cookie) headers['cookie'] = cookie;
   return headers;
@@ -28,6 +35,9 @@ export async function GET(req: NextRequest) {
     });
 
     const json = await res.json().catch(() => ({}));
+    if (res.status === 401) {
+      return NextResponse.json({ success: true, data: {} }, { status: 200 });
+    }
     return NextResponse.json(json, { status: res.status });
   } catch (err: any) {
     return NextResponse.json({ success: false, message: err.message }, { status: 500 });

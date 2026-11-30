@@ -1,6 +1,7 @@
 import {
   Injectable,
   Logger,
+  Optional,
 } from "@nestjs/common";
 import { InjectModel } from "@nestjs/mongoose";
 import { randomUUID } from "crypto";
@@ -21,10 +22,15 @@ import {
   CreateReviewReplyDto,
   CreateStoreReviewDto,
   ReviewListQueryDto,
+  SellerReviewListQueryDto,
   UpdateReviewDto,
 } from "./dto/review.dto";
 import { ReviewVerificationService } from "./review-verification.service";
 import { AutoModerationService } from "../moderation/auto-moderation.service";
+import { ModerationService } from "../moderation/moderation.service";
+import { NotificationGateway } from "../notifications/notification.gateway";
+import { NotificationDeliveryService } from "../notifications/notification-delivery.service";
+import { SellerScopeResolverService } from "../notifications/seller-scope-resolver.service";
 import { throwConflict, throwNotFound, throwForbidden, throwBadRequest } from '@huki/shared/errors';
 import { ErrorCode } from '@huki/shared/errors';
 
@@ -40,7 +46,11 @@ export class ReviewsService {
     private readonly verification: ReviewVerificationService,
     private readonly eventBus: RabbitMqEventBus,
     private readonly autoModeration: AutoModerationService,
-  ) {}
+    @Optional() private readonly gateway?: NotificationGateway,
+    @Optional() private readonly sellerScopeResolver?: SellerScopeResolverService,
+    @Optional() private readonly notificationDelivery?: NotificationDeliveryService,
+    @Optional() private readonly moderationService?: ModerationService,
+  ) { }
 
   async list(
     targetType: ReviewTargetType,
@@ -48,11 +58,32 @@ export class ReviewsService {
     query: ReviewListQueryDto,
     actor?: CommunityActor,
   ) {
-    const publicFilter: Record<string, unknown> = {
-      targetType,
-      targetId,
-      status: "PUBLISHED",
-    };
+    const role = String(actor?.role || "").toUpperCase();
+    const isPrivileged =
+      role === "PLATFORM_ADMIN" ||
+      role === "ADMIN" ||
+      role === "BUSINESS" ||
+      role === "SELLER";
+    const publicFilter: Record<string, unknown> = isPrivileged
+      ? {
+          targetType,
+          targetId,
+          status: { $in: ["PUBLISHED", "FLAGGED"] },
+        }
+      : actor?.sub
+      ? {
+          targetType,
+          targetId,
+          $or: [
+            { status: "PUBLISHED" },
+            { status: "FLAGGED", authorId: actor.sub },
+          ],
+        }
+      : {
+          targetType,
+          targetId,
+          status: "PUBLISHED",
+        };
     const listFilter = query.rating
       ? { ...publicFilter, rating: query.rating }
       : publicFilter;
@@ -72,12 +103,15 @@ export class ReviewsService {
       ]),
     ]);
     const reviewIds = reviews.map((review) => review._id);
-    const replies = reviewIds.length
-      ? await this.replies
-          .find({ reviewId: { $in: reviewIds }, status: "ACTIVE" })
-          .sort({ createdAt: 1 })
-          .exec()
-      : [];
+    const [replies, profilesMap] = await Promise.all([
+      reviewIds.length
+        ? this.replies
+            .find({ reviewId: { $in: reviewIds }, status: "ACTIVE" })
+            .sort({ createdAt: 1 })
+            .exec()
+        : Promise.resolve([] as ReviewReplyDocument[]),
+      this.hydrateAuthorProfiles(reviews),
+    ]);
     const repliesByReview = new Map<string, ReviewReplyDocument[]>();
     for (const reply of replies) {
       const key = String(reply.reviewId);
@@ -86,7 +120,7 @@ export class ReviewsService {
 
     return {
       data: reviews.map((review) =>
-        this.reviewView(review, actor, repliesByReview.get(review.id) ?? []),
+        this.reviewView(review, actor, repliesByReview.get(review.id) ?? [], profilesMap),
       ),
       pagination: {
         page: query.page,
@@ -95,6 +129,100 @@ export class ReviewsService {
         totalPages: Math.ceil(total / query.limit),
       },
       summary: this.summary(summaryRows),
+    };
+  }
+
+  async listFeatured(limitInput = 6) {
+    const limit = Math.min(20, Math.max(1, Number(limitInput) || 6));
+    const candidates = await this.reviews
+      .find({
+        targetType: "BOOK",
+        status: "PUBLISHED",
+        isReported: { $ne: true },
+        rating: { $gte: 4 },
+      })
+      .select("+helpful")
+      .sort({ helpfulCount: -1, createdAt: -1 })
+      .limit(100)
+      .exec();
+
+    const cleanCandidates = candidates.filter((review) =>
+      this.isCleanFeaturedReview(review),
+    );
+    if (cleanCandidates.length === 0) {
+      return { data: [] };
+    }
+
+    const reviewIds = cleanCandidates.map((r) => r._id);
+    const [replies, profilesMap, booksMap] = await Promise.all([
+      this.replies
+        .find({ reviewId: { $in: reviewIds }, status: "ACTIVE" })
+        .sort({ createdAt: 1 })
+        .exec(),
+      this.hydrateAuthorProfiles(cleanCandidates),
+      this.verification?.fetchPublicBooksMap
+        ? this.verification.fetchPublicBooksMap()
+        : Promise.resolve(new Map()),
+    ]);
+
+    const repliesByReview = new Map<string, ReviewReplyDocument[]>();
+    for (const reply of replies) {
+      const key = String(reply.reviewId);
+      repliesByReview.set(key, [...(repliesByReview.get(key) ?? []), reply]);
+    }
+
+    const enriched = cleanCandidates
+      .map((review) => {
+        const revReplies = repliesByReview.get(review.id) ?? [];
+        const baseView = this.reviewView(review, undefined, revReplies, profilesMap);
+        const bookInfo = booksMap.get(String(review.targetId));
+        return {
+          ...baseView,
+          bookId: review.targetId,
+          bookSlug: bookInfo?.slug || review.targetId,
+          bookTitle: bookInfo?.title,
+          bookCover: bookInfo?.coverUrl,
+          likesCount: Math.max(0, Number(review.helpfulCount || 0)),
+          commentsCount: revReplies.length,
+        };
+      })
+      .filter((item) => {
+        if (!item.bookTitle) return true;
+        const t = String(item.bookTitle).trim().toLowerCase();
+        return !t.startsWith("test") && !/(sadas|sdasda|asdasd)/i.test(t);
+      });
+
+    const fiveStars = enriched
+      .filter((r) => Math.round(Number(r.rating || 0)) >= 5)
+      .sort((a, b) => this.compareFeaturedEngagement(a, b));
+    const fourStars = enriched
+      .filter((r) => Math.round(Number(r.rating || 0)) === 4)
+      .sort((a, b) => this.compareFeaturedEngagement(a, b));
+
+    const targetCount = Math.min(limit, enriched.length);
+    const fiveStarTarget = Math.min(fiveStars.length, Math.ceil(targetCount * 0.7));
+    const selected = fiveStars.slice(0, fiveStarTarget);
+
+    if (selected.length < targetCount) {
+      selected.push(...fourStars.slice(0, targetCount - selected.length));
+    }
+    if (selected.length < targetCount && fiveStars.length > fiveStarTarget) {
+      selected.push(
+        ...fiveStars.slice(fiveStarTarget, fiveStarTarget + (targetCount - selected.length)),
+      );
+    }
+
+    selected.sort((a, b) => {
+      const scoreDiff = this.compareFeaturedEngagement(a, b);
+      if (scoreDiff !== 0) return scoreDiff;
+      return Number(b.rating || 0) - Number(a.rating || 0);
+    });
+
+    return {
+      data: selected.map((item) => ({
+        ...item,
+        engagementScore: item.likesCount * 2 + item.commentsCount * 3,
+      })),
     };
   }
 
@@ -112,7 +240,7 @@ export class ReviewsService {
         $match: {
           targetType,
           targetId: { $in: cleanIds },
-          status: "PUBLISHED",
+          status: { $in: ["PUBLISHED", "FLAGGED"] },
         },
       },
       {
@@ -152,12 +280,15 @@ export class ReviewsService {
       this.reviews.countDocuments(filter),
     ]);
     const reviewIds = reviews.map((review) => review._id);
-    const replies = reviewIds.length
-      ? await this.replies
-          .find({ reviewId: { $in: reviewIds }, status: "ACTIVE" })
-          .sort({ createdAt: 1 })
-          .exec()
-      : [];
+    const [replies, profilesMap] = await Promise.all([
+      reviewIds.length
+        ? this.replies
+            .find({ reviewId: { $in: reviewIds }, status: "ACTIVE" })
+            .sort({ createdAt: 1 })
+            .exec()
+        : Promise.resolve([] as ReviewReplyDocument[]),
+      this.hydrateAuthorProfiles(reviews),
+    ]);
     const repliesByReview = new Map<string, ReviewReplyDocument[]>();
     for (const reply of replies) {
       const key = String(reply.reviewId);
@@ -166,7 +297,7 @@ export class ReviewsService {
 
     return {
       data: reviews.map((review) =>
-        this.reviewView(review, actor, repliesByReview.get(review.id) ?? []),
+        this.reviewView(review, actor, repliesByReview.get(review.id) ?? [], profilesMap),
       ),
       pagination: {
         page: query.page,
@@ -174,6 +305,110 @@ export class ReviewsService {
         total,
         totalPages: Math.ceil(total / query.limit),
       },
+    };
+  }
+
+  async listSellerReviews(actor: CommunityActor, query: SellerReviewListQueryDto) {
+    const role = (actor.role ?? "").toUpperCase();
+    const isAdmin = role === "PLATFORM_ADMIN" || role === "ADMIN";
+    const isSeller = role === "BUSINESS" || role === "SELLER";
+    if (!isSeller && !isAdmin) {
+      throwForbidden(ErrorCode.AUTHZ_ROLE_INSUFFICIENT);
+    }
+
+    const baseFilter: Record<string, unknown> = {
+      status: { $ne: "DELETED" },
+    };
+
+    if (!isAdmin) {
+      const extra = actor as unknown as Record<string, unknown>;
+      const targetIds = new Set<string>([actor.sub]);
+      const ownerIds = new Set<string>([actor.sub]);
+      if (extra.storeId) targetIds.add(String(extra.storeId));
+      if (extra.businessId) targetIds.add(String(extra.businessId));
+
+      if (this.sellerScopeResolver) {
+        const scope = await this.sellerScopeResolver.resolveSellerScope(actor.sub);
+        scope.storeIds.forEach((id) => targetIds.add(id));
+        scope.businessIds.forEach((id) => targetIds.add(id));
+        scope.ownerUserIds.forEach((id) => {
+          ownerIds.add(id);
+          targetIds.add(id);
+        });
+      }
+
+      const idList = Array.from(targetIds);
+      const ownerList = Array.from(ownerIds);
+      baseFilter.$or = [
+        { storeId: { $in: idList } },
+        { storeOwnerId: { $in: ownerList } },
+        { targetType: "STORE", targetId: { $in: idList } },
+      ];
+    }
+
+    const listFilter: Record<string, unknown> = { ...baseFilter };
+    if (query.rating) {
+      listFilter.rating = query.rating;
+    }
+    if (query.targetType) {
+      listFilter.targetType = query.targetType.toUpperCase();
+    }
+    if (query.search?.trim()) {
+      const regex = new RegExp(query.search.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
+      listFilter.$and = [
+        {
+          $or: [
+            { title: regex },
+            { content: regex },
+            { authorName: regex },
+          ],
+        },
+      ];
+    }
+
+    const [reviews, total, summaryRows] = await Promise.all([
+      this.reviews
+        .find(listFilter)
+        .select("+helpful")
+        .sort({ createdAt: -1 })
+        .skip((query.page - 1) * query.limit)
+        .limit(query.limit)
+        .exec(),
+      this.reviews.countDocuments(listFilter),
+      this.reviews.aggregate<{ _id: number; count: number }>([
+        { $match: baseFilter },
+        { $group: { _id: "$rating", count: { $sum: 1 } } },
+        { $sort: { _id: 1 } },
+      ]),
+    ]);
+
+    const reviewIds = reviews.map((review) => review._id);
+    const [replies, profilesMap] = await Promise.all([
+      reviewIds.length
+        ? this.replies
+            .find({ reviewId: { $in: reviewIds }, status: "ACTIVE" })
+            .sort({ createdAt: 1 })
+            .exec()
+        : Promise.resolve([] as ReviewReplyDocument[]),
+      this.hydrateAuthorProfiles(reviews),
+    ]);
+    const repliesByReview = new Map<string, ReviewReplyDocument[]>();
+    for (const reply of replies) {
+      const key = String(reply.reviewId);
+      repliesByReview.set(key, [...(repliesByReview.get(key) ?? []), reply]);
+    }
+
+    return {
+      data: reviews.map((review) =>
+        this.reviewView(review, actor, repliesByReview.get(review.id) ?? [], profilesMap),
+      ),
+      pagination: {
+        page: query.page,
+        limit: query.limit,
+        total,
+        totalPages: Math.ceil(total / query.limit),
+      },
+      summary: this.summary(summaryRows),
     };
   }
 
@@ -202,6 +437,23 @@ export class ReviewsService {
 
     let storeId: string | undefined = purchase?.storeId;
     let storeOwnerId: string | undefined = purchase?.storeOwnerId;
+
+    if (!storeOwnerId || !storeId) {
+      try {
+        const bookStore = await this.verification.lookupBookStore(bookId);
+        if (bookStore) {
+          if (!storeId && bookStore.storeId) storeId = bookStore.storeId;
+          if (!storeOwnerId && bookStore.ownerUserId) storeOwnerId = bookStore.ownerUserId;
+        }
+      } catch {
+        // ignore lookup errors
+      }
+    }
+
+    if (storeId && !storeOwnerId) {
+      const resolved = await this.verification.resolveStoreOwner?.(storeId);
+      storeOwnerId = resolved?.ownerUserIds?.[0];
+    }
 
     return this.create(actor, {
       targetType: "BOOK",
@@ -236,6 +488,11 @@ export class ReviewsService {
         // fallback
       }
     }
+    let storeOwnerId: string | undefined = purchase?.storeOwnerId;
+    if (!storeOwnerId) {
+      const resolved = await this.verification.resolveStoreOwner?.(storeId);
+      storeOwnerId = resolved?.ownerUserIds?.[0];
+    }
     const { orderId: _orderId, ...content } = dto;
     return this.create(actor, {
       targetType: "STORE",
@@ -246,7 +503,7 @@ export class ReviewsService {
       orderId: purchase?.orderId || dto.orderId,
       sellerOrderId: purchase?.sellerOrderId,
       storeId,
-      storeOwnerId: purchase?.storeOwnerId,
+      storeOwnerId,
     });
   }
 
@@ -264,10 +521,41 @@ export class ReviewsService {
     review!.moderatedAt = undefined;
     review!.moderatedBy = undefined;
     review!.moderationNote = this.autoModeration.note(moderation);
+    if (moderation.flagged) {
+      review!.isReported = true;
+      review!.reportCount = Math.max(1, Number(review!.reportCount || 0));
+      review!.lastReportReason = moderation.reasons.includes('PROFANITY')
+        ? 'LANGUAGE_VIOLATION'
+        : 'SPAM';
+    }
     await review!.save();
+    if (moderation.flagged && this.moderationService) {
+      void this.moderationService
+        .createAutoFlagReport({
+          targetType: 'REVIEW',
+          targetId: review!.id,
+          targetAuthorId: review!.authorId,
+          reasons: moderation.reasons,
+          matchedKeywords: moderation.matchedKeywords,
+          contentPreview: review!.content || review!.title,
+          bookOrStoreId: review!.targetId,
+        })
+        .catch(() => null);
+    }
+    const activeReplies =
+      typeof this.replies?.find === "function"
+        ? await this.replies
+          .find({ reviewId: review!._id, status: "ACTIVE" })
+          .sort({ createdAt: 1 })
+          .exec()
+        : [];
+    const view = this.reviewView(review!, actor, activeReplies);
+    if (review!.status === "PUBLISHED") {
+      void this.emitTargetReviewEvent("review:updated", review!, { review: view });
+    }
     return {
       message: "Review updated",
-      data: this.reviewView(review!, actor, []),
+      data: view,
     };
   }
 
@@ -301,9 +589,19 @@ export class ReviewsService {
         .select("+helpful")
         .exec()) as ReviewDocument | null);
     if (!review) throwNotFound(ErrorCode.REVIEW_NOT_FOUND);
+    const helpfulCount = Math.max(0, review!.helpfulCount);
+    this.gateway?.emitReviewEvent("review:helpful", {
+      targetType: review!.targetType,
+      targetId: review!.targetId,
+      storeId: review!.storeId,
+      storeOwnerId: review!.storeOwnerId,
+      authorId: review!.authorId,
+      reviewId: review!.id,
+      helpfulCount,
+    });
     return {
       data: {
-        helpfulCount: Math.max(0, review!.helpfulCount),
+        helpfulCount,
         isHelpful: review!.helpful.includes(actor.sub),
       },
     };
@@ -315,7 +613,8 @@ export class ReviewsService {
     dto: CreateReviewReplyDto,
     authorization: string,
   ) {
-    if (actor.role !== "BUSINESS") {
+    const role = (actor.role ?? "").toUpperCase();
+    if (role !== "BUSINESS" && role !== "SELLER") {
       throwForbidden(ErrorCode.AUTHZ_ROLE_INSUFFICIENT);
     }
     const review = await this.reviews.findOne({
@@ -337,6 +636,7 @@ export class ReviewsService {
       authorization,
       actor.sub,
       storeId,
+      actor,
     );
     const effectiveStoreId = storeId || business.storeId;
     try {
@@ -348,9 +648,56 @@ export class ReviewsService {
         businessName: business.storeName,
         content: dto.content.trim(),
       });
+
+      if (review?.authorId) {
+        const replyEventId = randomUUID();
+        const replyPayload = {
+          reviewId: String(review._id),
+          userId: review.authorId,
+          storeName: business.storeName,
+          content: dto.content.trim(),
+          bookId: review.targetType === 'BOOK' ? review.targetId : undefined,
+        };
+        this.eventBus.publish({
+          eventId: replyEventId,
+          eventType: 'review.replied',
+          occurredAt: new Date().toISOString(),
+          producer: 'community-service',
+          version: 1,
+          aggregateId: String(review._id),
+          payload: replyPayload,
+        }).catch((err) => {
+          this.logger.warn(`Failed to publish review.replied event: ${err?.message || err}`);
+        });
+
+        if (this.notificationDelivery) {
+          void this.notificationDelivery.deliver({
+            sourceKey: `${replyEventId}:${review.authorId}:NEW_REVIEW`,
+            recipientId: review.authorId,
+            recipientType: "USER",
+            type: "NEW_REVIEW",
+            title: `${business.storeName || 'Người bán'} đã phản hồi đánh giá của bạn`,
+            message: dto.content.trim().slice(0, 140),
+            actionUrl: review.targetType === 'BOOK' ? `/book/${review.targetId}#reviews` : `/orders`,
+            payload: replyPayload,
+          }).catch(() => null);
+        }
+      }
+
+      const replyViewData = this.replyView(reply);
+      this.gateway?.emitReviewEvent("review:replied", {
+        targetType: review!.targetType,
+        targetId: review!.targetId,
+        storeId: effectiveStoreId,
+        storeOwnerId: review!.storeOwnerId,
+        authorId: review!.authorId,
+        reviewId: String(review!._id),
+        reply: replyViewData,
+      });
+
       return {
         message: "Reply added",
-        data: this.replyView(reply),
+        data: replyViewData,
       };
     } catch (error) {
       if ((error as { code?: number }).code === 11000) {
@@ -366,14 +713,38 @@ export class ReviewsService {
         input.title as string,
         input.content as string,
       );
+      const profilesMap = await this.hydrateAuthorProfiles([{ authorId: actor.sub }]);
+      const identityProfile = profilesMap.get(String(actor.sub));
       const review = await this.reviews.create({
         ...input,
         authorId: actor.sub,
-        authorName: this.actorName(actor),
-        authorAvatar: actor.avatar,
-        status: moderation.flagged ? "FLAGGED" : "PENDING_REVIEW",
+        authorName: identityProfile?.fullName || this.actorName(actor),
+        authorAvatar: actor.avatar || identityProfile?.avatar,
+        status: moderation.flagged ? "FLAGGED" : "PUBLISHED",
         moderationNote: this.autoModeration.note(moderation),
+        ...(moderation.flagged
+          ? {
+              isReported: true,
+              reportCount: 1,
+              lastReportReason: moderation.reasons.includes("PROFANITY")
+                ? "LANGUAGE_VIOLATION"
+                : "SPAM",
+            }
+          : {}),
       });
+      if (moderation.flagged && this.moderationService) {
+        void this.moderationService
+          .createAutoFlagReport({
+            targetType: "REVIEW",
+            targetId: review.id,
+            targetAuthorId: review.authorId,
+            reasons: moderation.reasons,
+            matchedKeywords: moderation.matchedKeywords,
+            contentPreview: review.content || review.title,
+            bookOrStoreId: review.targetId,
+          })
+          .catch(() => null);
+      }
       void this.publishCreated(review);
       return {
         message: "Review submitted",
@@ -418,11 +789,78 @@ export class ReviewsService {
     return review;
   }
 
+  private async hydrateAuthorProfiles(
+    reviewsList: Array<{ authorId?: string }>,
+  ): Promise<Map<string, { fullName?: string; avatar?: string }>> {
+    const authorIds = Array.from(
+      new Set(
+        (reviewsList || [])
+          .map((r) => String(r?.authorId || "").trim())
+          .filter(Boolean),
+      ),
+    );
+    if (authorIds.length === 0 || !this.verification?.resolveUserProfiles) {
+      return new Map();
+    }
+    return this.verification.resolveUserProfiles(authorIds);
+  }
+
+  private isCleanFeaturedReview(review: ReviewDocument): boolean {
+    if (review.status !== "PUBLISHED") return false;
+    if (review.isReported || review.moderationNote || review.lastReportReason) {
+      return false;
+    }
+    if (typeof (this.autoModeration as any).isCleanFeaturedContent === "function") {
+      return (this.autoModeration as any).isCleanFeaturedContent({
+        title: review.title,
+        content: review.content,
+        status: review.status,
+        isReported: review.isReported,
+        moderationNote: review.moderationNote,
+        lastReportReason: review.lastReportReason,
+      });
+    }
+    const check = this.autoModeration.inspect(review.title, review.content);
+    return !check.flagged;
+  }
+
+  private compareFeaturedEngagement(
+    a: {
+      likesCount: number;
+      commentsCount: number;
+      verifiedPurchase?: boolean;
+      author?: { avatar?: string };
+      createdAt?: Date | string;
+    },
+    b: {
+      likesCount: number;
+      commentsCount: number;
+      verifiedPurchase?: boolean;
+      author?: { avatar?: string };
+      createdAt?: Date | string;
+    },
+  ): number {
+    const scoreA = a.likesCount * 2 + a.commentsCount * 3;
+    const scoreB = b.likesCount * 2 + b.commentsCount * 3;
+    if (scoreB !== scoreA) return scoreB - scoreA;
+    const totalDiff = b.likesCount + b.commentsCount - (a.likesCount + a.commentsCount);
+    if (totalDiff !== 0) return totalDiff;
+    const avatarDiff = Number(Boolean(b.author?.avatar)) - Number(Boolean(a.author?.avatar));
+    if (avatarDiff !== 0) return avatarDiff;
+    const verifiedDiff = Number(Boolean(b.verifiedPurchase)) - Number(Boolean(a.verifiedPurchase));
+    if (verifiedDiff !== 0) return verifiedDiff;
+    const tA = a.createdAt ? new Date(a.createdAt).getTime() : 0;
+    const tB = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+    return tB - tA;
+  }
+
   private reviewView(
     review: ReviewDocument,
     actor: CommunityActor | undefined,
     replies: ReviewReplyDocument[],
+    profilesMap?: Map<string, { fullName?: string; avatar?: string }>,
   ) {
+    const identityProfile = profilesMap?.get(String(review.authorId));
     return {
       id: review.id,
       targetType: review.targetType,
@@ -432,8 +870,8 @@ export class ReviewsService {
       content: review.content,
       author: {
         id: review.authorId,
-        fullName: review.authorName,
-        avatar: review.authorAvatar,
+        fullName: identityProfile?.fullName || review.authorName,
+        avatar: identityProfile?.avatar || review.authorAvatar,
       },
       verifiedPurchase: review.verifiedPurchase,
       format: review.format,
@@ -443,6 +881,12 @@ export class ReviewsService {
       images: review.images,
       replies: replies.map((reply) => this.replyView(reply)),
       status: review.status,
+      isReported: Boolean(review.isReported || review.status === "FLAGGED"),
+      reportCount: Number(
+        review.reportCount ?? (review.status === "FLAGGED" ? 1 : 0),
+      ),
+      reportReason: review.lastReportReason ?? undefined,
+      moderationNote: review.moderationNote ?? undefined,
       createdAt: review.createdAt,
       updatedAt: review.updatedAt,
     };
@@ -507,25 +951,94 @@ export class ReviewsService {
     return undefined as never;
   }
 
+  private async computeTargetSummary(targetType: ReviewTargetType, targetId: string) {
+    const summaryRows = await this.reviews.aggregate<{ _id: number; count: number }>([
+      { $match: { targetType, targetId, status: { $in: ["PUBLISHED", "FLAGGED"] } } },
+      { $group: { _id: "$rating", count: { $sum: 1 } } },
+      { $sort: { _id: 1 } },
+    ]);
+    return this.summary(summaryRows);
+  }
+
+  private async emitTargetReviewEvent(
+    eventName: "review:created" | "review:updated",
+    review: ReviewDocument,
+    extra: Record<string, unknown>,
+  ) {
+    if (!this.gateway) return;
+    try {
+      const summary = await this.computeTargetSummary(review.targetType, review.targetId);
+      this.gateway.emitReviewEvent(eventName, {
+        targetType: review.targetType,
+        targetId: review.targetId,
+        storeId: review.storeId,
+        storeOwnerId: review.storeOwnerId,
+        authorId: review.authorId,
+        summary,
+        ...extra,
+      });
+    } catch {
+      // ignore realtime summary errors
+    }
+  }
+
   private async publishCreated(review: ReviewDocument) {
+    const eventId = randomUUID();
+    const payload = {
+      reviewId: review.id,
+      authorId: review.authorId,
+      targetType: review.targetType,
+      targetId: review.targetId,
+      rating: review.rating,
+      verifiedPurchase: review.verifiedPurchase,
+      storeId: review.storeId,
+      storeOwnerId: review.storeOwnerId,
+      reviewerName: review.authorName,
+      comment: review.content,
+    };
+
+    if (review.status === "PUBLISHED") {
+      const view = this.reviewView(review, undefined, []);
+      void this.emitTargetReviewEvent("review:created", review, { review: view });
+    }
+
+    if (this.notificationDelivery) {
+      const sellerRecipientId = review.storeOwnerId || review.storeId;
+      if (sellerRecipientId) {
+        void this.notificationDelivery.deliver({
+          sourceKey: `${eventId}:${sellerRecipientId}:NEW_REVIEW`,
+          recipientId: sellerRecipientId,
+          recipientType: "BUSINESS",
+          type: "NEW_REVIEW",
+          title: "Có đánh giá mới",
+          message: `Khách hàng vừa gửi đánh giá ${review.rating} sao.`,
+          actionUrl: `/seller/reviews?reviewId=${review.id}`,
+          payload,
+        }).catch(() => null);
+      }
+      if (review.authorId) {
+        void this.notificationDelivery.deliver({
+          sourceKey: `${eventId}:${review.authorId}:NEW_REVIEW`,
+          recipientId: review.authorId,
+          recipientType: "USER",
+          type: "NEW_REVIEW",
+          title: "Đánh giá của bạn đã được ghi nhận",
+          message: `Cảm ơn bạn đã gửi đánh giá ${review.rating} sao. Ý kiến của bạn giúp cộng đồng độc giả chọn sách tốt hơn!`,
+          actionUrl: review.targetType === "BOOK" ? `/book/${review.targetId}#reviews` : "/orders",
+          payload,
+        }).catch(() => null);
+      }
+    }
+
     try {
       await this.eventBus.publish({
-        eventId: randomUUID(),
+        eventId,
         eventType: "review.created",
         occurredAt: new Date().toISOString(),
         producer: "community-service",
         version: 1,
         aggregateId: review.id,
-        payload: {
-          reviewId: review.id,
-          authorId: review.authorId,
-          targetType: review.targetType,
-          targetId: review.targetId,
-          rating: review.rating,
-          verifiedPurchase: review.verifiedPurchase,
-          storeId: review.storeId,
-          storeOwnerId: review.storeOwnerId,
-        },
+        payload,
       });
     } catch (error) {
       this.logger.warn(

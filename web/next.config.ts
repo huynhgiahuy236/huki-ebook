@@ -6,7 +6,25 @@ const GATEWAY_URL =
   'http://localhost:3000';
 
 const nextConfig: NextConfig = {
+  poweredByHeader: false,
+  compress: true,
   serverExternalPackages: ['canvas', 'pdfjs-dist'],
+  async headers() {
+    return [
+      {
+        source: '/fonts/:path*',
+        headers: [
+          { key: 'Cache-Control', value: 'public, max-age=31536000, immutable' },
+        ],
+      },
+      {
+        source: '/banners/:path*',
+        headers: [
+          { key: 'Cache-Control', value: 'public, max-age=604800, stale-while-revalidate=86400' },
+        ],
+      },
+    ];
+  },
   async rewrites() {
     return [
       {
@@ -50,7 +68,7 @@ const nextConfig: NextConfig = {
         permanent: false,
       },
       {
-        source: '/books/:slug',
+        source: '/books/:slug((?!.*\\.pdf$).*)',
         destination: '/book/:slug',
         permanent: false,
       },

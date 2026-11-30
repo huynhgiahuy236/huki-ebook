@@ -7,7 +7,9 @@ import { useToast } from '@/ui/context/ToastContext';
 import { useAuth } from '@/ui/context/AuthContext';
 import { orderApi, BuyerOrder, OrderItem } from '@/ui/api/orderApi';
 import { reviewApi, ReviewItemData } from '@/ui/api/reviewApi';
+import { realtimeSyncBus } from '@/ui/services/realtimeSyncBus';
 import VerifiedPurchaseBadge from '@/ui/components/review/VerifiedPurchaseBadge';
+import { reviewStorage } from '@/ui/lib/reviewStorage';
 
 interface DisplayReviewItem {
   bookId: string;
@@ -39,7 +41,28 @@ export default function OrderReviewPage() {
   const [isLoading, setIsLoading] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [orderDetail, setOrderDetail] = useState<BuyerOrder | null>(null);
+  const [myReviews, setMyReviews] = useState<ReviewItemData[]>([]);
   const [selectedBookIndex, setSelectedBookIndex] = useState(0);
+
+  useEffect(() => {
+    const fetchMine = () => {
+      reviewApi
+        .getMyReviews({ limit: 100 })
+        .then((res) => {
+          if (res?.success && Array.isArray(res.data)) {
+            setMyReviews(res.data);
+          }
+        })
+        .catch(() => {});
+    };
+    fetchMine();
+    const unsubscribe = realtimeSyncBus.subscribe((evt) => {
+      if (evt.type === 'NOTIFICATIONS_UPDATED') {
+        fetchMine();
+      }
+    });
+    return () => unsubscribe();
+  }, [rawId, user?.id]);
 
   useEffect(() => {
     if (!rawId) return;
@@ -89,7 +112,7 @@ export default function OrderReviewPage() {
             bookId: item.bookId || item.id,
             title: displayTitle,
             author: item.author || (item as any).bookAuthor || 'Tác giả HUKI',
-            coverImage: item.bookCoverUrl || item.coverImage || item.coverUrl || 'https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?auto=format&fit=crop&q=80&w=300',
+            coverImage: item.bookCoverUrl || item.coverImage || item.coverUrl || '/images/book-placeholder.png',
             format: item.format || 'PHYSICAL',
             storeName: so.storeName || so.shopName || so.storeId || 'Gian Hàng Chính Thức',
             status: so.status || orderDetail.status,
@@ -108,7 +131,7 @@ export default function OrderReviewPage() {
           bookId: item.bookId || item.id,
           title: displayTitle,
           author: item.author || (item as any).bookAuthor || 'Tác giả HUKI',
-          coverImage: item.bookCoverUrl || item.coverImage || item.coverUrl || 'https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?auto=format&fit=crop&q=80&w=300',
+          coverImage: item.bookCoverUrl || item.coverImage || item.coverUrl || '/images/book-placeholder.png',
           format: item.format || 'PHYSICAL',
           storeName: (orderDetail as any).storeName || 'Gian Hàng Chính Thức',
           status: orderDetail.status,
@@ -123,11 +146,21 @@ export default function OrderReviewPage() {
     bookId: (orderDetail as any)?.items?.[0]?.bookId || (orderDetail as any)?.bookId || rawId || 'book-huki-1',
     title: (orderDetail as any)?.items?.[0]?.title || (orderDetail as any)?.items?.[0]?.bookTitle || 'Sách Bản Quyền & Ấn Phẩm HUKI',
     author: 'Đơn vị phát hành chính thức',
-    coverImage: 'https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?auto=format&fit=crop&q=80&w=300',
+    coverImage: '/images/book-placeholder.png',
     format: 'PHYSICAL',
     storeName: 'Gian Hàng HUKI',
     status: orderDetail?.status || 'COMPLETED',
   };
+
+  const existingReview = useMemo(() => {
+    if (!currentItem?.bookId) return null;
+    const fromBackend = myReviews.find(
+      (r) =>
+        (r.targetId === currentItem.bookId || (rawId && r.orderId === rawId)) &&
+        r.status !== 'DELETED',
+    );
+    return fromBackend || null;
+  }, [currentItem?.bookId, myReviews, rawId]);
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
@@ -148,24 +181,43 @@ export default function OrderReviewPage() {
         continue;
       }
 
-      if (rawId) {
-        try {
-          const res = await orderApi.uploadDisputeEvidence(rawId, file);
-          if (res?.success && res.data?.url) {
-            uploadedUrls.push(res.data.url);
-            continue;
-          }
-        } catch {
-          // Fallback to local DataURL
-        }
+      let uploadedUrl: string | null = null;
+      try {
+        uploadedUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => {
+            const img = new Image();
+            img.onload = () => {
+              const maxDim = 800;
+              let { width, height } = img;
+              if (width > maxDim || height > maxDim) {
+                if (width > height) {
+                  height = Math.round((height * maxDim) / width);
+                  width = maxDim;
+                } else {
+                  width = Math.round((width * maxDim) / height);
+                  height = maxDim;
+                }
+              }
+              const canvas = document.createElement('canvas');
+              canvas.width = width;
+              canvas.height = height;
+              const ctx = canvas.getContext('2d');
+              ctx?.drawImage(img, 0, 0, width, height);
+              resolve(canvas.toDataURL('image/jpeg', 0.72));
+            };
+            img.onerror = () => resolve(String(reader.result || ''));
+            img.src = String(reader.result || '');
+          };
+          reader.onerror = () => reject(new Error('Failed to read image'));
+          reader.readAsDataURL(file);
+        });
+      } catch {
+        showToast(`Không thể đọc tệp ảnh ${file.name}.`, 'error');
       }
-
-      const url = await new Promise<string>((resolve) => {
-        const reader = new FileReader();
-        reader.onload = (ev) => resolve(ev.target?.result as string);
-        reader.readAsDataURL(file);
-      });
-      uploadedUrls.push(url);
+      if (uploadedUrl) {
+        uploadedUrls.push(uploadedUrl);
+      }
     }
 
     setImages((prev) => [...prev, ...uploadedUrls].slice(0, 5));
@@ -201,10 +253,64 @@ export default function OrderReviewPage() {
       });
 
       if (res?.success) {
-        showToast('Đã gửi đánh giá thành công! Bạn nhận được +50 HUKI Xu thưởng.', 'success');
+        showToast('Đã gửi đánh giá thành công! Cảm ơn chia sẻ của bạn.', 'success');
+        reviewStorage.saveReview({
+          id: res?.data?.id || `rev-${Date.now()}`,
+          targetId: bookId,
+          targetType: 'BOOK',
+          author: {
+            id: user?.id || 'me',
+            fullName: user?.fullName || 'Độc giả HuKi',
+            avatar: user?.avatar ?? undefined,
+          },
+          rating,
+          title: autoTitle,
+          content: reviewContent.trim(),
+          images: images.map((u) => ({ url: u })),
+          format,
+          verifiedPurchase: true,
+          orderId,
+          replies: [],
+          status: 'PUBLISHED',
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+          helpfulCount: 0,
+          isHelpful: false,
+        });
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('huki_review_created', { detail: { bookId, orderId } }));
+          localStorage.setItem('huki_review_sync', String(Date.now()));
+        }
+        realtimeSyncBus.publish('NOTIFICATIONS_UPDATED', { bookId, orderId });
         router.push(`/orders/${orderId}`);
       } else if (res?.error?.code === 'REVIEW_ALREADY_EXISTS') {
         showToast('Bạn đã gửi đánh giá cho sản phẩm này rồi.', 'info');
+        reviewStorage.saveReview({
+          id: `rev-existing-${bookId}`,
+          targetId: bookId,
+          targetType: 'BOOK',
+          author: {
+            id: user?.id || 'me',
+            fullName: user?.fullName || 'Độc giả HuKi',
+            avatar: user?.avatar ?? undefined,
+          },
+          rating: 5,
+          title: autoTitle,
+          content: reviewContent.trim(),
+          images: images.map((u) => ({ url: u })),
+          format,
+          verifiedPurchase: true,
+          orderId,
+          replies: [],
+          status: 'PUBLISHED',
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+          helpfulCount: 0,
+          isHelpful: false,
+        });
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('huki_review_created', { detail: { bookId, orderId } }));
+        }
         router.push(`/orders/${orderId}`);
       } else if (res?.error?.code === 'REVIEW_PURCHASE_REQUIRED') {
         showToast('Hệ thống chỉ cho phép đánh giá khi đơn hàng đã hoàn tất hoặc giao thành công (POL-13).', 'error');
@@ -257,16 +363,8 @@ export default function OrderReviewPage() {
               </h1>
             </div>
             <p className="text-xs sm:text-sm text-gray-500 font-medium">
-              Chia sẻ cảm nhận chân thực để nhận ngay HUKI Xu thưởng và giúp đỡ cộng đồng độc giả
+              Chia sẻ cảm nhận chân thực để giúp đỡ cộng đồng độc giả HuKi
             </p>
-          </div>
-
-          <div className="flex items-center gap-2 bg-amber-500/10 border border-amber-500/20 px-3.5 py-2 rounded-xl text-amber-800 shrink-0 self-start sm:self-auto">
-            <span className="material-symbols-outlined text-xl text-amber-600">monetization_on</span>
-            <div>
-              <span className="text-xs font-bold block leading-none">+50 HUKI Xu</span>
-              <span className="text-[10px] text-amber-700/80">Thưởng khi đánh giá</span>
-            </div>
           </div>
         </div>
 
@@ -315,7 +413,7 @@ export default function OrderReviewPage() {
             <div className="bg-white p-5 rounded-2xl border border-[#e8e5df] shadow-xs space-y-4">
               <div className="flex gap-4">
                 <img
-                  src={currentItem.coverImage || 'https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?auto=format&fit=crop&q=80&w=300'}
+                  src={currentItem.coverImage || '/images/book-placeholder.png'}
                   alt={currentItem.title}
                   className="w-20 h-28 object-cover rounded-xl border border-gray-200 shadow-xs shrink-0"
                 />
@@ -337,7 +435,6 @@ export default function OrderReviewPage() {
 
               <div className="pt-3 border-t border-gray-100 flex items-center justify-between">
                 <VerifiedPurchaseBadge variant="pill" format={currentItem.format} label="Đơn hàng hợp lệ" />
-                <span className="text-[11px] text-gray-400">Chính sách POL-13</span>
               </div>
             </div>
 
@@ -349,16 +446,125 @@ export default function OrderReviewPage() {
               </div>
               <ul className="list-disc list-inside space-y-1 text-[11.5px] text-gray-600 leading-relaxed">
                 <li>Nhận xét về chất lượng giấy in, dịch thuật hoặc font chữ ebook.</li>
-                <li>Đính kèm hình ảnh chụp thực tế để nhận trọn vẹn <strong>+50 HUKI Xu</strong>.</li>
+                <li>Đính kèm hình ảnh chụp thực tế để giúp độc giả khác có cái nhìn trực quan hơn.</li>
                 <li>Tránh sử dụng từ ngữ xúc phạm hoặc thông tin cá nhân.</li>
               </ul>
             </div>
           </div>
 
-          {/* Right Column: Review Submission Form */}
+          {/* Right Column: Review Submission Form or Existing Review View */}
           <div className="col-span-12 lg:col-span-8">
             <div className="bg-white p-6 sm:p-8 rounded-2xl border border-[#e8e5df] shadow-xs">
-              <form onSubmit={handleSubmit} className="space-y-6 text-xs">
+              {existingReview ? (
+                <div className="space-y-6">
+                  {existingReview.status === 'HIDDEN' ? (
+                    <div className="p-5 rounded-2xl bg-rose-50/80 border border-rose-200 text-center space-y-2">
+                      <span className="material-symbols-outlined text-4xl text-rose-600">visibility_off</span>
+                      <h3 className="font-bold text-base text-rose-900">
+                        Đánh giá của bạn đã bị Quản trị viên ẩn
+                      </h3>
+                      <p className="text-xs text-rose-700 leading-relaxed">
+                        {existingReview.moderationNote
+                          ? `Lý do: ${existingReview.moderationNote}. `
+                          : ''}
+                        Đánh giá này hiện không còn hiển thị công khai trên trang sản phẩm theo quyết định kiểm duyệt của HUKI.
+                      </p>
+                    </div>
+                  ) : (existingReview.isReported || existingReview.status === 'FLAGGED') ? (
+                    <div className="p-5 rounded-2xl bg-amber-50/80 border border-amber-200 text-center space-y-2">
+                      <span className="material-symbols-outlined text-4xl text-amber-600">flag</span>
+                      <h3 className="font-bold text-base text-amber-900">
+                        Đánh giá đang bị báo cáo • Chờ Quản trị viên kiểm duyệt
+                      </h3>
+                      <p className="text-xs text-amber-800 leading-relaxed">
+                        Đánh giá của bạn vừa nhận một báo cáo vi phạm
+                        {existingReview.reportReason ? ` (${existingReview.reportReason})` : ''}.
+                        {' '}Bài đánh giá <strong>vẫn đang hiển thị bình thường</strong> trên trang sách và chỉ bị ẩn nếu Quản trị viên xác nhận vi phạm.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="p-5 rounded-2xl bg-emerald-50/70 border border-emerald-200 text-center space-y-2">
+                      <span className="material-symbols-outlined text-4xl text-emerald-600">verified</span>
+                      <h3 className="font-bold text-base text-emerald-900">
+                        Bạn đã gửi đánh giá cho ấn phẩm này
+                      </h3>
+                      <p className="text-xs text-emerald-700">
+                        Cảm ơn bạn đã đóng góp đánh giá hữu ích cho cộng đồng độc giả HuKi!
+                      </p>
+                    </div>
+                  )}
+
+                  <div className="p-5 rounded-2xl bg-[#faf9f6] border border-gray-200 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-1 text-[#fea619]">
+                        {[1, 2, 3, 4, 5].map((s) => (
+                          <span
+                            key={s}
+                            className={`material-symbols-outlined text-xl ${
+                              s <= existingReview.rating ? 'text-[#fea619]' : 'text-gray-300'
+                            }`}
+                            style={{ fontVariationSettings: "'FILL' 1" }}
+                          >
+                            star
+                          </span>
+                        ))}
+                      </div>
+                      <span className="text-xs text-gray-400">
+                        {existingReview.createdAt ? new Date(existingReview.createdAt).toLocaleDateString('vi-VN') : 'Đã gửi'}
+                      </span>
+                    </div>
+
+                    {existingReview.title &&
+                      existingReview.title.trim() !== (existingReview.content || '').trim() && (
+                        <h4 className="font-bold text-sm text-gray-900">{existingReview.title}</h4>
+                      )}
+                    <p className="text-xs text-gray-700 leading-relaxed whitespace-pre-line">
+                      {existingReview.content}
+                    </p>
+
+                    {(() => {
+                      const validImgs = (existingReview.images || [])
+                        .map((img) => (typeof img === 'string' ? img : (img as any)?.url || ''))
+                        .filter((url) => url && !url.includes('storage.huki.vn'));
+                      if (validImgs.length === 0) return null;
+                      return (
+                        <div className="flex gap-2 flex-wrap pt-2">
+                          {validImgs.slice(0, 5).map((url, i) => (
+                            <img
+                              key={i}
+                              src={url}
+                              alt=""
+                              onError={(e) => {
+                                (e.currentTarget as HTMLImageElement).style.display = 'none';
+                              }}
+                              className="w-16 h-16 rounded-xl object-cover border border-gray-200"
+                            />
+                          ))}
+                        </div>
+                      );
+                    })()}
+                  </div>
+
+                  <div className="flex items-center justify-between pt-2">
+                    <Link
+                      href={`/orders/${orderId}`}
+                      className="px-5 py-2.5 rounded-xl border border-gray-300 text-gray-700 hover:bg-gray-50 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
+                    >
+                      <span className="material-symbols-outlined text-base">arrow_back</span>
+                      <span>Quay lại chi tiết đơn hàng</span>
+                    </Link>
+
+                    <Link
+                      href={`/book/${currentItem.bookId}`}
+                      className="px-5 py-2.5 rounded-xl bg-[#006953] text-white hover:bg-[#005442] text-xs font-bold inline-flex items-center gap-1.5 transition-colors shadow-xs"
+                    >
+                      <span>Xem sách tại gian hàng</span>
+                      <span className="material-symbols-outlined text-base">menu_book</span>
+                    </Link>
+                  </div>
+                </div>
+              ) : (
+                <form onSubmit={handleSubmit} className="space-y-6 text-xs">
                 {/* 1. Star Rating */}
                 <div className="p-5 rounded-2xl bg-[#faf9f6] border border-gray-200 text-center space-y-2">
                   <span className="block font-bold text-sm text-gray-800">
@@ -534,12 +740,13 @@ export default function OrderReviewPage() {
                     ) : (
                       <>
                         <span className="material-symbols-outlined text-lg">send</span>
-                        <span>Hoàn Tất &amp; Nhận 50 HUKI Xu</span>
+                        <span>Gửi Đánh Giá</span>
                       </>
                     )}
                   </button>
                 </div>
               </form>
+              )}
             </div>
           </div>
         </div>

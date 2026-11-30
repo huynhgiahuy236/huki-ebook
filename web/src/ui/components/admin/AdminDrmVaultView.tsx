@@ -9,6 +9,7 @@ import {
   AdminTableContainer,
 } from './AdminUI';
 import DataTableFilterBar, { DateFilterValue, matchesDateFilter, BulkActionGroup } from '../common/DataTableFilterBar';
+import CountdownConfirmModal from '../common/CountdownConfirmModal';
 import {
   adminDrmApi,
   type DrmOverviewData,
@@ -33,6 +34,7 @@ export function AdminDrmVaultView() {
   const [isRevokingId, setIsRevokingId] = useState<string | null>(null);
   const [isRestoringId, setIsRestoringId] = useState<string | null>(null);
   const [isScanning, setIsScanning] = useState(false);
+  const [revokeTarget, setRevokeTarget] = useState<DrmLicenseItem | null>(null);
   const [expandedDrmIds, setExpandedDrmIds] = useState<Set<string>>(new Set());
   const [hasActiveReadersPulse, setHasActiveReadersPulse] = useState(false);
   const previousActiveReadersRef = useRef<number | null>(null);
@@ -43,6 +45,20 @@ export function AdminDrmVaultView() {
     preset: 'ALL',
   });
   const [bulkLoading, setBulkLoading] = useState(false);
+  const [copiedKeyId, setCopiedKeyId] = useState<string | null>(null);
+
+  const handleCopyMasterKey = (licId: string, keyVal: string) => {
+    try {
+      navigator.clipboard.writeText(keyVal);
+      setCopiedKeyId(licId);
+      showToast?.('Đã sao chép DRM Master Key vào bộ nhớ tạm!', 'success');
+      setTimeout(() => {
+        setCopiedKeyId((prev) => (prev === licId ? null : prev));
+      }, 2000);
+    } catch {
+      showToast?.('Không thể sao chép vào bộ nhớ tạm', 'error');
+    }
+  };
 
   // Debounce tìm kiếm 300ms
   useEffect(() => {
@@ -125,12 +141,14 @@ export function AdminDrmVaultView() {
     fetchLicenses();
   }, [fetchLicenses]);
 
-  // Silent Background Auto-Polling (3.5s - Cơ chế Shopee Realtime) & Lắng nghe RealtimeSyncBus
+  // Gentle Background Auto-Polling (30s) & Lắng nghe RealtimeSyncBus
   useEffect(() => {
     const pollTimer = setInterval(() => {
-      fetchOverview();
-      fetchLicenses(true);
-    }, 3500);
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        fetchOverview();
+        fetchLicenses(true);
+      }
+    }, 30000);
 
     const unsubscribe = realtimeSyncBus.subscribe((msg) => {
       if (
@@ -172,12 +190,15 @@ export function AdminDrmVaultView() {
   };
 
   // Xử lý thu hồi giấy phép DRM tức thì (Instant Kill-Switch chống đọc lậu)
-  const handleRevokeLicense = async (item: DrmLicenseItem) => {
+  const handleRevokeLicense = (item: DrmLicenseItem) => {
     if (isRevokingId) return;
-    const confirmed = window.confirm(
-      `Xác nhận THU HỒI giấy phép DRM của tác phẩm "${item.bookTitle}" (${item.id})?\n\nMọi thiết bị đọc lậu đang mở tác phẩm này sẽ bị ngắt kết nối và khóa nội dung tức thì (POL-04)!`
-    );
-    if (!confirmed) return;
+    setRevokeTarget(item);
+  };
+
+  const executeRevokeLicense = async () => {
+    if (!revokeTarget || isRevokingId) return;
+    const item = revokeTarget;
+    setRevokeTarget(null);
 
     setIsRevokingId(item.id);
     try {
@@ -730,7 +751,20 @@ export function AdminDrmVaultView() {
                                     <span className="font-mono font-semibold">{item.isbn}</span>
                                   </div>
                                   <div>
-                                    <span className="text-gray-400">Vân tay SHA-256: </span>
+                                    <div className="flex items-center justify-between text-gray-400">
+                                      <span>Vân tay Master Key AES-256:</span>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleCopyMasterKey(item.id, item.keyFingerprint)}
+                                        className="inline-flex items-center gap-1 text-[10px] font-semibold text-purple-700 hover:text-purple-900 cursor-pointer bg-purple-50 hover:bg-purple-100 px-1.5 py-0.5 rounded transition-colors"
+                                        title="Sao chép Master Key vào bộ nhớ tạm"
+                                      >
+                                        <span className={`material-symbols-outlined text-[12px] ${copiedKeyId === item.id ? 'text-emerald-600' : ''}`}>
+                                          {copiedKeyId === item.id ? 'check' : 'content_copy'}
+                                        </span>
+                                        <span>{copiedKeyId === item.id ? 'Đã chép' : 'Sao chép'}</span>
+                                      </button>
+                                    </div>
                                     <span className="font-mono text-[10px] text-gray-700 block break-all bg-gray-50 p-1.5 rounded border border-gray-100 mt-0.5">
                                       {item.keyFingerprint}
                                     </span>
@@ -849,6 +883,16 @@ export function AdminDrmVaultView() {
           itemLabel="giấy phép DRM"
         />
       </AdminTableContainer>
+      <CountdownConfirmModal
+        isOpen={Boolean(revokeTarget)}
+        title="Xác nhận thu hồi giấy phép DRM"
+        description={`Xác nhận THU HỒI giấy phép DRM của tác phẩm "${revokeTarget?.bookTitle || ''}" (${revokeTarget?.id || ''})? Mọi thiết bị đọc lậu đang mở tác phẩm này sẽ bị ngắt kết nối và khóa nội dung tức thì (POL-04).`}
+        countdownSeconds={5}
+        confirmLabel="Thu hồi giấy phép"
+        loading={Boolean(revokeTarget && isRevokingId === revokeTarget.id)}
+        onCancel={() => setRevokeTarget(null)}
+        onConfirm={executeRevokeLicense}
+      />
     </div>
   );
 }

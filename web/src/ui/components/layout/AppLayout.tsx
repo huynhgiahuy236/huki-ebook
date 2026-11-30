@@ -10,6 +10,7 @@ import { useCart } from '@/ui/context/CartContext';
 import ScrollToTop from '@/ui/components/common/ScrollToTop';
 import FloatingAIChatbox from '@/ui/components/ai/FloatingAIChatbox';
 
+
 export interface LayoutContextType {
   isSidebarCollapsed: boolean;
   setIsSidebarCollapsed: (collapsed: boolean | ((prev: boolean) => boolean)) => void;
@@ -143,6 +144,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
         {/* Floating Utilities: Scroll To Top & Bé Cáo AI */}
         <ScrollToTop />
         <FloatingAIChatbox />
+
       </div>
     </LayoutContext.Provider>
   );

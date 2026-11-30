@@ -70,6 +70,14 @@ const SERVICES_METADATA: ServiceMeta[] = [
     endpoint: 'http://localhost:3007/api/v1/health',
     docUrl: 'http://localhost:3007/api/docs',
   },
+  {
+    key: 'analytics',
+    name: 'Analytics Service',
+    port: ':3008',
+    description: 'Thống kê, Báo cáo doanh thu, Phân tích dữ liệu & Rollup',
+    endpoint: 'http://localhost:3008/api/v1/health',
+    docUrl: 'http://localhost:3008/api/docs',
+  },
 ];
 
 export default function AdminHealthView() {
@@ -87,11 +95,11 @@ export default function AdminHealthView() {
         setHealthData(res.data);
       } else {
         setHealthData({
-          status: 'ok',
+          status: 'unavailable',
           services: SERVICES_METADATA.map((s) => ({
             service: s.key,
-            status: 'ok',
-            statusCode: 200,
+            status: s.key === 'gateway' ? 'ok' : 'unavailable',
+            statusCode: s.key === 'gateway' ? 200 : 503,
           })),
         });
       }
@@ -111,6 +119,27 @@ export default function AdminHealthView() {
 
   useEffect(() => {
     checkHealth();
+
+    let timeoutId: NodeJS.Timeout;
+    const scheduleNextCheck = () => {
+      // 15s base interval + randomized jitter (+-2000ms) to avoid synchronized container load spikes (BUG-03-009)
+      const jitter = (Math.random() - 0.5) * 4000;
+      const delay = Math.max(10000, 15000 + jitter);
+
+      timeoutId = setTimeout(() => {
+        if (typeof document !== 'undefined' && !document.hidden) {
+          checkHealth().finally(() => scheduleNextCheck());
+        } else {
+          scheduleNextCheck();
+        }
+      }, delay);
+    };
+
+    scheduleNextCheck();
+
+    return () => {
+      if (timeoutId) clearTimeout(timeoutId);
+    };
   }, [checkHealth]);
 
   const serviceResults = SERVICES_METADATA.map((meta) => {
@@ -124,11 +153,11 @@ export default function AdminHealthView() {
     const check = healthData?.services?.find(
       (s: any) => s.service?.toLowerCase() === meta.key.toLowerCase()
     );
-    const isUnavailable = check?.status === 'unavailable' || check?.statusCode === 503;
+    const isHealthy = check && (check.status === 'ok' || check.statusCode === 200);
     return {
       ...meta,
-      status: isUnavailable ? 'unavailable' : (check?.status || 'ok'),
-      statusCode: check?.statusCode || 200,
+      status: isHealthy ? 'ok' : 'unavailable',
+      statusCode: check?.statusCode || (isHealthy ? 200 : 503),
     };
   });
 
@@ -198,7 +227,7 @@ export default function AdminHealthView() {
         </div>
       </div>
 
-      {/* 3. MICROSERVICES GRID (7 SERVICES) */}
+      {/* 3. MICROSERVICES GRID (8 SERVICES) */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {serviceResults.map((svc) => {
           const isUp = svc.status === 'ok';
@@ -210,7 +239,7 @@ export default function AdminHealthView() {
               <div>
                 <div className="flex items-center justify-between pb-3 border-b border-gray-100">
                   <div className="flex items-center gap-2.5">
-                    <span className={`w-2.5 h-2.5 rounded-full ${isUp ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'}`} />
+                    <span className={`w-2.5 h-2.5 rounded-full ${isUp ? 'bg-emerald-500' : 'bg-rose-500'}`} />
                     <span className="font-bold text-xs text-gray-900">{svc.name}</span>
                   </div>
                   <span className={`text-[10px] font-mono px-2 py-0.5 rounded-md font-bold ${

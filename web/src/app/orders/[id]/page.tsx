@@ -15,12 +15,15 @@ import { paymentApi } from '@/ui/api/paymentApi';
 import { realtimeSyncBus, type SyncMessage } from '@/ui/services/realtimeSyncBus';
 import { playChatChimeSound } from '@/ui/utils/chatSound';
 import QuickDispatchNotificationModal from '@/ui/components/common/QuickDispatchNotificationModal';
+import { ESCROW_CONFIG } from '@/ui/constants/escrowConfig';
+import { reviewStorage } from '@/ui/lib/reviewStorage';
+import { reviewApi } from '@/ui/api/reviewApi';
 
 export default function OrderDetailPage() {
   const params = useParams();
   const id = typeof params?.id === 'string' ? params.id : Array.isArray(params?.id) ? params.id[0] : '';
   const router = useRouter();
-  const { user } = useAuth();
+  const { user, isLoggedIn, isLoading: isAuthLoading } = useAuth();
   const { showToast } = useToast();
 
   const [order, setOrder] = useState<any>(null);
@@ -40,6 +43,7 @@ export default function OrderDetailPage() {
   const [returnModal, setReturnModal] = useState<{ open: boolean; item: any; storeName: string; subOrderId?: string }>({ open: false, item: null, storeName: '' });
   const [showDispatchModal, setShowDispatchModal] = useState(false);
   const [isSubmittingCancel, setIsSubmittingCancel] = useState(false);
+  const [isOrderReviewed, setIsOrderReviewed] = useState(false);
 
   const fetchOrderDetail = useCallback(async (isSilent?: boolean) => {
     if (!id) return;
@@ -130,15 +134,62 @@ export default function OrderDetailPage() {
   useEffect(() => {
     fetchOrderDetail();
     const timer = setInterval(() => {
-      fetchOrderDetail(true);
-    }, 3500);
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        fetchOrderDetail(true);
+      }
+    }, 30000);
     return () => clearInterval(timer);
   }, [fetchOrderDetail]);
+
+  // Synchronize and determine if products in this order have been reviewed
+  useEffect(() => {
+    if (!order) return;
+    const allItemBookIds: string[] = (order.sellerOrders || []).flatMap((so: any) =>
+      (so.items || []).map((it: any) => it.bookId)
+    );
+
+    // Check reviewStorage
+    const hasLocal = allItemBookIds.some((bId) => reviewStorage.hasUserReviewed(bId, user?.id));
+    if (hasLocal) {
+      setIsOrderReviewed(true);
+    } else if (user?.id) {
+      reviewApi
+        .getMyReviews()
+        .then((res) => {
+          if (res?.success && Array.isArray(res.data)) {
+            const reviewedTargetIds = new Set(res.data.map((r: any) => r.targetId || (r as any).bookId));
+            const isRev = allItemBookIds.some((bId) => reviewedTargetIds.has(bId));
+            if (isRev) setIsOrderReviewed(true);
+          }
+        })
+        .catch(() => {});
+    }
+
+    const handleReviewCreated = (e: any) => {
+      const createdBookId = e.detail?.bookId;
+      const createdOrderId = e.detail?.orderId;
+      if (
+        createdOrderId === order.id ||
+        createdOrderId === order.code ||
+        (createdBookId && allItemBookIds.includes(createdBookId))
+      ) {
+        setIsOrderReviewed(true);
+      }
+    };
+
+    window.addEventListener('huki_review_created', handleReviewCreated);
+    return () => window.removeEventListener('huki_review_created', handleReviewCreated);
+  }, [order, user]);
 
   useEffect(() => {
     const unsubscribe = realtimeSyncBus.subscribe((msg: SyncMessage<any>) => {
       const type = msg.type as string;
       const data = (msg.payload as any) || (msg as any).data || {};
+
+      if (type === 'BOOK_MODERATED') {
+        fetchOrderDetail(true);
+        return;
+      }
 
       if (type === 'RETURN_PICKED_UP') {
         playChatChimeSound();
@@ -324,7 +375,7 @@ export default function OrderDetailPage() {
   };
 
   // Loading Skeleton State
-  if (isLoading) {
+  if (isLoading || (isAuthLoading && !order)) {
     return (
       <div className="w-full min-h-screen flex flex-col font-sans text-on-surface bg-theme-bg py-6 md:py-8">
         <div className="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 animate-pulse space-y-6">
@@ -350,19 +401,31 @@ export default function OrderDetailPage() {
               <span className="material-symbols-outlined text-3xl">search_off</span>
             </div>
             <h2 className="font-editorial text-2xl font-bold text-on-surface mb-2">
-              Không Tìm Thấy Đơn Hàng
+              {!isLoggedIn ? "Vui Lòng Đăng Nhập" : "Không Tìm Thấy Đơn Hàng"}
             </h2>
             <p className="text-xs sm:text-sm text-on-surface-variant mb-6 leading-relaxed">
-              Mã đơn hàng không tồn tại hoặc bạn không có quyền truy cập đơn hàng này. Vui lòng kiểm tra lại đường dẫn.
+              {!isLoggedIn
+                ? "Bạn cần đăng nhập vào tài khoản đặt hàng để xem chi tiết đơn và hành trình giao bưu tá."
+                : "Mã đơn hàng không tồn tại hoặc bạn không có quyền truy cập đơn hàng này. Vui lòng kiểm tra lại đường dẫn."}
             </p>
             <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
-              <Link
-                href="/orders"
-                className="w-full sm:w-auto px-6 py-2.5 rounded-xl bg-theme-primary text-white font-bold text-xs hover:bg-theme-primary-hover transition-all shadow-xs inline-flex items-center justify-center gap-2"
-              >
-                <span className="material-symbols-outlined text-base">receipt_long</span>
-                <span>Về Danh Sách Đơn Hàng</span>
-              </Link>
+              {!isLoggedIn ? (
+                <Link
+                  href={`/auth/login?redirect=/orders/${id}`}
+                  className="w-full sm:w-auto px-6 py-2.5 rounded-xl bg-theme-primary text-white font-bold text-xs hover:bg-theme-primary-hover transition-all shadow-xs inline-flex items-center justify-center gap-2"
+                >
+                  <span className="material-symbols-outlined text-base">login</span>
+                  <span>Đăng Nhập Ngay</span>
+                </Link>
+              ) : (
+                <Link
+                  href="/orders"
+                  className="w-full sm:w-auto px-6 py-2.5 rounded-xl bg-theme-primary text-white font-bold text-xs hover:bg-theme-primary-hover transition-all shadow-xs inline-flex items-center justify-center gap-2"
+                >
+                  <span className="material-symbols-outlined text-base">receipt_long</span>
+                  <span>Về Danh Sách Đơn Hàng</span>
+                </Link>
+              )}
               <Link
                 href="/"
                 className="w-full sm:w-auto px-6 py-2.5 rounded-xl bg-theme-surface hover:bg-theme-bg border border-theme-border text-on-surface font-semibold text-xs transition-all"
@@ -459,8 +522,8 @@ export default function OrderDetailPage() {
       icon: 'home_pin',
       returnAlert: isDelivered && (() => {
         const rawTime = primarySellerOrder?.completedAt || (order as any).deliveredAt;
-        const elapsed = rawTime ? (Date.now() - new Date(rawTime).getTime()) / 1000 : 999;
-        return elapsed < 120;
+        const elapsed = rawTime ? (Date.now() - new Date(rawTime).getTime()) / 1000 : 999999;
+        return elapsed < ESCROW_CONFIG.HOLD_DURATION_SECONDS;
       })(),
     },
   ];
@@ -473,6 +536,93 @@ export default function OrderDetailPage() {
     ? '50%'
     : isConfirmed
     ? '25%'
+    : '0%';
+
+  const hasPhysical = order.sellerOrders?.some((so: any) =>
+    so.requiresShipping === true ||
+    so.items?.some((item: any) =>
+      !item.format?.toUpperCase().includes('DIGITAL') &&
+      !item.format?.toLowerCase().includes('ebook') &&
+      item.type !== 'ebook'
+    )
+  );
+  const isPureDigitalOrder = !hasPhysical;
+
+  const isPaid =
+    order.paymentStatus === 'PAID' ||
+    order.paymentStatus === 'SUCCEEDED' ||
+    order.paymentStatus === 'COMPLETED' ||
+    order.status === 'COMPLETED' ||
+    order.status === 'PROCESSING' ||
+    (order.paymentMethod === 'ONLINE_PAYMENT' &&
+      order.status !== 'PENDING_PAYMENT' &&
+      order.status !== 'PENDING' &&
+      order.status !== 'CANCELLED');
+
+  const isPendingPayment =
+    (order.status === 'PENDING_PAYMENT' || order.paymentStatus === 'PENDING') && !isPaid;
+
+  const digitalSellerOrder = order.sellerOrders?.find((so: any) =>
+    !so.requiresShipping ||
+    so.items?.some((it: any) => it.format?.toUpperCase().includes('DIGITAL') || it.format?.toLowerCase().includes('ebook'))
+  );
+
+  const digitalSteps = [
+    {
+      id: 1,
+      title: 'Đặt Hàng Thành Công',
+      time: formattedDate,
+      status: 'completed',
+      icon: 'check',
+    },
+    {
+      id: 2,
+      title: 'Xác Nhận Thanh Toán',
+      time: isPaid
+        ? 'Đã thanh toán trực tuyến'
+        : isCancelled
+        ? 'Đã hủy đơn'
+        : 'Chờ thanh toán',
+      status: isPaid ? 'completed' : isPendingPayment ? 'current' : 'upcoming',
+      icon: 'verified',
+    },
+    {
+      id: 3,
+      title: 'Cấp Phép Bản Quyền DRM',
+      time: isDelivered || isPaid
+        ? 'Bảo hộ DRM kích hoạt'
+        : isCancelled
+        ? 'Không cấp phép'
+        : 'Chờ thanh toán',
+      status: isDelivered || isPaid ? 'completed' : 'upcoming',
+      icon: 'lock_person',
+    },
+    {
+      id: 4,
+      title: 'Sẵn Sàng Đọc Sách',
+      time: isDelivered || isPaid
+        ? 'Đã thêm vào Tủ Sách'
+        : 'Chờ hoàn tất',
+      status: isDelivered || isPaid ? 'completed' : 'upcoming',
+      icon: 'auto_stories',
+      returnAlert: (isDelivered || isPaid) && !isCancelled && (() => {
+        const rawTime =
+          (order as any).paidAt ||
+          digitalSellerOrder?.completedAt ||
+          digitalSellerOrder?.updatedAt ||
+          order.updatedAt ||
+          order.createdAt;
+        if (!rawTime) return false;
+        const elapsed = (Date.now() - new Date(rawTime).getTime()) / 1000;
+        return elapsed < ESCROW_CONFIG.HOLD_DURATION_SECONDS;
+      })(),
+    },
+  ];
+
+  const digitalProgressLineWidth = (isDelivered || isPaid)
+    ? 'calc(100% - 4rem)'
+    : isPendingPayment
+    ? '33%'
     : '0%';
 
   return (
@@ -544,74 +694,116 @@ export default function OrderDetailPage() {
                   <span>
                     Phương thức:{' '}
                     <b className="text-on-surface">
-                      {order.paymentMethod === 'ONLINE_PAYMENT' ? 'Thanh toán trực tuyến PayOS (VietQR)' : 'Thanh toán khi nhận hàng (COD)'}
+                      {order.paymentMethod === 'ONLINE_PAYMENT' || order.paymentMethod === 'PAYOS'
+                        ? 'Thanh toán trực tuyến PayOS (VietQR)'
+                        : Number(order.grandTotal) === 0 || order.paymentMethod === 'FREE'
+                        ? 'Miễn phí (Voucher 100%)'
+                        : order.paymentMethod === 'WALLET'
+                        ? 'Ví điện tử HuKi'
+                        : 'Thanh toán khi nhận hàng (COD)'}
                     </b>
                   </span>
                 </span>
               </div>
             </div>
 
-            {/* Action Buttons */}
-            <div className="flex items-center gap-3 self-start md:self-center print:hidden">
+            {/* Action Buttons - Clean Visual Hierarchy & Zero Text Wrap */}
+            <div className="flex flex-wrap items-center gap-2 shrink-0 self-start sm:self-center print:hidden mt-3 sm:mt-0">
               {(order.status === 'PENDING_PAYMENT' || order.paymentStatus === 'PENDING') && order.paymentMethod === 'ONLINE_PAYMENT' && (
                 <button
                   type="button"
                   onClick={() => {
                     router.push(`/checkout/payment/${order.id}`);
                   }}
-                  className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 transition-all shadow-xs inline-flex items-center gap-1.5 cursor-pointer animate-pulse"
+                  className="px-3.5 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 transition-all shadow-xs inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 animate-pulse"
                 >
-                  <span className="material-symbols-outlined text-base">qr_code_2</span>
+                  <span className="material-symbols-outlined text-[15px]">qr_code_2</span>
                   <span>Thanh Toán VietQR</span>
                 </button>
               )}
 
-              <button
-                type="button"
-                onClick={() => setShowDispatchModal(true)}
-                className="px-4 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 text-xs font-bold inline-flex items-center gap-1.5 transition-all shadow-2xs cursor-pointer"
-              >
-                <span className="material-symbols-outlined text-base text-amber-600">notifications_active</span>
-                <span>Dặn dò / Nhắn Shop</span>
-              </button>
+              {/* Dynamic Lifecycle Shop Messaging: Dặn dò đóng gói khi đơn đang xử lý; Chat sau bán khi đang đổi trả; Ẩn khi đã hết hạn */}
+              {(() => {
+                const isOrderActive = order.status !== 'CANCELLED' && order.status !== 'COMPLETED' && order.status !== 'DELIVERED';
+                const isCompletedOrDelivered = order.status === 'COMPLETED' || order.status === 'DELIVERED';
+                const isDisputeOpen = isCompletedOrDelivered && (() => {
+                  const rawTime = (order as any).paidAt || primarySellerOrder?.completedAt || (order as any).deliveredAt;
+                  if (!rawTime) return false;
+                  const elapsed = (Date.now() - new Date(rawTime).getTime()) / 1000;
+                  return elapsed < ESCROW_CONFIG.HOLD_DURATION_SECONDS;
+                })();
+
+                if (isOrderActive) {
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => setShowDispatchModal(true)}
+                      className="h-9 px-3.5 py-1.5 rounded-xl bg-white dark:bg-neutral-800 hover:bg-slate-50 border border-slate-200 dark:border-neutral-700 text-slate-700 dark:text-gray-200 text-xs font-medium inline-flex items-center gap-1.5 transition-all shadow-2xs cursor-pointer whitespace-nowrap shrink-0"
+                      title="Gửi tin nhắn dặn dò đóng gói, giao sớm tới người bán"
+                    >
+                      <span className="material-symbols-outlined text-[15px] text-slate-400">edit_note</span>
+                      <span>Dặn Dò Shop</span>
+                    </button>
+                  );
+                }
+
+                if (isDisputeOpen) {
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => setShowDispatchModal(true)}
+                      className="h-9 px-3.5 py-1.5 rounded-xl bg-white dark:bg-neutral-800 hover:bg-slate-50 border border-slate-200 dark:border-neutral-700 text-slate-700 dark:text-gray-200 text-xs font-medium inline-flex items-center gap-1.5 transition-all shadow-2xs cursor-pointer whitespace-nowrap shrink-0"
+                      title="Gửi tin nhắn hỗ trợ sau bán tới người bán"
+                    >
+                      <span className="material-symbols-outlined text-[15px] text-slate-400">support_agent</span>
+                      <span>Nhắn Shop</span>
+                    </button>
+                  );
+                }
+
+                return null;
+              })()}
 
               <button
                 type="button"
                 onClick={handlePrint}
-                className="px-4 py-2 rounded-xl bg-theme-surface hover:bg-theme-bg border border-theme-border text-on-surface text-xs font-semibold inline-flex items-center gap-1.5 transition-all shadow-2xs cursor-pointer"
+                className="h-9 px-3.5 py-1.5 rounded-xl bg-white dark:bg-neutral-800 hover:bg-slate-50 border border-slate-200 dark:border-neutral-700 text-slate-700 dark:text-gray-200 text-xs font-medium inline-flex items-center gap-1.5 transition-all shadow-2xs cursor-pointer whitespace-nowrap shrink-0"
               >
-                <span className="material-symbols-outlined text-base">print</span>
+                <span className="material-symbols-outlined text-[15px] text-slate-400">print</span>
                 <span>In Biên Lai</span>
               </button>
 
               {(order.status === 'COMPLETED' || order.status === 'DELIVERED') && (
-                <Link
-                  href={`/orders/${order.id}/review`}
-                  className="px-4 py-2 rounded-xl bg-[#006953] text-white text-xs font-bold hover:bg-[#00523c] transition-all shadow-xs inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <span className="material-symbols-outlined text-base">rate_review</span>
-                  <span>Đánh Giá Sản Phẩm</span>
-                </Link>
+                isOrderReviewed ? (
+                  <Link
+                    href={`/orders/${order.id}/review`}
+                    className="h-9 px-3.5 py-1.5 rounded-xl border border-emerald-300 text-emerald-800 bg-emerald-50 text-xs font-medium hover:bg-emerald-100 transition-all shadow-2xs inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                    title="Bạn đã gửi đánh giá cho sản phẩm này"
+                  >
+                    <span className="material-symbols-outlined text-[15px] text-emerald-600">verified</span>
+                    <span>Xem Đánh Giá</span>
+                  </Link>
+                ) : (
+                  <Link
+                    href={`/orders/${order.id}/review`}
+                    className="h-9 px-4 py-1.5 rounded-xl bg-[#003B2B] hover:bg-[#00241A] text-white text-xs font-bold transition-all shadow-xs inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <span className="material-symbols-outlined text-[15px]">rate_review</span>
+                    <span>Đánh Giá Sản Phẩm</span>
+                  </Link>
+                )
               )}
 
-              {order.status !== 'CANCELLED' && order.status !== 'COMPLETED' && order.status !== 'SHIPPED' && (
+              {order.status !== 'CANCELLED' && order.status !== 'COMPLETED' && order.status !== 'SHIPPED' && order.status !== 'DELIVERED' && (
                 <button
                   type="button"
                   onClick={() => setCancelOrderModal({ open: true, reason: '' })}
-                  className="px-4 py-2 rounded-xl bg-red-50 dark:bg-red-950/30 text-red-600 dark:text-red-300 border border-red-200 dark:border-red-900 text-xs font-bold hover:bg-red-100 transition-all inline-flex items-center gap-1.5 cursor-pointer"
+                  className="h-9 px-3.5 py-1.5 rounded-xl border border-slate-200 text-slate-500 hover:text-rose-600 hover:border-rose-200 hover:bg-rose-50 text-xs font-medium transition-all inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 shadow-2xs"
                 >
-                  <span className="material-symbols-outlined text-base">cancel</span>
-                  <span>Hủy Toàn Bộ Đơn</span>
+                  <span className="material-symbols-outlined text-[15px]">cancel</span>
+                  <span>Hủy Đơn</span>
                 </button>
               )}
-
-              <Link
-                href="/books"
-                className="px-4 py-2 rounded-xl bg-theme-primary text-white text-xs font-bold hover:bg-theme-primary-hover transition-all shadow-xs inline-flex items-center gap-1.5"
-              >
-                <span className="material-symbols-outlined text-base">shopping_bag</span>
-                <span>Mua Thêm Sách</span>
-              </Link>
             </div>
           </div>
 
@@ -628,6 +820,83 @@ export default function OrderDetailPage() {
                 <p className="mt-0.5 text-red-600 dark:text-red-400">
                   Lý do: {order.cancelReason || 'Quá hạn thanh toán 2m hoặc người mua/bán đã yêu cầu hủy.'} {order.cancelReason?.includes('2 phút') ? '(Số lượng sách đã được tự động hoàn trả về kho)' : ''}
                 </p>
+              </div>
+            </div>
+          ) : isPureDigitalOrder ? (
+            <div className="mt-8">
+              <div className="flex items-center justify-between mb-8 pb-3 border-b border-theme-border">
+                <div className="flex items-center gap-2.5">
+                  <span className="material-symbols-outlined text-emerald-600 text-2xl">menu_book</span>
+                  <div>
+                    <h2 className="text-lg sm:text-xl font-bold font-editorial text-on-surface">
+                      Tiến Trình Cấp Phép &amp; Kích Hoạt Ebook DRM
+                    </h2>
+                    <p className="text-[11px] text-on-surface-variant hidden sm:block">
+                      Sản phẩm số tự động kích hoạt vào Tủ Sách cá nhân ngay khi thanh toán thành công
+                    </p>
+                  </div>
+                </div>
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+                  Bản quyền số tức thì 24/7
+                </span>
+              </div>
+
+              {/* Digital Stepper bar */}
+              <div className="relative flex flex-col md:flex-row items-center justify-between w-full gap-6 md:gap-0 px-2 sm:px-6">
+                <div className="hidden md:block absolute left-12 right-12 top-5 h-1 bg-theme-surface-subtle -z-0"></div>
+                <div
+                  className="hidden md:block absolute left-12 top-5 h-1 bg-emerald-600 -z-0 transition-all duration-700"
+                  style={{ width: digitalProgressLineWidth }}
+                ></div>
+
+                {digitalSteps.map((step) => {
+                  const isCompleted = step.status === 'completed';
+                  const isCurrent = step.status === 'current';
+                  return (
+                    <div
+                      key={step.id}
+                      className="relative z-10 flex flex-row md:flex-col items-center text-left md:text-center gap-3 md:gap-1.5 max-w-[170px] w-full md:w-auto"
+                    >
+                      <div
+                        className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 shadow-xs ring-4 ring-white dark:ring-slate-900 transition-all ${
+                          isCompleted
+                            ? 'bg-emerald-600 text-white'
+                            : isCurrent
+                            ? 'bg-amber-500 text-white ring-4 ring-amber-100 dark:ring-amber-900/40 animate-pulse'
+                            : 'bg-theme-surface-subtle text-on-surface-variant border border-theme-border'
+                        }`}
+                      >
+                        <span className="material-symbols-outlined text-[18px]">
+                          {isCompleted ? 'check' : step.icon}
+                        </span>
+                      </div>
+                      <div>
+                        <span
+                          className={`text-xs font-bold block ${
+                            isCurrent
+                              ? 'text-amber-600 dark:text-amber-400'
+                              : isCompleted
+                              ? 'text-on-surface'
+                              : 'text-on-surface-variant'
+                          }`}
+                        >
+                          {step.title}
+                        </span>
+                        <span className="text-[11px] text-on-surface-variant block">{step.time}</span>
+                        {(step as any).returnAlert && (
+                          <span
+                            className="inline-flex items-center gap-0.5 px-1.5 py-0.5 mt-0.5 rounded-md text-[9.5px] font-black bg-amber-100 dark:bg-amber-950/60 text-amber-900 dark:text-amber-300 border border-amber-300 dark:border-amber-700 animate-pulse"
+                            title={`Đang trong thời hạn đổi trả ${ESCROW_CONFIG.DURATION_LABEL}`}
+                          >
+                            <span className="material-symbols-outlined text-[11px]">history</span>
+                            <span>Hạn Đổi Trả ({ESCROW_CONFIG.DURATION_LABEL})</span>
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           ) : (
@@ -687,9 +956,9 @@ export default function OrderDetailPage() {
                         </span>
                         <span className="text-[11px] text-on-surface-variant block">{step.time}</span>
                         {(step as any).returnAlert && (
-                          <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 mt-0.5 rounded-md text-[9.5px] font-black bg-amber-100 dark:bg-amber-950/60 text-amber-900 dark:text-amber-300 border border-amber-300 dark:border-amber-700 animate-pulse" title="Đang trong thời hạn đổi trả 2 phút (demo)">
+                          <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 mt-0.5 rounded-md text-[9.5px] font-black bg-amber-100 dark:bg-amber-950/60 text-amber-900 dark:text-amber-300 border border-amber-300 dark:border-amber-700 animate-pulse" title={`Đang trong thời hạn đổi trả ${ESCROW_CONFIG.DURATION_LABEL}`}>
                             <span className="material-symbols-outlined text-[11px] text-amber-700 font-black">priority_high</span>
-                            <span>Hạn Đổi Trả (2m)</span>
+                            <span>Hạn Đổi Trả ({ESCROW_CONFIG.DURATION_LABEL})</span>
                           </span>
                         )}
                       </div>
@@ -705,6 +974,28 @@ export default function OrderDetailPage() {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
           {/* LEFT COLUMN: ORDER ITEMS & PACKAGE DETAILS */}
           <div className="lg:col-span-8 space-y-6">
+            {/* Lời dặn dò của Người Mua tới Người Bán (PostgreSQL SSOT) */}
+            {order.note && (
+              <div className="p-4 sm:p-5 rounded-3xl bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200/80 dark:border-amber-900/40 flex items-start gap-3 shadow-2xs">
+                <span className="material-symbols-outlined text-[22px] text-amber-600 dark:text-amber-400 shrink-0 mt-0.5">
+                  sticky_note_2
+                </span>
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <span className="font-bold text-xs uppercase tracking-wider text-amber-800 dark:text-amber-300 flex items-center gap-1.5">
+                      <span>Lời Dặn Của Bạn Tới Người Bán</span>
+                    </span>
+                    <span className="text-[10px] px-2.5 py-0.5 rounded-full font-bold bg-amber-100 dark:bg-amber-900/50 text-amber-800 dark:text-amber-200 border border-amber-200 dark:border-amber-800">
+                      Đã lưu vào đơn hàng
+                    </span>
+                  </div>
+                  <p className="text-xs text-amber-950 dark:text-amber-100 whitespace-pre-line leading-relaxed font-medium">
+                    {order.note}
+                  </p>
+                </div>
+              </div>
+            )}
+
             {order.sellerOrders?.map((so: any, sIdx: number) => {
               const isDigitalPackage = !so.requiresShipping || so.items?.every((item: any) => item.format?.toUpperCase().includes('DIGITAL') || item.format?.toLowerCase().includes('ebook'));
               const isSubOrderCancelled = so.status === 'CANCELLED';
@@ -782,7 +1073,7 @@ export default function OrderDetailPage() {
                         <button
                           type="button"
                           onClick={() => setCancelSubOrderModal({ open: true, subOrder: so, reason: '' })}
-                          className="px-3 py-1.5 rounded-xl text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 border border-red-200 dark:border-red-900 text-xs font-semibold inline-flex items-center gap-1 transition-all cursor-pointer"
+                          className="h-8 px-3 rounded-xl border border-rose-200 text-rose-600 hover:bg-rose-50 text-xs font-medium inline-flex items-center gap-1.5 transition-all cursor-pointer shadow-2xs"
                         >
                           <span className="material-symbols-outlined text-sm">cancel</span>
                           <span>Hủy Kiện Này</span>
@@ -793,16 +1084,16 @@ export default function OrderDetailPage() {
 
                   {/* Pure Digital Banner */}
                   {isDigitalPackage && (
-                    <div className="mb-4 p-3.5 rounded-2xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200/60 dark:border-indigo-900/40 flex items-center justify-between gap-3 flex-wrap">
-                      <div className="flex items-center gap-2.5 text-indigo-900 dark:text-indigo-200 text-xs">
-                        <span className="material-symbols-outlined text-lg text-indigo-600">verified</span>
-                        <span>Ấn phẩm Ebook số bản quyền DRM đã được kích hoạt trực tiếp vào Tủ sách của bạn.</span>
+                    <div className="mb-4 px-4 py-3 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/20 border border-emerald-200/70 dark:border-emerald-900/30 flex items-center justify-between gap-3 flex-wrap">
+                      <div className="flex items-center gap-2 text-emerald-900 dark:text-emerald-200 text-xs font-medium">
+                        <span className="material-symbols-outlined text-[18px] text-emerald-700 shrink-0">verified</span>
+                        <span>Ebook bản quyền đã được kích hoạt trong Tủ sách của bạn.</span>
                       </div>
                       <Link
                         href="/library"
-                        className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold inline-flex items-center gap-1 shadow-2xs transition-all"
+                        className="h-8 px-3 rounded-lg bg-[#003B2B] hover:bg-[#002b1f] text-white text-xs font-medium inline-flex items-center gap-1.5 transition-colors shrink-0"
                       >
-                        <span className="material-symbols-outlined text-sm">auto_stories</span>
+                        <span className="material-symbols-outlined text-[15px]">auto_stories</span>
                         <span>Mở Tủ Sách</span>
                       </Link>
                     </div>
@@ -817,7 +1108,9 @@ export default function OrderDetailPage() {
                       !it.format?.toUpperCase().includes('DIGITAL') && !it.format?.toLowerCase().includes('ebook')
                     );
                     const isOrderPaid =
+                      order.paymentStatus === 'PAID' ||
                       order.paymentStatus === 'SUCCEEDED' ||
+                      order.paymentStatus === 'COMPLETED' ||
                       order.status === 'CONFIRMED' ||
                       order.status === 'PROCESSING' ||
                       order.status === 'SHIPPING' ||
@@ -843,60 +1136,43 @@ export default function OrderDetailPage() {
                       <div className="space-y-6">
                         {/* NHÓM 1: EBOOK (NẾU CÓ) */}
                         {ebookItems.length > 0 && (
-                          <div className="p-4 rounded-2xl bg-indigo-50/40 dark:bg-indigo-950/20 border border-indigo-100 dark:border-indigo-900/30 space-y-3">
-                            <div className="flex items-center justify-between pb-2 border-b border-indigo-100/80 dark:border-indigo-900/40">
-                              <div className="flex items-center gap-2">
-                                <span className="material-symbols-outlined text-[20px] text-indigo-600 dark:text-indigo-400">
-                                  auto_stories
+                          <div className="rounded-2xl bg-white dark:bg-slate-900/40 border border-slate-200 dark:border-slate-800 p-4 space-y-3">
+                            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-800">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="material-symbols-outlined text-[18px] text-[#003B2B] dark:text-emerald-400">
+                                  menu_book
                                 </span>
-                                <span className="text-xs font-black uppercase tracking-wider text-indigo-700 dark:text-indigo-300">
-                                  Sách Điện Tử Ebook ({ebookItems.length})
+                                <span className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                                  Ấn phẩm Ebook ({ebookItems.length})
                                 </span>
-                                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-100 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">
-                                  Giao tức thì 24/7
+                                <span className="text-[11px] text-slate-500">
+                                  • Giao tức thì{isOrderPaid ? ` • Đổi trả trong ${ESCROW_CONFIG.DURATION_LABEL}` : ''}
                                 </span>
                               </div>
-                              <span className="text-xs font-bold text-indigo-700 dark:text-indigo-300">
+                              <span className="text-xs font-bold text-slate-900 dark:text-slate-100 font-mono">
                                 {ebookSubtotal.toLocaleString('vi-VN')}đ
                               </span>
                             </div>
 
-                            {/* Danh sách Ebook - 1 hàng ngang duy nhất */}
-                            <div className="divide-y divide-indigo-100/60 dark:divide-indigo-900/30 overflow-x-auto">
+                            {/* Danh sách Ebook - Bố cục 2 dòng chuẩn Shopee, luôn hiển thị trọn vẹn tên sách (BUG-053) */}
+                            <div className="divide-y divide-slate-100 dark:divide-slate-800">
                               {ebookItems.map((item: any, idx: number) => {
                                 const itTitle = item.bookTitle || item.title || 'Sách Ebook';
                                 const itPrice = Number(item.unitPrice || item.price || 0);
                                 const itSubtotal = Number(item.subtotal || itPrice * (item.quantity || 1));
 
+                                const ebookStartTime =
+                                  (order as any).paidAt || so.completedAt || so.updatedAt || order.updatedAt || order.createdAt;
                                 const isEbookSettled = !!settledEscrowStores[`${so.id}_ebook`];
                                 const isEbookTimeExpired = (() => {
-                                  if (so.escrowStatus === 'ESCROW_SETTLED' || (order as any).escrowStatus === 'ESCROW_SETTLED') return true;
-
-                                  const rawStart = order.paidAt || order.createdAt;
-                                  let startTimestamp: number | null = null;
-                                  if (rawStart) {
-                                    const parsed = new Date(rawStart).getTime();
+                                  if (so.escrowStatus === 'ESCROW_SETTLED' || so.escrowStatus === 'RELEASED' || (order as any).escrowStatus === 'ESCROW_SETTLED' || (order as any).escrowStatus === 'RELEASED') return true;
+                                  if (ebookStartTime) {
+                                    const parsed = new Date(ebookStartTime).getTime();
                                     if (!isNaN(parsed) && parsed > 0) {
-                                      startTimestamp = parsed;
+                                      const elapsed = Math.floor((Date.now() - parsed) / 1000);
+                                      if (elapsed >= ESCROW_CONFIG.HOLD_DURATION_SECONDS) return true;
                                     }
                                   }
-
-                                  if (typeof window !== 'undefined') {
-                                    const storageKey = `huki_escrow_timer_${order.id || ''}_${so.id}_ebook`;
-                                    const stored = localStorage.getItem(storageKey);
-                                    if (stored) {
-                                      const parsedStored = Number(stored);
-                                      if (!isNaN(parsedStored) && parsedStored > 0) {
-                                        startTimestamp = startTimestamp ? Math.min(startTimestamp, parsedStored) : parsedStored;
-                                      }
-                                    }
-                                  }
-
-                                  if (startTimestamp) {
-                                    const elapsed = (Date.now() - startTimestamp) / 1000;
-                                    if (elapsed >= 120) return true;
-                                  }
-
                                   return false;
                                 })();
                                 const existingReturn = returnRequests.find(
@@ -912,93 +1188,99 @@ export default function OrderDetailPage() {
                                 return (
                                   <div
                                     key={item.id || idx}
-                                    className="py-3 flex items-center justify-between gap-3 whitespace-nowrap min-w-[550px]"
+                                    className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                                   >
-                                    <div className="flex items-center gap-3 min-w-0">
-                                      <div className="w-10 h-14 rounded-lg bg-indigo-100/60 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 overflow-hidden shrink-0 flex items-center justify-center">
+                                    <div className="flex items-start gap-3.5 min-w-0 flex-1">
+                                      <div className="w-14 h-20 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 overflow-hidden shrink-0 flex items-center justify-center">
                                         {item.bookCoverUrl || item.coverUrl ? (
                                           <img
                                             src={item.bookCoverUrl || item.coverUrl}
                                             alt={itTitle}
+                                            referrerPolicy="no-referrer"
                                             className="w-full h-full object-cover"
                                           />
                                         ) : (
-                                          <span className="material-symbols-outlined text-indigo-400 text-[18px]">
+                                          <span className="material-symbols-outlined text-slate-400 text-[20px]">
                                             auto_stories
                                           </span>
                                         )}
                                       </div>
 
-                                      <div className="min-w-0">
-                                        <div className="flex items-center gap-2">
-                                          <span className="font-bold text-sm text-on-surface truncate max-w-[220px]" title={itTitle}>
-                                            {itTitle}
+                                      <div className="min-w-0 flex-1 space-y-1">
+                                        <Link
+                                          href={`/book/${item.bookId || item.id}`}
+                                          className="font-semibold text-sm text-slate-900 dark:text-slate-100 hover:text-[#003B2B] line-clamp-2 leading-snug block transition-colors"
+                                          title={itTitle}
+                                        >
+                                          {itTitle}
+                                        </Link>
+                                        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                                          <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-[11px] font-medium">
+                                            Ebook DRM
                                           </span>
-                                          <OrderItemBadge format="DIGITAL" />
+                                          <span>SL: {item.quantity || 1} × {itPrice.toLocaleString('vi-VN')}đ</span>
                                           {isOrderPaid && (
-                                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-700">
-                                              <span className="material-symbols-outlined text-[12px]">verified</span>
-                                              <span>ĐÃ NHẬN SÁCH</span>
+                                            <span className="text-emerald-700 dark:text-emerald-400 font-medium inline-flex items-center gap-0.5">
+                                              <span className="material-symbols-outlined text-[13px]">check_circle</span>
+                                              Đã nhận sách
                                             </span>
                                           )}
-                                        </div>
-                                        <div className="text-[11px] text-on-surface-variant mt-0.5">
-                                          SL: <b className="text-on-surface">{item.quantity || 1}</b> × {itPrice.toLocaleString('vi-VN')}đ
                                         </div>
                                       </div>
                                     </div>
 
-                                    <div className="flex items-center gap-2 shrink-0">
-                                      <span className="font-bold text-sm text-indigo-700 dark:text-indigo-400 mr-1">
+                                    <div className="flex sm:flex-col items-center sm:items-end justify-between gap-2 shrink-0 pt-1 sm:pt-0">
+                                      <span className="font-bold text-sm text-slate-900 dark:text-slate-100 font-mono">
                                         {itSubtotal.toLocaleString('vi-VN')}đ
                                       </span>
-                                      <Link
-                                        href={`/reader/${item.bookId}`}
-                                        className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold inline-flex items-center gap-1 shadow-xs transition-colors"
-                                      >
-                                        <span className="material-symbols-outlined text-sm">chrome_reader_mode</span>
-                                        <span>Đọc Ngay</span>
-                                      </Link>
-                                      {isOrderPaid && (
-                                        hasSubmittedReturn ? (
-                                          <button
-                                            type="button"
-                                            disabled
-                                            className="px-2.5 py-1.5 rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200 text-xs font-bold inline-flex items-center gap-1 opacity-90 cursor-not-allowed select-none"
-                                            title="Món hàng này đã gửi yêu cầu đổi trả và đang chờ xử lý"
-                                          >
-                                            <span className="material-symbols-outlined text-[15px]">assignment_turned_in</span>
-                                            <span>Đã Gửi Yêu Cầu</span>
-                                          </button>
-                                        ) : isReturnDisabled ? (
-                                          <button
-                                            type="button"
-                                            disabled
-                                            className="px-2.5 py-1.5 rounded-xl border border-gray-200 dark:border-gray-800 bg-gray-100 dark:bg-gray-800/60 text-gray-400 dark:text-gray-500 text-xs font-semibold inline-flex items-center gap-1 opacity-60 cursor-not-allowed"
-                                            title="Đã hết thời hạn yêu cầu đổi trả cho Ebook này"
-                                          >
-                                            <span className="material-symbols-outlined text-[15px]">assignment_return</span>
-                                            <span>Hết Hạn Đổi Trả</span>
-                                          </button>
-                                        ) : (
-                                          <button
-                                            type="button"
-                                            onClick={() =>
-                                              setReturnModal({
-                                                open: true,
-                                                item,
-                                                storeName: storeDisplayName,
-                                                subOrderId: so.id,
-                                              })
-                                            }
-                                            className="px-2.5 py-1.5 rounded-xl border border-indigo-300 dark:border-indigo-700 bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/40 text-indigo-800 dark:text-indigo-200 text-xs font-bold inline-flex items-center gap-1 transition-all cursor-pointer shadow-2xs"
-                                            title="Yêu cầu đổi trả cho Ebook này"
-                                          >
-                                            <span className="material-symbols-outlined text-[15px]">assignment_return</span>
-                                            <span>Yêu Cầu Đổi Trả</span>
-                                          </button>
-                                        )
-                                      )}
+                                      <div className="flex items-center gap-2 flex-wrap">
+                                        <Link
+                                          href={`/reader/${item.bookId}`}
+                                          className="h-8 px-3 rounded-lg bg-[#003B2B] hover:bg-[#002b1f] text-white text-xs font-medium inline-flex items-center gap-1.5 transition-colors"
+                                        >
+                                          <span className="material-symbols-outlined text-[15px]">chrome_reader_mode</span>
+                                          <span>Đọc Ngay</span>
+                                        </Link>
+                                        {isOrderPaid && (
+                                          hasSubmittedReturn ? (
+                                            <button
+                                              type="button"
+                                              disabled
+                                              className="h-8 px-2.5 rounded-lg border border-amber-200 bg-amber-50 text-amber-800 text-xs font-medium inline-flex items-center gap-1 cursor-not-allowed select-none"
+                                              title="Món hàng này đã gửi yêu cầu đổi trả và đang chờ xử lý"
+                                            >
+                                              <span className="material-symbols-outlined text-[14px]">assignment_turned_in</span>
+                                              <span>Đã gửi đổi trả</span>
+                                            </button>
+                                          ) : isReturnDisabled ? (
+                                            <button
+                                              type="button"
+                                              disabled
+                                              className="h-8 px-2.5 rounded-lg border border-slate-200 bg-slate-100 text-slate-400 text-xs font-medium inline-flex items-center gap-1 cursor-not-allowed select-none"
+                                              title="Đã hết thời hạn yêu cầu đổi trả cho Ebook này"
+                                            >
+                                              <span>Hết hạn đổi trả</span>
+                                            </button>
+                                          ) : (
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                setReturnModal({
+                                                  open: true,
+                                                  item,
+                                                  storeName: storeDisplayName,
+                                                  subOrderId: so.id,
+                                                })
+                                              }
+                                              className="h-8 px-2.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium inline-flex items-center gap-1 transition-all cursor-pointer"
+                                              title="Yêu cầu đổi trả cho Ebook này"
+                                            >
+                                              <span className="material-symbols-outlined text-[14px]">assignment_return</span>
+                                              <span>Đổi trả</span>
+                                            </button>
+                                          )
+                                        )}
+                                      </div>
                                     </div>
                                   </div>
                                 );
@@ -1013,7 +1295,7 @@ export default function OrderDetailPage() {
                                   subOrderId={`${so.id}_ebook`}
                                   storeName={`${storeDisplayName} (Ebook)`}
                                   amount={ebookSubtotal}
-                                  startTime={order.paidAt || order.createdAt}
+                                  startTime={(order as any).paidAt || so.completedAt || so.updatedAt || order.updatedAt || order.createdAt}
                                   isEbook={true}
                                   hideConfirmButton={true}
                                   isFrozen={returnRequests.some(
@@ -1032,7 +1314,7 @@ export default function OrderDetailPage() {
                                     }
                                     showToast(
                                       {
-                                        title: auto ? 'Hết hạn ký quỹ Ebook 2 phút' : 'Xác nhận thành công!',
+                                        title: auto ? `Hết hạn ký quỹ Ebook ${ESCROW_CONFIG.DURATION_LABEL}` : 'Xác nhận thành công!',
                                         message: `Đã giải ngân phần Ebook (${ebookSubtotal.toLocaleString('vi-VN')}đ) cho gian hàng #${so.code}.`,
                                       },
                                       'success'
@@ -1071,38 +1353,19 @@ export default function OrderDetailPage() {
                                 const itPrice = Number(item.unitPrice || item.price || 0);
                                 const itSubtotal = Number(item.subtotal || itPrice * (item.quantity || 1));
 
+                                const physicalStartTime = so.deliveredAt || so.completedAt || (order as any).deliveredAt || so.updatedAt || order.updatedAt;
                                 const isPhysicalSettled = !!settledEscrowStores[`${so.id}_physical`];
 
-                                // Check if return window (120s / 2 minutes) has expired based on delivery timestamps or localStorage
+                                // Synchronized strictly with server delivery timestamp & Admin/Seller Escrow SSOT
                                 const isTimeExpired = (() => {
-                                  if (so.escrowStatus === 'ESCROW_SETTLED' || (order as any).escrowStatus === 'ESCROW_SETTLED') return true;
+                                  if (so.escrowStatus === 'ESCROW_SETTLED' || so.escrowStatus === 'RELEASED' || (order as any).escrowStatus === 'ESCROW_SETTLED' || (order as any).escrowStatus === 'RELEASED') return true;
 
-                                  const rawStart = so.deliveredAt || so.completedAt || (order as any).deliveredAt;
-                                  let startTimestamp: number | null = null;
-                                  if (rawStart) {
-                                    const parsed = new Date(rawStart).getTime();
+                                  if (physicalStartTime) {
+                                    const parsed = new Date(physicalStartTime).getTime();
                                     if (!isNaN(parsed) && parsed > 0) {
-                                      startTimestamp = parsed;
+                                      const elapsed = Math.floor((Date.now() - parsed) / 1000);
+                                      if (elapsed >= ESCROW_CONFIG.HOLD_DURATION_SECONDS) return true;
                                     }
-                                  }
-
-                                  if (typeof window !== 'undefined' && isPhysicalDelivered) {
-                                    const storageKey = `huki_escrow_timer_${order.id || ''}_${so.id}_physical`;
-                                    const stored = localStorage.getItem(storageKey);
-                                    if (stored) {
-                                      const parsedStored = Number(stored);
-                                      if (!isNaN(parsedStored) && parsedStored > 0) {
-                                        startTimestamp = startTimestamp ? Math.min(startTimestamp, parsedStored) : parsedStored;
-                                      }
-                                    } else if (!startTimestamp) {
-                                      startTimestamp = Date.now();
-                                      localStorage.setItem(storageKey, String(startTimestamp));
-                                    }
-                                  }
-
-                                  if (startTimestamp) {
-                                    const elapsed = (Date.now() - startTimestamp) / 1000;
-                                    if (elapsed >= 120) return true;
                                   }
 
                                   return false;
@@ -1121,39 +1384,44 @@ export default function OrderDetailPage() {
                                 return (
                                   <div
                                     key={item.id || idx}
-                                    className="py-3 flex items-center justify-between gap-3 whitespace-nowrap min-w-[550px]"
+                                    className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                                   >
-                                    <div className="flex items-center gap-3 min-w-0">
-                                      <div className="w-10 h-14 rounded-lg bg-amber-100/60 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800 overflow-hidden shrink-0 flex items-center justify-center">
+                                    <div className="flex items-start gap-3.5 min-w-0 flex-1">
+                                      <div className="w-14 h-20 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 overflow-hidden shrink-0 flex items-center justify-center">
                                         {item.bookCoverUrl || item.coverUrl ? (
                                           <img
                                             src={item.bookCoverUrl || item.coverUrl}
                                             alt={itTitle}
+                                            referrerPolicy="no-referrer"
                                             className="w-full h-full object-cover"
                                           />
                                         ) : (
-                                          <span className="material-symbols-outlined text-amber-500 text-[18px]">
+                                          <span className="material-symbols-outlined text-slate-400 text-[20px]">
                                             menu_book
                                           </span>
                                         )}
                                       </div>
 
-                                      <div className="min-w-0">
-                                        <div className="flex items-center gap-2">
-                                          <span className="font-bold text-sm text-on-surface truncate max-w-[260px]" title={itTitle}>
-                                            {itTitle}
+                                      <div className="min-w-0 flex-1 space-y-1">
+                                        <Link
+                                          href={`/book/${item.bookId || item.id}`}
+                                          className="font-semibold text-sm text-slate-900 dark:text-slate-100 hover:text-[#003B2B] line-clamp-2 leading-snug block transition-colors"
+                                          title={itTitle}
+                                        >
+                                          {itTitle}
+                                        </Link>
+                                        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                                          <span className="px-1.5 py-0.5 rounded bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-200/70 text-[11px] font-medium">
+                                            Sách giấy
                                           </span>
-                                          <OrderItemBadge format="PHYSICAL" />
-                                        </div>
-                                        <div className="text-[11px] text-on-surface-variant mt-0.5">
-                                          SL: <b className="text-on-surface">{item.quantity || 1}</b> × {itPrice.toLocaleString('vi-VN')}đ
-                                          {item.bookIsbn && <span className="ml-2 font-mono text-[10px]">ISBN: {item.bookIsbn}</span>}
+                                          <span>SL: {item.quantity || 1} × {itPrice.toLocaleString('vi-VN')}đ</span>
+                                          {item.bookIsbn && <span className="font-mono text-[10px]">ISBN: {item.bookIsbn}</span>}
                                         </div>
                                       </div>
                                     </div>
 
-                                    <div className="flex items-center gap-3 shrink-0">
-                                      <span className="font-bold text-sm text-theme-primary">
+                                    <div className="flex sm:flex-col items-center sm:items-end justify-between gap-2 shrink-0 pt-1 sm:pt-0">
+                                      <span className="font-bold text-sm text-slate-900 dark:text-slate-100 font-mono">
                                         {itSubtotal.toLocaleString('vi-VN')}đ
                                       </span>
                                       {isPhysicalDelivered && (
@@ -1161,7 +1429,7 @@ export default function OrderDetailPage() {
                                           <button
                                             type="button"
                                             disabled
-                                            className="px-2.5 py-1.5 rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200 text-xs font-bold inline-flex items-center gap-1 opacity-90 cursor-not-allowed select-none"
+                                            className="h-8 px-3 rounded-xl border border-amber-200 bg-amber-50 text-amber-800 text-xs font-medium inline-flex items-center gap-1.5 opacity-90 cursor-not-allowed select-none"
                                             title="Món hàng này đã gửi yêu cầu đổi trả và đang chờ xử lý"
                                           >
                                             <span className="material-symbols-outlined text-[15px]">assignment_turned_in</span>
@@ -1171,7 +1439,7 @@ export default function OrderDetailPage() {
                                           <button
                                             type="button"
                                             disabled
-                                            className="px-2.5 py-1.5 rounded-xl border border-gray-200 dark:border-gray-800 bg-gray-100 dark:bg-gray-800/60 text-gray-400 dark:text-gray-500 text-xs font-semibold inline-flex items-center gap-1 opacity-60 cursor-not-allowed"
+                                            className="h-8 px-3 rounded-xl border border-slate-200 bg-slate-100 text-slate-400 text-xs font-medium inline-flex items-center gap-1.5 opacity-60 cursor-not-allowed select-none"
                                             title="Đã hết thời hạn yêu cầu đổi trả cho sản phẩm này"
                                           >
                                             <span className="material-symbols-outlined text-[15px]">assignment_return</span>
@@ -1188,7 +1456,7 @@ export default function OrderDetailPage() {
                                                 subOrderId: so.id,
                                               })
                                             }
-                                            className="px-2.5 py-1.5 rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200 text-xs font-bold inline-flex items-center gap-1 transition-all cursor-pointer shadow-2xs"
+                                            className="h-8 px-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium inline-flex items-center gap-1.5 transition-all cursor-pointer shadow-2xs"
                                             title="Yêu cầu đổi trả cho sản phẩm này"
                                           >
                                             <span className="material-symbols-outlined text-[15px]">assignment_return</span>
@@ -1265,7 +1533,7 @@ export default function OrderDetailPage() {
                                         }
                                         showToast(
                                           {
-                                            title: auto ? 'Hết hạn ký quỹ Sách giấy 2 phút' : 'Xác nhận thành công!',
+                                            title: auto ? `Hết hạn ký quỹ Sách giấy ${ESCROW_CONFIG.DURATION_LABEL}` : 'Xác nhận thành công!',
                                             message: `Đã giải ngân phần Sách giấy (${(physicalSubtotal + Number(so.shippingFee || 0)).toLocaleString('vi-VN')}đ) cho gian hàng #${so.code}.`,
                                           },
                                           'success'
@@ -1279,7 +1547,7 @@ export default function OrderDetailPage() {
                               <div className="p-3 rounded-xl bg-amber-100/60 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200 flex items-center gap-2 text-xs">
                                 <span className="material-symbols-outlined text-[18px] text-amber-600 shrink-0">local_shipping</span>
                                 <span>
-                                  <strong>Đang giao sách giấy:</strong> Thời hạn đổi trả 2 phút sẽ bắt đầu đếm ngược ngay khi quý khách nhận được sách.
+                                  <strong>Đang giao sách giấy:</strong> Thời hạn đổi trả {ESCROW_CONFIG.DURATION_LABEL} sẽ bắt đầu đếm ngược ngay khi quý khách nhận được sách.
                                 </span>
                               </div>
                             ) : null}
@@ -1432,39 +1700,91 @@ export default function OrderDetailPage() {
 
           {/* RIGHT COLUMN: RECIPIENT INFO & FINANCIAL SUMMARY */}
           <div className="lg:col-span-4 space-y-6">
-            {/* Shipping Address Card */}
-            <div className="bg-theme-surface rounded-3xl border border-theme-border p-6 shadow-xs">
-              <h4 className="font-editorial text-base font-bold text-on-surface mb-4 flex items-center gap-2">
-                <span className="material-symbols-outlined text-theme-primary">location_on</span>
-                <span>Địa Chỉ Nhận Hàng</span>
-              </h4>
+            {/* Shipping Address Card vs Digital DRM License Card */}
+            {isPureDigitalOrder ? (
+              <div className="bg-theme-surface rounded-3xl border border-theme-border p-6 shadow-xs">
+                <h4 className="font-editorial text-base font-bold text-on-surface mb-4 flex items-center gap-2">
+                  <span className="material-symbols-outlined text-emerald-600">verified_user</span>
+                  <span>Thông Tin Bản Quyền &amp; Thiết Bị</span>
+                </h4>
 
-              <div className="space-y-2 text-xs">
-                <div className="font-bold text-sm text-on-surface">
-                  {order.shippingAddress?.recipientName || (user as any)?.fullName || 'Người nhận'}
-                </div>
-                <div className="text-on-surface-variant flex items-center gap-1.5">
-                  <span className="material-symbols-outlined text-sm">call</span>
-                  <span>{order.shippingAddress?.phone || '0988123456'}</span>
-                </div>
-                <div className="text-on-surface-variant leading-relaxed pt-1">
-                  {[
-                    order.shippingAddress?.addressLine1 || order.shippingAddress?.line1,
-                    order.shippingAddress?.ward,
-                    order.shippingAddress?.district,
-                    order.shippingAddress?.city || order.shippingAddress?.province,
-                  ]
-                    .filter(Boolean)
-                    .join(', ')}
-                </div>
-
-                {order.note && (
-                  <div className="mt-3 p-3 rounded-xl bg-theme-surface-subtle border border-theme-border text-[11px] text-on-surface-variant">
-                    <b className="text-on-surface">Ghi chú:</b> {order.note}
+                <div className="space-y-3 text-xs">
+                  <div>
+                    <span className="text-on-surface-variant block text-[11px]">Tài khoản sở hữu bản quyền:</span>
+                    <div className="font-bold text-sm text-on-surface flex items-center gap-1.5 mt-0.5">
+                      <span className="material-symbols-outlined text-base text-emerald-600">account_circle</span>
+                      <span>{(user as any)?.fullName || order.shippingAddress?.recipientName || 'Độc giả HuKi'}</span>
+                    </div>
+                    <span className="text-[11px] text-on-surface-variant font-mono block mt-0.5">
+                      {(user as any)?.email || 'Tài khoản thành viên HuKi'}
+                    </span>
                   </div>
-                )}
+
+                  <div className="p-3 rounded-2xl bg-emerald-50/80 dark:bg-emerald-950/30 border border-emerald-200/80 dark:border-emerald-800 text-[11px] space-y-1.5">
+                    <div className="flex items-center gap-1.5 font-bold text-emerald-800 dark:text-emerald-300">
+                      <span className="material-symbols-outlined text-sm">devices</span>
+                      <span>Phạm vi bản quyền số:</span>
+                    </div>
+                    <p className="text-emerald-700 dark:text-emerald-400 leading-relaxed text-[11.5px]">
+                      Bảo hộ mã hóa DRM độc quyền HuKi. Cho phép đọc trực tiếp trên Web Browser và ứng dụng di động (tối đa 5 thiết bị cá nhân).
+                    </p>
+                  </div>
+
+                  <div className="pt-2 flex items-center justify-between text-[11.5px]">
+                    <span className="text-on-surface-variant">Trạng thái Tủ Sách:</span>
+                    <span className={`inline-flex items-center gap-1 font-bold ${isDelivered || isPaid ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600'}`}>
+                      <span className={`w-1.5 h-1.5 rounded-full ${isDelivered || isPaid ? 'bg-emerald-500' : 'bg-amber-500 animate-pulse'}`}></span>
+                      <span>{isDelivered || isPaid ? 'Đã thêm vào Tủ Sách' : 'Đang xử lý cấp phép'}</span>
+                    </span>
+                  </div>
+
+                  {(isDelivered || isPaid) && (
+                    <Link
+                      href="/library"
+                      className="w-full mt-2 h-9 px-4 rounded-xl bg-[#003B2B] hover:bg-[#002b1f] text-white font-medium text-xs flex items-center justify-center gap-2 transition-all shadow-2xs"
+                    >
+                      <span className="material-symbols-outlined text-sm">auto_stories</span>
+                      <span>Mở Tủ Sách Cá Nhân</span>
+                    </Link>
+                  )}
+                </div>
               </div>
-            </div>
+            ) : (
+              <div className="bg-theme-surface rounded-3xl border border-theme-border p-6 shadow-xs">
+                <h4 className="font-editorial text-base font-bold text-on-surface mb-4 flex items-center gap-2">
+                  <span className="material-symbols-outlined text-theme-primary">location_on</span>
+                  <span>Địa Chỉ Nhận Hàng</span>
+                </h4>
+
+                <div className="space-y-2 text-xs">
+                  <div className="font-bold text-sm text-on-surface">
+                    {order.shippingAddress?.recipientName || (user as any)?.fullName || 'Người nhận'}
+                  </div>
+                  {order.shippingAddress?.phone && (
+                    <div className="text-on-surface-variant flex items-center gap-1.5">
+                      <span className="material-symbols-outlined text-sm">call</span>
+                      <span>{order.shippingAddress.phone}</span>
+                    </div>
+                  )}
+                  <div className="text-on-surface-variant leading-relaxed pt-1">
+                    {[
+                      order.shippingAddress?.addressLine1 || order.shippingAddress?.line1,
+                      order.shippingAddress?.ward,
+                      order.shippingAddress?.district,
+                      order.shippingAddress?.city || order.shippingAddress?.province,
+                    ]
+                      .filter(Boolean)
+                      .join(', ')}
+                  </div>
+
+                  {order.note && (
+                    <div className="mt-3 p-3 rounded-xl bg-theme-surface-subtle border border-theme-border text-[11px] text-on-surface-variant">
+                      <b className="text-on-surface">Ghi chú:</b> {order.note}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
 
             {/* Financial Payment Summary Card */}
             <div className="bg-theme-surface rounded-3xl border border-theme-border p-6 shadow-xs">
@@ -1533,20 +1853,73 @@ export default function OrderDetailPage() {
                   </span>
                 </div>
 
-                <div className="mt-4 p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 text-[11px] text-emerald-800 dark:text-emerald-300 flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <span className="material-symbols-outlined text-base shrink-0">payments</span>
-                    <span>Phương thức: <b>COD (Thanh toán khi nhận hàng)</b></span>
+                {/* Dynamic Payment Method Badge */}
+                {Number(order.grandTotal) === 0 || order.paymentMethod === 'FREE' ? (
+                  <div className="mt-4 p-3 rounded-xl bg-teal-50 dark:bg-teal-950/30 border border-teal-200 dark:border-teal-800 text-[11px] text-teal-800 dark:text-teal-300 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="material-symbols-outlined text-base shrink-0 text-teal-600">redeem</span>
+                      <span>Phương thức: <b>Miễn phí (Voucher 100%)</b></span>
+                    </div>
+                    <span className="px-2 py-0.5 rounded-md bg-teal-600 text-white font-bold text-[10px]">
+                      0đ
+                    </span>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setShowCodQrModal(true)}
-                    className="px-2 py-1 rounded-lg bg-emerald-600 text-white font-bold text-[10px] hover:bg-emerald-700 transition-all shrink-0 cursor-pointer shadow-xs inline-flex items-center gap-1"
-                  >
-                    <span className="material-symbols-outlined text-[12px]">qr_code_2</span>
-                    <span>Quét QR</span>
-                  </button>
-                </div>
+                ) : order.paymentMethod === 'ONLINE_PAYMENT' || order.paymentMethod === 'PAYOS' ? (
+                  (() => {
+                    const isOrderCancelled = order.status === 'CANCELLED' || order.paymentStatus === 'CANCELLED';
+                    return (
+                      <div className={`mt-4 p-3 rounded-xl border text-[11px] flex items-center justify-between gap-2 ${
+                        isOrderCancelled
+                          ? 'bg-rose-50 dark:bg-rose-950/30 border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-300'
+                          : 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300'
+                      }`}>
+                        <div className="flex items-center gap-2">
+                          <span className={`material-symbols-outlined text-base shrink-0 ${isOrderCancelled ? 'text-rose-600' : 'text-emerald-600'}`}>
+                            {isPaid ? 'verified' : isOrderCancelled ? 'cancel' : 'pending'}
+                          </span>
+                          <span>
+                            Phương thức: <b>VietQR PayOS {isPaid ? '(Đã thanh toán)' : isOrderCancelled ? '(Đã hủy)' : '(Chờ thanh toán)'}</b>
+                          </span>
+                        </div>
+                        {isPaid ? (
+                          <span className="px-2 py-0.5 rounded-md bg-emerald-600 text-white font-bold text-[10px] shrink-0">
+                            Thành công
+                          </span>
+                        ) : isOrderCancelled ? (
+                          <span className="px-2 py-0.5 rounded-md bg-rose-600 text-white font-bold text-[10px] shrink-0">
+                            Đã hủy
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => router.push(`/checkout/payment/${order.id}`)}
+                            className="px-2 py-1 rounded-lg bg-emerald-600 text-white font-bold text-[10px] hover:bg-emerald-700 transition-all shrink-0 cursor-pointer shadow-xs inline-flex items-center gap-1"
+                          >
+                            <span className="material-symbols-outlined text-[12px]">qr_code_2</span>
+                            <span>Thanh toán ngay</span>
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })()
+                ) : (
+                  <div className="mt-4 p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-[11px] text-amber-900 dark:text-amber-300 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="material-symbols-outlined text-base shrink-0 text-amber-600">local_atm</span>
+                      <span>Phương thức: <b>COD (Thanh toán khi nhận hàng)</b></span>
+                    </div>
+                    {!isPaid && !isCancelled && (
+                      <button
+                        type="button"
+                        onClick={() => setShowCodQrModal(true)}
+                        className="px-2 py-1 rounded-lg bg-amber-600 text-white font-bold text-[10px] hover:bg-amber-700 transition-all shrink-0 cursor-pointer shadow-xs inline-flex items-center gap-1"
+                      >
+                        <span className="material-symbols-outlined text-[12px]">qr_code_2</span>
+                        <span>Quét QR COD</span>
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -1817,10 +2190,14 @@ export default function OrderDetailPage() {
           onClose={() => setShowDispatchModal(false)}
           senderRole="USER"
           targetRole="SELLER"
-          targetId={primarySellerOrder?.storeId || primarySellerOrder?.businessId || 'seller_channel'}
+          targetId={primarySellerOrder?.ownerUserId || primarySellerOrder?.storeId || primarySellerOrder?.businessId || 'seller_channel'}
           targetName={primarySellerOrder?.storeName || 'Nhà Sách / Người Bán'}
           orderCode={order.code}
           orderId={order.id}
+          orderStatus={order.status}
+          onSuccess={() => {
+            fetchOrderDetail(true);
+          }}
         />
       )}
     </div>

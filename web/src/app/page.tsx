@@ -9,8 +9,14 @@ import { useAuth } from "@/ui/context/AuthContext";
 import { catalogApi, type BookData, type CatalogEntity, type CategoryData } from "@/ui/api/catalogApi";
 import { flashSaleApi, type FlashSaleSlot, type FlashSaleItem } from "@/ui/api/flashSaleApi";
 import { voucherApi } from "@/ui/api/voucherApi";
+import { bannerApi } from "@/ui/api/bannerApi";
+import { realtimeSyncBus } from "@/ui/services/realtimeSyncBus";
+import { sanitizeImageUrl } from "@/ui/utils/imageUtils";
+import { tokenStorage } from "@/ui/api/tokenStorage";
 import { reviewApi } from "@/ui/api/reviewApi";
 import BookCard from "@/ui/components/common/BookCard";
+import UserAvatar from "@/ui/components/common/UserAvatar";
+import { selectFeaturedReviews } from "@/ui/utils/featuredReviews";
 import { personalizationService } from "@/ui/services/personalizationService";
 import { recordBannerClick } from "@/ui/components/admin/AdminMarketingView";
 
@@ -44,14 +50,73 @@ const ADMIN_DEFAULT_BANNERS = [
   },
 ];
 
+/**
+ * Kiểm tra tiêu đề sách hợp lệ cho trang chủ (loại trừ các đầu sách test/rác)
+ */
+function isValidDisplayBook(book?: any): boolean {
+  if (!book || !book.title) return false;
+  const t = String(book.title).trim().toLowerCase();
+  if (t.startsWith('http://') || t.startsWith('https://')) return false;
+  if (t.startsWith('test') || t.startsWith('sadasd') || t.startsWith('ádasdasd') || t.startsWith('ádasd')) return false;
+  return true;
+}
+
+/**
+ * Đảm bảo cân bằng hiển thị giữa các nhà xuất bản trên từng dải sản phẩm
+ * Tránh tình trạng 1 NXB độc chiếm toàn bộ các ô hiển thị
+ */
+function balanceBooksByPublisher<T extends { publisher?: any; storeId?: string; title?: string }>(
+  books: T[],
+  maxPerPublisher: number = 2,
+  limit: number = 6
+): T[] {
+  if (!books || books.length === 0) return [];
+
+  const validBooks = books.filter(isValidDisplayBook);
+  const results: T[] = [];
+  const pubCounts: Record<string, number> = {};
+  const seenIds = new Set<string>();
+
+  // Pass 1: Lấy các sách tốt nhất nhưng không vượt quá maxPerPublisher trên mỗi NXB
+  for (const b of validBooks) {
+    if (results.length >= limit) break;
+    const rawPub = typeof b.publisher === 'string' ? b.publisher : b.publisher?.name;
+    const pubName = (rawPub || 'Gian Hàng HUKI').trim();
+    const count = pubCounts[pubName] || 0;
+    const bId = (b as any).id || (b as any).bookId;
+
+    if (bId && seenIds.has(bId)) continue;
+    if (count >= maxPerPublisher) continue;
+
+    results.push(b);
+    if (bId) seenIds.add(bId);
+    pubCounts[pubName] = count + 1;
+  }
+
+  // Pass 2: Nếu chưa đủ limit (do các NXB khác hết sách), lấy tiếp các sách điểm cao nhất còn lại
+  if (results.length < limit) {
+    for (const b of validBooks) {
+      if (results.length >= limit) break;
+      const bId = (b as any).id || (b as any).bookId;
+      if (bId && seenIds.has(bId)) continue;
+
+      results.push(b);
+      if (bId) seenIds.add(bId);
+    }
+  }
+
+  return results;
+}
+
 export default function HomePage() {
   const router = useRouter();
   const { addToCart } = useCart();
   const { showToast } = useToast();
-  const { user } = useAuth();
+  const { user, isLoggedIn } = useAuth();
 
-  // 1. REAL COMMERCE DATA FROM BACKEND DATABASE
+  // 1. REAL COMMERCE DATA FROM BACKEND DATABASE (SSR/CSR identical initial state to prevent Hydration Mismatch)
   const [realBooks, setRealBooks] = useState<BookData[]>([]);
+  const [isLoadingBooks, setIsLoadingBooks] = useState<boolean>(true);
   const [realCategories, setRealCategories] = useState<CategoryData[]>([]);
   const [realPublishers, setRealPublishers] = useState<CatalogEntity[]>([]);
   const [realAuthors, setRealAuthors] = useState<CatalogEntity[]>([]);
@@ -66,7 +131,7 @@ export default function HomePage() {
   const [isHeroHovered, setIsHeroHovered] = useState(false);
   const [customBanners, setCustomBanners] = useState<any[]>([]);
 
-  // Local Interactivity States
+  // Local Interactivity States (SSR/CSR identical initial state to prevent Hydration Mismatch)
   const [savedVouchers, setSavedVouchers] = useState<string[]>([]);
   const [bestsellerTab, setBestsellerTab] = useState("all");
   const [selectedCategoryTab, setSelectedCategoryTab] = useState("all");
@@ -85,17 +150,84 @@ export default function HomePage() {
   const [itemsPerPage, setItemsPerPage] = useState(5);
   const [personalizationTick, setPersonalizationTick] = useState(0);
 
-  // Fetch Real Books
+  // Warm fallback from localStorage after initial client mount to avoid SSR Hydration Mismatch
   useEffect(() => {
-    catalogApi
-      .getPublicBooks({ limit: 100 })
-      .then((res) => {
+    try {
+      const cached = localStorage.getItem("huki_cached_public_books");
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          setRealBooks((prev) => (prev.length === 0 ? parsed : prev));
+          setIsLoadingBooks(false);
+        }
+      }
+    } catch { }
+
+    try {
+      const cachedVouchers = localStorage.getItem("huki_saved_voucher_codes");
+      if (cachedVouchers) {
+        const parsed = JSON.parse(cachedVouchers);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          setSavedVouchers((prev) => (prev.length === 0 ? parsed : prev));
+        }
+      }
+    } catch { }
+  }, []);
+
+  // Fetch Real Books (with exponential backoff retry to guard against cold-start DB latency)
+  useEffect(() => {
+    let isSubscribed = true;
+    const fetchBooksWithRetry = async (attempt = 1) => {
+      try {
+        const res = await catalogApi.getPublicBooks({ limit: 300 });
+        if (!isSubscribed) return;
         if (res.success && Array.isArray(res.data) && res.data.length > 0) {
           setRealBooks(res.data);
+          setIsLoadingBooks(false);
+          try {
+            localStorage.setItem("huki_cached_public_books", JSON.stringify(res.data.slice(0, 150)));
+          } catch { }
+          return;
         }
-      })
-      .catch((err) => console.warn("Could not fetch real books:", err));
+        if (attempt < 3 && isSubscribed) {
+          setTimeout(() => fetchBooksWithRetry(attempt + 1), attempt * 1200);
+        } else if (isSubscribed) {
+          setIsLoadingBooks(false);
+        }
+      } catch (err) {
+        if (attempt < 3 && isSubscribed) {
+          setTimeout(() => fetchBooksWithRetry(attempt + 1), attempt * 1200);
+        } else if (isSubscribed) {
+          setIsLoadingBooks(false);
+        }
+      }
+    };
+    fetchBooksWithRetry();
 
+    const handleSyncBooks = () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      fetchBooksWithRetry(3);
+    };
+    const unsubFlash = realtimeSyncBus.subscribe((msg) => {
+      if (msg.type === 'FLASH_SALE_UPDATED' || msg.type === 'INVENTORY_UPDATED') {
+        handleSyncBooks();
+      }
+    });
+    window.addEventListener('huki_flash_sale_updated', handleSyncBooks);
+    window.addEventListener('focus', handleSyncBooks);
+    document.addEventListener('visibilitychange', handleSyncBooks);
+
+    return () => {
+      isSubscribed = false;
+      unsubFlash();
+      window.removeEventListener('huki_flash_sale_updated', handleSyncBooks);
+      window.removeEventListener('focus', handleSyncBooks);
+      document.removeEventListener('visibilitychange', handleSyncBooks);
+    };
+  }, []);
+
+  // Fetch Real Categories, Publishers, Authors
+  useEffect(() => {
     // Fetch Real Categories
     catalogApi
       .getCategories()
@@ -104,7 +236,7 @@ export default function HomePage() {
           setRealCategories(res.data);
         }
       })
-      .catch(() => {});
+      .catch(() => { });
 
     // Fetch Real Publishers
     catalogApi
@@ -114,7 +246,7 @@ export default function HomePage() {
           setRealPublishers(res.data);
         }
       })
-      .catch(() => {});
+      .catch(() => { });
 
     // Fetch Real Authors
     catalogApi
@@ -124,43 +256,111 @@ export default function HomePage() {
           setRealAuthors(res.data);
         }
       })
-      .catch(() => {});
+      .catch(() => { });
 
-    // Fetch Real Vouchers
-    voucherApi
-      .getAvailableVouchers()
-      .then((res) => {
-        if (res.success && Array.isArray(res.data) && res.data.length > 0) {
-          setRealVouchers(res.data);
+  }, []);
+
+  // Fetch Real Vouchers & User Wallet Vouchers (auto-sync when auth state changes)
+  useEffect(() => {
+    const hasToken = typeof window !== "undefined" && Boolean(tokenStorage.getAccessToken());
+
+    if (hasToken) {
+      voucherApi.getEligibleFeed().then((res) => {
+        if (res.success && res.data?.platformVouchers && res.data.platformVouchers.length > 0) {
+          setRealVouchers(res.data.platformVouchers);
         } else {
           voucherApi.getPlatformVouchers().then((pRes) => {
             if (pRes.success && Array.isArray(pRes.data)) {
               setRealVouchers(pRes.data);
             }
-          }).catch(() => {});
+          }).catch(() => { });
         }
-      })
-      .catch(() => {});
-  }, []);
+      }).catch(() => {
+        voucherApi.getPlatformVouchers().then((pRes) => {
+          if (pRes.success && Array.isArray(pRes.data)) {
+            setRealVouchers(pRes.data);
+          }
+        }).catch(() => { });
+      });
+
+      voucherApi.getWalletVouchers().then((wRes) => {
+        if (wRes.success && wRes.data) {
+          const savedIdentifiers: string[] = [];
+          const platformVouchersList = [
+            ...(wRes.data.platform?.all || []),
+            ...(wRes.data.platform?.discount || []),
+            ...(wRes.data.platform?.freeship || []),
+          ];
+          platformVouchersList.forEach((x: any) => {
+            if (x.code) savedIdentifiers.push(x.code);
+            if (x.id) savedIdentifiers.push(x.id);
+          });
+          (wRes.data.stores || []).forEach((st: any) => {
+            (st.vouchers || []).forEach((x: any) => {
+              if (x.code) savedIdentifiers.push(x.code);
+              if (x.id) savedIdentifiers.push(x.id);
+            });
+          });
+          if (Array.isArray(wRes.data)) {
+            (wRes.data as any[]).forEach((x: any) => {
+              if (x.code) savedIdentifiers.push(x.code);
+              if (x.id) savedIdentifiers.push(x.id);
+            });
+          }
+          const uniqueSaved = Array.from(new Set(savedIdentifiers));
+          setSavedVouchers(uniqueSaved);
+          try {
+            localStorage.setItem("huki_saved_voucher_codes", JSON.stringify(uniqueSaved));
+          } catch { }
+          setRealVouchers((prev) =>
+            prev.map((rv) => (uniqueSaved.includes(rv.code) || (rv.id && uniqueSaved.includes(rv.id)) ? { ...rv, isSaved: true } : rv))
+          );
+        }
+      }).catch(() => { });
+    } else {
+      voucherApi.getPlatformVouchers().then((res) => {
+        if (res.success && Array.isArray(res.data)) {
+          setRealVouchers(res.data);
+        }
+      }).catch(() => { });
+      setSavedVouchers([]);
+      try {
+        localStorage.removeItem("huki_saved_voucher_codes");
+      } catch { }
+    }
+  }, [user?.id, isLoggedIn]);
 
   // Fetch Real Flash Sale
   useEffect(() => {
     let mounted = true;
     const loadFlashSale = async () => {
       try {
-        const res = await flashSaleApi.getAll({ scope: "PLATFORM" });
+        const res = await flashSaleApi.getAll();
         if (!mounted) return;
         if (res.success && Array.isArray(res.data)) {
           const now = Date.now();
-          const platformSales = res.data.filter(
-            (s) => (s.scope === "PLATFORM" || !s.storeId) && s.status !== "CANCELLED" && s.status !== "ENDED"
+          const validSales = res.data.filter(
+            (s) => s.status !== "CANCELLED" && s.status !== "ENDED" && Array.isArray(s.items) && s.items.length > 0
           );
 
-          const liveSale = platformSales.find((s) => {
+          // Ưu tiên 1: Đợt Flash Sale toàn sàn (Platform) đang LIVE
+          let liveSale = validSales.find((s) => {
             const start = new Date(s.startsAt).getTime();
             const end = new Date(s.endsAt).getTime();
-            return s.status === "ACTIVE" || (now >= start && now <= end);
+            return (s.scope === "PLATFORM" || !s.storeId) && (s.status === "ACTIVE" || (now >= start && now <= end));
           });
+
+          // Ưu tiên 2: Nếu Sàn không có, tự động lấy đợt Flash Sale đang LIVE của Shop có nhiều sách nhất
+          if (!liveSale) {
+            const activeShopSales = validSales.filter((s) => {
+              const start = new Date(s.startsAt).getTime();
+              const end = new Date(s.endsAt).getTime();
+              return s.status === "ACTIVE" || (now >= start && now <= end);
+            });
+            if (activeShopSales.length > 0) {
+              liveSale = [...activeShopSales].sort((a, b) => (b.items?.length || 0) - (a.items?.length || 0))[0];
+            }
+          }
 
           if (liveSale) {
             setActiveFlashSale(liveSale);
@@ -171,9 +371,16 @@ export default function HomePage() {
             return;
           }
 
-          const teaserSale = platformSales
-            .filter((s) => new Date(s.startsAt).getTime() > now)
+          // Sắp diễn ra (Teaser) - Ưu tiên Sàn rồi tới Shop
+          let teaserSale = validSales
+            .filter((s) => (s.scope === "PLATFORM" || !s.storeId) && new Date(s.startsAt).getTime() > now)
             .sort((a, b) => new Date(a.startsAt).getTime() - new Date(b.startsAt).getTime())[0];
+
+          if (!teaserSale) {
+            teaserSale = validSales
+              .filter((s) => new Date(s.startsAt).getTime() > now)
+              .sort((a, b) => new Date(a.startsAt).getTime() - new Date(b.startsAt).getTime())[0];
+          }
 
           if (teaserSale) {
             setActiveFlashSale(teaserSale);
@@ -187,7 +394,7 @@ export default function HomePage() {
         setActiveFlashSale(null);
         setPlatformSalePhase('NONE');
       } catch (err) {
-        console.warn("Could not load platform flash sale:", err);
+        console.warn("Could not load flash sale campaigns:", err);
       }
     };
 
@@ -208,61 +415,154 @@ export default function HomePage() {
     return () => clearInterval(timer);
   }, []);
 
-  // Load Custom Banners from Admin Marketing Hub (LocalStorage or Default Campaigns)
+  // Load Custom Banners from Admin Marketing Hub (API Backend with LocalStorage & Realtime BroadcastChannel)
   useEffect(() => {
-    const loadAdminBanners = () => {
+    const loadAdminBanners = async () => {
       try {
-        const saved = localStorage.getItem("huki_admin_marketing_banners");
-        if (saved) {
+        const res = await bannerApi.getActiveBanners('HOMEPAGE');
+        const items = Array.isArray(res.data) ? res.data : (res.data as any)?.items;
+        if (res.success && Array.isArray(items)) {
+          const mapped = items.map((b: any, idx: number) => {
+            const pos = b.position || idx + 1;
+            const slot = pos === 101 ? 'SUB_TOP' : pos === 102 ? 'SUB_BOTTOM' : 'HERO_SLIDER';
+            return {
+              id: b.id,
+              title: b.title,
+              subtitle: b.subtitle || '',
+              bgImage: sanitizeImageUrl(b.image) || '',
+              badge: b.badge || (pos === 101 ? 'SÁCH BÁN CHẠY' : pos === 102 ? 'EBOOK BẢN QUYỀN' : 'CHIẾN DỊCH HUKI'),
+              link: b.link || '/books',
+              status: b.isActive ? 'active' : 'hidden',
+              order: pos,
+              slot,
+            };
+          });
+          setCustomBanners(mapped);
+          return;
+        }
+      } catch (err) {
+        // Fallback to local storage or defaults
+      }
+
+      try {
+        const saved = typeof window !== 'undefined' ? localStorage.getItem("huki_admin_marketing_banners") : null;
+        if (saved !== null) {
           const parsed = JSON.parse(saved);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            const activeOnly = parsed.filter((b: any) => b.status === "active");
-            if (activeOnly.length > 0) {
-              setCustomBanners(activeOnly);
-              return;
-            }
+          if (Array.isArray(parsed)) {
+            const nowMs = Date.now();
+            const activeOnly = parsed.filter((b: any) => {
+              if (b.status !== "active") return false;
+              const sMs = b.startDate ? new Date(b.startDate).getTime() : null;
+              const eMs = b.endDate ? new Date(b.endDate).getTime() : null;
+              if (sMs && !isNaN(sMs) && nowMs < sMs) return false;
+              if (eMs && !isNaN(eMs) && nowMs > eMs) return false;
+              return true;
+            });
+            setCustomBanners(activeOnly);
+            return;
           }
         }
-      } catch {}
-      setCustomBanners(ADMIN_DEFAULT_BANNERS);
+      } catch { }
+      // Khi đã xóa hết banner, không phục hồi ADMIN_DEFAULT_BANNERS làm banner ma
+      setCustomBanners([]);
     };
 
     loadAdminBanners();
     window.addEventListener("storage", loadAdminBanners);
     window.addEventListener("huki_admin_marketing_updated", loadAdminBanners);
+
+    let bc: BroadcastChannel | null = null;
+    try {
+      bc = new BroadcastChannel("huki_marketing_channel");
+      bc.onmessage = () => {
+        loadAdminBanners();
+      };
+    } catch { }
+
+    const unsubBannerRealtime = realtimeSyncBus.subscribe((msg) => {
+      if (
+        (msg.type as string) === "BANNER_UPDATED" ||
+        (msg.type as string) === "NOTIFICATIONS_UPDATED"
+      ) {
+        loadAdminBanners();
+      }
+    });
+
     return () => {
       window.removeEventListener("storage", loadAdminBanners);
       window.removeEventListener("huki_admin_marketing_updated", loadAdminBanners);
+      unsubBannerRealtime();
+      if (bc) {
+        try { bc.close(); } catch { }
+      }
     };
   }, []);
 
-  // Fetch Real Reviews for top books
+  // Fetch Clean Featured Real Reviews (70% 5-star priority, ranked by likes + comments)
   useEffect(() => {
     if (!realBooks || realBooks.length === 0) return;
-    const topBooks = realBooks.slice(0, 10);
-    const promises = topBooks.map((b) => reviewApi.getBookReviews(b.id, { limit: 3 }));
-    Promise.allSettled(promises).then((results) => {
+    let active = true;
+    const validBooks = realBooks.filter(isValidDisplayBook);
+    const booksById = new Map<string, BookData>();
+    validBooks.forEach((b) => booksById.set(String(b.id), b));
+
+    const enrichWithBook = (item: any, fallbackBook?: BookData) => {
+      const matched =
+        booksById.get(String(item.bookId || item.targetId || '')) || fallbackBook;
+      return {
+        ...item,
+        bookId: matched?.id || item.bookId || item.targetId,
+        bookSlug: matched?.slug || item.bookSlug || matched?.id || item.bookId || item.targetId,
+        bookTitle: matched?.title || item.bookTitle,
+        bookCover: matched?.coverUrl || item.bookCover,
+      };
+    };
+
+    const loadFeatured = async () => {
+      try {
+        const featuredRes = await reviewApi.getFeaturedBookReviews(6);
+        const featuredList = Array.isArray(featuredRes.data) ? featuredRes.data : [];
+        if (featuredRes.success && featuredList.length > 0) {
+          const enriched = featuredList
+            .map((item) => enrichWithBook(item))
+            .filter((item) => !item.bookTitle || isValidDisplayBook({ title: item.bookTitle }));
+          const curated = selectFeaturedReviews(enriched, 6);
+          if (active && curated.length > 0) {
+            setRealReviews(curated);
+            return;
+          }
+        }
+      } catch {
+        // Fallback to scanning valid catalog books below
+      }
+
+      const candidateBooks = validBooks.slice(0, 30);
+      const results = await Promise.allSettled(
+        candidateBooks.map((b) => reviewApi.getBookReviews(b.id, { limit: 5 })),
+      );
       const collected: any[] = [];
       results.forEach((r, idx) => {
         if (r.status === 'fulfilled' && r.value.success && r.value.data) {
           const list = Array.isArray(r.value.data)
             ? r.value.data
             : (r.value.data as any).data || [];
-          const curBook = topBooks[idx];
+          const curBook = candidateBooks[idx];
           list.forEach((item: any) => {
-            collected.push({
-              ...item,
-              bookTitle: curBook?.title,
-              bookId: curBook?.id,
-              bookCover: curBook?.coverUrl,
-            });
+            collected.push(enrichWithBook(item, curBook));
           });
         }
       });
-      if (collected.length > 0) {
-        setRealReviews(collected);
+
+      const curated = selectFeaturedReviews(collected, 6);
+      if (active) {
+        setRealReviews(curated);
       }
-    });
+    };
+
+    void loadFeatured();
+    return () => {
+      active = false;
+    };
   }, [realBooks]);
 
   // Personalization events listener
@@ -342,22 +642,46 @@ export default function HomePage() {
     }));
   }, [realCategories, realBooks]);
 
-  // 2. Hero Slides: 100% Gắn Với Banner Bên Admin (Không lấy ngẫu nhiên sách test)
+  // 2. Banner Hero & 2 Banner Phụ (Đồng bộ trực tiếp từ Admin Marketing theo Slot)
+  const heroBanners = useMemo(() => {
+    return customBanners.filter((b: any) => (b.slot === 'HERO_SLIDER' || (!b.slot && b.order < 100)) && b.status === 'active');
+  }, [customBanners]);
+
+  const subTopBanner = useMemo(() => {
+    return customBanners.find((b: any) => (b.slot === 'SUB_TOP' || b.order === 101) && b.status === 'active');
+  }, [customBanners]);
+
+  const subBottomBanner = useMemo(() => {
+    return customBanners.find((b: any) => (b.slot === 'SUB_BOTTOM' || b.order === 102) && b.status === 'active');
+  }, [customBanners]);
+
   const heroSlides = useMemo(() => {
-    const bannerSource = customBanners.length > 0 ? customBanners : ADMIN_DEFAULT_BANNERS;
+    const bannerSource = heroBanners.length > 0 ? heroBanners : [];
+    if (bannerSource.length === 0) {
+      return [{
+        id: "hero-welcome",
+        badge: "HỆ SINH THÁI HUKI",
+        title: "Tuần Lễ Sách Tri Thức Bản Quyền 2026",
+        desc: "Khám phá hàng chục ngàn tựa sách chọn lọc từ các Nhà xuất bản hàng đầu.",
+        bgImage: "",
+        overlay: "linear-gradient(to right, rgba(0, 36, 26, 0.88) 0%, rgba(0, 36, 26, 0.55) 55%, rgba(0, 36, 26, 0.12) 100%)",
+        primaryBtn: { text: "Khám Phá Ngay", to: "/books" },
+        secondaryBtn: { text: "Sách Bán Chạy", to: "/books?sort=bestseller" },
+      }];
+    }
 
     return bannerSource.map((cb: any, idx: number) => ({
       id: cb.id || `hero-${idx}`,
       badge: cb.badge || "CHIẾN DỊCH HUKI",
       title: cb.title || "Tuần Lễ Sách Tri Thức Bản Quyền",
       desc: cb.subtitle || cb.desc || "Khám phá hàng chục ngàn tựa sách chọn lọc từ các Nhà xuất bản hàng đầu.",
-      bgImage: cb.bgImage || cb.imageUrl || "/banners/hero-library.jpg",
+      bgImage: sanitizeImageUrl(cb.bgImage || cb.imageUrl) || "",
       // Gradient điện ảnh trong trẻo, không có lớp mờ đục xám xịt
       overlay: "linear-gradient(to right, rgba(0, 36, 26, 0.88) 0%, rgba(0, 36, 26, 0.55) 55%, rgba(0, 36, 26, 0.12) 100%)",
       primaryBtn: { text: "Khám Phá Ngay", to: cb.link || cb.targetUrl || "/books" },
       secondaryBtn: { text: "Sách Bán Chạy", to: "/books?sort=bestseller" },
     }));
-  }, [customBanners]);
+  }, [heroBanners]);
 
   // Auto rotate Hero Slider
   useEffect(() => {
@@ -373,18 +697,19 @@ export default function HomePage() {
     if (!realVouchers || realVouchers.length === 0) return [];
 
     return realVouchers.map((v) => {
+      const isSaved = Boolean(v.isSaved || savedVouchers.includes(v.code) || (v.id && savedVouchers.includes(v.id)));
       const badge =
         v.type === 'PERCENTAGE'
           ? `GIẢM ${v.value}%`
           : v.type === 'FREE_SHIPPING'
-          ? 'FREESHIP'
-          : `GIẢM ${Number(v.value).toLocaleString('vi-VN')}Đ`;
+            ? 'FREESHIP'
+            : `GIẢM ${Number(v.value).toLocaleString('vi-VN')}Đ`;
       let icon =
         v.type === 'FREE_SHIPPING'
           ? 'local_shipping'
           : v.type === 'PERCENTAGE'
-          ? 'percent'
-          : 'redeem';
+            ? 'percent'
+            : 'redeem';
       let condition = v.minOrderAmount
         ? `Đơn từ ${Number(v.minOrderAmount).toLocaleString('vi-VN')}₫`
         : 'Mọi đơn hàng';
@@ -396,7 +721,9 @@ export default function HomePage() {
       }
 
       return {
+        id: v.id,
         code: v.code,
+        targetAudience: v.targetAudience,
         badge,
         title: v.name || `Voucher ${v.code}`,
         condition,
@@ -404,75 +731,77 @@ export default function HomePage() {
           ? `HSD: ${new Date(v.expiresAt).toLocaleDateString('vi-VN')}`
           : 'HSD: Dài hạn',
         icon,
+        isSaved,
       };
     });
-  }, [realVouchers]);
+  }, [realVouchers, savedVouchers]);
 
   // 4. Flash Sale Items (Real campaign items OR real discounted books from DB)
   const allFlashSale = useMemo(() => {
+    // Helper tính điểm kết hợp chuẩn Shopee: 50% Điểm Đánh Giá Sao + 50% Điểm Mức Giá/Chiết Khấu
+    const calculateCompositeScore = (rating: number, discountPct: number, salePrice: number) => {
+      const starScore = (Math.max(1, Math.min(5, Number(rating) || 5)) / 5) * 50;
+      const priceScore = Math.min(50, (Math.max(0, Number(discountPct) || 0) / 100) * 50);
+      return starScore + priceScore;
+    };
+
     if (activeFlashSale?.items && activeFlashSale.items.length > 0) {
-      return activeFlashSale.items.map((item: FlashSaleItem) => {
+      const isLivePhase = platformSalePhase === 'LIVE';
+      const mappedItems = activeFlashSale.items.map((item: FlashSaleItem) => {
         const book = realBooks.find((entry) => entry.id === item.bookId);
+        const resolvedTitle = book?.title || item.bookTitle || "Tác phẩm Flash Sale";
+        const rawAuthor = book?.author?.name || (typeof item.author === 'string' ? item.author : (item.author as any)?.name);
+        const resolvedAuthor = rawAuthor || "Nhiều tác giả";
+        const resolvedPublisher = book?.publisher?.name || "Nhà xuất bản";
+        const resolvedCover = book?.coverUrl || item.coverUrl || "/banners/hero-library.jpg";
+        const resolvedRating = Number(book?.rating || (book as any)?.averageRating || 5);
+        const rawOriginalPrice = Number(item.originalPrice || book?.price || item.salePrice || 0);
+        const salePrice = Number(item.salePrice || 0);
+        const discountPct = isLivePhase ? Number(item.discountPercent || 0) : 0;
+        const displayPrice = isLivePhase ? salePrice : rawOriginalPrice;
+
         return {
           id: item.bookId,
           bookId: item.bookId,
-          storeId: book?.storeId || (book as any)?.store_id || book?.businessId,
-          businessId: book?.businessId || book?.storeId,
+          storeId: book?.storeId || (book as any)?.store_id || book?.businessId || item.storeId,
+          businessId: book?.businessId || book?.storeId || item.storeId,
           book: book,
-          title: book?.title || `Tác phẩm Flash Sale #${item.bookId.slice(0, 6)}`,
-          author: book?.author?.name || "Tác giả HUKI",
-          publisher: book?.publisher?.name || "Gian hàng HUKI",
-          cover: book?.coverUrl || "/banners/hero-library.jpg",
-          price: item.salePrice,
-          originalPrice: item.originalPrice,
-          discount: `-${item.discountPercent}%`,
-          discountPercent: item.discountPercent,
-          rating: 5,
+          title: resolvedTitle,
+          author: resolvedAuthor,
+          publisher: resolvedPublisher,
+          cover: resolvedCover,
+          price: displayPrice,
+          originalPrice: isLivePhase ? item.originalPrice : undefined,
+          discount: isLivePhase && discountPct > 0 ? `-${discountPct}%` : null,
+          discountPercent: discountPct,
+          rating: resolvedRating,
           sales: item.sold,
-          soldText: item.isSoldOut ? "Đã bán hết 100%" : `Đã bán ${item.sold} cuốn`,
-          format: "Sách giấy",
-          formatType: "physical",
+          soldText: isLivePhase
+            ? item.isSoldOut
+              ? "Đã bán hết 100%"
+              : `Đã bán ${item.sold} cuốn`
+            : "Sắp mở bán",
+          format: item.format === 'DIGITAL' ? "Sách số (Ebook)" : "Sách giấy",
+          formatType: item.format === 'DIGITAL' ? "ebook" : "physical",
+          compositeScore: calculateCompositeScore(resolvedRating, Number(item.discountPercent || 0), salePrice),
         };
       });
-    }
 
-    const discounted = realBooks.filter((b) => {
-      const p = Number(b.price || 0);
-      const op = Number(b.originalPrice || 0);
-      return (b.discountPercent && b.discountPercent > 0) || (op > p);
-    });
-
-    if (discounted.length > 0) {
-      return discounted.slice(0, 6).map((b) => {
-        const p = Number(b.price || 0);
-        const op = Number(b.originalPrice || 0);
-        const orig = op > p ? op : Math.round(p * 1.25);
-        const pct = b.discountPercent || Math.round(((orig - p) / orig) * 100);
-        return {
-          id: b.id,
-          bookId: b.id,
-          storeId: b.storeId,
-          businessId: b.businessId,
-          book: b,
-          title: b.title,
-          author: b.author?.name || "Tác giả HUKI",
-          publisher: b.publisher?.name || "Gian hàng HUKI",
-          cover: b.coverUrl || "/banners/hero-library.jpg",
-          price: p,
-          originalPrice: orig,
-          discount: `-${pct}%`,
-          discountPercent: pct,
-          rating: Number(b.rating || 5),
-          sales: Number(b.soldCount || 0),
-          soldText: b.soldCount ? `Đã bán ${b.soldCount} cuốn` : "Ưu đãi hot",
-          format: b.format === "DIGITAL" ? "Ebook DRM" : "Sách giấy",
-          formatType: b.format === "DIGITAL" ? "ebook" : "physical",
-        };
+      // Sắp xếp kết hợp Giá và Sao: Đưa các deal có điểm tổng hợp cao nhất lên đầu
+      mappedItems.sort((a, b) => {
+        if (b.compositeScore !== a.compositeScore) {
+          return b.compositeScore - a.compositeScore;
+        }
+        if (a.price !== b.price) return a.price - b.price;
+        return (b.sales || 0) - (a.sales || 0);
       });
+
+      return mappedItems;
     }
 
+    // Không hiển thị mục Flash Sale / Ưu Đãi Đặc Biệt giả khi không có chương trình Flash Sale nào đang LIVE hoặc TEASER
     return [];
-  }, [activeFlashSale, realBooks]);
+  }, [activeFlashSale, platformSalePhase]);
 
   const flashCountdown = useMemo(() => {
     const hours = Math.floor(flashSeconds / 3600);
@@ -489,13 +818,23 @@ export default function HomePage() {
   const allBestsellers = useMemo(() => {
     if (!realBooks || realBooks.length === 0) return [];
 
-    const sortedBySales = [...realBooks].sort((a, b) => {
+    const validBooks = realBooks.filter(isValidDisplayBook);
+
+    const sortedBySales = [...validBooks].sort((a, b) => {
       const salesA = Number(a.soldCount ?? (a as any).sales ?? 0);
       const salesB = Number(b.soldCount ?? (b as any).sales ?? 0);
-      return salesB - salesA;
+      if (salesB !== salesA) return salesB - salesA;
+
+      const ratingA = Number(a.rating ?? (a as any).averageRating ?? 0);
+      const ratingB = Number(b.rating ?? (b as any).averageRating ?? 0);
+      if (ratingB !== ratingA) return ratingB - ratingA;
+
+      const viewsA = Number(a.viewCount ?? (a as any).views ?? 0);
+      const viewsB = Number(b.viewCount ?? (b as any).views ?? 0);
+      return viewsB - viewsA;
     });
 
-    return sortedBySales.slice(0, 18).map((b) => {
+    return sortedBySales.map((b) => {
       const salePrice = b.price || 0;
       const origPrice =
         b.originalPrice && b.originalPrice > salePrice
@@ -514,7 +853,7 @@ export default function HomePage() {
         businessId: b.businessId,
         book: b,
         title: b.title,
-        author: b.author?.name || "Tác giả HUKI",
+        author: b.author?.name || (typeof b.author === 'string' ? b.author : ((b as any).authorName || 'Nhiều tác giả')),
         publisher: b.publisher?.name || "Gian hàng HUKI",
         cover: b.coverUrl || "/banners/hero-library.jpg",
         price: salePrice,
@@ -532,9 +871,10 @@ export default function HomePage() {
   }, [realBooks]);
 
   const filteredBestsellers = useMemo(() => {
-    if (bestsellerTab === "paper") return allBestsellers.filter((b) => b.category === "paper");
-    if (bestsellerTab === "ebook") return allBestsellers.filter((b) => b.category === "ebook");
-    return allBestsellers;
+    let list = allBestsellers;
+    if (bestsellerTab === "paper") list = allBestsellers.filter((b) => b.category === "paper");
+    else if (bestsellerTab === "ebook") list = allBestsellers.filter((b) => b.category === "ebook");
+    return balanceBooksByPublisher(list, 2, 6);
   }, [bestsellerTab, allBestsellers]);
 
   // 6. Official Stores & Publishers (From Real Publishers API)
@@ -556,9 +896,10 @@ export default function HomePage() {
         name: pub.name,
         code: pub.name.split(' ').map((w: string) => w[0]).join('').slice(0, 3).toUpperCase(),
         color: colors[idx % colors.length],
-        followers: bookCount > 0 ? `${bookCount} đầu sách chính hãng` : 'Đối tác chính hãng',
+        followers: bookCount > 0 ? `${bookCount} đầu sách` : 'Nhà xuất bản',
         verified: true,
         slug: pub.slug,
+        logo: pub.logo || null,
       };
     });
   }, [realPublishers, realBooks]);
@@ -699,7 +1040,22 @@ export default function HomePage() {
         break;
     }
 
-    return books.slice(0, 12);
+    const validBooks = books.filter(isValidDisplayBook);
+
+    // Sắp xếp ưu tiên: Lượt bán thực tế, điểm đánh giá và lượt xem
+    const sorted = [...validBooks].sort((a, b) => {
+      const salesA = Number(a.soldCount ?? (a as any).sales ?? 0);
+      const salesB = Number(b.soldCount ?? (b as any).sales ?? 0);
+      if (salesB !== salesA) return salesB - salesA;
+      const ratingA = Number(a.rating ?? (a as any).averageRating ?? 0);
+      const ratingB = Number(b.rating ?? (b as any).averageRating ?? 0);
+      if (ratingB !== ratingA) return ratingB - ratingA;
+      const viewsA = Number(a.viewCount ?? (a as any).views ?? 0);
+      const viewsB = Number(b.viewCount ?? (b as any).views ?? 0);
+      return viewsB - viewsA;
+    });
+
+    return balanceBooksByPublisher(sorted, 3, 12);
   }, [realBooks, selectedCategoryTab]);
 
   const currentCategoryTabInfo = useMemo(() => {
@@ -709,68 +1065,7 @@ export default function HomePage() {
     );
   }, [categoryTabOptions, selectedCategoryTab]);
 
-  // 8. Real Dynamic Combos from Real Books
-  const realCombos = useMemo(() => {
-    if (!realBooks || realBooks.length < 4) return [];
-
-    const litBooks = realBooks
-      .filter((b) => {
-        const name = (b.category?.name || '').toLowerCase();
-        return (
-          name.includes('văn học') ||
-          name.includes('kỹ năng') ||
-          name.includes('tâm lý')
-        );
-      })
-      .slice(0, 3);
-
-    const bizBooks = realBooks
-      .filter((b) => {
-        const name = (b.category?.name || '').toLowerCase();
-        return (
-          name.includes('kinh') ||
-          name.includes('công nghệ') ||
-          name.includes('khoa học') ||
-          name.includes('tech')
-        );
-      })
-      .slice(0, 3);
-
-    const combos = [];
-    if (litBooks.length >= 2) {
-      const origTotal = litBooks.reduce((s, b) => s + Number(b.price || 100000), 0);
-      const discount = Math.round(origTotal * 0.15);
-      const price = origTotal - discount;
-      combos.push({
-        id: `combo-lit-${litBooks[0].id.slice(0, 6)}`,
-        title: `Bộ Sách Văn Học & Tư Duy Chọn Lọc (${litBooks.length} cuốn)`,
-        desc: `Gồm: ${litBooks.map((b) => b.title).join(' + ')}`,
-        books: litBooks,
-        discountLabel: `Combo ${litBooks.length} cuốn - Tiết kiệm ${discount.toLocaleString('vi-VN')}₫ (Giảm 15%)`,
-        origPrice: origTotal,
-        price,
-        covers: litBooks.map((b) => b.coverUrl || '/banners/hero-library.jpg'),
-      });
-    }
-
-    if (bizBooks.length >= 2) {
-      const origTotal = bizBooks.reduce((s, b) => s + Number(b.price || 100000), 0);
-      const discount = Math.round(origTotal * 0.15);
-      const price = origTotal - discount;
-      combos.push({
-        id: `combo-biz-${bizBooks[0].id.slice(0, 6)}`,
-        title: `Tủ Sách Kinh Doanh & Đổi Mới Sáng Tạo (${bizBooks.length} cuốn)`,
-        desc: `Gồm: ${bizBooks.map((b) => b.title).join(' + ')}`,
-        books: bizBooks,
-        discountLabel: `Combo ${bizBooks.length} cuốn - Tiết kiệm ${discount.toLocaleString('vi-VN')}₫ (Giảm 15%)`,
-        origPrice: origTotal,
-        price,
-        covers: bizBooks.map((b) => b.coverUrl || '/banners/hero-library.jpg'),
-      });
-    }
-
-    return combos;
-  }, [realBooks]);
+  // 8. Combos (Removed: Sellers do not have combo creation feature)
 
   // 9. Real AI Personalized Recommendations (24 Books)
   const suggestedBooks = useMemo(() => {
@@ -791,24 +1086,36 @@ export default function HomePage() {
     }));
   }, [realBooks, personalizationTick]);
 
-  // 10. Real Authors List from Database
+  // 10. Real Authors List from Database (Strictly Deduplicated by Author Name)
   const authorsList = useMemo(() => {
     if (!realAuthors || realAuthors.length === 0) return [];
 
-    const authorsWithCount = realAuthors.map((a: any) => {
+    // Deduplicate authors by trimmed normalized name
+    const uniqueAuthorMap = new Map<string, any>();
+    for (const a of realAuthors) {
+      const cleanName = (a.name || '').trim();
+      if (!cleanName) continue;
+      const key = cleanName.toLowerCase();
+      if (!uniqueAuthorMap.has(key)) {
+        uniqueAuthorMap.set(key, a);
+      }
+    }
+
+    const authorsWithCount = Array.from(uniqueAuthorMap.values()).map((a: any) => {
+      const cleanName = a.name.trim();
       const count = realBooks.filter(
-        (b) => b.author?.name === a.name || b.author?.id === a.id
+        (b) => b.author?.name?.trim().toLowerCase() === cleanName.toLowerCase() || b.author?.id === a.id
       ).length;
       return {
         id: a.id,
-        name: a.name,
+        name: cleanName,
         slug: a.slug,
-        books: count > 0 ? `${count} đầu sách` : 'Tác giả HUKI',
+        books: count > 0 ? `${count} đầu sách` : 'Tác giả nổi bật',
         count,
         avatar:
           a.avatar ||
           a.avatarUrl ||
-          `https://ui-avatars.com/api/?name=${encodeURIComponent(a.name || 'Author')}&background=003B2B&color=fff&size=128`,
+          `https://ui-avatars.com/api/?name=${encodeURIComponent(cleanName)}&background=003B2B&color=fff&size=128`,
       };
     });
 
@@ -828,10 +1135,42 @@ export default function HomePage() {
   }, [isAuthorHovered, maxAuthorIndex, authorsList.length, itemsPerPage]);
 
   // Interactivity Handlers
-  const handleSaveVoucher = (code: string) => {
-    if (savedVouchers.includes(code)) return;
-    setSavedVouchers((prev) => [...prev, code]);
-    showToast(`Đã lưu voucher ${code} vào ví thành công!`, "success");
+  const [savingVoucherCode, setSavingVoucherCode] = useState<string | null>(null);
+
+  const handleSaveVoucher = async (v: { id?: string; code: string; targetAudience?: string }) => {
+    if (savedVouchers.includes(v.code) || savingVoucherCode === v.code) return;
+    const hasToken = typeof window !== "undefined" && Boolean(tokenStorage.getAccessToken());
+    if (!hasToken) {
+      showToast({ title: "Thông báo", message: "Vui lòng đăng nhập để lưu voucher vào ví!" }, "warning");
+      return;
+    }
+    if (!v.id) {
+      showToast({ title: "Lỗi", message: "Không tìm thấy mã định danh của voucher." }, "error");
+      return;
+    }
+
+    setSavingVoucherCode(v.code);
+    try {
+      const res = await voucherApi.saveVoucher(v.id);
+      if (res.success) {
+        setSavedVouchers((prev) => {
+          const updated = Array.from(new Set([...prev, v.code, ...(v.id ? [v.id] : [])]));
+          try {
+            localStorage.setItem("huki_saved_voucher_codes", JSON.stringify(updated));
+          } catch { }
+          return updated;
+        });
+        setRealVouchers((prev) => prev.map((rv) => (rv.id === v.id || rv.code === v.code ? { ...rv, isSaved: true } : rv)));
+        showToast({ title: "Thành công!", message: `Đã lưu voucher ${v.code} vào ví của bạn` }, "success");
+      } else {
+        const errorMsg = res.error?.message || (res as any)?.message || "Không thể lưu mã vào ví.";
+        showToast({ title: "Chưa thể lưu mã", message: errorMsg }, "error");
+      }
+    } catch (err: any) {
+      showToast({ title: "Lỗi", message: err?.message || "Không thể lưu voucher vào ví." }, "error");
+    } finally {
+      setSavingVoucherCode(null);
+    }
   };
 
   const handleToggleShopFollow = (shopName: string) => {
@@ -859,31 +1198,42 @@ export default function HomePage() {
 
   return (
     <div className="w-full max-w-[1240px] mx-auto px-2.5 sm:px-4 py-3 sm:py-4 flex flex-col gap-4 sm:gap-5">
-      
+
       {/* =========================================================================
           SECTION 1: HERO 3 KHỐI CHUẨN TMĐT (MENU DỌC + HERO SLIDER + 2 BANNER PHỤ)
       ========================================================================= */}
       <section className="flex flex-col gap-3.5">
+        <h1 className="sr-only">
+          HUKI EBOOK - Sàn Thương Mại Điện Tử Sách Giấy &amp; Ebook Bản Quyền
+        </h1>
         <div className="grid grid-cols-12 gap-3.5 items-stretch">
-          
+
           {/* 1.1 CỘT TRÁI: MENU DANH MỤC DỌC (Hiện trên Desktop lg+) */}
           <div className="hidden lg:flex lg:col-span-3 flex-col bg-white rounded-2xl border border-[#E8E5DF] p-3 shadow-2xs justify-between">
             <div className="space-y-0.5">
               <div className="px-3 py-2 text-[11px] font-bold text-gray-500 uppercase tracking-wider border-b border-gray-100 mb-1">
                 Danh Mục Sách
               </div>
-              {categoriesMenu.map((cat, idx) => (
-                <Link
-                  key={idx}
-                  href={cat.to}
-                  className="flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold text-gray-700 hover:text-[#003B2B] hover:bg-[#003B2B]/5 transition-all group"
-                >
-                  <span className="line-clamp-1">{cat.name}</span>
-                  <span className="material-symbols-outlined text-[14px] text-gray-300 group-hover:text-[#003B2B] group-hover:translate-x-0.5 transition-all">
-                    chevron_right
-                  </span>
-                </Link>
-              ))}
+              {categoriesMenu.length === 0 ? (
+                <div className="space-y-1.5 py-1 px-1">
+                  {[...Array(6)].map((_, i) => (
+                    <div key={i} className="h-7 bg-gray-100/80 rounded-lg animate-pulse" />
+                  ))}
+                </div>
+              ) : (
+                categoriesMenu.map((cat, idx) => (
+                  <Link
+                    key={idx}
+                    href={cat.to}
+                    className="flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold text-gray-700 hover:text-[#003B2B] hover:bg-[#003B2B]/5 transition-all group"
+                  >
+                    <span className="line-clamp-1">{cat.name}</span>
+                    <span className="material-symbols-outlined text-[14px] text-gray-300 group-hover:text-[#003B2B] group-hover:translate-x-0.5 transition-all">
+                      chevron_right
+                    </span>
+                  </Link>
+                ))
+              )}
             </div>
 
             <div className="pt-2 border-t border-gray-100 mt-2">
@@ -896,68 +1246,89 @@ export default function HomePage() {
             </div>
           </div>
 
-          {/* 1.2 CỘT GIỮA: BANNER HERO LỚN VỚI HÌNH ẢNH NỀN */}
+          {/* 1.2 CỘT GIỮA: BANNER HERO LỚN CHUẨN SHOPEE (ẢNH THIẾT KẾ SẠCH, CLICK TRỰC TIẾP, KHÔNG CHỮ ĐÈ) */}
           <div
-            className="col-span-12 lg:col-span-6 rounded-2xl overflow-hidden relative shadow-xs flex flex-col justify-end p-5 sm:p-7 min-h-[280px] sm:min-h-[320px] transition-all group"
+            className="col-span-12 lg:col-span-6 rounded-2xl overflow-hidden relative shadow-xs min-h-[260px] sm:min-h-[320px] transition-all group bg-emerald-950/5 border border-gray-200/80"
             onMouseEnter={() => setIsHeroHovered(true)}
             onMouseLeave={() => setIsHeroHovered(false)}
-            style={{
-              backgroundImage: `${heroSlides[activeHeroSlide]?.overlay || ''}, url('${heroSlides[activeHeroSlide]?.bgImage || ''}')`,
-              backgroundSize: "cover",
-              backgroundPosition: "center",
-            }}
           >
-            {/* Content Container */}
-            <div className="relative z-10 max-w-[460px] text-white">
-              <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-white/20 backdrop-blur-md text-[10px] font-bold uppercase tracking-wider mb-2 border border-white/20">
-                {heroSlides[activeHeroSlide]?.badge}
-              </span>
+            {/* Cross-fade Full-Bleed Clickable Banner Images */}
+            {heroSlides.map((slide, idx) => (
+              <Link
+                key={slide.id || idx}
+                href={slide.primaryBtn?.to || "/books"}
+                aria-label={slide.title || `Banner chiến dịch ${idx + 1}`}
+                title={slide.title || undefined}
+                onClick={() => {
+                  if (slide.id) recordBannerClick(slide.id);
+                }}
+                className={`absolute inset-0 transition-opacity duration-700 ease-in-out cursor-pointer block ${activeHeroSlide === idx ? 'opacity-100 z-10' : 'opacity-0 pointer-events-none z-0'
+                  }`}
+              >
+                {slide.bgImage ? (
+                  <img
+                    src={slide.bgImage}
+                    alt={slide.title || "Banner HuKi"}
+                    loading={idx === 0 ? "eager" : "lazy"}
+                    fetchPriority={idx === 0 ? "high" : "low"}
+                    decoding="async"
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-[1.01]"
+                  />
+                ) : (
+                  <div className="w-full h-full bg-[#003B2B] flex items-center justify-center p-6">
+                    <img
+                      src="/images/huki-logo-mint.png"
+                      alt="HUKI EBOOK"
+                      className="h-14 sm:h-20 w-auto object-contain opacity-95"
+                    />
+                  </div>
+                )}
+              </Link>
+            ))}
 
-              <h2 className="text-xl sm:text-2xl lg:text-3xl font-black leading-tight tracking-tight text-white mb-2 drop-shadow-sm font-editorial line-clamp-2">
-                {heroSlides[activeHeroSlide]?.title}
-              </h2>
-
-              <p className="text-xs sm:text-sm text-gray-200 line-clamp-2 mb-4 leading-relaxed font-light">
-                {heroSlides[activeHeroSlide]?.desc}
-              </p>
-
-              <div className="flex items-center gap-2.5">
-                <Link
-                  href={heroSlides[activeHeroSlide]?.primaryBtn?.to || "/books"}
-                  onClick={() => {
-                    const curId = heroSlides[activeHeroSlide]?.id;
-                    if (curId) recordBannerClick(curId);
-                  }}
-                  className="px-4 py-2 sm:px-5 sm:py-2.5 rounded-xl bg-white text-[#003B2B] hover:bg-emerald-50 text-xs sm:text-sm font-bold shadow-sm transition-all cursor-pointer"
-                >
-                  {heroSlides[activeHeroSlide]?.primaryBtn?.text} →
-                </Link>
-
-                <Link
-                  href={heroSlides[activeHeroSlide]?.secondaryBtn?.to || "/books"}
-                  onClick={() => {
-                    const curId = heroSlides[activeHeroSlide]?.id;
-                    if (curId) recordBannerClick(curId);
-                  }}
-                  className="px-3.5 py-2 sm:px-4 sm:py-2.5 rounded-xl bg-black/25 hover:bg-black/40 text-white backdrop-blur-xs text-xs sm:text-sm font-semibold transition-all border border-white/20"
-                >
-                  {heroSlides[activeHeroSlide]?.secondaryBtn?.text}
-                </Link>
-              </div>
-            </div>
-
-            {/* Slider Controls & Pagination Dots */}
+            {/* Prev / Next Navigation Arrows (Shopee style, hover reveal) */}
             {heroSlides.length > 1 && (
-              <div className="absolute bottom-3 right-3 sm:bottom-4 sm:right-4 z-20 flex items-center gap-1.5">
+              <>
+                <button
+                  type="button"
+                  aria-label="Banner trước"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setActiveHeroSlide((prev) => (prev - 1 + heroSlides.length) % heroSlides.length);
+                  }}
+                  className="hidden sm:flex items-center justify-center w-8 h-12 rounded-r-lg bg-black/25 hover:bg-black/50 text-white absolute left-0 top-1/2 -translate-y-1/2 z-20 opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
+                >
+                  <span className="material-symbols-outlined text-lg">chevron_left</span>
+                </button>
+                <button
+                  type="button"
+                  aria-label="Banner tiếp theo"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setActiveHeroSlide((prev) => (prev + 1) % heroSlides.length);
+                  }}
+                  className="hidden sm:flex items-center justify-center w-8 h-12 rounded-l-lg bg-black/25 hover:bg-black/50 text-white absolute right-0 top-1/2 -translate-y-1/2 z-20 opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
+                >
+                  <span className="material-symbols-outlined text-lg">chevron_right</span>
+                </button>
+              </>
+            )}
+
+            {/* Minimal Bottom Pagination Dots */}
+            {heroSlides.length > 1 && (
+              <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/20 backdrop-blur-xs">
                 {heroSlides.map((_, idx) => (
                   <button
                     key={idx}
+                    type="button"
                     onClick={() => setActiveHeroSlide(idx)}
-                    className={`h-1.5 rounded-full transition-all cursor-pointer ${
-                      activeHeroSlide === idx
-                        ? "w-6 bg-white shadow-xs"
-                        : "w-2 bg-white/40 hover:bg-white/70"
-                    }`}
+                    className={`h-1.5 rounded-full transition-all cursor-pointer ${activeHeroSlide === idx
+                      ? "w-5 bg-white shadow-xs"
+                      : "w-1.5 bg-white/55 hover:bg-white/85"
+                      }`}
                     aria-label={`Slide ${idx + 1}`}
                   />
                 ))}
@@ -965,58 +1336,60 @@ export default function HomePage() {
             )}
           </div>
 
-          {/* 1.3 CỘT PHẢI: 2 BANNER PHỤ (ẢNH SẮC NÉT, KHÔNG LỚP TRẮNG MỜ ĐỤC) */}
+          {/* 1.3 CỘT PHẢI: 2 BANNER PHỤ CHUẨN SHOPEE (FULL-BLEED ẢNH THIẾT KẾ SẴN, KHÔNG CHỮ ĐÈ) */}
           <div className="col-span-12 lg:col-span-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-2.5">
             <Link
-              href="/books?sort=bestseller"
-              style={{
-                backgroundImage: `linear-gradient(to right, rgba(0, 36, 26, 0.88) 0%, rgba(0, 36, 26, 0.5) 65%, rgba(0, 36, 26, 0.1) 100%), url('/banners/hero-podium.jpg')`,
-                backgroundSize: "cover",
-                backgroundPosition: "center",
+              href={subTopBanner?.link || "/books?sort=bestseller"}
+              aria-label={subTopBanner?.title || "Banner sách bán chạy"}
+              title={subTopBanner?.title || "Tuyển tập bán chạy"}
+              onClick={() => {
+                if (subTopBanner?.id) recordBannerClick(subTopBanner.id);
               }}
-              className="flex-1 rounded-xl p-3.5 text-white relative overflow-hidden flex flex-col justify-between shadow-2xs group cursor-pointer hover:shadow-md transition-all min-h-[135px] border border-emerald-900/20"
+              className="flex-1 rounded-xl overflow-hidden relative shadow-2xs group cursor-pointer hover:shadow-md transition-all min-h-[135px] border border-gray-200/80 block bg-[#003B2B]"
             >
-              <div className="relative z-10 max-w-[210px]">
-                <span className="bg-amber-400 text-[#003B2B] text-[8.5px] uppercase font-black px-2 py-0.5 rounded shadow-xs">
-                  SÁCH BÁN CHẠY
-                </span>
-                <h3 className="text-xs sm:text-sm font-bold mt-1.5 leading-snug text-white font-editorial drop-shadow-xs">
-                  Tuyển Tập Được Đọc Nhiều Nhất
-                </h3>
-                <p className="text-[10.5px] text-emerald-100 mt-1 line-clamp-2 font-normal">
-                  Khám phá các ấn phẩm bán chạy hàng đầu tuần này.
-                </p>
-              </div>
-
-              <div className="relative z-10 mt-1.5 flex items-center text-[11px] font-bold text-amber-300 group-hover:translate-x-1 transition-transform">
-                <span>Xem ngay →</span>
-              </div>
+              {subTopBanner?.bgImage ? (
+                <img
+                  src={sanitizeImageUrl(subTopBanner.bgImage) || ''}
+                  alt={subTopBanner?.title || "Tuyển Tập Được Đọc Nhiều Nhất"}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.02]"
+                />
+              ) : (
+                <div className="w-full h-full bg-[#003B2B] flex items-center justify-center p-4">
+                  <img
+                    src="/images/huki-logo-mint.png"
+                    alt="HUKI EBOOK"
+                    className="h-10 sm:h-12 w-auto object-contain opacity-95"
+                  />
+                </div>
+              )}
             </Link>
 
             <Link
-              href="/books?format=ebook"
-              style={{
-                backgroundImage: `linear-gradient(to right, rgba(15, 23, 42, 0.9) 0%, rgba(15, 23, 42, 0.52) 65%, rgba(15, 23, 42, 0.1) 100%), url('/banners/sub-hybrid.jpg')`,
-                backgroundSize: "cover",
-                backgroundPosition: "center",
+              href={subBottomBanner?.link || "/books?format=ebook"}
+              aria-label={subBottomBanner?.title || "Banner Ebook bản quyền"}
+              title={subBottomBanner?.title || "Ebook DRM Bản Quyền"}
+              onClick={() => {
+                if (subBottomBanner?.id) recordBannerClick(subBottomBanner.id);
               }}
-              className="flex-1 rounded-xl p-3.5 text-white relative overflow-hidden flex flex-col justify-between shadow-2xs group cursor-pointer hover:shadow-md transition-all min-h-[135px] border border-slate-800"
+              className="flex-1 rounded-xl overflow-hidden relative shadow-2xs group cursor-pointer hover:shadow-md transition-all min-h-[135px] border border-gray-200/80 block bg-[#003B2B]"
             >
-              <div className="relative z-10 max-w-[210px]">
-                <span className="bg-emerald-400 text-slate-900 text-[8.5px] uppercase font-black px-2 py-0.5 rounded shadow-xs">
-                  EBOOK BẢN QUYỀN
-                </span>
-                <h3 className="text-xs sm:text-sm font-bold mt-1.5 leading-snug text-white font-editorial drop-shadow-xs">
-                  Đọc Mọi Lúc Mọi Nơi
-                </h3>
-                <p className="text-[10.5px] text-slate-200 mt-1 line-clamp-2 font-normal">
-                  Sách điện tử DRM bản quyền đọc tiện lợi trên mọi thiết bị.
-                </p>
-              </div>
-
-              <div className="relative z-10 mt-1.5 flex items-center text-[11px] font-bold text-emerald-300 group-hover:translate-x-1 transition-transform">
-                <span>Xem ngay →</span>
-              </div>
+              {subBottomBanner?.bgImage ? (
+                <img
+                  src={sanitizeImageUrl(subBottomBanner.bgImage) || ''}
+                  alt={subBottomBanner?.title || "Sách Điện Tử DRM Bản Quyền"}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.02]"
+                />
+              ) : (
+                <div className="w-full h-full bg-[#003B2B] flex items-center justify-center p-4">
+                  <img
+                    src="/images/huki-logo-mint.png"
+                    alt="HUKI EBOOK"
+                    className="h-10 sm:h-12 w-auto object-contain opacity-95"
+                  />
+                </div>
+              )}
             </Link>
           </div>
         </div>
@@ -1126,7 +1499,7 @@ export default function HomePage() {
           {voucherList.length > 0 && (
             <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
               {voucherList.map((v, idx) => {
-                const isSaved = savedVouchers.includes(v.code);
+                const isSaved = Boolean(v.isSaved || savedVouchers.includes(v.code) || (v.id && savedVouchers.includes(v.id)));
                 return (
                   <div
                     key={idx}
@@ -1142,14 +1515,16 @@ export default function HomePage() {
                     </div>
 
                     <button
-                      onClick={() => handleSaveVoucher(v.code)}
-                      className={`px-2.5 py-1 rounded text-[10px] font-bold shrink-0 transition-colors cursor-pointer ${
-                        isSaved
-                          ? "bg-gray-100 text-gray-400 cursor-not-allowed"
+                      onClick={() => handleSaveVoucher(v)}
+                      disabled={isSaved || savingVoucherCode === v.code}
+                      className={`px-2.5 py-1 rounded text-[10px] font-bold shrink-0 transition-colors cursor-pointer ${isSaved
+                        ? "bg-gray-100 text-gray-400 cursor-not-allowed"
+                        : savingVoucherCode === v.code
+                          ? "bg-emerald-700 text-white opacity-80 cursor-wait"
                           : "bg-[#003b2b] text-white hover:bg-[#00241a]"
-                      }`}
+                        }`}
                     >
-                      {isSaved ? "Đã lưu" : "Lưu mã"}
+                      {isSaved ? "Đã lưu" : savingVoucherCode === v.code ? "Đang lưu..." : "Lưu mã"}
                     </button>
                   </div>
                 );
@@ -1166,12 +1541,26 @@ export default function HomePage() {
         <section className="bg-[#FAF3EE] rounded-2xl p-2.5 sm:p-3.5 border border-[#EADBCE] shadow-2xs flex flex-col gap-2.5">
           <div className="flex items-center justify-between flex-wrap gap-2 pb-1.5 border-b border-[#EADBCE]/80">
             <div className="flex items-center gap-2">
-              <div className="bg-[#003b2b] text-white px-2.5 py-1 rounded-lg font-bold text-xs sm:text-sm tracking-wide shadow-xs uppercase">
-                <span>{activeFlashSale ? "FLASH SALE ĐANG LIVE" : "ƯU ĐÃI ĐẶC BIỆT"}</span>
+              <div
+                className={`px-2.5 py-1 rounded-lg font-bold text-xs sm:text-sm tracking-wide shadow-xs uppercase text-white ${platformSalePhase === 'TEASER' ? 'bg-amber-600' : platformSalePhase === 'LIVE' ? 'bg-gradient-to-r from-orange-600 to-rose-600' : 'bg-[#003b2b]'
+                  }`}
+              >
+                <span>
+                  {platformSalePhase === 'LIVE' || (platformSalePhase === 'TEASER' && flashSeconds === 0)
+                    ? "FLASH SALE ĐANG LIVE"
+                    : platformSalePhase === 'TEASER'
+                      ? "FLASH SALE SẮP MỞ BÁN"
+                      : "ƯU ĐÃI ĐẶC BIỆT"}
+                </span>
               </div>
 
-              {activeFlashSale && (
+              {activeFlashSale && flashSeconds > 0 && (
                 <div className="flex items-center gap-1 text-xs font-mono font-bold text-[#17201F]">
+                  {platformSalePhase === 'TEASER' && (
+                    <span className="text-[11px] font-sans font-semibold text-amber-800 mr-1">
+                      Mở bán sau:
+                    </span>
+                  )}
                   <span className="bg-[#17201F] text-white px-1.5 py-0.5 rounded text-[11px] font-mono font-bold">
                     {flashCountdown.h}
                   </span>
@@ -1189,9 +1578,9 @@ export default function HomePage() {
 
             <Link
               href="/flash-sale"
-              className="text-[#003B2B] hover:underline font-bold text-xs flex items-center gap-0.5"
+              className="group text-[#003B2B] font-bold text-xs flex items-center gap-0.5"
             >
-              <span>Xem Tất Cả</span>
+              <span className="group-hover:underline">Xem Tất Cả</span>
               <span className="material-symbols-outlined text-sm">
                 chevron_right
               </span>
@@ -1214,11 +1603,16 @@ export default function HomePage() {
       {/* =========================================================================
           SECTION 4: SẢN PHẨM BÁN CHẠY (BESTSELLERS - 100% REAL)
       ========================================================================= */}
-      {allBestsellers.length > 0 && (
+      {(allBestsellers.length > 0 || (isLoadingBooks && realBooks.length === 0)) && (
         <section className="flex flex-col gap-2.5">
           <div className="flex items-center justify-between pb-1.5 border-b border-gray-200/90">
-            <h2 className="text-xs sm:text-[14px] font-bold text-gray-900 uppercase tracking-wide">
-              Sản Phẩm Bán Chạy
+            <h2 className="text-xs sm:text-[14px] font-bold text-gray-900 uppercase tracking-wide flex items-center gap-2">
+              <span>Sản Phẩm Bán Chạy</span>
+              {isLoadingBooks && realBooks.length === 0 && (
+                <span className="text-[10px] text-emerald-700 font-semibold bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full lowercase font-normal">
+                  đang tải...
+                </span>
+              )}
             </h2>
 
             {/* Pill Tabs */}
@@ -1231,11 +1625,10 @@ export default function HomePage() {
                 <button
                   key={tab.id}
                   onClick={() => setBestsellerTab(tab.id)}
-                  className={`px-2.5 py-1 rounded-md transition-all cursor-pointer ${
-                    bestsellerTab === tab.id
-                      ? "bg-white text-[#003B2B] font-bold shadow-2xs"
-                      : "text-gray-600 hover:text-gray-900"
-                  }`}
+                  className={`px-2.5 py-1 rounded-md transition-all cursor-pointer ${bestsellerTab === tab.id
+                    ? "bg-white text-[#003B2B] font-bold shadow-2xs"
+                    : "text-gray-600 hover:text-gray-900"
+                    }`}
                 >
                   {tab.label}
                 </button>
@@ -1244,31 +1637,40 @@ export default function HomePage() {
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 sm:gap-2.5">
-            {filteredBestsellers.slice(0, 6).map((book) => (
-              <BookCard
-                key={book.id}
-                book={book as any}
-                variant="compact"
-              />
-            ))}
+            {isLoadingBooks && realBooks.length === 0
+              ? Array.from({ length: 6 }).map((_, idx) => (
+                <div key={idx} className="bg-white rounded-xl p-2.5 border border-gray-100 flex flex-col gap-2 animate-pulse">
+                  <div className="bg-gray-200 rounded-lg aspect-[3/4] w-full" />
+                  <div className="h-3.5 bg-gray-200 rounded w-4/5 mt-1" />
+                  <div className="h-3 bg-gray-100 rounded w-1/2" />
+                  <div className="h-4 bg-emerald-100 rounded w-2/3 mt-2" />
+                </div>
+              ))
+              : filteredBestsellers.slice(0, 6).map((book) => (
+                <BookCard
+                  key={book.id}
+                  book={book as any}
+                  variant="compact"
+                />
+              ))}
           </div>
         </section>
       )}
 
       {/* =========================================================================
-          SECTION 5: GIAN HÀNG NXB & ĐỐI TÁC CHÍNH HÃNG (REAL PUBLISHERS)
+          SECTION 5: LỌC SÁCH THEO NHÀ XUẤT BẢN (NXB LÀ THUỘC TÍNH LỌC, KHÔNG PHẢI GIAN HÀNG)
       ========================================================================= */}
       {officialStores.length > 0 && (
         <section className="bg-gray-50/70 rounded-2xl p-3 sm:p-3.5 border border-gray-200/80 flex flex-col gap-2.5">
           <div className="flex items-center justify-between pb-1.5 border-b border-gray-200/60">
             <h2 className="text-xs sm:text-[14px] font-bold text-gray-900 uppercase tracking-wide">
-              Gian Hàng NXB &amp; Đối Tác Chính Hãng
+              Nhà Xuất Bản Sách
             </h2>
             <Link
-              href="/stores"
-              className="text-[#003B2B] hover:underline font-bold text-xs flex items-center gap-0.5"
+              href="/books"
+              className="group text-[#003B2B] font-bold text-xs flex items-center gap-0.5"
             >
-              <span>Xem Tất Cả</span>
+              <span className="group-hover:underline">Xem Tất Cả Sách</span>
               <span className="material-symbols-outlined text-sm">
                 chevron_right
               </span>
@@ -1276,43 +1678,39 @@ export default function HomePage() {
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
-            {officialStores.slice(0, 6).map((store) => {
-              const isFollowed = followedShops.includes(store.name);
-              return (
-                <div
-                  key={store.id}
-                  className="bg-white rounded-xl p-2.5 border border-gray-200/80 hover:border-[#003B2B]/40 transition-all flex flex-col items-center text-center shadow-2xs group"
-                >
-                  <Link
-                    href={`/books?publisher=${encodeURIComponent(store.slug || store.name || '')}`}
-                    className="w-10 h-10 rounded-xl flex items-center justify-center font-bold text-xs shadow-xs mb-1.5 group-hover:scale-105 transition-transform overflow-hidden bg-[#003B2B] text-white"
-                  >
-                    <span>{store.code}</span>
-                  </Link>
-
-                  <Link
-                    href={`/books?publisher=${encodeURIComponent(store.slug || store.name || '')}`}
-                    className="font-bold text-[11.5px] text-gray-900 group-hover:text-[#003B2B] transition-colors truncate w-full"
-                  >
-                    {store.name}
-                  </Link>
-                  <span className="text-[9.5px] text-gray-500 mb-2 truncate w-full">
-                    {store.followers}
-                  </span>
-
-                  <button
-                    onClick={() => handleToggleShopFollow(store.name)}
-                    className={`w-full py-1.5 rounded-lg text-[10.5px] font-bold transition-colors cursor-pointer ${
-                      isFollowed
-                        ? "bg-gray-100 text-gray-600 hover:bg-gray-200"
-                        : "bg-emerald-50 text-[#003B2B] hover:bg-[#003B2B] hover:text-white"
-                    }`}
-                  >
-                    {isFollowed ? "Đang theo dõi" : "Theo dõi"}
-                  </button>
+            {officialStores.slice(0, 6).map((store) => (
+              <Link
+                key={store.id}
+                href={`/books?publisher=${encodeURIComponent(store.slug || store.name || '')}`}
+                className="bg-white rounded-xl p-2.5 border border-gray-200/80 hover:border-[#003B2B]/40 transition-all flex flex-col items-center text-center shadow-2xs group"
+              >
+                <div className="w-10 h-10 rounded-xl flex items-center justify-center font-bold text-xs shadow-xs mb-1.5 group-hover:scale-105 transition-transform overflow-hidden bg-white border border-gray-100 text-[#003B2B]">
+                  {store.logo ? (
+                    <img
+                      src={store.logo}
+                      alt={store.name}
+                      className="w-full h-full object-cover rounded-xl"
+                      loading="lazy"
+                    />
+                  ) : (
+                    <span className="w-full h-full flex items-center justify-center bg-[#003B2B] text-white rounded-xl">
+                      {store.code}
+                    </span>
+                  )}
                 </div>
-              );
-            })}
+
+                <span className="font-bold text-[11.5px] text-gray-900 group-hover:text-[#003B2B] transition-colors truncate w-full">
+                  {store.name}
+                </span>
+                <span className="text-[9.5px] text-gray-500 mb-2 truncate w-full">
+                  {store.followers}
+                </span>
+
+                <span className="w-full py-1.5 rounded-lg text-[10.5px] font-bold bg-emerald-50 text-[#003B2B] group-hover:bg-[#003B2B] group-hover:text-white transition-colors">
+                  Lọc theo NXB
+                </span>
+              </Link>
+            ))}
           </div>
         </section>
       )}
@@ -1340,9 +1738,9 @@ export default function HomePage() {
 
             <Link
               href={currentCategoryTabInfo.url}
-              className="text-[#003B2B] hover:underline font-bold text-xs flex items-center gap-0.5 self-end sm:self-auto"
+              className="group text-[#003B2B] font-bold text-xs flex items-center gap-0.5 self-end sm:self-auto"
             >
-              <span>Xem Tất Cả</span>
+              <span className="group-hover:underline">Xem Tất Cả</span>
               <span className="material-symbols-outlined text-sm">
                 chevron_right
               </span>
@@ -1370,11 +1768,10 @@ export default function HomePage() {
                   <button
                     key={tab.id}
                     onClick={() => setSelectedCategoryTab(tab.id)}
-                    className={`px-3 py-1.5 sm:py-2 rounded-xl text-[11.5px] sm:text-xs font-bold whitespace-nowrap transition-all cursor-pointer shrink-0 border ${
-                      isActive
-                        ? "bg-[#003B2B] text-white border-[#003B2B] shadow-xs"
-                        : "bg-gray-50/80 text-gray-700 border-gray-200 hover:bg-emerald-50/70 hover:text-[#003B2B] hover:border-emerald-300"
-                    }`}
+                    className={`px-3 py-1.5 sm:py-2 rounded-xl text-[11.5px] sm:text-xs font-bold whitespace-nowrap transition-all cursor-pointer shrink-0 border ${isActive
+                      ? "bg-[#003B2B] text-white border-[#003B2B] shadow-xs"
+                      : "bg-gray-50/80 text-gray-700 border-gray-200 hover:bg-emerald-50/70 hover:text-[#003B2B] hover:border-emerald-300"
+                      }`}
                   >
                     {tab.label}
                   </button>
@@ -1405,94 +1802,7 @@ export default function HomePage() {
         </section>
       )}
 
-      {/* =========================================================================
-          SECTION 10: COMBO SÁCH ĐỘC QUYỀN (DYNAMIC TỪ SÁCH THẬT - TIẾT KIỆM 15%)
-      ========================================================================= */}
-      {realCombos.length > 0 && (
-        <section className="bg-gray-50/60 rounded-2xl p-3 sm:p-3.5 border border-gray-200/80 flex flex-col gap-2.5">
-          <div className="flex items-center justify-between pb-1.5 border-b border-gray-200/60">
-            <h3 className="text-xs sm:text-[14px] font-bold text-gray-900 uppercase tracking-wide">
-              Combo Sách Tuyển Chọn – Tiết Kiệm Đến 15%
-            </h3>
-            <span className="bg-[#003B2B] text-white text-[9px] font-bold px-2 py-0.5 rounded-full uppercase hidden sm:inline">
-              HỘP QUÀ TRI THỨC
-            </span>
-          </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5 sm:gap-3">
-            {realCombos.map((combo) => (
-              <div
-                key={combo.id}
-                className="bg-white rounded-xl p-3 border border-gray-200/80 flex flex-col sm:flex-row gap-3 items-center hover:border-[#003B2B]/40 transition-all"
-              >
-                <div className="w-[140px] h-[115px] relative shrink-0 flex items-center justify-center">
-                  {combo.covers[0] && (
-                    <div className="w-[65px] h-[95px] rounded shadow absolute left-2 transform -rotate-12 border border-gray-200 overflow-hidden">
-                      <img
-                        className="w-full h-full object-cover"
-                        alt="Bìa 1"
-                        src={combo.covers[0]}
-                      />
-                    </div>
-                  )}
-                  {combo.covers[1] && (
-                    <div className="w-[70px] h-[100px] rounded shadow-md relative z-10 border border-gray-200 overflow-hidden">
-                      <img
-                        className="w-full h-full object-cover"
-                        alt="Bìa 2"
-                        src={combo.covers[1]}
-                      />
-                    </div>
-                  )}
-                  {combo.covers[2] && (
-                    <div className="w-[65px] h-[95px] rounded shadow absolute right-2 transform rotate-12 border border-gray-200 overflow-hidden">
-                      <img
-                        className="w-full h-full object-cover"
-                        alt="Bìa 3"
-                        src={combo.covers[2]}
-                      />
-                    </div>
-                  )}
-                </div>
-
-                <div className="flex flex-col justify-between flex-1 min-w-0 w-full gap-1.5">
-                  <div>
-                    <span className="bg-emerald-50 text-[#003B2B] text-[9.5px] font-bold px-1.5 py-0.2 rounded inline-block border border-emerald-200">
-                      {combo.discountLabel}
-                    </span>
-                    <h4 className="text-[12.5px] font-bold text-gray-900 mt-1 line-clamp-2 leading-snug">
-                      {combo.title}
-                    </h4>
-                    <p className="text-[10.5px] text-gray-500 mt-0.5 line-clamp-1">
-                      {combo.desc}
-                    </p>
-                  </div>
-
-                  <div className="pt-1.5 border-t border-gray-100 flex items-center justify-between gap-2">
-                    <div>
-                      <span className="text-[14px] font-bold text-[#003B2B]">
-                        {combo.price.toLocaleString("vi-VN")}₫
-                      </span>
-                      <span className="text-[10px] text-gray-400 line-through ml-1.5">
-                        {combo.origPrice.toLocaleString("vi-VN")}₫
-                      </span>
-                    </div>
-                    <button
-                      onClick={() => {
-                        combo.books.forEach((b: any) => addToCart(b, "paper", 1));
-                        showToast(`Đã thêm combo ${combo.books.length} sách vào giỏ hàng!`, "success");
-                      }}
-                      className="px-3 py-1 rounded-lg bg-[#003B2B] text-white text-[11px] font-bold hover:bg-[#00241A] transition-colors cursor-pointer shadow-2xs"
-                    >
-                      Mua Combo Ngay
-                    </button>
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
 
       {/* =========================================================================
           SECTION 11: GỢI Ý HÔM NAY (100% REAL & CÁ NHÂN HÓA BÉ CÁO AI)
@@ -1521,7 +1831,7 @@ export default function HomePage() {
           <div className="pt-2 flex justify-center">
             <Link
               href="/books"
-              className="px-12 py-2.5 rounded-xl border-2 border-[#003B2B] text-[#003B2B] hover:bg-[#003B2B] hover:text-white transition-all text-xs sm:text-sm font-bold shadow-2xs cursor-pointer"
+              className="px-16 sm:px-20 py-3 min-w-[260px] sm:min-w-[320px] text-center rounded-xl border-2 border-[#003B2B] text-[#003B2B] hover:bg-[#003B2B] hover:text-white transition-all text-sm font-bold shadow-2xs cursor-pointer"
             >
               Xem Thêm Sách Khác →
             </Link>
@@ -1611,11 +1921,10 @@ export default function HomePage() {
 
                     <button
                       onClick={() => handleToggleAuthorFollow(author.name)}
-                      className={`w-full py-1.5 rounded-lg text-[10.5px] font-bold transition-all cursor-pointer ${
-                        isFollowed
-                          ? "bg-gray-100 text-gray-600 hover:bg-gray-200"
-                          : "bg-emerald-50 text-[#003B2B] hover:bg-[#003B2B] hover:text-white"
-                      }`}
+                      className={`w-full py-1.5 rounded-lg text-[10.5px] font-bold transition-all cursor-pointer ${isFollowed
+                        ? "bg-gray-100 text-gray-600 hover:bg-gray-200"
+                        : "bg-emerald-50 text-[#003B2B] hover:bg-[#003B2B] hover:text-white"
+                        }`}
                     >
                       {isFollowed ? "Đang theo dõi" : "Theo dõi"}
                     </button>
@@ -1643,68 +1952,167 @@ export default function HomePage() {
             </div>
             <Link
               href="/books"
-              className="text-[12.5px] text-[#003B2B] hover:underline font-semibold flex items-center gap-0.5"
+              className="group text-[12.5px] text-[#003B2B] font-semibold flex items-center gap-0.5"
             >
-              <span>Xem sách đánh giá cao</span>
+              <span className="group-hover:underline">Xem sách đánh giá cao</span>
               <span className="material-symbols-outlined text-[16px]">
                 chevron_right
               </span>
             </Link>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
-            {realReviews.slice(0, 3).map((rev, idx) => (
-              <div
-                key={rev.id || idx}
-                className="bg-white rounded-xl p-3.5 border border-gray-200/90 shadow-2xs hover:shadow-xs hover:border-[#003B2B]/40 transition-all flex flex-col justify-between"
-              >
-                <div>
-                  <div className="flex items-center gap-2.5 mb-2.5">
-                    <div className="w-8 h-8 rounded-full bg-emerald-100 text-[#003B2B] flex items-center justify-center font-bold text-xs shrink-0">
-                      {(rev.author?.fullName || rev.author?.name || 'ĐG').charAt(0).toUpperCase()}
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {realReviews.slice(0, 6).map((rev, idx) => {
+              const bookHref = rev.bookSlug
+                ? `/book/${rev.bookSlug}`
+                : rev.bookId
+                  ? `/book/${rev.bookId}`
+                  : "/books";
+              const likesCount = Number(rev.likesCount ?? rev.helpfulCount ?? 0);
+              const commentsCount = Number(
+                rev.commentsCount ?? (Array.isArray(rev.replies) ? rev.replies.length : 0),
+              );
+              const avatarSrc = rev.author?.avatar || rev.authorAvatar || null;
+              const authorName = rev.author?.fullName || rev.author?.name || 'Độc giả HUKI';
+
+              return (
+                <Link
+                  key={rev.id || idx}
+                  href={bookHref}
+                  className="group bg-white rounded-2xl p-4 border border-gray-200/90 shadow-2xs hover:shadow-md hover:border-[#003B2B]/40 transition-all grid grid-cols-[1fr_88px] sm:grid-cols-[1fr_100px] gap-3.5 items-stretch"
+                >
+                  {/* Cột Trái: Thông tin độc giả, đánh giá, lượt thích & bình luận */}
+                  <div className="flex flex-col justify-between min-w-0">
+                    <div>
+                      <div className="flex items-center gap-2.5 mb-2.5">
+                        <UserAvatar
+                          src={avatarSrc}
+                          name={authorName}
+                          size="md"
+                          className="ring-1 ring-[#003B2B]/15"
+                        />
+                        <div className="min-w-0">
+                          <h4 className="font-bold text-[12.5px] text-gray-900 truncate">
+                            {authorName}
+                          </h4>
+                          <span className="text-[10.5px] text-gray-500 block truncate">
+                            {rev.bookTitle ? `Đã mua: ${rev.bookTitle}` : "Đã mua sách trên HUKI"}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 mb-1.5">
+                        <div className="flex items-center gap-0.5 text-amber-400">
+                          {Array.from({ length: Math.min(5, Math.max(1, Math.round(rev.rating || 5))) }).map((_, sIdx) => (
+                            <span
+                              key={sIdx}
+                              className="material-symbols-outlined text-[13px]"
+                              style={{ fontVariationSettings: "'FILL' 1" }}
+                            >
+                              star
+                            </span>
+                          ))}
+                        </div>
+                        {rev.verifiedPurchase && (
+                          <span className="text-[10px] font-semibold text-[#006953] bg-emerald-50 px-1.5 py-0.5 rounded-md border border-emerald-200/60">
+                            Đã xác thực
+                          </span>
+                        )}
+                      </div>
+
+                      <p className="text-[12px] text-gray-700 leading-relaxed italic line-clamp-3">
+                        &ldquo;{rev.content || rev.title}&rdquo;
+                      </p>
                     </div>
-                    <div className="min-w-0">
-                      <h4 className="font-bold text-[12.5px] text-gray-900 truncate">
-                        {rev.author?.fullName || rev.author?.name || 'Độc giả HUKI'}
-                      </h4>
-                      <span className="text-[10px] text-gray-500 block truncate">
-                        {rev.bookTitle ? `Đã mua: ${rev.bookTitle}` : "Đã mua sách trên HUKI"}
+
+                    <div className="mt-3 pt-2.5 border-t border-gray-100 flex items-center justify-between gap-2 text-gray-500 text-[11px]">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span className="inline-flex items-center gap-1 text-[10.5px] font-medium text-gray-600" title="Lượt thích / Hữu ích">
+                          <span className="material-symbols-outlined text-[13px] text-[#006953]">thumb_up</span>
+                          {likesCount}
+                        </span>
+                        <span className="inline-flex items-center gap-1 text-[10.5px] font-medium text-gray-600" title="Bình luận / Phản hồi">
+                          <span className="material-symbols-outlined text-[13px] text-amber-600">chat_bubble_outline</span>
+                          {commentsCount}
+                        </span>
+                        <span className="text-[10px] text-gray-400 hidden sm:inline truncate" suppressHydrationWarning>
+                          {rev.createdAt ? new Date(rev.createdAt).toLocaleDateString('vi-VN') : ''}
+                        </span>
+                      </div>
+                      <span className="text-[#003B2B] font-semibold flex items-center gap-0.5 shrink-0">
+                        <span className="group-hover:underline">Xem sách</span>
+                        <span className="material-symbols-outlined text-[12px] transition-transform group-hover:translate-x-0.5">
+                          arrow_forward
+                        </span>
                       </span>
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-0.5 text-amber-400 mb-1.5">
-                    {Array.from({ length: Math.round(rev.rating || 5) }).map((_, sIdx) => (
-                      <span key={sIdx} className="material-symbols-outlined text-[13px]">
-                        star
-                      </span>
-                    ))}
+                  {/* Cột Phải: 1 cột riêng hiển thị ảnh bìa cuốn sách */}
+                  <div className="w-[88px] sm:w-[100px] rounded-xl overflow-hidden border border-gray-200/80 bg-[#f6f4ef] flex items-center justify-center shrink-0 relative">
+                    {rev.bookCover ? (
+                      <img
+                        src={rev.bookCover}
+                        alt={rev.bookTitle || 'Bìa sách HUKI'}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
+                      />
+                    ) : (
+                      <div className="flex flex-col items-center justify-center gap-1 p-2 text-center text-[#006953]/60">
+                        <span className="material-symbols-outlined text-2xl">auto_stories</span>
+                        <span className="text-[9.5px] font-semibold line-clamp-2">{rev.bookTitle || 'HuKi Book'}</span>
+                      </div>
+                    )}
                   </div>
-
-                  <p className="text-[12px] text-gray-700 leading-relaxed italic line-clamp-3">
-                    &ldquo;{rev.content || rev.title}&rdquo;
-                  </p>
-                </div>
-
-                <div className="mt-3 pt-2 border-t border-gray-100 flex items-center justify-between text-gray-500 text-[11px]">
-                  <span className="text-[10px] text-gray-400">
-                    {rev.createdAt ? new Date(rev.createdAt).toLocaleDateString('vi-VN') : 'Đánh giá đã xác thực'}
-                  </span>
-                  <Link
-                    href={rev.bookId ? `/books/${rev.bookId}` : "/books"}
-                    className="text-[#003B2B] hover:underline font-semibold flex items-center gap-0.5"
-                  >
-                    <span>Xem sách</span>
-                    <span className="material-symbols-outlined text-[12px]">
-                      arrow_forward
-                    </span>
-                  </Link>
-                </div>
-              </div>
-            ))}
+                </Link>
+              );
+            })}
           </div>
         </section>
       )}
+
+      {/* =========================================================================
+          SECTION 14: GIỚI THIỆU NỀN TẢNG HUKI EBOOK (TỐI ƯU SEO & TRẢI NGHIỆM)
+      ========================================================================= */}
+      <details className="group bg-white rounded-2xl border border-[#E8E5DF] p-4 sm:p-5 shadow-2xs">
+        <summary className="list-none cursor-pointer flex items-center justify-between gap-4">
+          <div>
+            <h2 className="text-sm sm:text-base font-bold text-[#003b2b]">
+              HUKI EBOOK – Sàn Thương Mại Điện Tử Sách Giấy &amp; Ebook Bản Quyền
+            </h2>
+            <p className="text-xs text-gray-500 mt-0.5 group-open:hidden">
+              Kết nối độc giả với hàng trăm nhà xuất bản, hỗ trợ gộp giỏ hàng đa shop, đọc Ebook bảo mật DRM và Trợ lý AI...
+            </p>
+          </div>
+          <span className="shrink-0 text-xs font-semibold text-[#003b2b] bg-emerald-50 hover:bg-emerald-100 px-3 py-1.5 rounded-lg transition">
+            <span className="group-open:hidden">Xem thêm ▾</span>
+            <span className="hidden group-open:inline">Thu gọn ▴</span>
+          </span>
+        </summary>
+        <div className="mt-3 pt-3 border-t border-gray-100 flex flex-col gap-3">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs sm:text-[13px] text-gray-600 leading-relaxed">
+            <div className="flex flex-col gap-1.5">
+              <h3 className="font-bold text-gray-800 text-xs sm:text-sm">
+                Mua Sách Giấy Đa Nhà Bán Tiện Lợi
+              </h3>
+              <p>
+                HUKI EBOOK kết nối trực tiếp độc giả với hàng trăm nhà xuất bản và hiệu sách uy tín. Bạn có thể gộp nhiều đầu sách từ các gian hàng khác nhau vào cùng một giỏ hàng. Hệ thống hỗ trợ áp dụng đồng thời voucher shop và mã giảm giá sàn, tự động tách đơn và theo dõi vận chuyển minh bạch.
+              </p>
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <h3 className="font-bold text-gray-800 text-xs sm:text-sm">
+                Đọc Sách Điện Tử Bản Quyền &amp; Trợ Lý AI
+              </h3>
+              <p>
+                Bên cạnh sách in, HUKI EBOOK cung cấp kho ebook bản quyền với trình đọc trực tuyến bảo mật DRM. Tiến độ đọc và đánh dấu trang được lưu đồng bộ liên tục. Trợ lý AI thông minh hỗ trợ gợi ý đầu sách phù hợp theo sở thích, giúp bạn khám phá tri thức nhanh chóng mỗi ngày.
+              </p>
+            </div>
+          </div>
+          <p className="text-[11px] sm:text-xs text-gray-500 border-t border-gray-100 pt-2.5">
+            Trải nghiệm mua sắm an toàn với cổng thanh toán VietQR PayOS, cơ chế ký quỹ bảo vệ người mua và chính sách đổi trả rõ ràng tại HUKI EBOOK.
+          </p>
+        </div>
+      </details>
 
     </div>
   );

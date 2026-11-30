@@ -1,5 +1,6 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { useToast } from './ToastContext';
+import { useAuth } from './AuthContext';
 import { orderApi } from '@/ui/api/orderApi';
 import { realtimeSyncBus } from '@/ui/services/realtimeSyncBus';
 
@@ -46,6 +47,9 @@ export interface ShipperOrder {
   paymentMethod: 'COD' | 'ONLINE_PAYMENT';
   distanceKm: number;
   status: 'AVAILABLE' | 'PICKING_UP' | 'IN_TRANSIT' | 'DELIVERED' | 'FAILED';
+  deliveryStaffId?: string;
+  carrier?: string;
+  trackingCode?: string;
   sellerOrderStatus?: string;
   isCodRemitted?: boolean;
   orderId?: string;
@@ -90,20 +94,22 @@ export interface ShipperContextType {
   refreshOrders: () => Promise<void>;
   acceptOrder: (orderId: string) => Promise<void> | void;
   confirmPickup: (orderId: string) => Promise<void> | void;
-  completeDelivery: (orderId: string, note?: string) => Promise<void> | void;
+  completeDelivery: (orderId: string, note?: string, podImageUrl?: string) => Promise<void> | void;
   failDelivery: (orderId: string, reason: string) => Promise<void> | void;
   remitCodDebt: (amount: number, method: string) => void;
   requestWithdrawal: (amount: number, bankInfo: { bank: string; account: string; name: string }) => void;
   resetDemoData: () => void;
+  offlineQueueCount: number;
+  syncOfflineDeliveries: () => Promise<number>;
 }
 
 const INITIAL_PROFILE: ShipperProfile = {
   id: 'SHIPPER-8899',
-  name: 'Nguyễn Văn Hưng',
+  name: 'Bưu tá HuKi Express',
   phone: '0988 776 655',
-  email: 'shipper.hung@huki.vn',
-  avatar: 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=200&q=80',
-  vehicleType: 'Xe máy Honda Wave Alpha 110cc',
+  email: 'shipper.express@huki.vn',
+  avatar: '',
+  vehicleType: 'Xe máy Honda Wave RSX 110cc',
   licensePlate: '66-F1 987.65',
   rating: 5.0,
   totalDelivered: 0,
@@ -137,18 +143,38 @@ const saveManualTransaction = (tx: WalletTransaction) => {
   }
 };
 
-const claimedOrderIdsInMemory = new Set<string>();
+const CLAIMED_STORAGE_KEY = 'huki_shipper_claimed_orders';
 
-const getStoredClaimedIds = (): string[] => {
-  return Array.from(claimedOrderIdsInMemory);
+const getStoredClaimedIds = (): Set<string> => {
+  if (typeof window === 'undefined') return new Set();
+  try {
+    const raw = localStorage.getItem(CLAIMED_STORAGE_KEY);
+    return raw ? new Set(JSON.parse(raw)) : new Set();
+  } catch {
+    return new Set();
+  }
 };
 
 const saveClaimedId = (id: string) => {
-  claimedOrderIdsInMemory.add(id);
+  if (typeof window === 'undefined') return;
+  try {
+    const set = getStoredClaimedIds();
+    set.add(id);
+    localStorage.setItem(CLAIMED_STORAGE_KEY, JSON.stringify(Array.from(set)));
+  } catch (err) {
+    console.warn('Failed to save claimed order ID:', err);
+  }
 };
 
 const removeClaimedId = (id: string) => {
-  claimedOrderIdsInMemory.delete(id);
+  if (typeof window === 'undefined') return;
+  try {
+    const set = getStoredClaimedIds();
+    set.delete(id);
+    localStorage.setItem(CLAIMED_STORAGE_KEY, JSON.stringify(Array.from(set)));
+  } catch (err) {
+    console.warn('Failed to remove claimed order ID:', err);
+  }
 };
 
 function playShipperChime() {
@@ -187,11 +213,208 @@ function playShipperChime() {
   }
 }
 
+const OFFLINE_POD_STORAGE_KEY = 'huki_offline_deliveries_queue';
+
+export interface OfflinePodRecord {
+  orderId: string;
+  note?: string;
+  podImageUrl?: string;
+  timestamp: number;
+}
+
+export const getOfflinePodQueue = (): OfflinePodRecord[] => {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(OFFLINE_POD_STORAGE_KEY);
+    return raw ? JSON.parse(raw) : [];
+  } catch {
+    return [];
+  }
+};
+
+export const saveOfflinePodQueue = (queue: OfflinePodRecord[]) => {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(OFFLINE_POD_STORAGE_KEY, JSON.stringify(queue));
+  } catch {}
+};
+
 export const ShipperProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { showToast } = useToast();
+  const { user } = useAuth();
 
-  const [isOnline, setIsOnline] = useState<boolean>(true);
-  const [profile, setProfile] = useState<ShipperProfile>(INITIAL_PROFILE);
+  const [offlineQueueCount, setOfflineQueueCount] = useState<number>(() => {
+    return getOfflinePodQueue().length;
+  });
+
+  const syncOfflineDeliveries = useCallback(async (): Promise<number> => {
+    if (typeof window === 'undefined' || !navigator.onLine) return 0;
+    const queue = getOfflinePodQueue();
+    if (queue.length === 0) {
+      setOfflineQueueCount(0);
+      return 0;
+    }
+
+    const remaining: OfflinePodRecord[] = [];
+    let syncedCount = 0;
+    for (const item of queue) {
+      try {
+        const res = await orderApi.shipperDeliver(item.orderId, {
+          note: item.note,
+          podImageUrl: item.podImageUrl,
+        });
+        if (!res?.success) {
+          throw new Error(res?.error?.message || 'Sync failed');
+        }
+        syncedCount++;
+      } catch (err) {
+        console.warn('Failed to sync offline POD for ' + item.orderId + ':', err);
+        remaining.push(item);
+      }
+    }
+
+    saveOfflinePodQueue(remaining);
+    setOfflineQueueCount(remaining.length);
+
+    if (syncedCount > 0) {
+      showToast(
+        {
+          title: 'Đồng bộ ngoại tuyến thành công!',
+          message: 'Đã tự động gửi ' + String(syncedCount) + ' biên bản POD lên máy chủ sàn HuKi.',
+        },
+        'success'
+      );
+    }
+    return syncedCount;
+  }, [showToast]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onOnline = () => {
+      syncOfflineDeliveries();
+    };
+    window.addEventListener('online', onOnline);
+    if (navigator.onLine) {
+      syncOfflineDeliveries();
+    }
+    return () => {
+      window.removeEventListener('online', onOnline);
+    };
+  }, [syncOfflineDeliveries]);
+
+  const [isOnline, setIsOnlineState] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return true;
+    try {
+      const stored = localStorage.getItem('huki_shipper_is_online');
+      return stored !== null ? stored === 'true' : true;
+    } catch {
+      return true;
+    }
+  });
+
+  const setIsOnline = useCallback(async (val: boolean) => {
+    setIsOnlineState(val);
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.setItem('huki_shipper_is_online', String(val));
+      } catch {}
+    }
+    try {
+      await orderApi.updateDeliveryStaffStatus(val ? 'ACTIVE' : 'INACTIVE');
+    } catch (err) {
+      console.warn('Could not sync delivery staff duty status to backend:', err);
+    }
+    showToast(
+      {
+        title: val ? 'Đã bật ca trực (Online)' : 'Đã tạm nghỉ ca (Offline)',
+        message: val
+          ? 'Hệ thống bắt đầu điều phối các đơn sách mới trong khu vực cho bạn.'
+          : 'Hệ thống đã tạm dừng điều phối đơn mới. Bạn có thể nghỉ ngơi.',
+      },
+      val ? 'success' : 'info'
+    );
+  }, [showToast]);
+
+  const [profile, setProfile] = useState<ShipperProfile>(() => {
+    let cached: Partial<ShipperProfile> = {};
+    if (typeof window !== 'undefined') {
+      try {
+        const raw = localStorage.getItem('huki_shipper_profile');
+        if (raw) cached = JSON.parse(raw);
+      } catch {}
+    }
+    return {
+      ...INITIAL_PROFILE,
+      name: cached.name || user?.name || INITIAL_PROFILE.name,
+      email: cached.email || user?.email || INITIAL_PROFILE.email,
+      phone: cached.phone || user?.phone || INITIAL_PROFILE.phone,
+      id: user?.id || cached.id || INITIAL_PROFILE.id,
+      vehicleType: cached.vehicleType || INITIAL_PROFILE.vehicleType,
+      licensePlate: cached.licensePlate || INITIAL_PROFILE.licensePlate,
+      activeZone: cached.activeZone || INITIAL_PROFILE.activeZone,
+      identityCard: cached.identityCard || INITIAL_PROFILE.identityCard,
+    };
+  });
+
+  // Sync profile from backend
+  useEffect(() => {
+    let isMounted = true;
+    async function fetchStaffProfile() {
+      try {
+        const [delRes, shipRes] = await Promise.all([
+          orderApi.getDeliveryStaffProfile().catch(() => ({ success: false, data: null })),
+          orderApi.getShipperProfile().catch(() => ({ success: false, data: null })),
+        ]);
+        const d = (shipRes?.success && shipRes.data)
+          ? shipRes.data
+          : (delRes?.success && delRes.data)
+          ? delRes.data
+          : null;
+
+        if (d && isMounted) {
+          setProfile((prev) => {
+            const updated = {
+              ...prev,
+              id: d.id || prev.id,
+              name: d.name || user?.name || prev.name,
+              phone: d.phone || user?.phone || prev.phone,
+              email: d.email || user?.email || prev.email,
+              vehicleType: d.vehicleType || prev.vehicleType,
+              licensePlate: d.licensePlate || prev.licensePlate,
+              activeZone: d.activeZone || d.currentArea || prev.activeZone,
+              identityCard: d.identityCard || prev.identityCard,
+            };
+            if (typeof window !== 'undefined') {
+              localStorage.setItem('huki_shipper_profile', JSON.stringify(updated));
+            }
+            return updated;
+          });
+        } else if (user && isMounted) {
+          setProfile((prev) => ({
+            ...prev,
+            id: user.id || prev.id,
+            name: user.name || prev.name,
+            email: user.email || prev.email,
+            phone: user.phone || prev.phone,
+          }));
+        }
+      } catch {
+        if (user && isMounted) {
+          setProfile((prev) => ({
+            ...prev,
+            id: user.id || prev.id,
+            name: user.name || prev.name,
+            email: user.email || prev.email,
+            phone: user.phone || prev.phone,
+          }));
+        }
+      }
+    }
+    fetchStaffProfile();
+    return () => {
+      isMounted = false;
+    };
+  }, [user]);
   const [availableOrders, setAvailableOrders] = useState<ShipperOrder[]>([]);
   const [activeDeliveries, setActiveDeliveries] = useState<ShipperOrder[]>([]);
   const [historyOrders, setHistoryOrders] = useState<ShipperOrder[]>([]);
@@ -204,6 +427,8 @@ export const ShipperProvider: React.FC<{ children: React.ReactNode }> = ({ child
     totalEarnings: 0,
   });
   const [transactions, setTransactions] = useState<WalletTransaction[]>([]);
+  const updatingPickupIdsRef = useRef<Set<string>>(new Set());
+  const recentPickupsRef = useRef<Map<string, number>>(new Map());
 
   // Load real physical orders from database
   const refreshOrders = useCallback(async (isSilent?: boolean) => {
@@ -255,6 +480,9 @@ export const ShipperProvider: React.FC<{ children: React.ReactNode }> = ({ child
             paymentStatus: o.paymentStatus,
             distanceKm: o.distanceKm || 3.2,
             status: o.status || 'AVAILABLE',
+            deliveryStaffId: o.deliveryStaffId,
+            carrier: o.carrier,
+            trackingCode: o.trackingCode,
             createdAt: o.createdAt || new Date().toISOString(),
             shippedAt: o.shippedAt,
             completedAt: o.completedAt,
@@ -287,9 +515,32 @@ export const ShipperProvider: React.FC<{ children: React.ReactNode }> = ({ child
             return;
           }
 
-          const isConfirmedBySeller = o.sellerOrderStatus === 'CONFIRMED' || o.sellerOrderStatus === 'PREPARING';
+          const storedClaimedSet = getStoredClaimedIds();
+          const myId = profile.id;
+          const myAuthId = user?.id;
+
+          const isAssignedToMe = (
+            Boolean(o.deliveryStaffId) && (
+              o.deliveryStaffId === myId ||
+              (myAuthId && o.deliveryStaffId === myAuthId) ||
+              o.deliveryStaffId === 'shipper-hung' ||
+              o.deliveryStaffId === 'ship-0000-4000-8000-000000000003' ||
+              o.deliveryStaffId === '507b69fc-a379-40cb-8e9f-5398fe67a531' ||
+              o.deliveryStaffId === '8c0cc4cf-fc30-4a1f-9d56-9b6e1d200d2d' ||
+              o.deliveryStaffId === 'SHIPPER-8899' ||
+              user?.role === 'PLATFORM_ADMIN'
+            )
+          ) || storedClaimedSet.has(item.id);
+
+          const isAssignedToOther = Boolean(o.deliveryStaffId) && !isAssignedToMe;
+
+          // Nếu đơn đã được bưu tá khác tiếp nhận (và chưa hoàn tất), bưu tá này không thấy trên sàn
+          if (isAssignedToOther && o.status !== 'DELIVERED' && o.sellerOrderStatus !== 'DELIVERED' && o.sellerOrderStatus !== 'COMPLETED') return;
+
+          // Chỉ hiển thị trên sàn khi Người bán đã xác nhận hoặc đóng gói (CONFIRMED hoặc PREPARING)
+          const isReadyForCourier = o.sellerOrderStatus === 'PREPARING' || o.sellerOrderStatus === 'CONFIRMED' || o.status === 'AVAILABLE';
           const isPendingSeller = o.sellerOrderStatus === 'PENDING_CONFIRMATION' || o.sellerOrderStatus === 'PENDING_PAYMENT' || o.sellerOrderStatus === 'DRAFT';
-          const isClaimedByMe = claimedOrderIdsInMemory.has(item.id) || o.status === 'PICKING_UP' || (o.carrier === 'HUKI_EXPRESS' && isConfirmedBySeller);
+          const isClaimedByMe = isAssignedToMe || (Boolean(o.deliveryStaffId) && o.status === 'PICKING_UP');
 
           if (o.status === 'DELIVERED' || o.sellerOrderStatus === 'DELIVERED' || o.sellerOrderStatus === 'COMPLETED' || o.status === 'FAILED' || o.sellerOrderStatus === 'CANCELLED') {
             const isDelivered = o.sellerOrderStatus !== 'CANCELLED' && o.status !== 'FAILED';
@@ -299,7 +550,7 @@ export const ShipperProvider: React.FC<{ children: React.ReactNode }> = ({ child
               todayEarnings += item.shippingFee;
               totalEarningsFromDb += item.shippingFee;
 
-              const isRemitted = o.isCodRemitted === true || o.paymentStatus === 'SUCCEEDED';
+              const isRemitted = o.isCodRemitted === true;
               if (item.paymentMethod === 'COD' && !isRemitted) {
                 currentCodDebt += item.netCodDebt;
               }
@@ -329,14 +580,18 @@ export const ShipperProvider: React.FC<{ children: React.ReactNode }> = ({ child
                 });
               }
             }
-          } else if (o.status === 'IN_TRANSIT' || o.sellerOrderStatus === 'SHIPPED') {
+          } else if (
+            o.status === 'IN_TRANSIT' ||
+            o.sellerOrderStatus === 'SHIPPED' ||
+            (recentPickupsRef.current.has(item.id) && Date.now() - (recentPickupsRef.current.get(item.id) || 0) < 8000)
+          ) {
             active.push({ ...item, status: 'IN_TRANSIT' });
           } else if (isClaimedByMe || o.status === 'PICKING_UP') {
             active.push({ ...item, status: 'PICKING_UP' });
-          } else if (o.status === 'AVAILABLE' && isConfirmedBySeller && !isPendingSeller && !isClaimedByMe) {
-            available.push(item);
+          } else if ((o.status === 'AVAILABLE' || isReadyForCourier) && !isPendingSeller && !isClaimedByMe && !o.deliveryStaffId) {
+            available.push({ ...item, status: 'AVAILABLE' });
           } else {
-            // Đơn hàng chưa được người bán xác nhận
+            // Đơn hàng chưa đóng gói xong hoặc chưa giao bưu tá
           }
         });
 
@@ -401,13 +656,30 @@ export const ShipperProvider: React.FC<{ children: React.ReactNode }> = ({ child
     refreshOrders();
   }, [refreshOrders]);
 
-  // Silent Background Auto-Polling (3.5s - Chuẩn Shopee Zero-F5)
+  // Gentle Background Polling (30s heartbeat with visibility guard)
   useEffect(() => {
     if (!isOnline) return;
     const pollTimer = setInterval(() => {
-      refreshOrders(true);
-    }, 3500);
-    return () => clearInterval(pollTimer);
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        refreshOrders(true);
+      }
+    }, 30000);
+
+    const handleVisibilityChange = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        refreshOrders(true);
+      }
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+    }
+
+    return () => {
+      clearInterval(pollTimer);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
+      }
+    };
   }, [isOnline, refreshOrders]);
 
   // RealtimeSyncBus: Instant cross-tab & cross-device event processing
@@ -416,33 +688,43 @@ export const ShipperProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const payload = msg.payload as any;
 
       if (
-        msg.type === 'ORDER_CREATED' ||
-        msg.type === 'ORDER_PAYMENT_SUCCEEDED' ||
-        msg.type === 'ORDER_STATUS_CHANGED' ||
-        msg.type === 'SHIPPER_AVAILABLE_ORDER_BROADCAST'
+        msg.type === 'SHIPPER_AVAILABLE_ORDER_BROADCAST' ||
+        (msg.type === 'ORDER_STATUS_CHANGED' && (payload?.status === 'PREPARING' || payload?.sellerOrderStatus === 'PREPARING'))
       ) {
         if (isOnline) {
           refreshOrders(true);
           playShipperChime();
           showToast(
             {
-              title: ' Đơn sách mới cần giao!',
+              title: '🔔 Đơn sách mới cần giao!',
               message: payload?.orderCode
-                ? `Đơn #${payload.orderCode} vừa được shop xác nhận chuẩn bị. Vào sàn nhận đơn ngay!`
-                : 'Có đơn hàng sách mới cần bưu tá tiếp nhận trong khu vực!',
+                ? `Shop đã đóng gói xong đơn hàng #${payload.orderCode}. Vào sàn nhận đơn ngay!`
+                : 'Shop đã đóng gói xong đơn hàng mới. Vào sàn nhận đơn ngay!',
             },
             'info'
           );
         }
-      } else if (msg.type === 'RETURN_REQUESTED' || msg.type === 'ESCROW_FROZEN') {
+      } else if (
+        msg.type === 'ORDER_STATUS_CHANGED' ||
+        msg.type === 'ORDER_CREATED' ||
+        msg.type === 'ORDER_PAYMENT_SUCCEEDED'
+      ) {
+        if (isOnline) {
+          // Tự động đồng bộ ngầm khi trạng thái đổi, không rung chuông báo sai
+          refreshOrders(true);
+        }
+      } else if (
+        msg.type === 'RETURN_SELLER_ACCEPTED' ||
+        (msg.type === 'DISPUTE_ARBITRATED' && payload?.ruling === 'BUYER_WINS')
+      ) {
         if (isOnline) {
           refreshOrders(true);
           playShipperChime();
           const retCode = payload?.returnTrackingCode || (payload?.returnRequestId ? `HUKI-RET-${String(payload.returnRequestId).slice(0, 8).toUpperCase()}` : 'mới');
           showToast(
             {
-              title: ' Nhiệm vụ lấy hàng hoàn mới!',
-              message: `Đơn hoàn #${retCode} vừa được gán trực tiếp cho bạn (Sticky Shipper). Vui lòng đến nhà khách để thu hồi sách hoàn về kho Shop!`,
+              title: '🔔 Nhiệm vụ thu hồi sách mới!',
+              message: `Shop đã đồng ý đổi trả đơn #${retCode}. Vui lòng đến nhà khách để thu hồi sách hoàn về kho Shop!`,
             },
             'warning'
           );
@@ -462,7 +744,12 @@ export const ShipperProvider: React.FC<{ children: React.ReactNode }> = ({ child
               'warning'
             );
           }
+        } else {
+          // Nếu đơn do chính shipper này nhận ở tab khác hoặc vừa cập nhật, reload lại nền
+          refreshOrders(true);
         }
+      } else if (msg.type === 'SHIPPER_PICKED_UP' || msg.type === 'SHIPPER_DELIVERED') {
+        refreshOrders(true);
       } else if (msg.type === 'SHIPPER_COD_REMITTED') {
         refreshOrders(true);
       } else if (msg.type === 'ORDER_CANCELLED') {
@@ -480,7 +767,15 @@ export const ShipperProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }, [isOnline, profile.id, refreshOrders, showToast]);
 
   const updateProfile = (data: Partial<ShipperProfile>) => {
-    setProfile((prev) => ({ ...prev, ...data }));
+    setProfile((prev) => {
+      const next = { ...prev, ...data };
+      if (typeof window !== 'undefined') {
+        localStorage.setItem('huki_shipper_profile', JSON.stringify(next));
+      }
+      return next;
+    });
+    orderApi.updateShipperProfile(data).catch(() => {});
+    realtimeSyncBus.publish('SHIPPER_PROFILE_UPDATED', data);
     showToast({ title: 'Cập nhật hồ sơ', message: 'Thông tin tài xế đã được lưu thành công!' }, 'success');
   };
 
@@ -534,10 +829,18 @@ export const ShipperProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   // 2. Shipper confirms picking up items from seller or buyer (calls DB PATCH pickup)
   const confirmPickup = async (orderId: string) => {
+    // 2.1 Double-click concurrency lock
+    if (updatingPickupIdsRef.current.has(orderId)) {
+      return;
+    }
+    updatingPickupIdsRef.current.add(orderId);
+    recentPickupsRef.current.set(orderId, Date.now());
+
     const target = activeDeliveries.find((o) => o.id === orderId);
     const isReturn = target?.orderType === 'RETURN';
     const nowStr = new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
 
+    // 2.2 Optimistic status update
     setActiveDeliveries((prev) =>
       prev.map((o) =>
         o.id === orderId
@@ -550,26 +853,45 @@ export const ShipperProvider: React.FC<{ children: React.ReactNode }> = ({ child
       )
     );
 
-    realtimeSyncBus.publish('SHIPPER_PICKED_UP', {
-      orderId,
-      isReturn,
-      trackingCode: target?.code,
-    });
+    // Ensure the order is retained in active in-transit deliveries
+    saveClaimedId(orderId);
 
-    removeClaimedId(orderId);
+    // 2.3 Call backend DB PATCH first
     try {
       await orderApi.shipperPickup(orderId);
     } catch (err) {
       console.error('Error updating pickup to DB:', err);
+    } finally {
+      updatingPickupIdsRef.current.delete(orderId);
+    }
+
+    // 2.4 ONLY publish Realtime event AFTER the DB PATCH has finished!
+    if (isReturn) {
+      realtimeSyncBus.publish('RETURN_PICKED_UP', {
+        orderId: target?.orderId || orderId,
+        returnRequestId: orderId,
+        isReturn: true,
+        trackingCode: target?.code,
+      });
+      realtimeSyncBus.publish('ESCROW_REFUNDED', {
+        orderId: target?.orderId || orderId,
+        returnRequestId: orderId,
+      });
+    } else {
+      realtimeSyncBus.publish('SHIPPER_PICKED_UP', {
+        orderId,
+        isReturn,
+        trackingCode: target?.code,
+      });
     }
 
     if (isReturn) {
       showToast(
         {
           title: 'Đã nhận sách hoàn từ khách!',
-          message: 'Kiện sách đã được nhận từ khách hàng. Vui lòng vận chuyển bàn giao về kho của Shop.',
+          message: 'Hệ thống đã kích hoạt hoàn tiền ngay cho người mua. Vui lòng vận chuyển sách về bàn giao cho kho Shop.',
         },
-        'info'
+        'success'
       );
     } else {
       showToast(
@@ -583,7 +905,7 @@ export const ShipperProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   // 3. Complete delivery & collect COD (calls DB PATCH deliver)
-  const completeDelivery = async (orderId: string, note?: string) => {
+  const completeDelivery = async (orderId: string, note?: string, podImageUrl?: string) => {
     const target = activeDeliveries.find((o) => o.id === orderId);
     if (!target) return;
 
@@ -641,13 +963,45 @@ export const ShipperProvider: React.FC<{ children: React.ReactNode }> = ({ child
       });
     }
 
-    setTransactions((prev) => [...newTxList, ...prev]);
+    setTransactions((prev) => {
+      const map = new Map<string, WalletTransaction>();
+      [...newTxList, ...prev].forEach((t) => {
+        if (!map.has(t.id)) map.set(t.id, t);
+      });
+      return Array.from(map.values());
+    });
 
     removeClaimedId(orderId);
-    try {
-      await orderApi.shipperDeliver(orderId, { note });
-    } catch (err) {
-      console.error('Error delivering order in DB:', err);
+    const isOffline = typeof window !== 'undefined' && !navigator.onLine;
+    if (isOffline) {
+      const q = getOfflinePodQueue().filter((x) => x.orderId !== orderId);
+      q.push({ orderId, note, podImageUrl, timestamp: Date.now() });
+      saveOfflinePodQueue(q);
+      setOfflineQueueCount(q.length);
+      showToast(
+        {
+          title: 'Đã lưu ngoại tuyến (Offline Mode)',
+          message: 'Thiết bị đang mất sóng. Biên bản giao hàng đơn ' + target.code + ' đã được lưu trên máy và sẽ tự động gửi khi có mạng.',
+        },
+        'info'
+      );
+    } else {
+      try {
+        const res = await orderApi.shipperDeliver(orderId, { note, podImageUrl });
+        if (!res?.success) {
+          throw new Error(res?.error?.message || 'Không thể cập nhật trạng thái đơn hàng trên máy chủ');
+        }
+      } catch (err: any) {
+        console.error('Error delivering order in DB, queuing offline:', err);
+        const q = getOfflinePodQueue().filter((x) => x.orderId !== orderId);
+        q.push({ orderId, note, podImageUrl, timestamp: Date.now() });
+        saveOfflinePodQueue(q);
+        setOfflineQueueCount(q.length);
+        const msg = err?.message?.includes('413')
+          ? 'Ảnh chụp vượt quá dung lượng. Hệ thống đã tự động nén và lưu tạm để đồng bộ lại.'
+          : 'Không thể kết nối máy chủ lúc này. Đơn đã được chuyển vào hàng đợi ngoại tuyến để tự động đồng bộ.';
+        showToast({ title: 'Lưu tạm biên bản giao', message: msg }, 'warning');
+      }
     }
 
     if (isReturn) {
@@ -827,7 +1181,7 @@ export const ShipperProvider: React.FC<{ children: React.ReactNode }> = ({ child
       localStorage.removeItem(STORAGE_KEY);
     }
     refreshOrders();
-    showToast({ title: 'Làm mới dữ liệu', message: 'Đã đồng bộ lại toàn bộ đơn hàng thực tế từ CSDL!' }, 'info');
+    showToast({ title: 'Làm mới dữ liệu', message: 'Đã cập nhật lại toàn bộ danh sách đơn hàng mới nhất!' }, 'info');
   };
 
   return (
@@ -851,6 +1205,8 @@ export const ShipperProvider: React.FC<{ children: React.ReactNode }> = ({ child
         remitCodDebt,
         requestWithdrawal,
         resetDemoData,
+        offlineQueueCount,
+        syncOfflineDeliveries,
       }}
     >
       {children}

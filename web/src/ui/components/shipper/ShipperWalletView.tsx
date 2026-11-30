@@ -3,6 +3,7 @@
 import React, { useState, useMemo } from 'react';
 import Link from 'next/link';
 import { useShipper, WalletTransaction } from '@/ui/context/ShipperContext';
+import { useToast } from '@/ui/context/ToastContext';
 import {
   DataTableFilterBar,
   DataTableBulkActionBar,
@@ -13,6 +14,7 @@ import {
 import GroupedDataTable, { Column, StandardPaginationBar } from '../common/GroupedDataTable';
 
 export default function ShipperWalletView() {
+  const { showToast } = useToast();
   const { wallet, transactions, requestWithdrawal } = useShipper();
 
   const [withdrawOpen, setWithdrawOpen] = useState(false);
@@ -37,8 +39,28 @@ export default function ShipperWalletView() {
   const [selectedIds, setSelectedIds] = useState<Record<string, boolean>>({});
   const [bulkLoading, setBulkLoading] = useState(false);
 
+  // SH-005: Deduplicate transaction IDs to prevent duplicate keys across pagination
+  const deduplicatedTransactions = useMemo(() => {
+    const seen = new Set<string>();
+    const result: typeof transactions = [];
+    transactions.forEach((tx, idx) => {
+      const uniqueId = tx.id || `tx-fallback-${idx}`;
+      if (!seen.has(uniqueId)) {
+        seen.add(uniqueId);
+        result.push({ ...tx, id: uniqueId });
+      } else {
+        const altId = `${uniqueId}-p${idx}`;
+        if (!seen.has(altId)) {
+          seen.add(altId);
+          result.push({ ...tx, id: altId });
+        }
+      }
+    });
+    return result;
+  }, [transactions]);
+
   const filteredTransactions = useMemo(() => {
-    return transactions.filter((tx) => {
+    return deduplicatedTransactions.filter((tx) => {
       if (activeTab !== 'ALL' && tx.type !== activeTab) return false;
       if (!matchesDateFilter(tx.createdAt, dateFilter)) return false;
       if (searchQuery.trim()) {
@@ -52,7 +74,7 @@ export default function ShipperWalletView() {
       }
       return true;
     });
-  }, [transactions, activeTab, dateFilter, searchQuery]);
+  }, [deduplicatedTransactions, activeTab, dateFilter, searchQuery]);
 
   // Double-Lock slicing
   const paginatedTransactions = useMemo(() => {
@@ -99,7 +121,7 @@ export default function ShipperWalletView() {
     setBulkLoading(true);
     try {
       if (action === 'EXPORT_EXCEL') {
-        alert(`Đã xuất sao kê ${selectedCount} giao dịch sang Excel thành công!`);
+        showToast(`Đã xuất sao kê ${selectedCount} giao dịch sang Excel thành công!`, 'success');
       } else if (action === 'PRINT_REPORTS') {
         window.print();
       }
@@ -284,10 +306,16 @@ export default function ShipperWalletView() {
             </div>
 
             <div>
-              <span className="text-xs text-gray-500 block">Tiền mặt COD tạm giữ cần nộp (đã trừ cước):</span>
-              <strong className={`text-3xl font-black block tracking-tight mt-0.5 ${wallet.codDebt > 0 ? 'text-amber-700' : 'text-gray-800'}`}>
-                {wallet.codDebt.toLocaleString('vi-VN')}đ
-              </strong>
+              <span className="text-xs text-gray-500 block mb-1">Tiền mặt COD tạm giữ cần nộp (đã trừ cước):</span>
+              {wallet.codDebt > 0 ? (
+                <div className="inline-block font-mono text-2xl sm:text-3xl font-black text-rose-700 bg-rose-50 px-3.5 py-1.5 rounded-xl border border-rose-200 shadow-2xs">
+                  {wallet.codDebt.toLocaleString('vi-VN')}đ
+                </div>
+              ) : (
+                <strong className="text-3xl font-black text-slate-800 block tracking-tight">
+                  0đ
+                </strong>
+              )}
             </div>
 
             <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200/80 text-[11px] text-amber-950 space-y-1">

@@ -11,6 +11,7 @@ import {
   IsUrl,
   IsUUID,
   Length,
+  Matches,
   Max,
   Min,
 } from "class-validator";
@@ -39,6 +40,18 @@ export class ReviewListQueryDto {
   rating?: number;
 }
 
+export class SellerReviewListQueryDto extends ReviewListQueryDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  targetType?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  search?: string;
+}
+
 export class ReviewContentDto {
   @ApiProperty({ minimum: 1, maximum: 5 })
   @Type(() => Number)
@@ -61,7 +74,8 @@ export class ReviewContentDto {
   @IsOptional()
   @IsArray()
   @ArrayMaxSize(5)
-  @IsUrl({ require_protocol: true }, { each: true })
+  @IsString({ each: true })
+  @Matches(/^(https?:\/\/|data:image\/)/i, { each: true })
   images?: string[];
 }
 
@@ -92,6 +106,7 @@ export class ReviewIdParamDto {
 }
 
 export class ReviewTargetParamDto {
-  @IsUUID()
+  @IsString()
+  @Length(1, 128)
   id!: string;
 }

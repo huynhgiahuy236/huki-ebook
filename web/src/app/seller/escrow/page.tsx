@@ -3,13 +3,21 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import Link from 'next/link';
 import { useAuth } from '@/ui/context/AuthContext';
-import { walletApi, type SellerEscrowItem } from '@/ui/api/walletApi';
+import {
+  walletApi,
+  payoutApi,
+  type SellerEscrowItem,
+  type WalletData,
+  type PayoutRequestItem,
+} from '@/ui/api/walletApi';
+import { businessApi } from '@/ui/api/businessApi';
 import EscrowTableBadge from '@/ui/components/seller/EscrowTableBadge';
 import GroupedDataTable, { Column } from '@/ui/components/common/GroupedDataTable';
 import { realtimeSyncBus } from '@/ui/services/realtimeSyncBus';
 import { useToast } from '@/ui/context/ToastContext';
 
 import { calculateSellerFinancials, formatVND } from '@/ui/utils/sellerFinanceEngine';
+import { ESCROW_CONFIG } from '@/ui/constants/escrowConfig';
 import {
   DataTableFilterBar,
   DateFilterValue,
@@ -60,14 +68,25 @@ function formatVietnamDateTime(dateStr?: string | null): string {
 export default function SellerEscrowPage() {
   const { user } = useAuth();
   const { showToast } = useToast();
-  const storeId = (user as any)?.business?.id || (user as any)?.storeId || '501ece69-23b9-4126-9b5e-e3dc206d0c20';
+  const [businessDetail, setBusinessDetail] = useState<any>(null);
+  const [wallet, setWallet] = useState<WalletData | null>(null);
+  const [payouts, setPayouts] = useState<PayoutRequestItem[]>([]);
+
+  const activeBusinessId = (user as any)?.businessId || (user as any)?.business?.id;
+  const storeId =
+    businessDetail?.stores?.[0]?.id ||
+    (user?.business as any)?.stores?.[0]?.id ||
+    (user as any)?.storeId ||
+    user?.business?.id ||
+    activeBusinessId ||
+    '501ece69-23b9-4126-9b5e-e3dc206d0c20';
+
   const [escrowItems, setEscrowItems] = useState<SellerEscrowItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
 
   // Filters
   const [activeStatusTab, setActiveStatusTab] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
-  const [formatFilter, setFormatFilter] = useState<'ALL' | 'PHYSICAL' | 'DIGITAL'>('ALL');
   const [paymentFilter, setPaymentFilter] = useState<'ALL' | 'COD' | 'PAYOS'>('ALL');
   const [dateFilter, setDateFilter] = useState<DateFilterValue>({ mode: 'ALL_TIME' });
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -91,34 +110,70 @@ export default function SellerEscrowPage() {
   const fetchEscrowItems = useCallback(async (isSilent?: boolean) => {
     if (!isSilent) setIsLoading(true);
     try {
-      const res = await walletApi.getSellerEscrowItems();
-      if (res.success && Array.isArray(res.data)) {
-        setEscrowItems(res.data);
+      const escrowPromise = walletApi.getSellerEscrowItems().catch(() => ({ success: false, data: [] }));
+      const bizPromise = !businessDetail ? businessApi.getMyBusiness().catch(() => null) : Promise.resolve(null);
+
+      const [escrowRes, bizRes] = await Promise.all([escrowPromise, bizPromise]);
+      if (escrowRes?.success && Array.isArray(escrowRes.data)) {
+        setEscrowItems(escrowRes.data);
+      }
+
+      let currentStoreId = storeId;
+      if (bizRes?.success && bizRes.data) {
+        const b = (bizRes.data as any)?.data || bizRes.data;
+        setBusinessDetail(b);
+        currentStoreId = b?.stores?.[0]?.id || currentStoreId;
+      }
+
+      if (currentStoreId) {
+        const [walletRes, payoutsRes] = await Promise.all([
+          walletApi.getStoreWallet(currentStoreId).catch(() => null),
+          payoutApi.getStorePayoutRequests(currentStoreId, { limit: 100 }).catch(() => null),
+        ]);
+        if (walletRes?.success && walletRes.data) {
+          setWallet(walletRes.data);
+        }
+        if (payoutsRes?.success && payoutsRes.data?.items) {
+          setPayouts(payoutsRes.data.items);
+        }
       }
     } catch (err) {
-      console.warn('Lỗi tải danh sách tiền đang treo:', err);
+      console.warn('Lỗi tải dữ liệu tài chính:', err);
     } finally {
       if (!isSilent) setIsLoading(false);
     }
-  }, []);
+  }, [businessDetail, storeId]);
 
   useEffect(() => {
     fetchEscrowItems();
   }, [fetchEscrowItems]);
 
-  // Silent Background Auto-Polling (3.5s - Chuẩn Shopee Zero-F5) & RealtimeSyncBus
+  // Gentle Fallback Polling (30s heartbeat with visibility guard) & RealtimeSyncBus
   useEffect(() => {
     const pollTimer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
       fetchEscrowItems(true);
-    }, 3500);
+    }, 30000);
+
+    const handleVisibilityChange = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        fetchEscrowItems(true);
+      }
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+    }
 
     const unsubscribe = realtimeSyncBus.subscribe((msg) => {
       const payload = msg.payload as any;
       const isCurrentStore = !payload?.storeId || payload.storeId === storeId;
 
-      if ((msg.type === 'ORDER_CREATED' || msg.type === 'ORDER_PAYMENT_SUCCEEDED') && isCurrentStore) {
+      if (msg.type === 'ORDER_PAYMENT_SUCCEEDED' && isCurrentStore) {
         fetchEscrowItems(true);
-        showToast?.('Khách vừa thanh toán đơn hàng mới! Tiền đã nổ vào mục Tiền Ký Quỹ Đang Giữ.', 'success');
+        showToast?.('Khách đã thanh toán đơn hàng mới! Tiền đã nổ vào mục Tiền Ký Quỹ Đang Giữ.', 'success');
+      } else if (msg.type === 'ORDER_CREATED' && isCurrentStore && payload?.paymentMethod === 'COD') {
+        fetchEscrowItems(true);
+        showToast?.('Đơn hàng COD mới đã được tạo và chờ giao hàng!', 'info');
       } else if ((msg.type === 'ESCROW_RELEASED' || msg.type === 'WALLET_BALANCE_UPDATED') && isCurrentStore) {
         fetchEscrowItems(true);
         showToast?.('Tiền hàng đã hoàn tất đổi trả và giải ngân thành công!', 'info');
@@ -127,6 +182,9 @@ export default function SellerEscrowPage() {
 
     return () => {
       clearInterval(pollTimer);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
+      }
       unsubscribe();
     };
   }, [storeId, fetchEscrowItems, showToast]);
@@ -144,7 +202,7 @@ export default function SellerEscrowPage() {
     );
 
     showToast?.(
-      `Đơn #${item.orderCode} đã hoàn tất 2 phút đổi trả! Tiền đã được giải ngân sang Số Dư Khả Dụng!`,
+      `Đơn #${item.orderCode} đã hoàn tất ${ESCROW_CONFIG.DURATION_LABEL} đổi trả! Tiền đã được giải ngân sang Số Dư Khả Dụng!`,
       'success'
     );
 
@@ -153,37 +211,51 @@ export default function SellerEscrowPage() {
 
   // Comprehensive stats (Excluding cancelled orders) via Centralized Engine
   const stats = useMemo(() => {
-    return calculateSellerFinancials({ escrowItems });
-  }, [escrowItems]);
+    return calculateSellerFinancials({
+      escrowItems,
+      wallet,
+      payouts,
+      platformFeeRate: 0.05,
+    });
+  }, [escrowItems, wallet, payouts]);
 
-  // Filtering Logic
+  // Filtering Logic: 100% Orthogonal
   const filteredItems = useMemo(() => {
     return escrowItems.filter((it) => {
-      // Exclude CANCELLED orders
-      if (it.orderStatus === 'CANCELLED' || (it as any).status === 'CANCELLED') {
-        return false;
+      const isCancelled =
+        it.orderStatus === 'CANCELLED' ||
+        (it as any).status === 'CANCELLED' ||
+        it.escrowStatus === ('CANCELLED' as any);
+
+      const isDelivered =
+        it.orderStatus === 'DELIVERED' ||
+        it.orderStatus === 'COMPLETED' ||
+        Boolean(it.deliveredAt);
+
+      // 1. Status Filter (Financial lifecycle)
+      if (activeStatusTab === 'CANCELLED') {
+        if (!isCancelled) return false;
+      } else if (activeStatusTab === 'IN_TRANSIT') {
+        if (isCancelled) return false;
+        const isInTransit = it.escrowStatus === 'PENDING_PAYMENT' || (!isDelivered && it.escrowStatus === 'HOLDING');
+        if (!isInTransit) return false;
+      } else if (activeStatusTab === 'HOLDING') {
+        if (isCancelled) return false;
+        if (it.escrowStatus !== 'HOLDING' || !isDelivered) return false;
+      } else if (activeStatusTab !== 'ALL') {
+        if (isCancelled || it.escrowStatus !== activeStatusTab) return false;
       }
 
-      // 1. Status Filter
-      if (activeStatusTab !== 'ALL' && it.escrowStatus !== activeStatusTab) {
-        return false;
-      }
-
-      // 2. Format Filter
-      const isDigital = it.format === 'DIGITAL' || it.bookTitle?.toLowerCase().includes('ebook');
-      if (formatFilter === 'DIGITAL' && !isDigital) return false;
-      if (formatFilter === 'PHYSICAL' && isDigital) return false;
-
-      // 3. Payment Filter
+      // 2. Payment Method Filter
       if (paymentFilter === 'COD' && it.paymentMethod !== 'COD') return false;
       if (paymentFilter === 'PAYOS' && it.paymentMethod === 'COD') return false;
 
-      // 4. Date Filter (Split Presets + Specific Dates)
+      // 3. Date Filter
       if (!matchesDateFilter(it.orderCreatedAt, dateFilter)) {
         return false;
       }
 
-      // 5. Search query
+      // 4. Search query
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase().trim();
         const matchCode = it.orderCode?.toLowerCase().includes(q) || it.orderId?.toLowerCase().includes(q);
@@ -197,7 +269,23 @@ export default function SellerEscrowPage() {
 
       return true;
     });
-  }, [escrowItems, activeStatusTab, formatFilter, paymentFilter, dateFilter, searchQuery]);
+  }, [escrowItems, activeStatusTab, paymentFilter, dateFilter, searchQuery]);
+
+  // Status Tabs
+  const statusTabs = useMemo(() => {
+    const cancelledCount = escrowItems.filter(
+      (it) => it.orderStatus === 'CANCELLED' || (it as any).status === 'CANCELLED' || it.escrowStatus === ('CANCELLED' as any)
+    ).length;
+
+    return [
+      { key: 'ALL', label: 'Tất Cả', count: stats.totalCount },
+      { key: 'IN_TRANSIT', label: 'Đang Vận Chuyển', count: stats.inTransitCount },
+      { key: 'HOLDING', label: `Bảo Chứng Đổi Trả (${ESCROW_CONFIG.DURATION_LABEL})`, count: stats.holdingCount },
+      { key: 'RELEASED', label: 'Đã Giải Ngân Vào Ví', count: stats.releasedCount },
+      { key: 'FROZEN', label: 'Đóng Băng Tranh Chấp', count: stats.frozenCount },
+      { key: 'CANCELLED', label: 'Đã Hủy', count: cancelledCount },
+    ];
+  }, [stats, escrowItems]);
 
   const toggleSelectAll = () => {
     if (selectedIds.length === filteredItems.length) {
@@ -289,7 +377,7 @@ export default function SellerEscrowPage() {
   // Reset page when filter changes
   useEffect(() => {
     setCurrentPage(1);
-  }, [activeStatusTab, searchQuery, formatFilter, paymentFilter, dateFilter, pageSize]);
+  }, [activeStatusTab, searchQuery, paymentFilter, dateFilter, pageSize]);
 
   // Export CSV
   const handleExportCSV = () => {
@@ -366,10 +454,11 @@ export default function SellerEscrowPage() {
       },
       {
         key: 'product',
-        title: 'Sách & Phân Loại',
-        minWidth: 240,
+        title: 'Sách & Chi Tiết',
+        minWidth: 260,
         render: (_val, it) => {
           const isDigital = it.format === 'DIGITAL' || it.bookTitle?.toLowerCase().includes('ebook');
+          const isCod = it.paymentMethod === 'COD';
           return (
             <div className="flex items-center gap-2.5 py-1">
               {it.coverUrl ? (
@@ -390,17 +479,14 @@ export default function SellerEscrowPage() {
                 >
                   {it.bookTitle}
                 </span>
-                <div className="flex items-center gap-1.5 mt-0.5">
-                  <span className={`px-1.5 py-0.2 rounded text-[10px] font-bold border ${
-                    isDigital
-                      ? 'bg-purple-50 text-purple-700 border-purple-200'
-                      : 'bg-amber-50 text-amber-700 border-amber-200'
-                  }`}>
-                    {isDigital ? 'Ebook' : 'Sách In'}
+                <div className="flex items-center gap-1.5 mt-0.5 text-[11px] text-slate-500">
+                  <span className="font-mono">SL: {it.quantity || 1}</span>
+                  <span className="text-slate-300">•</span>
+                  <span className="font-semibold text-slate-600">
+                    {isCod ? 'Tiền mặt (COD)' : 'Chuyển khoản VietQR'}
                   </span>
-                  <span className="text-[11px] text-slate-500 font-mono">
-                    SL: {it.quantity || 1}
-                  </span>
+                  <span className="text-slate-300">•</span>
+                  <span>{isDigital ? 'Ebook' : 'Sách in'}</span>
                 </div>
               </div>
             </div>
@@ -410,30 +496,28 @@ export default function SellerEscrowPage() {
       {
         key: 'financials',
         title: 'Doanh Thu & Thực Nhận',
-        width: 200,
+        width: 180,
+        align: 'right',
         render: (_val, it) => (
-          <div className="py-1 text-xs">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-slate-500 text-[11px]">Tiền hàng:</span>
-              <span className="font-mono text-slate-800 font-semibold">{formatVND(it.subtotal)}</span>
-            </div>
-            <div className="flex items-center justify-between gap-2 text-[10.5px]">
-              <span className="text-slate-400">Phí sàn (5%):</span>
-              <span className="font-mono text-rose-600">-{formatVND(it.platformFee)}</span>
-            </div>
-            <div className="flex items-center justify-between gap-2 pt-0.5 border-t border-slate-100 mt-0.5">
-              <span className="text-emerald-800 font-semibold text-[11px]">Thực nhận:</span>
-              <span className="font-mono text-[#00875A] font-bold text-xs">+{formatVND(it.sellerNet)}</span>
-            </div>
+          <div className="py-1 text-right flex flex-col items-end">
+            <span className="font-mono text-xs font-bold text-[#00875A] block leading-tight">
+              +{formatVND(it.sellerNet)}
+            </span>
+            <span
+              className="text-[11px] text-slate-400 font-mono block mt-0.5"
+              title={`Doanh thu gốc: ${formatVND(it.subtotal)} | Phí sàn (5%): -${formatVND(it.platformFee)}`}
+            >
+              Giá bán: {formatVND(it.subtotal)}
+            </span>
           </div>
         ),
       },
       {
         key: 'status',
         title: 'Trạng Thái Ký Quỹ',
-        width: 170,
+        width: 175,
         align: 'center',
-        render: (_val, it) => <EscrowTableBadge item={it} />,
+        render: (_val, it) => <EscrowTableBadge item={it} onAutoRelease={handleAutoReleaseItem} />,
       },
       {
         key: 'actions',
@@ -519,7 +603,7 @@ export default function SellerEscrowPage() {
                 {it.escrowStatus === 'RELEASED'
                   ? 'Đã hoàn tất đối soát & giải ngân vào số dư khả dụng của gian hàng.'
                   : it.escrowStatus === 'HOLDING'
-                  ? 'Đang trong thời hạn bảo chứng test đổi trả 2 phút.'
+                  ? `Đang trong thời hạn bảo chứng đổi trả (${ESCROW_CONFIG.DURATION_LABEL}).`
                   : it.escrowStatus === 'PENDING_PAYMENT'
                   ? 'Kiện hàng đang vận chuyển, chờ bưu tá thu tiền COD.'
                   : 'Đang tạm khóa do có khiếu nại phát sinh.'}
@@ -596,7 +680,7 @@ export default function SellerEscrowPage() {
           <div className="mt-3">
             <div className="text-2xl font-black text-amber-700">{formatVND(stats.totalEscrowHolding)}</div>
             <div className="text-xs text-amber-900 mt-1">
-              Gồm {stats.pendingCount + stats.holdingCount + stats.frozenCount} món sách đang chờ giải ngân
+              Gồm {stats.inTransitCount + stats.holdingCount + stats.frozenCount} đơn hàng đang chờ giải ngân
             </div>
           </div>
           <div className="mt-3 pt-3 border-t border-amber-100 flex items-center justify-between text-[11px] text-amber-800">
@@ -605,33 +689,33 @@ export default function SellerEscrowPage() {
           </div>
         </div>
 
-        {/* Card 2: Chờ Shipper Giao & Thu COD */}
+        {/* Card 2: Tiền Đang Vận Chuyển */}
         <div className="bg-white rounded-2xl border border-blue-100 p-5 shadow-xs relative overflow-hidden">
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold text-blue-800 uppercase tracking-wider">
-              Chờ Thu COD (Đang Vận Chuyển)
+              Tiền Đang Vận Chuyển
             </span>
             <span className="p-2 rounded-xl bg-blue-50 text-blue-600">
               <span className="material-symbols-outlined text-[20px]">local_shipping</span>
             </span>
           </div>
           <div className="mt-3">
-            <div className="text-2xl font-black text-blue-700">{formatVND(stats.pendingAmount)}</div>
+            <div className="text-2xl font-black text-blue-700">{formatVND(stats.inTransitAmount)}</div>
             <div className="text-xs text-blue-600 mt-1">
-              {stats.pendingCount} món đang giao tận nơi
+              {stats.inTransitCount} đơn đang trên đường giao khách
             </div>
           </div>
           <div className="mt-3 pt-3 border-t border-gray-100 flex items-center justify-between text-[11px] text-gray-500">
-            <span>Tiền mặt bưu tá thu</span>
-            <span className="font-semibold">Sẽ nộp về sàn</span>
+            <span>Bưu tá đang giao</span>
+            <span className="font-semibold">Cả COD &amp; Chuyển khoản</span>
           </div>
         </div>
 
-        {/* Card 3: Đang Trong Hạn 2 Phút Test Đổi Trả */}
+        {/* Card 3: Đang Trong Hạn Bảo Chứng Đổi Trả */}
         <div className="bg-white rounded-2xl border border-purple-100 p-5 shadow-xs relative overflow-hidden">
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold text-purple-800 uppercase tracking-wider">
-              Đang Đếm Ngược Đổi Trả (2 phút)
+              Bảo Chứng Đổi Trả ({ESCROW_CONFIG.DURATION_LABEL})
             </span>
             <span className="p-2 rounded-xl bg-purple-50 text-purple-600">
               <span className="material-symbols-outlined text-[20px]">timer</span>
@@ -640,41 +724,51 @@ export default function SellerEscrowPage() {
           <div className="mt-3">
             <div className="text-2xl font-black text-purple-700">{formatVND(stats.holdingAmount)}</div>
             <div className="text-xs text-purple-600 mt-1">
-              {stats.holdingCount} món đã giao / khách đã thanh toán
+              {stats.holdingCount} đơn khách đã nhận / đang bảo chứng
             </div>
           </div>
           <div className="mt-3 pt-3 border-t border-gray-100 flex items-center justify-between text-[11px] text-gray-500">
-            <span>Hết 2 phút → Vào ví ngay</span>
+            <span>Hết {ESCROW_CONFIG.DURATION_LABEL} → Vào ví ngay</span>
             <span className="font-bold text-emerald-600">Auto Release</span>
           </div>
         </div>
 
-        {/* Card 4: Đã Giải Ngân Thành Công */}
+        {/* Card 4: Số Dư Khả Dụng Rút Tiền */}
         <div className="bg-white rounded-2xl border border-emerald-100 p-5 shadow-xs relative overflow-hidden">
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold text-emerald-800 uppercase tracking-wider">
-              Đã Giải Ngân Sang Ví
+              Số Dư Khả Dụng (Ví Shop)
             </span>
             <span className="p-2 rounded-xl bg-emerald-50 text-emerald-600">
-              <span className="material-symbols-outlined text-[20px]">check_circle</span>
+              <span className="material-symbols-outlined text-[20px]">account_balance_wallet</span>
             </span>
           </div>
           <div className="mt-3">
-            <div className="text-2xl font-black text-emerald-700">{formatVND(stats.releasedAmount)}</div>
+            <div className="text-2xl font-black text-emerald-700">{formatVND(stats.availableBalance)}</div>
             <div className="text-xs text-emerald-600 mt-1">
-              {stats.releasedCount} món đã hoàn tất &amp; vào số dư
+              {stats.availableBalance > 0
+                ? 'Có thể tạo lệnh rút tiền về STK ngay'
+                : 'Đã rút hết về STK ngân hàng (Số dư ví: 0 ₫)'}
             </div>
           </div>
           <div className="mt-3 pt-3 border-t border-gray-100 flex items-center justify-between text-[11px] text-gray-500">
-            <span>Sẵn sàng rút về STK</span>
-            <Link href="/seller/finance" className="font-bold text-emerald-700 hover:underline">
-              Rút tiền ngay →
-            </Link>
+            <span title="Toàn bộ doanh thu tích lũy đã qua giai đoạn ký quỹ và vào ví">
+              Tổng đã giải ngân: <strong className="text-gray-700">{formatVND(stats.totalReleasedAmount)}</strong>
+            </span>
+            {stats.availableBalance > 0 ? (
+              <Link href="/seller/finance" className="font-bold text-emerald-700 hover:underline">
+                Rút tiền ngay →
+              </Link>
+            ) : (
+              <Link href="/seller/finance" className="text-slate-500 font-semibold hover:text-[#00875A] transition-colors">
+                Lịch sử ví &amp; lệnh rút →
+              </Link>
+            )}
           </div>
         </div>
       </div>
 
-      {/* 3. RICH FILTER & SEARCH TOOLBAR WITH SPLIT DATE FILTER AND BULK ACTIONS */}
+      {/* 3. RICH FILTER & SEARCH TOOLBAR */}
       <DataTableFilterBar
         searchPlaceholder="Tìm mã đơn, tên sách, tên khách, SĐT..."
         searchQuery={searchQuery}
@@ -683,13 +777,7 @@ export default function SellerEscrowPage() {
           setCurrentPage(1);
         }}
         className="bg-white dark:bg-neutral-900 p-3.5 rounded-2xl border border-slate-200/80 dark:border-neutral-800 shadow-2xs"
-        tabs={[
-          { key: 'ALL', label: 'Tất Cả', count: stats.totalCount },
-          { key: 'PENDING_PAYMENT', label: 'Chờ Thu COD', count: stats.pendingCount },
-          { key: 'HOLDING', label: 'Đang Ký Quỹ Đếm Ngược', count: stats.holdingCount },
-          { key: 'RELEASED', label: 'Đã Giải Ngân', count: stats.releasedCount },
-          { key: 'FROZEN', label: 'Đóng Băng', count: stats.frozenCount },
-        ]}
+        tabs={statusTabs}
         activeTab={activeStatusTab}
         onTabChange={(tab: string) => {
           setActiveStatusTab(tab);
@@ -697,18 +785,6 @@ export default function SellerEscrowPage() {
         }}
         extraFilters={
           <div className="flex items-center gap-2">
-            <select
-              value={formatFilter}
-              onChange={(e) => {
-                setFormatFilter(e.target.value as any);
-                setCurrentPage(1);
-              }}
-              className="h-9 px-3 rounded-xl text-xs font-semibold border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-neutral-800 dark:text-neutral-200 hover:border-neutral-300 focus:outline-hidden focus:ring-1 focus:ring-primary cursor-pointer"
-            >
-              <option value="ALL">Tất Cả Định Dạng</option>
-              <option value="PHYSICAL">Sách Giấy Vật Lý</option>
-              <option value="DIGITAL">Sách Điện Tử (Ebook)</option>
-            </select>
             <select
               value={paymentFilter}
               onChange={(e) => {
@@ -718,8 +794,8 @@ export default function SellerEscrowPage() {
               className="h-9 px-3 rounded-xl text-xs font-semibold border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-neutral-800 dark:text-neutral-200 hover:border-neutral-300 focus:outline-hidden focus:ring-1 focus:ring-primary cursor-pointer"
             >
               <option value="ALL">Mọi Phương Thức TT</option>
-              <option value="COD">Tiền Mặt COD</option>
-              <option value="PAYOS">PayOS / VietQR</option>
+              <option value="COD">Tiền Mặt (COD)</option>
+              <option value="PAYOS">Chuyển Khoản (PayOS/VietQR)</option>
             </select>
           </div>
         }
@@ -737,34 +813,44 @@ export default function SellerEscrowPage() {
         itemName="món ký quỹ"
       />
 
-      {/* 4. MAIN ESCROW DATA TABLE CHUẨN HÓA GROUPED DATA TABLE */}
-      <GroupedDataTable<SellerEscrowItem>
-        columns={escrowColumns}
-        data={paginatedItems}
-        keyField="id"
-        loading={isLoading}
-        selectable={true}
-        selectedRowKeys={selectedIds}
-        onSelectionChange={(keys) => setSelectedIds(keys as string[])}
-        expandable={true}
-        expandedRowRender={renderExpandedEscrowDetail}
-        emptyTitle="Không tìm thấy món hàng ký quỹ nào"
-        emptyMessage={
-          searchQuery
-            ? `Không tìm thấy kết quả khớp với từ khóa "${searchQuery}"`
-            : 'Hiện chưa có món hàng nào trong danh mục ký quỹ này.'
-        }
-        emptyIcon="hourglass_bottom"
-        pagination={{
-          currentPage,
-          totalPages,
-          totalItems: filteredItems.length,
-          pageSize: 10,
-          onPageChange: setCurrentPage,
-          itemLabel: 'món hàng ký quỹ',
-        }}
-        className="w-full"
-      />
+      {/* 4. MAIN ESCROW DATA TABLE CHUẨN HÓA GROUPED DATA TABLE (BUG-02-014) */}
+      <div className="w-full relative">
+        <div className="flex items-center justify-between text-xs text-slate-500 mb-1.5 lg:hidden px-1">
+          <span className="flex items-center gap-1 text-[11px] font-medium text-slate-600 dark:text-slate-400">
+            <span className="material-symbols-outlined text-[14px] text-emerald-600">swipe</span>
+            Cuộn sang ngang để xem đầy đủ cột Số dư ký quỹ và Trạng thái mở khóa
+          </span>
+          <span className="text-[11px] text-slate-400 font-mono">Cuộn ngang &rarr;</span>
+        </div>
+        <GroupedDataTable<SellerEscrowItem>
+          columns={escrowColumns}
+          data={paginatedItems}
+          keyField="id"
+          loading={isLoading}
+          selectable={true}
+          selectedRowKeys={selectedIds}
+          onSelectionChange={(keys) => setSelectedIds(keys as string[])}
+          expandable={true}
+          expandedRowRender={renderExpandedEscrowDetail}
+          emptyTitle="Không tìm thấy món hàng ký quỹ nào"
+          emptyMessage={
+            searchQuery
+              ? `Không tìm thấy kết quả khớp với từ khóa "${searchQuery}"`
+              : 'Hiện chưa có món hàng nào trong danh mục ký quỹ này.'
+          }
+          emptyIcon="hourglass_bottom"
+          pagination={{
+            currentPage,
+            totalPages,
+            totalItems: filteredItems.length,
+            pageSize: 10,
+            onPageChange: setCurrentPage,
+            itemLabel: 'món hàng ký quỹ',
+          }}
+          className="w-full scrollbar-thin scrollbar-thumb-slate-300 dark:scrollbar-thumb-slate-700"
+          tableClassName="min-w-[840px]"
+        />
+      </div>
 
       {/* 6. ESCROW ITEM DETAIL MODAL */}
       {selectedItem && (
@@ -889,7 +975,7 @@ export default function SellerEscrowPage() {
                   {selectedItem.escrowStatus === 'RELEASED'
                     ? 'Đã hết hạn đổi trả, tiền đã cộng vào Số Dư Khả Dụng trong Ví của Shop.'
                     : selectedItem.escrowStatus === 'HOLDING'
-                    ? '⏳ Đang trong thời gian 2 phút test đổi trả. Sàn HuKi đang giữ tiền bảo chứng an toàn.'
+                    ? `⏳ Đang trong thời gian bảo chứng đổi trả (${ESCROW_CONFIG.DURATION_LABEL}). Sàn HuKi đang giữ tiền bảo chứng an toàn.`
                     : selectedItem.escrowStatus === 'PENDING_PAYMENT'
                     ? 'Đơn hàng đang được Shipper giao tận nơi, chờ thu tiền mặt COD.'
                     : 'Món hàng đang bị đóng băng do có khiếu nại đổi trả đang xử lý.'}

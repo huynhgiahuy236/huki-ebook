@@ -7,7 +7,7 @@
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { catalogApi } from '@/ui/api/catalogApi';
 import { businessApi } from '@/ui/api/businessApi';
 import { reviewApi, ReviewItemData, ReviewReplyItem } from '@/ui/api/reviewApi';
@@ -21,6 +21,8 @@ import {
   SellerPagination,
 } from '@/ui/components/seller/SellerUI';
 import { VerifiedPurchaseBadge } from '@/ui/components/review/VerifiedPurchaseBadge';
+import { realtimeSyncBus } from '@/ui/services/realtimeSyncBus';
+import { useReviewSocket } from '@/ui/hooks/useReviewSocket';
 import GroupedDataTable, { Column } from '@/ui/components/common/GroupedDataTable';
 import {
   DataTableFilterBar,
@@ -47,6 +49,8 @@ interface ReviewRowItem extends ReviewItemData {
 
 export function SellerReviewsView() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const targetReviewId = searchParams?.get('reviewId');
   const { user, activeBusinessId } = useAuth();
   const { showToast } = useToast();
 
@@ -64,6 +68,8 @@ export function SellerReviewsView() {
   // Modal / Detail state
   const [selectedReview, setSelectedReview] = useState<ReviewRowItem | null>(null);
   const [previewImage, setPreviewImage] = useState<string | null>(null);
+  const [replyContent, setReplyContent] = useState('');
+  const [submittingReply, setSubmittingReply] = useState(false);
   const [sellerBookIds, setSellerBookIds] = useState<Set<string>>(new Set());
   const [sellerStoreIds, setSellerStoreIds] = useState<Set<string>>(new Set());
 
@@ -90,7 +96,7 @@ export function SellerReviewsView() {
       ]);
 
       const stores = (storesRes.success && Array.isArray(storesRes.data)) ? storesRes.data : [];
-      
+
       const extractItems = (resData: any): any[] => {
         if (!resData) return [];
         if (Array.isArray(resData)) return resData;
@@ -150,7 +156,8 @@ export function SellerReviewsView() {
         storesMap.set(String(s.id).toLowerCase(), s.name);
       });
 
-      // 2. Helper to extract review items from varied response wrappers
+      // 2. Fetch all reviews for this seller in one backend query (includes ownerId + storeId + businessId)
+      const sellerReviewsRes = await reviewApi.getSellerReviews({ limit: 100 });
       const extractReviewList = (res: any): ReviewRowItem[] => {
         if (!res) return [];
         if (Array.isArray(res.data)) return res.data;
@@ -160,48 +167,53 @@ export function SellerReviewsView() {
         return [];
       };
 
-      // 3. Fetch real reviews for all books and stores
-      const fetchPromises: Promise<any>[] = [];
+      const apiReviews: ReviewRowItem[] = extractReviewList(sellerReviewsRes);
 
-      // Fetch book reviews
-      books.forEach((b: any) => {
-        fetchPromises.push(
-          reviewApi.getBookReviews(b.id, { limit: 50 }).then((res) => {
-            const list = extractReviewList(res);
-            return list.map((r: any) => ({
-              ...r,
-              bookTitle: booksMap.get(b.id)?.title || b.title,
-              bookCover: booksMap.get(b.id)?.cover || b.cover || b.coverImage || b.coverUrl,
-              bookAuthor: booksMap.get(b.id)?.author || 'Tác giả HUKI',
-            }));
-          }).catch(() => [])
+      // Enrich missing book metadata for seeded/legacy books not returned by first 100-item catalog query
+      const missingBookIds = Array.from(
+        new Set(
+          apiReviews
+            .filter((r) => r.targetType === 'BOOK' && r.targetId && !booksMap.has(r.targetId))
+            .map((r) => r.targetId),
+        ),
+      ).slice(0, 30);
+
+      if (missingBookIds.length > 0) {
+        const extraBooks = await Promise.all(
+          missingBookIds.map((bId) =>
+            catalogApi.getBookById(bId).then((res) => (res?.success ? res.data : null)).catch(() => null),
+          ),
         );
-      });
+        extraBooks.forEach((b: any) => {
+          if (b?.id) {
+            const authorName = typeof b.author === 'string' ? b.author : b.author?.name || 'Tác giả HUKI';
+            const meta = {
+              title: b.title,
+              cover: b.cover || b.coverImage || b.coverUrl,
+              author: authorName,
+            };
+            booksMap.set(b.id, meta);
+            booksMap.set(String(b.id).toLowerCase(), meta);
+          }
+        });
+      }
 
-      // Fetch store reviews
-      stores.forEach((s: any) => {
-        fetchPromises.push(
-          reviewApi.getStoreReviews(s.id, { limit: 50 }).then((res) => {
-            const list = extractReviewList(res);
-            return list.map((r: any) => ({
-              ...r,
-              storeName: storesMap.get(s.id) || s.name,
-            }));
-          }).catch(() => [])
-        );
-      });
-
-      const results = await Promise.all(fetchPromises);
-      const apiReviews: ReviewRowItem[] = results.flat();
-
-      // Deduplicate by ID
+      // Deduplicate and attach book/store metadata
       const seenIds = new Set<string>();
       const allReviews: ReviewRowItem[] = [];
 
       for (const r of apiReviews) {
         if (!seenIds.has(r.id)) {
           seenIds.add(r.id);
-          allReviews.push(r);
+          const bMeta = r.targetId ? booksMap.get(r.targetId) || booksMap.get(String(r.targetId).toLowerCase()) : undefined;
+          const sName = r.targetId ? storesMap.get(r.targetId) || storesMap.get(String(r.targetId).toLowerCase()) : undefined;
+          allReviews.push({
+            ...r,
+            bookTitle: bMeta?.title || (r as any).bookTitle,
+            bookCover: bMeta?.cover || (r as any).bookCover,
+            bookAuthor: bMeta?.author || (r as any).bookAuthor,
+            storeName: sName || (r as any).storeName,
+          });
         }
       }
 
@@ -225,11 +237,43 @@ export function SellerReviewsView() {
     loadData();
   }, [loadData]);
 
-  // Real-time synchronization: Auto-refresh interval (10s) & cross-tab events
+  // Tự động mở review từ URL query param khi click từ thông báo
+  useEffect(() => {
+    if (targetReviewId && reviews.length > 0) {
+      const found = reviews.find((r) => String(r.id) === String(targetReviewId));
+      if (found) {
+        setSelectedReview(found);
+      }
+    }
+  }, [targetReviewId, reviews]);
+
+  // Sync open modal with refreshed review items (e.g. newly added replies)
+  useEffect(() => {
+    if (!selectedReview) return;
+    const refreshed = reviews.find((r) => String(r.id) === String(selectedReview.id));
+    if (refreshed && refreshed !== selectedReview) {
+      setSelectedReview(refreshed);
+    }
+  }, [reviews, selectedReview]);
+
+  useEffect(() => {
+    setReplyContent('');
+  }, [selectedReview?.id]);
+
+  // Real-time synchronization: WebSocket notifications, local events, cross-tab & polling
   useEffect(() => {
     const handleSync = () => {
       loadData(true);
     };
+
+    const unsubscribeNotifs = realtimeSyncBus.subscribe((event) => {
+      if (event.type === 'NOTIFICATIONS_UPDATED') {
+        const type = String((event.payload as any)?.type || '').toUpperCase();
+        if (!type || type === 'NEW_REVIEW' || type === 'NEW_REPLY') {
+          loadData(true);
+        }
+      }
+    });
 
     window.addEventListener('huki_review_created', handleSync);
     window.addEventListener('huki_review_reply_created', handleSync);
@@ -240,20 +284,143 @@ export function SellerReviewsView() {
     };
     window.addEventListener('storage', handleStorage);
 
-    // Auto-polling when active tab (silent background update without re-triggering spinner)
+    // Auto-polling when active tab (silent background update every 30s without re-triggering spinner)
     const interval = setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
         loadData(true);
       }
-    }, 10000);
+    }, 30000);
 
     return () => {
+      unsubscribeNotifs();
       window.removeEventListener('huki_review_created', handleSync);
       window.removeEventListener('huki_review_reply_created', handleSync);
       window.removeEventListener('storage', handleStorage);
       clearInterval(interval);
     };
   }, [loadData]);
+
+  const sellerRoomStoreIds = useMemo(() => {
+    const ids = new Set<string>();
+    const bizId = user?.business?.id || activeBusinessId;
+    if (bizId) ids.add(bizId);
+    if (user?.id) ids.add(user.id);
+    sellerStoreIds.forEach((id) => ids.add(id));
+    return Array.from(ids).join(',');
+  }, [user?.business?.id, user?.id, activeBusinessId, sellerStoreIds]);
+
+  useReviewSocket({
+    storeId: sellerRoomStoreIds,
+    enabled: Boolean(user?.id),
+    onReviewCreated: (evt) => {
+      if (evt.review) {
+        const incoming = evt.review as ReviewRowItem;
+        setReviews((prev) => {
+          if (prev.some((r) => String(r.id) === String(incoming.id))) return prev;
+          return [incoming, ...prev];
+        });
+      }
+      loadData(true);
+    },
+    onReviewUpdated: (evt) => {
+      if (evt.review) {
+        const updated = evt.review as ReviewRowItem;
+        setReviews((prev) =>
+          prev.map((r) => (String(r.id) === String(updated.id) ? { ...r, ...updated } : r)),
+        );
+      } else {
+        loadData(true);
+      }
+    },
+    onReviewReplied: (evt) => {
+      if (evt.reviewId && evt.reply) {
+        setReviews((prev) =>
+          prev.map((row) =>
+            String(row.id) === String(evt.reviewId)
+              ? {
+                  ...row,
+                  replies: (row.replies || []).some((x) => String(x.id) === String(evt.reply!.id))
+                    ? row.replies
+                    : [...(row.replies || []), evt.reply!],
+                }
+              : row,
+          ),
+        );
+      } else {
+        loadData(true);
+      }
+    },
+    onReviewHelpful: (evt) => {
+      if (evt.reviewId && typeof evt.helpfulCount === 'number') {
+        setReviews((prev) =>
+          prev.map((row) =>
+            String(row.id) === String(evt.reviewId)
+              ? { ...row, helpfulCount: evt.helpfulCount! }
+              : row,
+          ),
+        );
+      }
+    },
+    onReviewRemoved: (evt) => {
+      if (evt.reviewId) {
+        setReviews((prev) => prev.filter((row) => String(row.id) !== String(evt.reviewId)));
+      }
+      loadData(true);
+    },
+  });
+
+  const handleSendInlineReply = async () => {
+    if (!selectedReview) return;
+    const trimmed = replyContent.trim();
+    if (trimmed.length < 2) {
+      showToast('Nội dung phản hồi tối thiểu 2 ký tự.', 'error');
+      return;
+    }
+    if (trimmed.length > 2000) {
+      showToast('Nội dung phản hồi không được vượt quá 2.000 ký tự.', 'error');
+      return;
+    }
+    setSubmittingReply(true);
+    try {
+      const res = await reviewApi.replyReview(String(selectedReview.id), { content: trimmed });
+      if (res.data) {
+        const newReply: ReviewReplyItem = {
+          id: res.data.id,
+          content: res.data.content,
+          business: res.data.business,
+          responderId: user?.id || 'seller',
+          createdAt: res.data.createdAt,
+          updatedAt: new Date().toISOString(),
+        };
+        const appendReply = (row: ReviewRowItem): ReviewRowItem => {
+          const existing = row.replies || [];
+          if (existing.some((r) => String(r.id) === String(newReply.id))) return row;
+          return { ...row, replies: [...existing, newReply] };
+        };
+        setReviews((prev) =>
+          prev.map((row) => (String(row.id) === String(selectedReview.id) ? appendReply(row) : row))
+        );
+        setSelectedReview((prev) => (prev ? appendReply(prev) : prev));
+        setReplyContent('');
+        showToast('Đã gửi phản hồi thành công!', 'success');
+        window.dispatchEvent(
+          new CustomEvent('huki_review_reply_created', {
+            detail: { reviewId: String(selectedReview.id), targetId: selectedReview.targetId, reply: newReply },
+          })
+        );
+        try {
+          localStorage.setItem('huki_review_sync', String(Date.now()));
+        } catch { }
+        loadData(true);
+      } else {
+        showToast(res.error?.message || 'Không thể gửi phản hồi.', 'error');
+      }
+    } catch {
+      showToast('Có lỗi xảy ra khi gửi phản hồi.', 'error');
+    } finally {
+      setSubmittingReply(false);
+    }
+  };
 
   // Statistics calculation
   const stats = useMemo(() => {
@@ -304,11 +471,11 @@ export function SellerReviewsView() {
     { id: 'ALL', label: 'Tất Cả', count: stats.total },
     { id: 'UNREPLIED', label: 'Chưa Phản Hồi', count: stats.unrepliedCount },
     { id: 'REPLIED', label: 'Đã Phản Hồi', count: stats.repliedCount },
-    { id: '5_STAR', label: '5 Sao ★', count: stats.starCounts[5] },
-    { id: '4_STAR', label: '4 Sao ★', count: stats.starCounts[4] },
-    { id: '3_STAR', label: '3 Sao ★', count: stats.starCounts[3] },
-    { id: '2_STAR', label: '2 Sao ★', count: stats.starCounts[2] },
-    { id: '1_STAR', label: '1 Sao ★', count: stats.starCounts[1] },
+    { id: '5_STAR', label: '5 Sao', count: stats.starCounts[5] },
+    { id: '4_STAR', label: '4 Sao', count: stats.starCounts[4] },
+    { id: '3_STAR', label: '3 Sao', count: stats.starCounts[3] },
+    { id: '2_STAR', label: '2 Sao', count: stats.starCounts[2] },
+    { id: '1_STAR', label: '1 Sao', count: stats.starCounts[1] },
   ], [stats]);
 
   // Filtered reviews
@@ -410,41 +577,33 @@ export function SellerReviewsView() {
         title: 'Sản Phẩm & Phân Loại',
         minWidth: 240,
         render: (_val, rev) => (
-          <div className="flex items-start gap-2.5 py-1">
+          <div className="flex items-center gap-2.5 py-1">
             {rev.bookCover ? (
-              <div className="w-9 h-12 rounded-lg overflow-hidden bg-slate-100 border border-slate-200 shrink-0 shadow-2xs">
+              <div className="w-8 h-11 rounded-md overflow-hidden bg-slate-100 border border-slate-200 shrink-0">
                 <img src={rev.bookCover} alt={rev.bookTitle || 'Book'} className="w-full h-full object-cover" />
               </div>
             ) : (
-              <div className="w-9 h-12 rounded-lg bg-emerald-50 text-[#00875A] border border-emerald-100 flex items-center justify-center shrink-0">
-                <span className="material-symbols-outlined text-lg">storefront</span>
+              <div className="w-8 h-11 rounded-md bg-slate-50 text-slate-500 border border-slate-200 flex items-center justify-center shrink-0">
+                <span className="material-symbols-outlined text-base">storefront</span>
               </div>
             )}
             <div className="min-w-0">
               <span
-                className="font-bold text-slate-900 block break-words line-clamp-2 leading-snug text-xs hover:text-[#00875A] transition-colors"
+                className="font-semibold text-slate-900 block break-words line-clamp-2 leading-snug text-xs hover:text-[#00875A] transition-colors"
                 title={rev.bookTitle || rev.storeName || 'Đánh giá gian hàng'}
               >
                 {rev.bookTitle || rev.storeName || 'Đánh giá gian hàng'}
               </span>
-              {rev.bookAuthor && (
-                <span className="text-[11px] text-slate-400 block truncate mt-0.5" title={rev.bookAuthor}>
-                  {rev.bookAuthor}
+              {(rev.bookAuthor || rev.format === 'DIGITAL' || rev.format === 'PHYSICAL') && (
+                <span className="text-[11px] text-slate-400 block truncate mt-0.5" title={rev.bookAuthor || ''}>
+                  {[
+                    rev.bookAuthor,
+                    rev.format === 'DIGITAL' ? 'Ebook' : rev.format === 'PHYSICAL' ? 'Sách In' : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
                 </span>
               )}
-              <div className="mt-1 flex items-center gap-1.5 flex-wrap">
-                {rev.format === 'DIGITAL' ? (
-                  <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded bg-indigo-50 text-indigo-700 border border-indigo-200/60 text-[10px] font-bold">
-                    <span className="material-symbols-outlined text-[11px]">bolt</span>
-                    Ebook
-                  </span>
-                ) : rev.format === 'PHYSICAL' ? (
-                  <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded bg-amber-50 text-amber-800 border border-amber-200/60 text-[10px] font-bold">
-                    <span className="material-symbols-outlined text-[11px]">menu_book</span>
-                    Sách In
-                  </span>
-                ) : null}
-              </div>
             </div>
           </div>
         ),
@@ -452,41 +611,33 @@ export function SellerReviewsView() {
       {
         key: 'author',
         title: 'Khách Hàng & Đánh Giá',
-        width: 190,
+        width: 175,
         render: (_val, rev) => (
           <div className="py-1 text-xs">
             <div className="flex items-center gap-2">
-              <div className="w-7 h-7 rounded-full overflow-hidden bg-slate-100 border border-slate-200 shrink-0 flex items-center justify-center font-bold text-slate-600 text-xs">
+              <div className="w-6 h-6 rounded-full overflow-hidden bg-slate-100 border border-slate-200 shrink-0 flex items-center justify-center font-semibold text-slate-600 text-[11px]">
                 {rev.author?.avatar ? (
                   <img src={rev.author.avatar} alt={rev.author.fullName} className="w-full h-full object-cover" />
                 ) : (
                   <span>{rev.author?.fullName?.charAt(0)?.toUpperCase() || 'U'}</span>
                 )}
               </div>
-              <div className="min-w-0">
-                <span className="font-bold text-slate-900 block truncate text-xs" title={rev.author?.fullName}>
-                  {rev.author?.fullName || 'Khách hàng ẩn danh'}
-                </span>
-                {rev.verifiedPurchase && (
-                  <div className="mt-0.5">
-                    <VerifiedPurchaseBadge variant="compact" />
-                  </div>
-                )}
-              </div>
+              <span className="font-semibold text-slate-900 truncate text-xs" title={rev.author?.fullName}>
+                {rev.author?.fullName || 'Khách hàng ẩn danh'}
+              </span>
             </div>
-            <div className="flex items-center gap-1 mt-1 text-[#fea619]">
+            <div className="flex items-center gap-0.5 mt-1 text-[#fea619]">
               {[1, 2, 3, 4, 5].map((i) => (
                 <span
                   key={i}
-                  className={`material-symbols-outlined text-[13px] ${
-                    i <= (rev.rating || 5) ? 'text-[#fea619]' : 'text-slate-200'
-                  }`}
+                  className={`material-symbols-outlined text-[13px] ${i <= (rev.rating || 5) ? 'text-[#fea619]' : 'text-slate-200'
+                    }`}
                   style={{ fontVariationSettings: "'FILL' 1" }}
                 >
                   star
                 </span>
               ))}
-              <span className="font-bold text-slate-800 text-[11px] ml-1">{rev.rating} sao</span>
+              <span className="font-medium text-slate-500 text-[11px] ml-1">{rev.rating}/5</span>
             </div>
           </div>
         ),
@@ -495,73 +646,95 @@ export function SellerReviewsView() {
         key: 'content',
         title: 'Nội Dung Nhận Xét',
         minWidth: 260,
-        render: (_val, rev) => (
-          <div className="py-1 text-xs space-y-1">
-            {rev.title && (
-              <span className="font-bold text-slate-900 block break-words line-clamp-1 text-xs">
-                {rev.title}
-              </span>
-            )}
-            <p className="text-slate-600 break-words line-clamp-2 leading-snug font-normal text-xs">
-              {rev.content || 'Độc giả không để lại nhận xét chi tiết.'}
-            </p>
-            {rev.images && rev.images.length > 0 && (
-              <div className="flex items-center gap-1 pt-0.5">
-                {rev.images.slice(0, 3).map((img: any, idx: number) => (
-                  <div
-                    key={idx}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setPreviewImage(img.url);
-                    }}
-                    className="w-7 h-7 rounded border border-slate-200 overflow-hidden shrink-0 cursor-pointer hover:opacity-80"
-                  >
-                    <img src={img.url} alt="Review attachment" className="w-full h-full object-cover" />
-                  </div>
-                ))}
-                {rev.images.length > 3 && (
-                  <span className="text-[10px] text-slate-400 font-bold">+{rev.images.length - 3}</span>
-                )}
-              </div>
-            )}
-          </div>
-        ),
+        render: (_val, rev) => {
+          const validImages = (rev.images || []).filter(
+            (img: any) => img?.url && !String(img.url).includes('storage.huki.vn')
+          );
+          return (
+            <div className="py-1 text-xs space-y-1.5">
+              <p className="text-slate-700 break-words line-clamp-2 leading-snug font-normal text-xs">
+                {rev.content || rev.title || 'Độc giả không để lại nhận xét chi tiết.'}
+              </p>
+              {validImages.length > 0 && (
+                <div className="flex items-center gap-1 pt-0.5">
+                  {validImages.slice(0, 5).map((img: any, idx: number) => (
+                    <div
+                      key={idx}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setPreviewImage(img.url);
+                      }}
+                      className="w-7 h-7 rounded border border-slate-200 overflow-hidden shrink-0 cursor-pointer hover:opacity-80"
+                    >
+                      <img
+                        src={img.url}
+                        alt="Review attachment"
+                        onError={(e) => {
+                          (e.currentTarget.parentElement as HTMLElement)?.remove();
+                        }}
+                        className="w-full h-full object-cover"
+                      />
+                    </div>
+                  ))}
+                  {validImages.length > 5 && (
+                    <span className="text-[10px] text-slate-400 font-bold">+{validImages.length - 5}</span>
+                  )}
+                </div>
+              )}
+            </div>
+          );
+        },
       },
       {
         key: 'reply',
         title: 'Phản Hồi Shop',
         width: 140,
         align: 'center',
+        className: 'whitespace-nowrap',
         render: (_val, rev) => {
           const hasReplies = rev.replies && rev.replies.length > 0;
           return hasReplies ? (
-            <SellerStatusBadge variant="success" icon="check_circle">
+            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 text-[11px] font-semibold whitespace-nowrap">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
               Đã phản hồi
-            </SellerStatusBadge>
+            </span>
           ) : (
-            <SellerStatusBadge variant="warning" icon="hourglass_empty">
+            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-amber-50 text-amber-700 text-[11px] font-semibold whitespace-nowrap">
+              <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
               Chưa phản hồi
-            </SellerStatusBadge>
+            </span>
           );
         },
       },
       {
         key: 'actions',
         title: 'Thao Tác',
-        width: 130,
+        width: 175,
         align: 'right',
-        render: (_val, rev) => (
-          <div className="flex items-center justify-end">
-            <button
-              type="button"
-              onClick={() => setSelectedReview(rev)}
-              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 transition-colors cursor-pointer"
-            >
-              <span className="material-symbols-outlined text-[14px]">rate_review</span>
-              <span>Chi Tiết</span>
-            </button>
-          </div>
-        ),
+        className: 'whitespace-nowrap',
+        render: (_val, rev) => {
+          const hasReplies = rev.replies && rev.replies.length > 0;
+          return (
+            <div className="flex items-center justify-end gap-1.5 whitespace-nowrap">
+              {!hasReplies && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedReview(rev)}
+                  className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-[#00875A] hover:bg-[#00704A] text-white transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  Phản hồi
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setSelectedReview(rev)}
+                className="px-2.5 py-1 text-xs font-semibold rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                Chi tiết
+              </button>
+            </div>
+          );
+        },
       },
     ],
     []
@@ -572,7 +745,7 @@ export function SellerReviewsView() {
     const latestReply = hasReplies ? rev.replies[rev.replies.length - 1] : null;
 
     return (
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 bg-white rounded-xl p-4 border border-emerald-200/70 shadow-xs">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 bg-white rounded-xl p-4 border border-slate-200">
         {/* Card 1: Khách hàng & Đơn mua */}
         <div className="space-y-2 text-xs">
           <div className="flex items-center gap-1.5 font-bold text-[#003B2B] pb-1.5 border-b border-slate-100">
@@ -626,14 +799,14 @@ export function SellerReviewsView() {
                 : 'Gian hàng chưa phản hồi nhận xét này. Phản hồi nhanh sẽ gia tăng độ uy tín của shop!'}
             </p>
           </div>
-          <div className="pt-2">
+          <div className="pt-2 flex justify-end">
             <button
               type="button"
               onClick={() => setSelectedReview(rev)}
-              className="w-full py-2 px-3 bg-[#00875A] hover:bg-[#003B2B] text-white rounded-xl font-semibold text-xs transition-colors flex items-center justify-center gap-1 cursor-pointer shadow-xs"
+              className="px-3.5 py-1.5 bg-[#00875A] hover:bg-[#00704A] text-white rounded-lg font-semibold text-xs transition-colors inline-flex items-center gap-1.5 cursor-pointer"
             >
-              <span className="material-symbols-outlined text-[15px]">rate_review</span>
-              <span>{hasReplies ? 'Chỉnh Sửa Phản Hồi' : 'Phản Hồi Độc Giả Ngay'}</span>
+              <span className="material-symbols-outlined text-[14px]">rate_review</span>
+              <span>{hasReplies ? 'Chỉnh Sửa Phản Hồi' : 'Phản Hồi Độc Giả'}</span>
             </button>
           </div>
         </div>
@@ -641,8 +814,8 @@ export function SellerReviewsView() {
     );
   };
 
-    return (
-    <div className="flex flex-col gap-6 w-full max-w-[1600px] mx-auto pb-16 font-sans animate-in fade-in duration-200">
+  return (
+    <div className="flex flex-col gap-6 w-full max-w-[1600px] mx-auto pb-16 font-sans animate-in fade-in duration-200 min-w-0 max-w-full overflow-hidden">
       {/* 1. Header Section */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-5 sm:p-6 rounded-2xl border border-slate-200/80 shadow-2xs">
         <div>
@@ -671,9 +844,9 @@ export function SellerReviewsView() {
       </div>
 
       {/* 2. Overview Statistics Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4">
+      <div className="grid grid-cols-1 xs:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         {/* Card 1: Tổng đánh giá */}
-        <div className="bg-white p-4.5 sm:p-5 rounded-2xl border border-slate-200/80 shadow-2xs flex items-center justify-between">
+        <div className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200/80 shadow-2xs flex items-center justify-between min-w-0">
           <div>
             <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block mb-1">
               Tổng Đánh Giá
@@ -683,13 +856,13 @@ export function SellerReviewsView() {
             </div>
             <span className="text-[11px] text-slate-500 font-medium">Đã xác thực POL-13</span>
           </div>
-          <div className="w-12 h-12 rounded-xl bg-emerald-50 text-[#00875A] flex items-center justify-center shrink-0">
+          <div className="w-9 h-9 sm:w-12 sm:h-12 rounded-xl bg-emerald-50 text-[#00875A] flex items-center justify-center shrink-0">
             <span className="material-symbols-outlined text-2xl">verified_user</span>
           </div>
         </div>
 
         {/* Card 2: Điểm trung bình */}
-        <div className="bg-white p-4.5 sm:p-5 rounded-2xl border border-slate-200/80 shadow-2xs flex items-center justify-between">
+        <div className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200/80 shadow-2xs flex items-center justify-between min-w-0">
           <div>
             <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block mb-1">
               Điểm Trung Bình
@@ -704,11 +877,10 @@ export function SellerReviewsView() {
               {[1, 2, 3, 4, 5].map((i) => (
                 <span
                   key={i}
-                  className={`material-symbols-outlined text-[13px] ${
-                    i <= Math.round(Number(stats.averageRating)) && Number(stats.averageRating) > 0
-                      ? 'text-[#fea619]'
-                      : 'text-slate-200'
-                  }`}
+                  className={`material-symbols-outlined text-[13px] ${i <= Math.round(Number(stats.averageRating)) && Number(stats.averageRating) > 0
+                    ? 'text-[#fea619]'
+                    : 'text-slate-200'
+                    }`}
                   style={{ fontVariationSettings: "'FILL' 1" }}
                 >
                   star
@@ -716,7 +888,7 @@ export function SellerReviewsView() {
               ))}
             </div>
           </div>
-          <div className="w-12 h-12 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
+          <div className="w-9 h-9 sm:w-12 sm:h-12 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
             <span className="material-symbols-outlined text-2xl">hotel_class</span>
           </div>
         </div>
@@ -731,7 +903,7 @@ export function SellerReviewsView() {
               {stats.positivePercentage}%
             </div>
             <span className="text-[11px] text-slate-500 font-medium">
-              {stats.starCounts[5] + stats.starCounts[4]} đánh giá 4★ &amp; 5★
+              {stats.starCounts[5] + stats.starCounts[4]} đánh giá 4 & 5 sao
             </span>
           </div>
           <div className="w-12 h-12 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
@@ -927,9 +1099,8 @@ export function SellerReviewsView() {
                       {[1, 2, 3, 4, 5].map((i) => (
                         <span
                           key={i}
-                          className={`material-symbols-outlined text-base ${
-                            i <= (selectedReview.rating || 5) ? 'text-[#fea619]' : 'text-slate-200'
-                          }`}
+                          className={`material-symbols-outlined text-base ${i <= (selectedReview.rating || 5) ? 'text-[#fea619]' : 'text-slate-200'
+                            }`}
                           style={{ fontVariationSettings: "'FILL' 1" }}
                         >
                           star
@@ -942,59 +1113,61 @@ export function SellerReviewsView() {
                   </div>
                 </div>
 
-                {selectedReview.title && (
-                  <h5 className="font-bold text-sm text-slate-900 pt-1">
-                    {selectedReview.title}
-                  </h5>
-                )}
-
                 <p className="text-xs text-slate-700 leading-relaxed whitespace-pre-line">
-                  {selectedReview.content || 'Độc giả không để lại nhận xét nội dung.'}
+                  {selectedReview.content || selectedReview.title || 'Độc giả không để lại nhận xét nội dung.'}
                 </p>
 
                 {/* Review Images */}
-                {selectedReview.images && selectedReview.images.length > 0 && (
-                  <div className="pt-2">
-                    <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block mb-2">
-                      Hình ảnh độc giả đính kèm:
-                    </span>
-                    <div className="flex items-center gap-2 flex-wrap">
-                      {selectedReview.images.map((img, idx) => (
-                        <div
-                          key={idx}
-                          onClick={() => setPreviewImage(img.url)}
-                          className="w-16 h-16 rounded-xl overflow-hidden border border-slate-200 bg-slate-100 cursor-pointer hover:opacity-90 hover:scale-105 transition-all shadow-2xs"
-                        >
-                          <img
-                            src={img.url}
-                            alt="Attachment"
-                            className="w-full h-full object-cover"
-                          />
-                        </div>
-                      ))}
+                {(() => {
+                  const validImgs = (selectedReview.images || []).filter(
+                    (img) => img?.url && !String(img.url).includes('storage.huki.vn')
+                  );
+                  if (validImgs.length === 0) return null;
+                  return (
+                    <div className="pt-2">
+                      <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block mb-2">
+                        Hình ảnh độc giả đính kèm ({validImgs.length}):
+                      </span>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        {validImgs.slice(0, 5).map((img, idx) => (
+                          <div
+                            key={idx}
+                            onClick={() => setPreviewImage(img.url)}
+                            className="w-16 h-16 rounded-xl overflow-hidden border border-slate-200 bg-slate-100 cursor-pointer hover:opacity-90 hover:scale-105 transition-all shadow-2xs"
+                          >
+                            <img
+                              src={img.url}
+                              alt="Attachment"
+                              onError={(e) => {
+                                (e.currentTarget.parentElement as HTMLElement)?.remove();
+                              }}
+                              className="w-full h-full object-cover"
+                            />
+                          </div>
+                        ))}
+                      </div>
                     </div>
-                  </div>
-                )}
+                  );
+                })()}
               </div>
 
               {/* Existing Replies Thread */}
               {selectedReview.replies && selectedReview.replies.length > 0 && (
                 <div className="space-y-3">
-                  <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
-                    <span className="material-symbols-outlined text-base text-[#00875A]">forum</span>
+                  <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block">
                     Lịch Sử Phản Hồi Từ Gian Hàng ({selectedReview.replies.length}):
                   </span>
                   <div className="space-y-2.5">
                     {selectedReview.replies.map((rep) => (
                       <div
                         key={rep.id}
-                        className="p-3.5 rounded-2xl bg-emerald-50/60 border border-emerald-200/60 space-y-1.5"
+                        className="relative p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1"
                       >
+                        <span className="absolute -top-1.5 left-5 w-2.5 h-2.5 bg-slate-50 border-l border-t border-slate-200/80 rotate-45" />
                         <div className="flex items-center justify-between">
-                          <div className="flex items-center gap-1.5 text-xs font-bold text-[#00875A]">
-                            <span className="material-symbols-outlined text-sm">storefront</span>
+                          <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800">
                             <span>{rep.business?.name || user?.business?.name || 'Gian Hàng Chính Thức'}</span>
-                            <span className="px-1.5 py-0.2 rounded bg-emerald-600 text-white text-[9.5px] font-black uppercase">
+                            <span className="px-1.5 py-0.2 rounded bg-slate-200 text-slate-700 text-[9.5px] font-bold uppercase">
                               Shop Phản Hồi
                             </span>
                           </div>
@@ -1011,27 +1184,64 @@ export function SellerReviewsView() {
                 </div>
               )}
 
-              {/* Guidance to reply directly on book detail page */}
-              {selectedReview.targetId ? (
+              {/* Inline Reply Form (if not replied yet) & Book Page Link */}
+              {(!selectedReview.replies || selectedReview.replies.length === 0) && (
                 <div className="p-4 rounded-2xl border border-emerald-200 bg-emerald-50/70 space-y-3">
-                  <div className="flex items-center gap-2 text-[#00875A] font-bold text-xs">
-                    <span className="material-symbols-outlined text-base">forum</span>
-                    <span>Phản Hồi Trực Tiếp Trên Trang Chi Tiết Sách</span>
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2 text-[#00875A] font-bold text-xs">
+                      <span className="material-symbols-outlined text-base">reply</span>
+                      <span>Phản Hồi Đánh Giá Khách Hàng</span>
+                    </div>
+                    <span className={`text-[11px] ${replyContent.length > 2000 ? 'text-rose-500 font-bold' : 'text-slate-400'}`}>
+                      {replyContent.length}/2.000
+                    </span>
                   </div>
-                  <p className="text-xs text-slate-600 leading-relaxed">
-                    Để đảm bảo tính xác thực và hiển thị nhất quán trên hệ thống, bạn có thể xem đầy đủ và gửi phản hồi công khai đến độc giả tại trang chi tiết cuốn sách này.
-                  </p>
-                  <Link
-                    href={`/book/${selectedReview.targetId}#reviews`}
-                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#00875A] hover:bg-[#00704A] text-white text-xs font-bold transition-all shadow-2xs"
-                  >
-                    <span className="material-symbols-outlined text-sm">open_in_new</span>
-                    <span>Đến Trang Chi Tiết Sách Để Phản Hồi</span>
-                  </Link>
-                </div>
-              ) : (
-                <div className="p-4 rounded-2xl border border-slate-200 bg-slate-50 text-slate-600 text-xs">
-                  Đánh giá không gắn với sách cụ thể.
+                  <div className="flex flex-wrap gap-1.5">
+                    {[
+                      'Cảm ơn bạn đã tin tưởng và ủng hộ gian hàng! Chúc bạn đọc sách vui vẻ.',
+                      'Shop đã ghi nhận góp ý của bạn và sẽ cải thiện chất lượng phục vụ tốt hơn ạ.',
+                      'Rất vui vì bạn hài lòng với cuốn sách! Hẹn gặp lại bạn ở những đơn hàng tiếp theo.',
+                    ].map((tpl) => (
+                      <button
+                        key={tpl}
+                        type="button"
+                        onClick={() => setReplyContent(tpl)}
+                        className="px-2.5 py-1 rounded-full bg-white hover:bg-emerald-100/70 border border-emerald-200 text-[11px] font-medium text-emerald-800 transition-colors cursor-pointer"
+                      >
+                        + {tpl.slice(0, 42)}...
+                      </button>
+                    ))}
+                  </div>
+                  <textarea
+                    value={replyContent}
+                    onChange={(e) => setReplyContent(e.target.value)}
+                    placeholder="Nhập nội dung cảm ơn hoặc giải đáp cho độc giả..."
+                    rows={3}
+                    disabled={submittingReply}
+                    className="w-full text-xs p-3 bg-white border border-emerald-200 rounded-xl text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-[#00875A] transition-colors resize-y"
+                  />
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    {selectedReview.targetId ? (
+                      <Link
+                        href={`/book/${selectedReview.targetId}#reviews`}
+                        className="inline-flex items-center gap-1.5 text-xs font-bold text-[#00875A] hover:underline"
+                      >
+                        <span className="material-symbols-outlined text-sm">open_in_new</span>
+                        <span>Xem trên trang sách</span>
+                      </Link>
+                    ) : <span />}
+                    <button
+                      type="button"
+                      onClick={handleSendInlineReply}
+                      disabled={submittingReply || !replyContent.trim() || replyContent.length > 2000}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#00875A] hover:bg-[#00704A] text-white text-xs font-bold transition-all shadow-2xs disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                    >
+                      {submittingReply && (
+                        <span className="material-symbols-outlined text-xs animate-spin">progress_activity</span>
+                      )}
+                      <span>Gửi Phản Hồi Ngay</span>
+                    </button>
+                  </div>
                 </div>
               )}
             </div>
@@ -1041,9 +1251,9 @@ export function SellerReviewsView() {
               {selectedReview.targetId && (
                 <Link
                   href={`/book/${selectedReview.targetId}#reviews`}
-                  className="px-4 py-2 rounded-xl bg-[#00875A] hover:bg-[#00704A] text-white text-xs font-bold transition-colors inline-flex items-center gap-1.5 shadow-2xs"
+                  className="px-4 py-2 rounded-xl border border-[#00875A] text-[#00875A] hover:bg-emerald-50 text-xs font-bold transition-colors inline-flex items-center gap-1.5"
                 >
-                  <span>Đến Trang Sách Để Phản Hồi</span>
+                  <span>Xem Trên Trang Sách</span>
                   <span className="material-symbols-outlined text-sm">open_in_new</span>
                 </Link>
               )}

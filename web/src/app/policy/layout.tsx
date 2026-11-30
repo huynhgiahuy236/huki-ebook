@@ -14,7 +14,7 @@ export default function PolicyLayout({
   return (
     <div className="w-full min-h-[calc(100vh-140px)] bg-stone-50/50 dark:bg-stone-950 text-stone-800 dark:text-stone-200">
       {/* Top Breadcrumb & Quick Banner */}
-      <div className="border-b border-stone-200/80 dark:border-stone-800 bg-white/80 dark:bg-stone-900/70 backdrop-blur-md sticky top-0 z-30">
+      <div className="border-b border-stone-200/80 dark:border-stone-800 bg-white/80 dark:bg-stone-900/70">
         <div className="max-w-[1680px] 2xl:max-w-[1780px] mx-auto px-4 sm:px-6 lg:px-10 py-3.5 flex items-center justify-between">
           <div className="flex items-center gap-2 text-xs sm:text-sm text-stone-500">
             <Link href="/" className="hover:text-emerald-700 transition">Trang Chủ</Link>

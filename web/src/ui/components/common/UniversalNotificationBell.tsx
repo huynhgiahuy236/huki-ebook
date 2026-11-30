@@ -16,7 +16,7 @@ import { adminNotificationService, AdminBroadcastNotification } from '@/ui/servi
 import { realtimeSyncBus } from '@/ui/services/realtimeSyncBus';
 
 export interface UniversalNotificationBellProps {
-  variant?: 'user' | 'seller' | 'shipper' | 'admin';
+  variant?: 'user' | 'seller' | 'shipper' | 'admin' | 'affiliate';
   fullPageRoute?: string;
   className?: string;
 }
@@ -26,6 +26,7 @@ type FilterCategory =
   | 'ALL'
   | 'PENDING_ORDER'
   | 'ORDER'
+  | 'AFFILIATE'
   | 'REVIEW'
   | 'SHIPPING'
   | 'SYSTEM';
@@ -50,6 +51,7 @@ interface UnifiedCard {
   category:
     | 'ORDER_PENDING'
     | 'ORDER_OTHER'
+    | 'AFFILIATE'
     | 'REVIEW'
     | 'SHIPPING'
     | 'FINANCE'
@@ -122,6 +124,7 @@ export default function UniversalNotificationBell({
   const isSeller = variant === 'seller';
   const isAdmin = variant === 'admin';
   const isShipper = variant === 'shipper';
+  const isAffiliate = variant === 'affiliate';
 
   // Cache thông tin đơn hàng đầy đủ từ backend
   const [orderCache, setOrderCache] = useState<Map<string, SellerOrder>>(new Map());
@@ -218,6 +221,8 @@ export default function UniversalNotificationBell({
         return 'DELIVERY' as const;
       case 'admin':
         return 'ADMIN' as const;
+      case 'affiliate':
+        return 'USER' as const;
       case 'user':
       default:
         return 'USER' as const;
@@ -241,12 +246,15 @@ export default function UniversalNotificationBell({
   });
 
   const effectiveUnreadCount = useMemo(() => {
+    if (!isSeller && !isAdmin) {
+      return unreadCount;
+    }
     const currentBiz = user?.business?.id || 'default_seller';
     const unreadAdminCount = adminNotifs.filter(
       (an) => !an.readByBusinessIds?.includes(currentBiz)
     ).length;
     return unreadCount + unreadAdminCount;
-  }, [unreadCount, adminNotifs, user]);
+  }, [unreadCount, adminNotifs, user, isSeller, isAdmin]);
 
   const handleMarkAllAsReadUnified = useCallback(() => {
     markAllAsRead();
@@ -361,14 +369,70 @@ export default function UniversalNotificationBell({
       const lowerTitle = (n.title || '').toLowerCase();
       const lowerMsg = (n.message || '').toLowerCase();
 
-      // Kiểm tra có phải thông báo Đơn hàng
+      // Kiểm tra có phải thông báo Vận chuyển (ưu tiên kiểm tra trước đơn hàng)
+      const isShippingNotif =
+        n.type === 'SHIPPING_UPDATE' ||
+        lowerTitle.includes('vận chuyển') ||
+        lowerMsg.includes('vận chuyển') ||
+        lowerTitle.includes('giao hàng') ||
+        lowerMsg.includes('giao hàng');
+
+      // Kiểm tra Tin nhắn Chat mới TRƯỚC khi bắt từ khóa Vận chuyển / Đơn hàng
+      if (n.type === 'NEW_MESSAGE') {
+        const convId = payload.conversationId ? String(payload.conversationId) : '';
+        const defaultChatAction = isSeller
+          ? (convId ? `/seller/chat?conversationId=${encodeURIComponent(convId)}` : '/seller/chat')
+          : (convId ? `/account/messages?conversationId=${encodeURIComponent(convId)}` : '/account/messages');
+        list.push({
+          id: n.id,
+          notifId: n.id,
+          category: 'SYSTEM',
+          title: n.title || 'Tin nhắn mới từ khách hàng',
+          message: n.message,
+          content: n.message,
+          actionUrl: n.actionUrl || defaultChatAction,
+          actionLabel: 'Trả lời ngay',
+          createdAt: n.createdAt,
+          isRead: n.isRead,
+        });
+        return;
+      }
+
+      if (isShippingNotif) {
+        list.push({
+          id: n.id,
+          notifId: n.id,
+          category: 'SHIPPING',
+          title: n.title || 'Cập nhật vận chuyển',
+          message: n.message,
+          createdAt: n.createdAt,
+          isRead: n.isRead,
+          carrier: String(payload.carrier || 'HUKI Express'),
+          trackingCode: String(payload.trackingCode || ''),
+          actionUrl: payload.orderCode ? `/orders/${payload.orderCode}` : '/account/orders',
+          actionLabel: 'Theo dõi đơn hàng',
+        });
+        return;
+      }
+
+      // Kiểm tra có phải thông báo Đơn hàng thật (theo type hoặc mã ORD-, tránh bắt nhầm thông báo Flash Sale / Hệ thống)
+      const hasOrderCodeInText = Boolean(
+        payload.orderCode ||
+        n.title?.match(/(ORD-[A-Za-z0-9-]+)/i) ||
+        n.message?.match(/(ORD-[A-Za-z0-9-]+)/i)
+      );
+      const isFlashSaleOrSystemText =
+        lowerTitle.includes('flash sale') ||
+        lowerMsg.includes('flash sale') ||
+        lowerTitle.includes('bảo trì') ||
+        lowerTitle.includes('sao quả tạ');
+
       const isOrderNotif =
-        n.type === 'ORDER_STATUS' ||
-        n.type === 'ORDER_CREATED' ||
-        n.type === 'ORDER_MESSAGE' ||
-        lowerTitle.includes('đơn hàng') ||
-        lowerMsg.includes('đơn hàng') ||
-        Boolean(payload.orderCode);
+        !isFlashSaleOrSystemText &&
+        (n.type === 'ORDER_STATUS' ||
+          n.type === 'ORDER_CREATED' ||
+          n.type === 'ORDER_MESSAGE' ||
+          hasOrderCodeInText);
 
       if (isOrderNotif) {
         const rawCode =
@@ -430,75 +494,121 @@ export default function UniversalNotificationBell({
           return;
         }
 
-        // ĐỐI VỚI SELLER: Đưa vào danh sách xử lý đơn hàng
-        if (cleanCode) seenOrderCodes.add(cleanCode);
+        // ĐỐI VỚI SELLER (variant === 'seller'): Đưa vào danh sách xử lý đơn hàng người bán
+        if (isSeller) {
+          if (cleanCode) seenOrderCodes.add(cleanCode);
 
-        // Tra cứu trong cache đơn hàng thật (tìm chính xác, tìm theo rawCode, và tìm gần đúng)
-        let cached = cleanCode ? orderCache.get(cleanCode) : undefined;
-        if (!cached && rawCode) {
-          cached = orderCache.get(rawCode);
-        }
-        if (!cached && cleanCode) {
-          for (const [k, v] of orderCache.entries()) {
-            if (k.includes(cleanCode) || cleanCode.includes(k)) {
-              cached = v;
-              break;
+          let cached = cleanCode ? orderCache.get(cleanCode) : undefined;
+          if (!cached && rawCode) {
+            cached = orderCache.get(rawCode);
+          }
+          if (!cached && cleanCode) {
+            for (const [k, v] of orderCache.entries()) {
+              if (k.includes(cleanCode) || cleanCode.includes(k)) {
+                cached = v;
+                break;
+              }
             }
           }
+          if (!cached && cleanCode) {
+            searchMissingOrder(cleanCode);
+          }
+
+          const buyer = cached?.order;
+          const addr = buyer?.shippingAddress || payload.shippingAddress;
+
+          const recipientName =
+            addr?.recipientName || addr?.receiverName || addr?.fullName || 'Khách nhận';
+          const phone = addr?.phone || addr?.receiverPhone || '';
+          const address =
+            addr?.fullAddress ||
+            [addr?.line1 || addr?.address, addr?.ward, addr?.district, addr?.province]
+              .filter(Boolean)
+              .join(', ') ||
+            'Theo thông tin đặt hàng';
+
+          const items = cached
+            ? normalizeItemsList(cached.items)
+            : normalizeItemsList(payload.items);
+
+          const isPending = cached
+            ? cached.status === 'PENDING_CONFIRMATION'
+            : payload.status === 'PENDING_CONFIRMATION';
+
+          const sellerOrderId =
+            cached?.id ||
+            payload.sellerOrderId ||
+            payload.sellerOrders?.[0]?.sellerOrderId ||
+            null;
+
+          const grandTotal = Number(
+            cached?.grandTotal ?? payload.total ?? payload.grandTotal ?? 0
+          );
+
+          list.push({
+            id: n.id,
+            notifId: n.id,
+            category: isPending ? 'ORDER_PENDING' : 'ORDER_OTHER',
+            title: isPending ? 'Có đơn hàng mới chờ xác nhận' : n.title || 'Cập nhật đơn hàng',
+            message: n.message,
+            createdAt: n.createdAt,
+            isRead: n.isRead,
+            orderCode: cleanCode || rawCode,
+            cleanCode: cleanCode || rawCode,
+            sellerOrderId,
+            isPendingOrder: isPending,
+            grandTotal,
+            paymentMethod: buyer?.paymentMethod || payload.paymentMethod || 'COD',
+            recipientName,
+            phone,
+            address,
+            items,
+          });
+          return;
         }
-        if (!cached && cleanCode && isSeller) {
-          searchMissingOrder(cleanCode);
-        }
 
-        const buyer = cached?.order;
-        const addr = buyer?.shippingAddress || payload.shippingAddress;
-
-        const recipientName =
-          addr?.recipientName || addr?.receiverName || addr?.fullName || 'Khách nhận';
-        const phone = addr?.phone || addr?.receiverPhone || '';
-        const address =
-          addr?.fullAddress ||
-          [addr?.line1 || addr?.address, addr?.ward, addr?.district, addr?.province]
-            .filter(Boolean)
-            .join(', ') ||
-          'Theo thông tin đặt hàng';
-
-        const items = cached
-          ? normalizeItemsList(cached.items)
-          : normalizeItemsList(payload.items);
-
-        const isPending = cached
-          ? cached.status === 'PENDING_CONFIRMATION'
-          : !payload.status || payload.status === 'PENDING_CONFIRMATION';
-
-        const sellerOrderId =
-          cached?.id ||
-          payload.sellerOrderId ||
-          payload.sellerOrders?.[0]?.sellerOrderId ||
-          null;
-
-        const grandTotal = Number(
-          cached?.grandTotal ?? payload.total ?? payload.grandTotal ?? 0
-        );
-
+        // ĐỐI VỚI BUYER / KHÁCH HÀNG (variant === 'store' hoặc người mua cá nhân):
+        // Giữ nguyên tiêu đề và nội dung thông báo đơn mua, tuyệt đối không đổi thành "Có đơn hàng mới chờ xác nhận"
+        if (cleanCode) seenOrderCodes.add(cleanCode);
         list.push({
           id: n.id,
           notifId: n.id,
-          category: isPending ? 'ORDER_PENDING' : 'ORDER_OTHER',
-          title: isPending ? 'Có đơn hàng mới chờ xác nhận' : n.title || 'Cập nhật đơn hàng',
+          category: 'ORDER_OTHER',
+          title: n.title || (cleanCode ? `Đơn hàng #${cleanCode}` : 'Cập nhật đơn hàng'),
           message: n.message,
+          content: n.message,
           createdAt: n.createdAt,
           isRead: n.isRead,
           orderCode: cleanCode || rawCode,
           cleanCode: cleanCode || rawCode,
-          sellerOrderId,
-          isPendingOrder: isPending,
-          grandTotal,
-          paymentMethod: buyer?.paymentMethod || payload.paymentMethod || 'COD',
-          recipientName,
-          phone,
-          address,
-          items,
+          actionUrl: cleanCode ? `/orders/${cleanCode}` : '/orders',
+          actionLabel: 'Xem chi tiết đơn mua',
+        });
+        return;
+      }
+
+      // Kiểm tra có phải thông báo Hoa hồng / Tiếp thị liên kết (Affiliate)
+      const isAffiliateNotif =
+        n.type?.startsWith('AFFILIATE_') ||
+        n.type?.startsWith('COMMISSION_') ||
+        lowerTitle.includes('hoa hồng') ||
+        lowerMsg.includes('hoa hồng') ||
+        lowerTitle.includes('tiếp thị') ||
+        lowerMsg.includes('tiếp thị') ||
+        lowerTitle.includes('affiliate') ||
+        lowerMsg.includes('affiliate');
+
+      if (isAffiliateNotif) {
+        list.push({
+          id: n.id,
+          notifId: n.id,
+          category: 'AFFILIATE',
+          title: n.title || 'Hoa hồng & Tiếp thị liên kết',
+          message: n.message,
+          createdAt: n.createdAt,
+          isRead: n.isRead,
+          actionUrl: n.actionUrl || '/affiliate/dashboard',
+          actionLabel: 'Xem chi tiết hoa hồng',
         });
         return;
       }
@@ -520,6 +630,13 @@ export default function UniversalNotificationBell({
         );
         const bookTitle = String(payload.bookTitle || payload.title || '');
 
+        const reviewId = String(payload.reviewId || '').trim();
+        const defaultReviewAction = isSeller
+          ? (reviewId ? `/seller/reviews?reviewId=${encodeURIComponent(reviewId)}` : '/seller/reviews')
+          : (payload.bookId || payload.targetId
+              ? `/book/${encodeURIComponent(String(payload.bookId || payload.targetId))}#reviews`
+              : undefined);
+
         list.push({
           id: n.id,
           notifId: n.id,
@@ -528,6 +645,7 @@ export default function UniversalNotificationBell({
           message: n.message,
           createdAt: n.createdAt,
           isRead: n.isRead,
+          actionUrl: n.actionUrl || defaultReviewAction,
           rating,
           reviewerName,
           comment,
@@ -536,25 +654,24 @@ export default function UniversalNotificationBell({
         return;
       }
 
-      // Kiểm tra có phải thông báo Vận chuyển
-      const isShippingNotif =
-        n.type === 'SHIPPING_UPDATE' ||
-        lowerTitle.includes('vận chuyển') ||
-        lowerMsg.includes('vận chuyển') ||
-        lowerTitle.includes('giao hàng') ||
-        lowerMsg.includes('giao hàng');
 
-      if (isShippingNotif) {
+      // Kiểm tra có phải thông báo Tin nhắn Chat mới
+      if (n.type === 'NEW_MESSAGE') {
+        const convId = payload.conversationId ? String(payload.conversationId) : '';
+        const defaultChatAction = isSeller
+          ? (convId ? `/seller/chat?conversationId=${encodeURIComponent(convId)}` : '/seller/chat')
+          : (convId ? `/account/messages?conversationId=${encodeURIComponent(convId)}` : '/account/messages');
         list.push({
           id: n.id,
           notifId: n.id,
-          category: 'SHIPPING',
-          title: n.title || 'Cập nhật vận chuyển',
+          category: 'SYSTEM',
+          title: n.title || 'Tin nhắn mới từ khách hàng',
           message: n.message,
+          content: n.message,
+          actionUrl: n.actionUrl || defaultChatAction,
+          actionLabel: 'Trả lời ngay',
           createdAt: n.createdAt,
           isRead: n.isRead,
-          carrier: String(payload.carrier || 'HUKI Express'),
-          trackingCode: String(payload.trackingCode || ''),
         });
         return;
       }
@@ -596,25 +713,27 @@ export default function UniversalNotificationBell({
       });
     });
 
-    // 1.5 Bổ sung các thông báo hệ thống / bảo trì / mở lại từ Ban Quản Trị Hệ Thống
-    const currentBiz = user?.business?.id || 'default_seller';
-    adminNotifs.forEach((an) => {
-      const isRead = Boolean(an.readByBusinessIds?.includes(currentBiz));
-      list.push({
-        id: an.id,
-        notifId: an.id,
-        category: 'SYSTEM',
-        title: an.title,
-        message: an.summary || an.content,
-        content: an.content || an.summary,
-        actionUrl: an.actionUrl || undefined,
-        actionLabel: an.actionLabel || undefined,
-        authorName: an.authorName || 'Ban Quản Trị HUKI',
-        severity: an.severity,
-        createdAt: an.createdAt,
-        isRead,
+    // 1.5 Bổ sung các thông báo hệ thống / bảo trì / mở lại từ Ban Quản Trị Hệ Thống (chỉ cho Seller hoặc Admin)
+    if (isSeller || isAdmin) {
+      const currentBiz = user?.business?.id || 'default_seller';
+      adminNotifs.forEach((an) => {
+        const isRead = Boolean(an.readByBusinessIds?.includes(currentBiz));
+        list.push({
+          id: an.id,
+          notifId: an.id,
+          category: 'SYSTEM',
+          title: an.title,
+          message: an.summary || an.content,
+          content: an.content || an.summary,
+          actionUrl: an.actionUrl || undefined,
+          actionLabel: an.actionLabel || undefined,
+          authorName: an.authorName || 'Ban Quản Trị HUKI',
+          severity: an.severity,
+          createdAt: an.createdAt,
+          isRead,
+        });
       });
-    });
+    }
 
     // 2. Bổ sung các đơn hàng Chờ xác nhận trong orderCache nếu chưa có thông báo tương ứng (Chỉ dành cho SELLER)
     if (isSeller) {
@@ -658,8 +777,68 @@ export default function UniversalNotificationBell({
       });
     }
 
-    return list;
+    // Deduplicate repetitive SYSTEM notifications by title & prioritize actionable Seller tasks first
+    const seenSystemTitles = new Set<string>();
+    const deduped = list.filter((item) => {
+      if (item.category === 'SYSTEM') {
+        const key = (item.title || '').trim().toLowerCase();
+        if (seenSystemTitles.has(key)) return false;
+        seenSystemTitles.add(key);
+      }
+      return true;
+    });
+
+    const priorityRank: Record<string, number> = {
+      ORDER_PENDING: 0,
+      ORDER_OTHER: 1,
+      SHIPPING: 2,
+      REVIEW: 3,
+      AFFILIATE: 4,
+      FINANCE: 5,
+      SYSTEM: 6,
+    };
+
+    return deduped.sort((a, b) => {
+      const ra = priorityRank[a.category] ?? 9;
+      const rb = priorityRank[b.category] ?? 9;
+      if (ra !== rb) return ra - rb;
+      return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+    });
   }, [notifications, orderCache, adminNotifs, user, normalizeItemsList]);
+
+  const handleSafeNavigateCard = useCallback(
+    async (card: UnifiedCard) => {
+      const isBroadcast = adminNotifs.some((an) => an.id === card.id);
+      if (isBroadcast) {
+        try {
+          await adminNotificationService.syncFromServer();
+          const stillExists = adminNotificationService.getAll().some((an) => an.id === card.id);
+          if (!stillExists) {
+            const currentBizId = user?.business?.id || 'default_seller';
+            const sellerCreatedAt = (user as any)?.business?.createdAt || (user as any)?.createdAt;
+            setAdminNotifs(adminNotificationService.getForSeller(currentBizId, true, sellerCreatedAt));
+            showToast(
+              {
+                title: 'Thông báo đã bị thu hồi',
+                message: 'Thông báo này đã bị Admin xóa hoặc không còn tồn tại.',
+              },
+              'warning'
+            );
+            return;
+          }
+        } catch {
+          // ignore network check failure
+        }
+      }
+      if (card.actionUrl) {
+        setIsDrawerOpen(false);
+        router.push(card.actionUrl);
+      } else {
+        setActiveModalNotif(card);
+      }
+    },
+    [adminNotifs, user, showToast, router]
+  );
 
   // -------------------------------------------------------------------------
   // 6. TÍNH TOÁN SỐ LƯỢNG CHO TỪNG BỘ LỌC
@@ -667,6 +846,7 @@ export default function UniversalNotificationBell({
   const counts = useMemo(() => {
     let pending = 0;
     let order = 0;
+    let affiliate = 0;
     let review = 0;
     let shipping = 0;
     let system = 0;
@@ -683,6 +863,8 @@ export default function UniversalNotificationBell({
         order++;
       } else if (c.category === 'ORDER_OTHER') {
         order++;
+      } else if (c.category === 'AFFILIATE') {
+        affiliate++;
       } else if (c.category === 'REVIEW') {
         review++;
       } else if (c.category === 'SHIPPING') {
@@ -700,7 +882,7 @@ export default function UniversalNotificationBell({
       );
     }).length;
 
-    return { total, pending, order, review, shipping, system };
+    return { total, pending, order, affiliate, review, shipping, system };
   }, [unifiedCards, processedOrderIds]);
 
   // Lọc theo Tab được chọn
@@ -717,6 +899,8 @@ export default function UniversalNotificationBell({
           return c.category === 'ORDER_PENDING';
         case 'ORDER':
           return c.category === 'ORDER_PENDING' || c.category === 'ORDER_OTHER';
+        case 'AFFILIATE':
+          return c.category === 'AFFILIATE';
         case 'REVIEW':
           return c.category === 'REVIEW';
         case 'SHIPPING':
@@ -937,6 +1121,66 @@ export default function UniversalNotificationBell({
       ];
     }
 
+    if (variant === 'user') {
+      return [
+        {
+          id: 'ALL' as const,
+          label: 'Tất cả',
+          count: counts.total,
+          icon: 'notifications',
+        },
+        {
+          id: 'ORDER' as const,
+          label: 'Đơn mua',
+          count: counts.order,
+          icon: 'shopping_bag',
+        },
+        {
+          id: 'AFFILIATE' as const,
+          label: 'Tiếp thị & Hoa hồng',
+          count: counts.affiliate,
+          icon: 'monetization_on',
+          highlight: counts.affiliate > 0,
+        },
+        {
+          id: 'SHIPPING' as const,
+          label: 'Vận chuyển',
+          count: counts.shipping,
+          icon: 'local_shipping',
+        },
+        {
+          id: 'SYSTEM' as const,
+          label: 'Khuyến mãi & Hệ thống',
+          count: counts.system,
+          icon: 'campaign',
+        },
+      ];
+    }
+
+    if (variant === 'shipper') {
+      return [
+        {
+          id: 'ALL' as const,
+          label: 'Tất cả',
+          count: counts.total,
+          icon: 'notifications',
+        },
+        {
+          id: 'SHIPPING' as const,
+          label: 'Đơn giao hàng',
+          count: counts.shipping + counts.order,
+          icon: 'local_shipping',
+        },
+        {
+          id: 'SYSTEM' as const,
+          label: 'Ví & Đối soát COD',
+          count: counts.system,
+          icon: 'account_balance_wallet',
+        },
+      ];
+    }
+
+    // Default: Seller
     return [
       {
         id: 'ALL' as const,
@@ -976,7 +1220,7 @@ export default function UniversalNotificationBell({
         icon: 'account_balance_wallet',
       },
     ];
-  }, [isAdmin, counts]);
+  }, [isAdmin, variant, counts]);
 
   return (
     <>
@@ -987,10 +1231,16 @@ export default function UniversalNotificationBell({
         <button
           type="button"
           onClick={() => {
+            if (!user) {
+              if (typeof window !== 'undefined') {
+                router.push('/auth/login?redirect=' + encodeURIComponent(window.location.pathname));
+              }
+              return;
+            }
             setIsDrawerOpen(true);
             refresh();
           }}
-          className="relative flex items-center justify-center w-9 h-9 rounded-xl border border-theme-border text-on-surface hover:text-[#003B2B] hover:bg-theme-secondary-subtle transition-all cursor-pointer shadow-2xs active:scale-95"
+          className="relative flex items-center justify-center w-9 h-9 sm:w-9.5 sm:h-9.5 rounded-full hover:bg-slate-100 dark:hover:bg-zinc-800 text-slate-700 dark:text-zinc-200 hover:text-[#00875A] transition-all cursor-pointer active:scale-90"
           title="Thông báo & Lên đơn"
           aria-label="Thông báo"
         >
@@ -1053,22 +1303,6 @@ export default function UniversalNotificationBell({
                 </div>
 
                 <div className="flex items-center gap-1.5">
-                  {/* Nút mở sang chế độ lưới chỉ cho Seller */}
-                  {isSeller && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsDrawerOpen(false);
-                        setIsGridOpen(true);
-                      }}
-                      className="px-2.5 py-1.5 rounded-xl bg-[#003B2B] hover:bg-[#00281D] text-white text-xs font-bold flex items-center gap-1 cursor-pointer transition-all shadow-xs"
-                      title="Mở chế độ Lưới để lên đơn nhanh"
-                    >
-                      <span className="material-symbols-outlined text-sm">grid_view</span>
-                      <span>Lưới lên đơn</span>
-                    </button>
-                  )}
-
                   {isAdmin && (
                     <Link
                       href="/admin/notifications"
@@ -1140,8 +1374,10 @@ export default function UniversalNotificationBell({
                       <div
                         key={card.id}
                         onClick={() => {
-                          if (card.cleanCode) {
+                          if (isSeller && card.cleanCode) {
                             setActiveModalOrder(card);
+                          } else if (card.actionUrl) {
+                            void handleSafeNavigateCard(card);
                           } else {
                             setActiveModalNotif(card);
                           }
@@ -1174,6 +1410,14 @@ export default function UniversalNotificationBell({
                             ) : isReview ? (
                               <span className="px-1.5 py-0.2 rounded bg-yellow-100 text-yellow-800 dark:bg-yellow-950 dark:text-yellow-300 font-bold text-[10px]">
                                 ⭐ Đánh giá
+                              </span>
+                            ) : card.category === 'AFFILIATE' ? (
+                              <span className="px-1.5 py-0.2 rounded bg-purple-100 text-purple-800 dark:bg-purple-950 dark:text-purple-300 font-bold text-[10px]">
+                                🪙 Hoa hồng
+                              </span>
+                            ) : card.category === 'SHIPPING' ? (
+                              <span className="px-1.5 py-0.2 rounded bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300 font-bold text-[10px]">
+                                🚚 Vận chuyển
                               </span>
                             ) : (
                               <span className="px-1.5 py-0.2 rounded bg-slate-100 text-slate-700 dark:bg-zinc-800 text-[10px]">
@@ -1243,8 +1487,7 @@ export default function UniversalNotificationBell({
                                   handleMarkCardAsRead(card);
                                 }
                                 if (card.actionUrl) {
-                                  setIsDrawerOpen(false);
-                                  router.push(card.actionUrl);
+                                  void handleSafeNavigateCard(card);
                                 } else {
                                   setActiveModalNotif(card);
                                 }
@@ -1293,732 +1536,6 @@ export default function UniversalNotificationBell({
       )}
 
       {/* ===================================================================== */}
-      {/* 3. TRUNG TÂM LÊN ĐƠN & XỬ LÝ NHANH DẠNG LƯỚI (CHUẨN UX NGƯỜI BÁN THỰC TẾ) */}
-      {/* ===================================================================== */}
-      {isMounted && isGridOpen && isSeller && createPortal(
-        <div className="fixed inset-0 z-[95] bg-slate-900/40 backdrop-blur-xs flex flex-col font-sans animate-in fade-in duration-150">
-          
-          {/* Header Kiosk: Đầy đủ tùy chọn cột, chọn nhiều & đóng */}
-          <div className="px-4 sm:px-6 py-3 bg-white dark:bg-zinc-900 border-b border-slate-200 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-3 shrink-0 shadow-xs">
-            <div className="flex items-center gap-3">
-              <span className="material-symbols-outlined text-2xl text-[#003B2B] dark:text-emerald-400">
-                grid_view
-              </span>
-              <div>
-                <h2 className="font-extrabold text-base text-slate-900 dark:text-white flex items-center gap-2">
-                  <span>Trung Tâm Xử Lý Thông Báo &amp; Đơn Hàng</span>
-                  {counts.pending > 0 && (
-                    <span className="px-2.5 py-0.5 rounded-full bg-amber-500 text-white text-xs font-bold animate-pulse">
-                      {counts.pending} đơn chờ xác nhận
-                    </span>
-                  )}
-                </h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400 hidden sm:block">
-                  Hiển thị đầy đủ thông báo gian hàng, tựa sách cần đóng gói và xác nhận đơn tốc độ cao
-                </p>
-              </div>
-            </div>
-
-            {/* Các công cụ điều khiển bên phải */}
-            <div className="flex items-center gap-2">
-              {/* Tùy chọn cột responsive (8 - 4 - 2) */}
-              <div className="hidden md:flex items-center bg-slate-100 dark:bg-zinc-800 p-0.5 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-300">
-                <span className="px-2 text-[11px] text-slate-400">Lưới:</span>
-                <button
-                  type="button"
-                  onClick={() => setColsMode('auto')}
-                  className={`px-2 py-1 rounded-lg transition-all cursor-pointer ${
-                    colsMode === 'auto'
-                      ? 'bg-white dark:bg-zinc-900 text-[#003B2B] dark:text-emerald-400 font-bold shadow-2xs'
-                      : 'hover:text-slate-900'
-                  }`}
-                >
-                  Tự động (8-4-2)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setColsMode('2')}
-                  className={`px-2 py-1 rounded-lg transition-all cursor-pointer ${
-                    colsMode === '2'
-                      ? 'bg-white dark:bg-zinc-900 text-[#003B2B] dark:text-emerald-400 font-bold shadow-2xs'
-                      : 'hover:text-slate-900'
-                  }`}
-                >
-                  2 cột
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setColsMode('4')}
-                  className={`px-2 py-1 rounded-lg transition-all cursor-pointer ${
-                    colsMode === '4'
-                      ? 'bg-white dark:bg-zinc-900 text-[#003B2B] dark:text-emerald-400 font-bold shadow-2xs'
-                      : 'hover:text-slate-900'
-                  }`}
-                >
-                  4 cột
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setColsMode('6')}
-                  className={`px-2 py-1 rounded-lg transition-all cursor-pointer ${
-                    colsMode === '6'
-                      ? 'bg-white dark:bg-zinc-900 text-[#003B2B] dark:text-emerald-400 font-bold shadow-2xs'
-                      : 'hover:text-slate-900'
-                  }`}
-                >
-                  6 cột
-                </button>
-              </div>
-
-              {/* Nút Chọn nhiều (Facebook-style) */}
-              <button
-                type="button"
-                onClick={() => {
-                  setIsMultiSelect(!isMultiSelect);
-                  setSelectedIds(new Set());
-                }}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
-                  isMultiSelect
-                    ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 ring-1 ring-emerald-500'
-                    : 'bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 text-slate-700 dark:text-slate-300'
-                }`}
-              >
-                <span className="material-symbols-outlined text-sm">checklist</span>
-                <span>{isMultiSelect ? 'Đang chọn' : 'Chọn nhiều'}</span>
-              </button>
-
-              {/* Nút đóng */}
-              <button
-                type="button"
-                onClick={() => {
-                  setIsGridOpen(false);
-                  setIsMultiSelect(false);
-                }}
-                className="w-8 h-8 rounded-xl bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 text-slate-500 flex items-center justify-center cursor-pointer transition-colors"
-                title="Đóng (ESC)"
-              >
-                <span className="material-symbols-outlined text-lg">close</span>
-              </button>
-            </div>
-          </div>
-
-          {/* Thanh phân loại Tab Lọc */}
-          <div className="px-4 sm:px-6 py-2 bg-slate-50 dark:bg-zinc-850 border-b border-slate-200 dark:border-zinc-800 flex items-center justify-between gap-2 overflow-x-auto scrollbar-none shrink-0">
-            <div className="flex items-center gap-2">
-              {filterTabs.map((tab) => {
-                const isActive = activeFilter === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => setActiveFilter(tab.id)}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
-                      isActive
-                        ? 'bg-[#003B2B] text-white shadow-xs'
-                        : 'bg-white dark:bg-zinc-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 border border-slate-200/80 dark:border-zinc-700'
-                    }`}
-                  >
-                    <span className="material-symbols-outlined text-sm">
-                      {tab.icon}
-                    </span>
-                    <span>{tab.label}</span>
-                    <span
-                      className={`text-[11px] px-1.5 py-0.2 rounded-full font-bold ${
-                        isActive
-                          ? 'bg-white/20 text-white'
-                          : tab.highlight
-                          ? 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
-                          : 'bg-slate-100 dark:bg-zinc-700 text-slate-600 dark:text-slate-300'
-                      }`}
-                    >
-                      {tab.count}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Trạng thái số lượng & Bộ lọc đánh dấu tránh nhìn nhầm */}
-            <div className="flex items-center gap-2 whitespace-nowrap shrink-0">
-              {/* Badge Đã đánh dấu */}
-              <div
-                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-bold transition-all ${
-                  currentTabMarkedCount > 0
-                    ? 'bg-emerald-100 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-300 border border-emerald-300/80 dark:border-emerald-800'
-                    : 'bg-slate-100 dark:bg-zinc-800 text-slate-500'
-                }`}
-                title="Số lượng thẻ đã đánh dấu kiểm tra / đóng gói"
-              >
-                <span className="material-symbols-outlined text-[16px] text-emerald-600">
-                  {currentTabMarkedCount > 0 ? 'task_alt' : 'checklist'}
-                </span>
-                <span>Đã kiểm:</span>
-                <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-extrabold ${
-                  currentTabMarkedCount > 0
-                    ? 'bg-[#003B2B] text-white'
-                    : 'bg-slate-200 dark:bg-zinc-700 text-slate-600 dark:text-slate-300'
-                }`}>
-                  {currentTabMarkedCount} / {filteredCards.length}
-                </span>
-              </div>
-
-              {/* Nút lọc: Ẩn đơn đã tick để tập trung đơn chưa kiểm */}
-              <button
-                type="button"
-                onClick={() => setOnlyUnmarked(!onlyUnmarked)}
-                className={`px-2.5 py-1 rounded-xl text-xs font-bold flex items-center gap-1 transition-all cursor-pointer shadow-2xs ${
-                  onlyUnmarked
-                    ? 'bg-[#003B2B] text-white shadow-xs ring-1 ring-[#003B2B]'
-                    : 'bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50'
-                }`}
-                title={onlyUnmarked ? 'Đang lọc: Chỉ hiện đơn chưa tick (Bấm để xem tất cả)' : 'Lọc bỏ các đơn đã tick để tập trung vào đơn còn lại'}
-              >
-                <span className="material-symbols-outlined text-[15px]">
-                  {onlyUnmarked ? 'filter_alt' : 'filter_alt_off'}
-                </span>
-                <span>{onlyUnmarked ? 'Chỉ hiện chưa tick' : 'Ẩn đơn đã tick'}</span>
-              </button>
-
-              {/* Nút Bỏ tick tất cả */}
-              {currentTabMarkedCount > 0 && (
-                <button
-                  type="button"
-                  onClick={clearAllMarks}
-                  className="px-2 py-1 rounded-xl bg-slate-100 dark:bg-zinc-800 hover:bg-rose-50 hover:text-rose-600 text-slate-500 text-xs font-bold flex items-center gap-1 transition-colors cursor-pointer"
-                  title="Bỏ đánh dấu tất cả các đơn"
-                >
-                  <span className="material-symbols-outlined text-[15px]">restart_alt</span>
-                  <span className="hidden sm:inline">Bỏ tick</span>
-                </button>
-              )}
-
-              <span className="text-xs text-slate-400 hidden xl:inline">
-                ({filteredCards.length} mục)
-              </span>
-            </div>
-          </div>
-
-          {/* Thanh tác vụ hàng loạt khi bật Chọn nhiều (Facebook-style floating bar) */}
-          {isMultiSelect && (
-            <div className="px-6 py-2.5 bg-emerald-50 dark:bg-emerald-950/40 border-b border-emerald-200 dark:border-emerald-900/50 flex items-center justify-between shrink-0 animate-in slide-in-from-top-2">
-              <div className="flex items-center gap-3 text-xs">
-                <button
-                  type="button"
-                  onClick={handleSelectAll}
-                  className="font-bold text-[#003B2B] dark:text-emerald-300 hover:underline cursor-pointer flex items-center gap-1"
-                >
-                  <span className="material-symbols-outlined text-base">
-                    {selectedIds.size === filteredCards.length
-                      ? 'check_box'
-                      : 'check_box_outline_blank'}
-                  </span>
-                  <span>
-                    {selectedIds.size === filteredCards.length
-                      ? 'Bỏ chọn tất cả'
-                      : 'Chọn tất cả'}
-                  </span>
-                </button>
-                <span className="text-slate-600 dark:text-slate-300">
-                  Đã chọn: <strong className="text-[#003B2B]">{selectedIds.size}</strong> mục
-                </span>
-              </div>
-
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  disabled={selectedIds.size === 0}
-                  onClick={handleBulkMarkRead}
-                  className="px-3 py-1.5 rounded-lg bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 disabled:opacity-50 cursor-pointer shadow-2xs"
-                >
-                  Đánh dấu đã đọc
-                </button>
-                <button
-                  type="button"
-                  disabled={selectedIds.size === 0}
-                  onClick={handleBulkDelete}
-                  className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold disabled:opacity-50 cursor-pointer shadow-2xs"
-                >
-                  Xóa đã chọn
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsMultiSelect(false);
-                    setSelectedIds(new Set());
-                  }}
-                  className="px-2.5 py-1.5 text-xs text-slate-500 hover:text-slate-700 cursor-pointer"
-                >
-                  Hủy
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* Vùng Lưới Thẻ Thông Báo & Lên Đơn */}
-          <div className="flex-1 overflow-y-auto p-4 sm:p-6 bg-slate-100/70 dark:bg-zinc-950">
-            {filteredCards.length === 0 ? (
-              <div className="h-full flex flex-col items-center justify-center text-center p-8">
-                <div className="w-16 h-16 rounded-2xl bg-emerald-50 dark:bg-emerald-950/50 text-[#003B2B] dark:text-emerald-400 flex items-center justify-center mb-3 shadow-xs">
-                  <span className="material-symbols-outlined text-3xl">check_circle</span>
-                </div>
-                <h4 className="font-extrabold text-base text-slate-900 dark:text-white mb-1">
-                  Đã xử lý sạch sẽ!
-                </h4>
-                <p className="text-xs text-slate-500 max-w-sm">
-                  {activeFilter === 'PENDING_ORDER'
-                    ? 'Tuyệt vời! Không còn đơn hàng nào đang chờ gian hàng bạn xác nhận.'
-                    : 'Không có thông báo nào trong danh mục này.'}
-                </p>
-              </div>
-            ) : (
-              <div
-                className={`grid gap-4 ${
-                  colsMode === '2'
-                    ? 'grid-cols-1 md:grid-cols-2'
-                    : colsMode === '4'
-                    ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4'
-                    : colsMode === '6'
-                    ? 'grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6'
-                    : 'grid-cols-1 sm:grid-cols-2 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-4'
-                }`}
-              >
-                {displayedCards.map((card: UnifiedCard) => {
-                  const orderKey = card.cleanCode || card.id;
-                  const isAnimating = animatingOutIds.has(orderKey);
-                  const isSelected = selectedIds.has(card.id);
-                  const isMarked = markedCardIds.has(card.id);
-
-                  const isOrderPending = card.category === 'ORDER_PENDING';
-                  const isOrderOther = card.category === 'ORDER_OTHER';
-                  const isReview = card.category === 'REVIEW';
-                  const isShipping = card.category === 'SHIPPING';
-                  const isFinance = card.category === 'FINANCE';
-
-                  return (
-                    <div
-                      key={card.id}
-                      className={`relative rounded-2xl border p-4.5 flex flex-col justify-between transition-all duration-300 transform select-none ${
-                        isAnimating
-                          ? 'translate-x-full opacity-0 scale-95 pointer-events-none'
-                          : 'translate-x-0 opacity-100 scale-100'
-                      } ${
-                        isMarked
-                          ? 'bg-emerald-50/70 dark:bg-emerald-950/35 border-emerald-500 dark:border-emerald-500 ring-2 ring-emerald-500/30 shadow-sm'
-                          : isSelected
-                          ? 'bg-white dark:bg-zinc-900 border-emerald-500 ring-2 ring-emerald-500/30 shadow-md'
-                          : 'bg-white dark:bg-zinc-900 border-slate-200/90 dark:border-zinc-800 shadow-xs hover:shadow-md'
-                      }`}
-                    >
-                      {/* Checkbox chọn nhiều */}
-                      {isMultiSelect && (
-                        <div
-                          className="absolute top-3 right-3 z-10 cursor-pointer"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            toggleSelectCard(card.id);
-                          }}
-                        >
-                          <span
-                            className={`material-symbols-outlined text-xl ${
-                              isSelected
-                                ? 'text-emerald-600'
-                                : 'text-slate-300 hover:text-slate-500'
-                            }`}
-                          >
-                            {isSelected ? 'check_box' : 'check_box_outline_blank'}
-                          </span>
-                        </div>
-                      )}
-
-                      <div>
-                        {/* -------------------------------------------------- */}
-                        {/* HÀNG 1: HEADER THẺ - LOẠI THÔNG BÁO & TRẠNG THÁI */}
-                        {/* -------------------------------------------------- */}
-                        <div className="flex items-center justify-between border-b border-slate-100 dark:border-zinc-800 pb-2.5 mb-3 gap-2">
-                          <div className="flex items-center gap-1.5 min-w-0 flex-1 flex-wrap">
-                            {isMarked ? (
-                              <span className="flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10.5px] font-black bg-[#003B2B] text-emerald-300 shadow-2xs tracking-wide shrink-0 animate-in zoom-in-95 duration-150">
-                                <span className="material-symbols-outlined text-[13px]">task_alt</span>
-                                <span>ĐÃ KIỂM TRA</span>
-                              </span>
-                            ) : isOrderPending ? (
-                              <span className="flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300 shrink-0">
-                                <span className="material-symbols-outlined text-xs">pending_actions</span>
-                                <span>Chờ xác nhận</span>
-                              </span>
-                            ) : isOrderOther ? (
-                              <span className="flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 shrink-0">
-                                <span className="material-symbols-outlined text-xs">check_circle</span>
-                                <span>Đã xác nhận</span>
-                              </span>
-                            ) : isReview ? (
-                              <span className="flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-yellow-100 text-yellow-800 dark:bg-yellow-950 dark:text-yellow-300 shrink-0">
-                                <span className="material-symbols-outlined text-xs">star</span>
-                                <span>Đánh giá mới</span>
-                              </span>
-                            ) : isShipping ? (
-                              <span className="flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300 shrink-0">
-                                <span className="material-symbols-outlined text-xs">local_shipping</span>
-                                <span>Vận chuyển</span>
-                              </span>
-                            ) : isFinance ? (
-                              <span className="flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-purple-100 text-purple-800 dark:bg-purple-950 dark:text-purple-300 shrink-0">
-                                <span className="material-symbols-outlined text-xs">account_balance_wallet</span>
-                                <span>Tài chính / Ví</span>
-                              </span>
-                            ) : (
-                              <span className="flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-700 dark:bg-zinc-800 dark:text-slate-300 shrink-0">
-                                <span className="material-symbols-outlined text-xs">info</span>
-                                <span>Hệ thống</span>
-                              </span>
-                            )}
-
-                            {card.cleanCode && (
-                              <span className={`font-mono font-bold text-xs truncate ${isMarked ? 'text-emerald-950 dark:text-emerald-200' : 'text-slate-900 dark:text-white'}`}>
-                                #{card.cleanCode}
-                              </span>
-                            )}
-                          </div>
-
-                          <div className="flex items-center gap-2 shrink-0">
-                            <span className="text-[10px] text-slate-400">
-                              {formatFriendlyTime(card.createdAt)}
-                            </span>
-
-                            {/* Nút Đánh Dấu / Tích Đã Kiểm Tra (Tránh nhìn nhầm) */}
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                toggleMarkCard(card.id);
-                              }}
-                              className={`flex items-center gap-1 px-2 py-0.5 rounded-lg text-xs font-bold transition-all cursor-pointer shadow-2xs active:scale-95 ${
-                                isMarked
-                                  ? 'bg-emerald-600 text-white hover:bg-emerald-700 ring-2 ring-emerald-600/30'
-                                  : 'bg-slate-100 dark:bg-zinc-800 text-slate-400 hover:text-emerald-700 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 border border-slate-200/80 dark:border-zinc-700'
-                              }`}
-                              title={isMarked ? 'Bỏ đánh dấu kiểm tra' : 'Bấm để đánh dấu đã kiểm tra (tránh nhìn nhầm)'}
-                              aria-label="Đánh dấu đã kiểm tra"
-                            >
-                              <span className="material-symbols-outlined text-[15px] leading-none">
-                                {isMarked ? 'check_box' : 'check_box_outline_blank'}
-                              </span>
-                              <span className="text-[10.5px] whitespace-nowrap leading-none font-bold">
-                                {isMarked ? 'Đã tick' : 'Đánh dấu'}
-                              </span>
-                            </button>
-                          </div>
-                        </div>
-
-                        {/* -------------------------------------------------- */}
-                        {/* HÀNG 2: NỘI DUNG CHÍNH (ĐƠN HÀNG / ĐÁNH GIÁ / KHÁC) */}
-                        {/* -------------------------------------------------- */}
-
-                        {/* TRƯỜNG HỢP A: THẺ ĐƠN HÀNG (Có tựa sách, bìa sách, địa chỉ nhận) */}
-                        {(isOrderPending || isOrderOther) && (
-                          <div className="space-y-2.5 mb-3">
-                            {/* Hộp Sách Cần Đóng Gói */}
-                            <div className="space-y-1.5">
-                              {card.items && card.items.length > 0 ? (
-                                card.items.slice(0, 2).map((book: NormalizedBookItem) => (
-                                  <div
-                                    key={book.id}
-                                    className={`flex items-center gap-3 p-2 rounded-xl border transition-colors ${isMarked ? 'bg-emerald-100/40 border-emerald-200/80 dark:bg-emerald-950/40 dark:border-emerald-900/60' : 'bg-slate-50 dark:bg-zinc-800/60 border-slate-100 dark:border-zinc-800'}`}
-                                  >
-                                    <img
-                                      src={book.cover}
-                                      alt={book.title}
-                                      className="w-11 h-15 rounded-lg object-cover shadow-2xs border border-slate-200 dark:border-zinc-700 shrink-0"
-                                      onError={(e) => {
-                                        (e.target as HTMLImageElement).src =
-                                          'https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?auto=format&fit=crop&w=300&q=80';
-                                      }}
-                                    />
-                                    <div className="min-w-0 flex-1">
-                                      <h5 className="font-bold text-xs text-slate-900 dark:text-white leading-snug line-clamp-2">
-                                        {book.title}
-                                      </h5>
-                                      <div className="flex items-center gap-2 mt-1 text-xs">
-                                        <span className="font-bold text-[#003B2B] dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/60 px-1.5 py-0.2 rounded">
-                                          SL: {book.quantity} cuốn
-                                        </span>
-                                        <span className="text-slate-400 text-[11px]">
-                                          {book.format}
-                                        </span>
-                                      </div>
-                                    </div>
-                                  </div>
-                                ))
-                              ) : (
-                                <div className="flex items-center gap-3 p-2 rounded-xl bg-slate-50 dark:bg-zinc-800/60 border border-slate-100 dark:border-zinc-800">
-                                  <img
-                                    src="https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?auto=format&fit=crop&w=300&q=80"
-                                    alt="Kiện sách"
-                                    className="w-11 h-15 rounded-lg object-cover shadow-2xs border border-slate-200 dark:border-zinc-700 shrink-0"
-                                  />
-                                  <div className="min-w-0 flex-1">
-                                    <h5 className="font-bold text-xs text-slate-900 dark:text-white leading-snug line-clamp-2">
-                                      {card.title || `Tác phẩm theo đơn #${card.cleanCode}`}
-                                    </h5>
-                                    <div className="flex items-center gap-2 mt-1 text-xs">
-                                      <span className="font-bold text-[#003B2B] dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/60 px-1.5 py-0.2 rounded">
-                                        SL: 1 cuốn
-                                      </span>
-                                      <span className="text-slate-400 text-[11px]">Sách giấy</span>
-                                    </div>
-                                  </div>
-                                </div>
-                              )}
-
-                              {card.items && card.items.length > 2 && (
-                                <button
-                                  type="button"
-                                  onClick={() => setActiveModalOrder(card)}
-                                  className="w-full text-center text-[11px] font-bold text-[#003B2B] dark:text-emerald-400 hover:underline py-1"
-                                >
-                                  +{card.items.length - 2} cuốn sách khác (Xem toàn bộ)
-                                </button>
-                              )}
-                            </div>
-
-                            {/* Thông tin người nhận & Địa chỉ giao */}
-                            <div className="p-2.5 rounded-xl bg-slate-50/80 dark:bg-zinc-800/40 text-xs text-slate-600 dark:text-slate-300 space-y-1">
-                              <div className="flex items-center justify-between font-semibold">
-                                <span className="text-slate-900 dark:text-white truncate">
-                                  {card.recipientName} {card.phone && `· ${card.phone}`}
-                                </span>
-                                <span className="text-[10px] font-bold uppercase text-slate-500">
-                                  {card.paymentMethod}
-                                </span>
-                              </div>
-                              <p className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-1">
-                                {card.address}
-                              </p>
-                            </div>
-                          </div>
-                        )}
-
-                        {/* TRƯỜNG HỢP B: THẺ ĐÁNH GIÁ (Sao vàng, nhận xét từ độc giả) */}
-                        {isReview && (
-                          <div className="p-3 rounded-xl bg-yellow-50/50 dark:bg-yellow-950/20 border border-yellow-100 dark:border-yellow-900/30 mb-3 space-y-2">
-                            <div className="flex items-center justify-between text-xs">
-                              <span className="font-bold text-slate-900 dark:text-white">
-                                {card.reviewerName || 'Khách hàng'}
-                              </span>
-                              <div className="flex text-amber-500 text-xs">
-                                {'★'.repeat(card.rating || 5)}
-                              </div>
-                            </div>
-                            <p className="text-xs text-slate-700 dark:text-slate-300 italic line-clamp-3">
-                              "{card.comment}"
-                            </p>
-                            {card.bookTitle && (
-                              <p className="text-[11px] text-slate-400 font-medium">
-                                Sách: {card.bookTitle}
-                              </p>
-                            )}
-                          </div>
-                        )}
-
-                        {/* TRƯỜNG HỢP C: VẬN CHUYỂN HOẶC HỆ THỐNG */}
-                        {!isOrderPending && !isOrderOther && !isReview && (
-                          <div className="p-3 rounded-xl bg-slate-50 dark:bg-zinc-800/50 border border-slate-100 dark:border-zinc-800 mb-3">
-                            <h4 className="font-bold text-xs text-slate-900 dark:text-white mb-1">
-                              {card.title}
-                            </h4>
-                            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                              {card.message}
-                            </p>
-                            {card.trackingCode && (
-                              <div className="mt-2 text-[11px] font-mono text-blue-600 dark:text-blue-400">
-                                Mã vận đơn: {card.trackingCode} ({card.carrier})
-                              </div>
-                            )}
-                          </div>
-                        )}
-                      </div>
-
-                      {/* -------------------------------------------------- */}
-                      {/* HÀNG 3: CHÂN THẺ - TIỀN THU & NÚT THAO TÁC RÕ RÀNG */}
-                      {/* -------------------------------------------------- */}
-                      <div className="pt-2.5 border-t border-slate-100 dark:border-zinc-800 mt-auto">
-                        {isOrderPending ? (
-                          <div className="space-y-2">
-                            <div className="flex items-center justify-between text-xs">
-                              <span className="text-slate-400 font-medium">Tiền thu:</span>
-                              <span className="font-mono font-black text-sm text-[#003B2B] dark:text-emerald-400">
-                                {(card.grandTotal || 0).toLocaleString('vi-VN')} ₫
-                              </span>
-                            </div>
-
-                            {canConfirmOrders ? (
-                              <button
-                                type="button"
-                                onClick={() => handleConfirmOrder(card)}
-                                className="w-full py-2.5 px-3 rounded-xl bg-[#003B2B] hover:bg-[#00281D] text-white text-xs font-bold shadow-xs transition-all active:scale-98 flex items-center justify-center gap-1.5 cursor-pointer"
-                              >
-                                <span>Xác nhận đơn ngay</span>
-                                <span className="material-symbols-outlined text-sm">arrow_forward</span>
-                              </button>
-                            ) : (
-                              <div className="w-full py-2 rounded-xl bg-slate-100 dark:bg-zinc-800 text-slate-400 text-xs text-center font-medium">
-                                🔒 Cần quyền ORDER_PROCESS để duyệt
-                              </div>
-                            )}
-                          </div>
-                        ) : isOrderOther ? (
-                          <div className="flex items-center justify-between text-xs">
-                            <div className="flex items-center gap-2">
-                              <span className="text-slate-400">
-                                Tổng: {(card.grandTotal || 0).toLocaleString('vi-VN')} ₫
-                              </span>
-                              {isMarked && (
-                                <span className="text-[10.5px] font-bold text-emerald-700 dark:text-emerald-300 flex items-center gap-0.5">
-                                  <span className="material-symbols-outlined text-[14px]">check</span>
-                                  <span>Đã xong</span>
-                                </span>
-                              )}
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => setActiveModalOrder(card)}
-                              className="font-bold text-[#003B2B] dark:text-emerald-400 hover:underline flex items-center gap-0.5 cursor-pointer"
-                            >
-                              <span>Xem chi tiết</span>
-                              <span className="material-symbols-outlined text-sm">open_in_new</span>
-                            </button>
-                          </div>
-                        ) : isReview ? (
-                          <div className="flex items-center justify-between text-xs">
-                            <span className="text-slate-400">Độc giả HUKI</span>
-                            <Link
-                              href="/seller/reviews"
-                              onClick={() => setIsGridOpen(false)}
-                              className="font-bold text-amber-700 dark:text-amber-400 hover:underline flex items-center gap-0.5"
-                            >
-                              <span>Xem đánh giá</span>
-                              <span className="material-symbols-outlined text-sm">arrow_forward</span>
-                            </Link>
-                          </div>
-                        ) : (
-                          <div className="flex items-center justify-between text-xs">
-                            <span className="text-slate-400">
-                              {card.authorName || 'HUKI Hệ Thống'}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setActiveModalNotif(card);
-                                if (!card.isRead) handleMarkCardAsRead(card);
-                              }}
-                              className="font-bold text-[#003B2B] dark:text-emerald-400 hover:underline flex items-center gap-0.5 cursor-pointer"
-                            >
-                              <span>Xem thông báo</span>
-                              <span className="material-symbols-outlined text-sm">open_in_new</span>
-                            </button>
-                          </div>
-                        )}
-                      </div>
-
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
-        </div>,
-        document.body
-      )}
-
-      {/* ===================================================================== */}
-      {/* ===================================================================== */}
-      {/* 5. MODAL CHI TIẾT THÔNG BÁO HỆ THỐNG / QUẢN TRỊ SÀN */}
-      {/* ===================================================================== */}
-      {isMounted && activeModalNotif && createPortal(
-        <div
-          className="fixed inset-0 z-[100] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in"
-          onClick={() => setActiveModalNotif(null)}
-        >
-          <div
-            className="bg-white dark:bg-zinc-900 w-full max-w-lg rounded-3xl shadow-2xl border border-slate-200 dark:border-zinc-800 overflow-hidden flex flex-col max-h-[85vh] animate-in zoom-in-95 duration-200"
-            onClick={(e) => e.stopPropagation()}
-          >
-            {/* Header */}
-            <div className="p-4 sm:p-5 border-b border-slate-100 dark:border-zinc-800 flex items-start justify-between gap-3 bg-slate-50/70 dark:bg-zinc-850">
-              <div className="space-y-1 min-w-0 flex-1">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider ${
-                    activeModalNotif.severity === 'CRITICAL'
-                      ? 'bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300'
-                      : activeModalNotif.severity === 'WARNING'
-                      ? 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
-                      : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
-                  }`}>
-                    {activeModalNotif.category === 'SYSTEM' ? 'Bản Tin Hệ Thống' : activeModalNotif.category}
-                  </span>
-                  <span className="text-[11px] text-slate-400">
-                    {formatFriendlyTime(activeModalNotif.createdAt)}
-                  </span>
-                </div>
-                <h3 className="font-bold text-base text-slate-900 dark:text-white leading-snug break-words">
-                  {activeModalNotif.title}
-                </h3>
-                {activeModalNotif.authorName && (
-                  <p className="text-xs text-slate-500 font-medium">
-                    Phát hành bởi: <span className="font-semibold text-slate-700 dark:text-slate-300">{activeModalNotif.authorName}</span>
-                  </p>
-                )}
-              </div>
-
-              <button
-                type="button"
-                onClick={() => setActiveModalNotif(null)}
-                className="w-8 h-8 rounded-xl bg-white dark:bg-zinc-800 hover:bg-slate-100 text-slate-400 hover:text-slate-700 flex items-center justify-center cursor-pointer transition-colors shadow-2xs shrink-0"
-              >
-                <span className="material-symbols-outlined text-lg">close</span>
-              </button>
-            </div>
-
-            {/* Content Body */}
-            <div className="p-5 overflow-y-auto space-y-3.5 text-xs text-slate-700 dark:text-slate-300 leading-relaxed font-sans whitespace-pre-line">
-              <div className="p-4 rounded-2xl bg-slate-50 dark:bg-zinc-800/60 border border-slate-100 dark:border-zinc-800 leading-relaxed text-[12.5px]">
-                {activeModalNotif.content || activeModalNotif.message}
-              </div>
-            </div>
-
-            {/* Footer Actions */}
-            <div className="p-4 border-t border-slate-100 dark:border-zinc-800 bg-slate-50/50 dark:bg-zinc-850 flex items-center justify-between gap-3">
-              <button
-                type="button"
-                onClick={() => setActiveModalNotif(null)}
-                className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-zinc-800 cursor-pointer"
-              >
-                Đóng
-              </button>
-
-              {activeModalNotif.actionUrl && activeModalNotif.actionUrl.startsWith('/') && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const url = activeModalNotif.actionUrl!;
-                    setActiveModalNotif(null);
-                    setIsDrawerOpen(false);
-                    setIsGridOpen(false);
-                    router.push(url);
-                  }}
-                  className="px-4 py-2 rounded-xl bg-[#003B2B] hover:bg-[#00281D] text-white text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 cursor-pointer"
-                >
-                  <span>{activeModalNotif.actionLabel || 'Truy cập tính năng ngay'}</span>
-                  <span className="material-symbols-outlined text-sm">arrow_forward</span>
-                </button>
-              )}
-            </div>
-          </div>
-        </div>,
-        document.body
-      )}
-
       {/* 4. MODAL CHI TIẾT ĐƠN HÀNG (KHI XEM TỪ DANH SÁCH HOẶC BẤM XEM THÊM SÁCH) */}
       {/* ===================================================================== */}
       {isMounted && activeModalOrder && createPortal(

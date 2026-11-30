@@ -1,14 +1,19 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { normalizeSearchText } from '@/ui/utils/searchUtils';
 import { catalogApi, BookFormat } from '@/ui/api/catalogApi';
 import { affiliateApi } from '@/lib/affiliate/affiliateApi';
 import { businessApi } from '@/ui/api/businessApi';
 import { aiAudioService, AiAudioPlan, BookAiSubscription } from '@/ui/services/aiAudioService';
+import { realtimeSyncBus } from '@/ui/services/realtimeSyncBus';
+import { bookModerationService } from '@/ui/services/bookModerationService';
 import { useAuth } from '@/ui/context/AuthContext';
 import { useToast } from '@/ui/context/ToastContext';
 import { can, PERMISSIONS } from '@/ui/utils/permissions';
+import { getFlashSaleFormatStyle } from '@/ui/utils/flashSaleFormat';
 import GroupedDataTable, { Column } from '@/ui/components/common/GroupedDataTable';
 import {
   SellerTableContainer,
@@ -49,6 +54,7 @@ interface SellerBookItem {
   id: string;
   title: string;
   slug?: string;
+  isbn?: string;
   price?: number;
   originalPrice?: number;
   format?: BookFormat;
@@ -75,20 +81,42 @@ interface CategoryOption {
   name: string;
 }
 
-export default function SellerProductsPage() {
+function SellerProductsContent() {
   const { user, activeBusinessId, setActiveBusinessId } = useAuth();
   const { showToast } = useToast();
+  const router = useRouter();
+  const searchParams = useSearchParams();
 
   const [books, setBooks] = useState<SellerBookItem[]>([]);
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState('ALL');
-  const [searchQuery, setSearchQuery] = useState('');
+  const tabParam = searchParams?.get('tab');
+  const [activeTab, setActiveTab] = useState(() => tabParam || 'ALL');
+  const [searchQuery, setSearchQuery] = useState(() => searchParams?.get('search') || searchParams?.get('q') || '');
+
+  // BUG-020: Sync search query and tab from URL query params
+  useEffect(() => {
+    const q = searchParams?.get('search') || searchParams?.get('q');
+    const t = searchParams?.get('tab');
+    if (q !== null && q !== undefined) {
+      setSearchQuery(q);
+    } else if (t) {
+      setSearchQuery('');
+    }
+    if (t) {
+      setActiveTab(t);
+    }
+  }, [searchParams]);
   const [selectedFormat, setSelectedFormat] = useState('ALL');
   const [selectedAffiliateFilter, setSelectedAffiliateFilter] = useState<'ALL' | 'AFFILIATE_ON' | 'AFFILIATE_OFF'>('ALL');
   const [selectedStockFilter, setSelectedStockFilter] = useState<'ALL' | 'IN_STOCK' | 'LOW_STOCK' | 'OUT_OF_STOCK'>('ALL');
   const [actionLoadingId, setActionLoadingId] = useState<string | null>(null);
   const [currentPage, setCurrentPage] = useState(1);
   const pageSize = 10;
+
+  // Moderation lock reason & appeal details map for SUSPENDED books
+  const [moderationDetailsMap, setModerationDetailsMap] = useState<
+    Record<string, { resolutionNote?: string | null; reason?: string; sellerAppeal?: any }>
+  >({});
 
   const currentBizId = user?.business?.id || activeBusinessId || undefined;
   const canViewProduct = can(PERMISSIONS.PRODUCT_VIEW, currentBizId, user);
@@ -176,8 +204,8 @@ export default function SellerProductsPage() {
   };
 
   // Load books & AI audio subscriptions from backend
-  const loadBooks = useCallback(async () => {
-    setLoading(true);
+  const loadBooks = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       let bizId = user?.business?.id || activeBusinessId;
       if (!bizId) {
@@ -207,6 +235,22 @@ export default function SellerProductsPage() {
       }
       setBooks(items);
 
+      // Tải lý do tạm khóa & trạng thái phản biện cho các sách bị SUSPENDED
+      const suspendedItems = items.filter((b) => b.status === 'SUSPENDED');
+      if (suspendedItems.length > 0) {
+        void Promise.allSettled(
+          suspendedItems.map((b) => bookModerationService.getSellerBookModerationDetail(b.id))
+        ).then((results) => {
+          const nextMap: Record<string, { resolutionNote?: string | null; reason?: string; sellerAppeal?: any }> = {};
+          results.forEach((r, idx) => {
+            if (r.status === 'fulfilled' && r.value) {
+              nextMap[suspendedItems[idx].id] = r.value;
+            }
+          });
+          setModerationDetailsMap(nextMap);
+        });
+      }
+
       // Build map of active subscriptions
       const map: Record<string, BookAiSubscription> = {};
       if (Array.isArray(subs)) {
@@ -219,14 +263,41 @@ export default function SellerProductsPage() {
       setAiSubscriptionsMap(map);
     } catch (err) {
       console.error('Error fetching books:', err);
-      setBooks([]);
+      if (!silent) setBooks([]);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [user, activeBusinessId, setActiveBusinessId]);
 
   useEffect(() => {
     loadBooks();
+
+    const unsub = realtimeSyncBus.subscribe((event) => {
+      if (event.type === 'BOOK_MODERATED') {
+        const p = event.payload as any;
+        const targetBookId = String(p?.bookId || '');
+        const action = p?.action;
+        if (targetBookId && (action === 'BLOCK' || action === 'UNBLOCK')) {
+          const nextStatus = action === 'BLOCK' ? 'SUSPENDED' : 'PUBLISHED';
+          setBooks((prev) =>
+            prev.map((b) => (b.id === targetBookId ? { ...b, status: nextStatus } : b))
+          );
+        }
+        void loadBooks(true);
+      } else if (event.type === 'BOOK_APPEALED') {
+        void loadBooks(true);
+      }
+    });
+
+    const handleCustomMod = () => {
+      void loadBooks(true);
+    };
+    window.addEventListener('huki_book_moderated', handleCustomMod);
+
+    return () => {
+      unsub();
+      window.removeEventListener('huki_book_moderated', handleCustomMod);
+    };
   }, [loadBooks]);
 
   // Load categories & AI Plans
@@ -235,7 +306,7 @@ export default function SellerProductsPage() {
       if (res.success && Array.isArray(res.data)) {
         setCategories(res.data as CategoryOption[]);
       }
-    }).catch(() => {});
+    }).catch(() => { });
 
     aiAudioService.getPlans().then((plans) => {
       const activeList = plans.filter((p) => p.status === 'ACTIVE');
@@ -243,7 +314,7 @@ export default function SellerProductsPage() {
       if (activeList.length > 0) {
         setSelectedPlanId(activeList[0].id);
       }
-    }).catch(() => {});
+    }).catch(() => { });
   }, []);
 
   const handleRegisterAiVoice = async () => {
@@ -398,25 +469,31 @@ export default function SellerProductsPage() {
   const metrics = useMemo(() => {
     const total = books.length;
     const published = books.filter(b => b.status === 'PUBLISHED').length;
+    const hidden = books.filter(b => b.status === 'HIDDEN').length;
+    const suspended = books.filter(b => b.status === 'SUSPENDED').length;
     const draft = books.filter(b => b.status === 'DRAFT' || !b.status).length;
     const totalStock = books.reduce((sum, b) => sum + (b.physicalDetails?.stock || 0), 0);
     const lowStock = books.filter(b => (b.physicalDetails?.stock ?? 0) < 10 && (b.physicalDetails?.stock ?? 0) > 0).length;
     const outOfStock = books.filter(b => b.format !== 'DIGITAL' && (b.physicalDetails?.stock ?? 0) === 0).length;
     const digitalCount = books.filter(b => b.format === 'DIGITAL' || b.format === 'BOTH').length;
 
-    return { total, published, draft, totalStock, lowStock, outOfStock, digitalCount };
+    return { total, published, hidden, suspended, draft, totalStock, lowStock, outOfStock, digitalCount };
   }, [books]);
 
   // Filtered books
   const filteredBooks = useMemo(() => {
     return books.filter(b => {
-      // Search filter
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase().trim();
-        const matchTitle = (b.title || '').toLowerCase().includes(q);
-        const matchSlug = (b.slug || '').toLowerCase().includes(q);
-        const matchId = (b.id || '').toLowerCase().includes(q);
-        if (!matchTitle && !matchSlug && !matchId) return false;
+      // Search filter (normalized: accent-insensitive, lowercase, collapsed spaces)
+      const normQ = normalizeSearchText(searchQuery);
+      if (normQ) {
+        const matchTitle = normalizeSearchText(b.title).includes(normQ);
+        const matchSlug = normalizeSearchText(b.slug).includes(normQ);
+        const matchId = normalizeSearchText(b.id).includes(normQ);
+        const matchIsbn = normalizeSearchText(b.isbn).includes(normQ);
+        const matchSku = normalizeSearchText((b as any).sku).includes(normQ);
+        const authorName = typeof b.author === 'string' ? b.author : (b.author as any)?.name || '';
+        const matchAuthor = normalizeSearchText(authorName).includes(normQ);
+        if (!matchTitle && !matchSlug && !matchId && !matchIsbn && !matchSku && !matchAuthor) return false;
       }
 
       // Format filter
@@ -455,6 +532,8 @@ export default function SellerProductsPage() {
 
       // Tab status filter
       if (activeTab === 'PUBLISHED' && b.status !== 'PUBLISHED') return false;
+      if (activeTab === 'HIDDEN' && b.status !== 'HIDDEN') return false;
+      if (activeTab === 'SUSPENDED' && b.status !== 'SUSPENDED') return false;
       if (activeTab === 'DRAFT' && b.status !== 'DRAFT' && b.status) return false;
       if (activeTab === 'LOW_STOCK') {
         const stock = b.physicalDetails?.stock ?? 0;
@@ -471,12 +550,11 @@ export default function SellerProductsPage() {
     return filteredBooks.slice(start, start + pageSize);
   }, [filteredBooks, currentPage, pageSize]);
 
-  // Bulk action groups definition
+  // Bulk action groups definition (Xuất bản hàng loạt đã chuyển sang Sách nháp /seller/correction)
   const productBulkActionGroups: BulkActionGroup[] = [
     {
-      groupLabel: 'TIẾN TRÌNH PHÁT HÀNH',
+      groupLabel: 'TIẾN TRÌNH HIỂN THỊ',
       actions: [
-        { value: 'PUBLISH_ALL', label: 'Xuất bản hàng loạt (Công khai)' },
         { value: 'HIDE_ALL', label: 'Tạm ẩn hàng loạt (Ẩn khỏi sàn)' },
       ],
     },
@@ -503,7 +581,7 @@ export default function SellerProductsPage() {
           try {
             const res = await catalogApi.publishBook(id);
             if (res.success) count++;
-          } catch {}
+          } catch { }
         }
         showToast?.(`Đã xuất bản thành công ${count} đầu sách!`, 'success');
         setSelectedIds([]);
@@ -514,7 +592,7 @@ export default function SellerProductsPage() {
           try {
             const res = await catalogApi.hideBook(id);
             if (res.success) count++;
-          } catch {}
+          } catch { }
         }
         showToast?.(`Đã tạm ẩn ${count} đầu sách khỏi sàn!`, 'success');
         setSelectedIds([]);
@@ -579,6 +657,8 @@ export default function SellerProductsPage() {
   const tabs = [
     { key: 'ALL', label: 'Tất Cả', count: metrics.total },
     { key: 'PUBLISHED', label: 'Đang Bán', count: metrics.published },
+    { key: 'HIDDEN', label: 'Đang Ẩn', count: metrics.hidden },
+    { key: 'SUSPENDED', label: 'Bị Tạm Khóa', count: metrics.suspended },
     { key: 'DRAFT', label: 'Bản Nháp', count: metrics.draft },
     { key: 'LOW_STOCK', label: 'Sắp Hết Kho', count: metrics.lowStock + metrics.outOfStock },
   ];
@@ -591,17 +671,28 @@ export default function SellerProductsPage() {
         title: 'Sản Phẩm & Bìa Sách',
         minWidth: 260,
         render: (_val, book) => {
-          const cover = book.coverUrl || book.coverImage || book.cover || 'https://images.unsplash.com/photo-1544947950-fa07a98d237f?w=200&auto=format&fit=crop&q=80';
+          const cover = book.coverUrl || book.coverImage || book.cover;
           return (
             <div className="flex items-center gap-3 py-1">
-              <img
-                src={cover}
-                alt={book.title}
-                className="w-9 h-12 object-cover rounded-lg border border-slate-200 shadow-2xs shrink-0 bg-slate-100"
-                onError={(e) => {
-                  (e.target as HTMLImageElement).src = 'https://images.unsplash.com/photo-1544947950-fa07a98d237f?w=200&auto=format&fit=crop&q=80';
-                }}
-              />
+              <div className="w-9 h-12 rounded-lg border border-slate-200 shadow-2xs shrink-0 bg-slate-100 flex items-center justify-center overflow-hidden">
+                {cover ? (
+                  <img
+                    src={cover}
+                    alt={book.title}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover"
+                    onError={(e) => {
+                      const el = e.currentTarget as HTMLElement;
+                      el.style.display = 'none';
+                      if (el.parentElement) {
+                        el.parentElement.innerHTML = '<span class="material-symbols-outlined text-[#00875A] text-lg">menu_book</span>';
+                      }
+                    }}
+                  />
+                ) : (
+                  <span className="material-symbols-outlined text-[#00875A] text-lg">menu_book</span>
+                )}
+              </div>
               <div className="min-w-0">
                 <span
                   title={book.title}
@@ -610,9 +701,7 @@ export default function SellerProductsPage() {
                   {book.title}
                 </span>
                 <div className="flex items-center gap-1.5 mt-0.5 text-[10.5px] text-slate-400 font-mono">
-                  <span className="bg-slate-100 text-slate-600 px-1.5 py-0.2 rounded font-medium">
-                    #{book.id.substring(0, 6).toUpperCase()}
-                  </span>
+                  <span>#{book.id.substring(0, 6).toUpperCase()}</span>
                   {book.category?.name && (
                     <span className="text-slate-500 font-sans">
                       · {book.category.name}
@@ -647,45 +736,31 @@ export default function SellerProductsPage() {
           const stock = book.physicalDetails?.stock ?? 0;
           const isLowStock = book.format !== 'DIGITAL' && stock > 0 && stock < 10;
           const isOutOfStock = book.format !== 'DIGITAL' && stock === 0;
+          const fmtStyle = getFlashSaleFormatStyle(book.format);
+          const shortLabel = book.format === 'BOTH' ? 'Combo' : fmtStyle.label;
 
           return (
             <div className="py-1 flex flex-col gap-1 text-xs">
               <div className="flex items-center gap-1.5 flex-wrap">
-                {book.format === 'PHYSICAL' && (
-                  <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded text-[10.5px] font-bold bg-amber-50 text-amber-700 border border-amber-200/60">
-                    <span className="material-symbols-outlined text-xs">menu_book</span>
-                    <span>Sách Giấy</span>
-                  </span>
-                )}
-                {book.format === 'DIGITAL' && (
-                  <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded text-[10.5px] font-bold bg-purple-50 text-purple-700 border border-purple-200/60">
-                    <span className="material-symbols-outlined text-xs">devices</span>
-                    <span>Ebook DRM</span>
-                  </span>
-                )}
-                {book.format === 'BOTH' && (
-                  <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded text-[10.5px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200/60">
-                    <span className="material-symbols-outlined text-xs">auto_stories</span>
-                    <span>Combo</span>
-                  </span>
-                )}
-
+                <span className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border text-[11px] font-semibold ${fmtStyle.badgeClass}`}>
+                  <span className={`w-1.5 h-1.5 rounded-full ${fmtStyle.dotClass}`} />
+                  <span>{shortLabel}</span>
+                </span>
                 {Boolean(book.isAffiliateEligible || book.affiliateSetting?.isEligible) && (
-                  <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200/80">
-                    <span className="material-symbols-outlined text-[12px] text-amber-600">campaign</span>
-                    <span>Affiliate</span>
+                  <span className="text-[10.5px] text-slate-500 font-medium">
+                    · Affiliate
                   </span>
                 )}
               </div>
               <div className="text-[11px]">
                 {book.format === 'DIGITAL' ? (
-                  <span className="text-purple-600 font-semibold text-[10.5px]">DRM Vô hạn</span>
+                  <span className="text-slate-500 text-[10.5px]">DRM Vô hạn</span>
                 ) : isOutOfStock ? (
-                  <span className="text-rose-600 font-bold text-[10.5px]">Hết hàng (0)</span>
+                  <span className="text-rose-600 font-semibold text-[10.5px]">Hết hàng (0)</span>
                 ) : isLowStock ? (
-                  <span className="text-amber-700 font-bold text-[10.5px]">Còn {stock} cuốn</span>
+                  <span className="text-amber-700 font-semibold text-[10.5px]">Còn {stock} cuốn</span>
                 ) : (
-                  <span className="text-slate-600 font-medium text-[10.5px]">{stock.toLocaleString('vi-VN')} cuốn</span>
+                  <span className="text-slate-500 text-[10.5px]">{stock.toLocaleString('vi-VN')} cuốn</span>
                 )}
               </div>
             </div>
@@ -710,50 +785,66 @@ export default function SellerProductsPage() {
         ),
       },
       {
+        key: 'status',
+        title: 'Trạng Thái',
+        width: 115,
+        align: 'center',
+        render: (_val, book) => (
+          <SellerStatusBadge status={book.status || 'DRAFT'} />
+        ),
+      },
+      {
         key: 'actions',
-        title: 'Trạng Thái & Thao Tác',
-        width: 250,
+        title: 'Thao Tác',
+        width: 225,
         align: 'right',
         render: (_val, book) => {
           const isBusy = actionLoadingId === book.id;
           return (
-            <div className="flex items-center justify-end gap-1.5 flex-wrap">
-              <SellerStatusBadge status={book.status || 'DRAFT'} />
-
+            <div className="flex items-center justify-end gap-1.5 flex-nowrap whitespace-nowrap">
               {canUpdateProduct && (
                 <>
-                  <Link href={`/seller/product/${book.id}/edit`}>
-                    <SellerActionButton
-                      variant="primary"
-                      size="sm"
-                      label="Sửa"
-                      icon="edit"
-                      disabled={isBusy}
-                    />
-                  </Link>
+                  <SellerActionButton
+                    variant="neutral"
+                    size="sm"
+                    label="Sửa"
+                    icon="edit"
+                    disabled={isBusy}
+                    onClick={() => router.push(`/seller/product/${book.id}/edit`)}
+                  />
 
                   <SellerActionButton
                     variant="neutral"
                     size="sm"
                     label="Nhanh"
                     icon="tune"
+                    title="Chỉnh sửa nhanh giá & tồn kho"
                     disabled={isBusy}
                     onClick={() => openEditForm(book)}
                   />
 
-                  {(book.status === 'PUBLISHED' || book.status === 'HIDDEN') && (
-                    <button
-                      type="button"
-                      onClick={() => handleVisibility(book)}
+                  {book.status === 'SUSPENDED' && (
+                    <SellerActionButton
+                      variant={moderationDetailsMap[book.id]?.sellerAppeal?.status === 'PENDING_UNLOCK' ? 'neutral' : 'primary'}
+                      size="sm"
+                      label={moderationDetailsMap[book.id]?.sellerAppeal?.status === 'PENDING_UNLOCK' ? 'Đã gửi phản biện' : 'Xem lý do & Phản biện'}
+                      icon="gavel"
+                      title="Xem lý do tạm khóa & gửi phản biện mở khóa"
                       disabled={isBusy}
-                      className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs flex items-center gap-1 transition-colors cursor-pointer"
+                      onClick={() => router.push(`/seller/product/${book.id}/moderation`)}
+                    />
+                  )}
+
+                  {(book.status === 'PUBLISHED' || book.status === 'HIDDEN') && (
+                    <SellerActionButton
+                      variant="neutral"
+                      size="sm"
+                      label={book.status === 'PUBLISHED' ? 'Ẩn' : 'Hiện'}
+                      icon={book.status === 'PUBLISHED' ? 'visibility_off' : 'visibility'}
                       title={book.status === 'PUBLISHED' ? 'Tạm ẩn sách' : 'Mở bán sách'}
-                    >
-                      <span className="material-symbols-outlined text-[13px]">
-                        {book.status === 'PUBLISHED' ? 'visibility_off' : 'visibility'}
-                      </span>
-                      <span>{book.status === 'PUBLISHED' ? 'Ẩn' : 'Hiện'}</span>
-                    </button>
+                      disabled={isBusy}
+                      onClick={() => handleVisibility(book)}
+                    />
                   )}
                 </>
               )}
@@ -767,8 +858,34 @@ export default function SellerProductsPage() {
 
   const renderExpandedBookDetail = (book: SellerBookItem) => {
     const isPhysical = book.format === 'PHYSICAL' || book.format === 'BOTH';
+    const modInfo = moderationDetailsMap[book.id];
     return (
       <div className="flex flex-col gap-4 text-xs">
+        {book.status === 'SUSPENDED' && (
+          <div className="p-3.5 rounded-xl bg-rose-50/80 border border-rose-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="space-y-1 min-w-0">
+              <div className="flex items-center gap-1.5 font-bold text-rose-900 text-xs">
+                <span className="material-symbols-outlined text-[17px] text-rose-600">report_problem</span>
+                <span>Lý Do Tạm Khóa Từ Ban Quản Trị:</span>
+                {modInfo?.sellerAppeal?.status === 'PENDING_UNLOCK' && (
+                  <span className="ml-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-100 text-indigo-800 border border-indigo-200">
+                    Đã gửi phản biện • Chờ duyệt
+                  </span>
+                )}
+              </div>
+              <p className="text-[11.5px] text-rose-800 leading-relaxed">
+                {modInfo?.resolutionNote || 'Tác phẩm đang tạm ngưng lưu hành để kiểm duyệt theo phản ánh từ bạn đọc.'}
+              </p>
+            </div>
+            <Link
+              href={`/seller/product/${book.id}/moderation`}
+              className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs inline-flex items-center gap-1.5 shrink-0 transition-colors shadow-2xs"
+            >
+              <span className="material-symbols-outlined text-[15px]">gavel</span>
+              <span>Xem Chi Tiết &amp; Phản Biện</span>
+            </Link>
+          </div>
+        )}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
           {/* Card 1: Kho & Kích thước */}
           <div className="p-3.5 rounded-xl bg-slate-50/80 border border-slate-200/80 flex flex-col gap-2">
@@ -838,7 +955,7 @@ export default function SellerProductsPage() {
                 <span>Sửa Đầy Đủ</span>
               </Link>
               <Link
-                href={`/books/${book.id}`}
+                href={`/book/${book.id}`}
                 target="_blank"
                 className="px-3 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold text-xs flex items-center gap-1 transition-colors"
               >
@@ -876,7 +993,7 @@ export default function SellerProductsPage() {
 
   return (
     <div className="w-full max-w-[1600px] mx-auto space-y-5">
-      
+
       {/* 1. TOP HEADER & PRIMARY ACTIONS */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
@@ -1194,11 +1311,10 @@ export default function SellerProductsPage() {
                   disabled={bookFormData.format === 'DIGITAL'}
                   value={bookFormData.format === 'DIGITAL' ? 0 : bookFormData.stock}
                   onChange={(e) => setBookFormData((prev) => ({ ...prev, stock: Number(e.target.value) }))}
-                  className={`w-full px-3 py-2 rounded-xl border text-xs font-bold ${
-                    bookFormData.format === 'DIGITAL'
+                  className={`w-full px-3 py-2 rounded-xl border text-xs font-bold ${bookFormData.format === 'DIGITAL'
                       ? 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed'
                       : 'bg-white text-slate-900 border-slate-200 focus:outline-none focus:border-amber-500'
-                  }`}
+                    }`}
                   placeholder="0"
                 />
               </div>
@@ -1273,7 +1389,16 @@ export default function SellerProductsPage() {
         dateFilter={dateFilter}
         onDateFilterChange={setDateFilter}
         searchQuery={searchQuery}
-        onSearchChange={setSearchQuery}
+        onSearchChange={(val) => {
+          setSearchQuery(val);
+          if (!val.trim() && (searchParams?.get('search') || searchParams?.get('q'))) {
+            const params = new URLSearchParams(searchParams.toString());
+            params.delete('search');
+            params.delete('q');
+            const qs = params.toString();
+            router.replace(qs ? `/seller/products?${qs}` : '/seller/products', { scroll: false });
+          }
+        }}
         searchPlaceholder="Tìm tên sách, slug..."
         className="bg-white p-3.5 rounded-2xl border border-slate-200/80 shadow-2xs"
         extraFilters={
@@ -1360,8 +1485,27 @@ export default function SellerProductsPage() {
           onPageChange: setCurrentPage,
           itemLabel: 'đầu sách',
         }}
-        className="w-full"
+        tableClassName="min-w-[900px] w-full"
       />
     </div>
+  );
+}
+
+export default function SellerProductsPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="min-h-[50vh] flex items-center justify-center">
+          <div className="text-center">
+            <span className="material-symbols-outlined text-4xl text-[#00875A] animate-spin">
+              refresh
+            </span>
+            <p className="mt-2 text-xs text-slate-500 font-medium">Đang tải danh sách sách...</p>
+          </div>
+        </div>
+      }
+    >
+      <SellerProductsContent />
+    </Suspense>
   );
 }

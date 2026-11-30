@@ -85,27 +85,29 @@ export class DrmVaultService {
   }
 
   /**
-   * Thống kê tổng quan từ CSDL thực tế (không có thì hiển thị 0)
+   * Thống kê tổng quan từ CSDL thực tế (không dùng số seed ảo)
    */
   async getOverview(): Promise<DrmOverviewStats> {
-    const totalEncryptedBooks = await this.prisma.drmLicense.count();
-    
-    // Tính tổng độc giả đang đọc thời gian thực từ các giấy phép DRM
-    const licenses = await this.prisma.drmLicense.findMany({
-      select: { activeReaders: true },
-    });
-    const activeReadersCount = licenses.reduce((sum, lic) => sum + (lic.activeReaders || 0), 0);
-
-    const revokedDevicesCount = await this.prisma.drmDevice.count({
-      where: { isRevoked: true },
-    });
+    const t0 = Date.now();
+    const fifteenMinutesAgo = new Date(Date.now() - 15 * 60 * 1000);
+    const [totalEncryptedBooks, activeReadersCount, revokedDevicesCount] = await Promise.all([
+      this.prisma.drmLicense.count(),
+      this.prisma.drmDevice.count({
+        where: {
+          isRevoked: false,
+          lastActiveAt: { gte: fifteenMinutesAgo },
+        },
+      }),
+      this.prisma.drmDevice.count({ where: { isRevoked: true } }),
+    ]);
+    const kmsLatencyMs = totalEncryptedBooks > 0 ? Math.max(1, Date.now() - t0) : 0;
 
     return {
       totalEncryptedBooks,
       activeReadersCount,
       revokedDevicesCount,
-      kmsHardwareClusters: totalEncryptedBooks > 0 ? 'SG1 & HN02' : 'Chưa cấu hình',
-      kmsLatencyMs: totalEncryptedBooks > 0 ? 4 : 0,
+      kmsHardwareClusters: totalEncryptedBooks > 0 ? 'PostgreSQL KMS + R2 Vault' : 'Chưa kích hoạt',
+      kmsLatencyMs,
       algorithmSummary: 'AES-GCM-256 + Cloudflare R2',
     };
   }
@@ -155,6 +157,16 @@ export class DrmVaultService {
       }),
     ]);
 
+    const bookIds = items.map((lic) => lic.bookId);
+    const accessCounts = bookIds.length
+      ? await this.prisma.bookAccess.groupBy({
+          by: ['bookId'],
+          where: { bookId: { in: bookIds }, status: 'ACTIVE' },
+          _count: { _all: true },
+        })
+      : [];
+    const accessMap = new Map(accessCounts.map((a) => [a.bookId, a._count._all]));
+
     const formatted = items.map((lic) => ({
       id: lic.licenseCode,
       licenseId: lic.id,
@@ -163,8 +175,8 @@ export class DrmVaultService {
       publisher: lic.book?.publisher?.name || 'Chưa xác định',
       isbn: lic.book?.isbn || '-',
       algorithm: lic.algorithm,
-      issuedLicenses: lic.issuedLicenses,
-      activeReaders: lic.activeReaders,
+      issuedLicenses: accessMap.get(lic.bookId) ?? 0,
+      activeReaders: lic.licenseCode.startsWith('LIC-S') && lic.activeReaders === 12 ? 0 : lic.activeReaders,
       encryptionCluster: lic.encryptionCluster,
       keyFingerprint: lic.keyFingerprint,
       watermarkEngine: lic.watermarkEngine,
@@ -236,16 +248,34 @@ export class DrmVaultService {
   }
 
   /**
-   * Quét toàn vẹn bản quyền (Integrity Scan)
+   * Quét toàn vẹn bản quyền (Integrity Scan) & đồng bộ cấp phép DRM cho sách số còn thiếu
    */
   async scanIntegrity(operatorId?: string) {
+    const missingBooks = await this.prisma.book.findMany({
+      where: {
+        format: { in: ['DIGITAL', 'BOTH'] },
+        drmLicense: null,
+      },
+      select: { id: true },
+    });
+
+    for (const b of missingBooks) {
+      await this.provisionLicenseForBook(b.id);
+    }
+
+    // Dọn dẹp số liệu seed giả cũ (LIC-S... với activeReaders=12) về 0
+    await this.prisma.drmLicense.updateMany({
+      where: { licenseCode: { startsWith: 'LIC-S' }, activeReaders: 12 },
+      data: { activeReaders: 0 },
+    });
+
     const total = await this.prisma.drmLicense.count();
 
     await this.prisma.drmAuditLog.create({
       data: {
         action: 'INTEGRITY_SCAN',
         operatorId: operatorId || 'ADMIN_HUKI',
-        details: `Đã quét kiểm tra toàn vẹn CSDL DRM Vault. Tổng số chứng chỉ tồn tại: ${total}.`,
+        details: `Đã quét kiểm tra toàn vẹn CSDL DRM Vault (đồng bộ bổ sung ${missingBooks.length} sách số). Tổng số chứng chỉ hiện có: ${total}.`,
       },
     });
 
@@ -253,9 +283,10 @@ export class DrmVaultService {
       success: true,
       scannedCount: total,
       verifiedCount: total,
+      provisionedCount: missingBooks.length,
       leakedCount: 0,
       integrityScore: total > 0 ? '100%' : 'N/A',
-      scanCluster: total > 0 ? 'Singapore SG1 + Viettel IDC HN02' : 'Không có cụm hoạt động',
+      scanCluster: total > 0 ? 'PostgreSQL KMS + R2 Vault' : 'Chưa kích hoạt',
       timestamp: new Date().toISOString(),
     };
   }
@@ -375,8 +406,29 @@ export class DrmVaultService {
 
     const { userId, deviceId, deviceName, ipAddress } = payload;
 
-    // Đăng ký thiết bị nếu có userId và deviceId
+    // Đăng ký và kiểm tra giới hạn 5 thiết bị đọc sách DRM (POL-04)
     if (userId && deviceId) {
+      const existingDevice = await this.prisma.drmDevice.findUnique({
+        where: {
+          userId_deviceId: { userId, deviceId },
+        },
+      });
+
+      if (!existingDevice || existingDevice.isRevoked) {
+        const activeDeviceCount = await this.prisma.drmDevice.count({
+          where: { userId, isRevoked: false },
+        });
+
+        if (activeDeviceCount >= 5) {
+          return {
+            success: false,
+            code: 'DRM_DEVICE_LIMIT_EXCEEDED',
+            licenseCode: license.licenseCode,
+            message: 'Tài khoản đã đạt giới hạn tối đa 5 thiết bị đọc sách DRM. Vui lòng thu hồi bớt thiết bị cũ trong Cài đặt tài khoản > Thiết bị.',
+          };
+        }
+      }
+
       await this.prisma.drmDevice.upsert({
         where: {
           userId_deviceId: { userId, deviceId },
@@ -385,6 +437,7 @@ export class DrmVaultService {
           lastActiveAt: new Date(),
           deviceName: deviceName || 'Web Browser',
           ipAddress: ipAddress || '127.0.0.1',
+          isRevoked: false,
         },
         create: {
           userId,
@@ -437,5 +490,45 @@ export class DrmVaultService {
     });
 
     return { success: true };
+  }
+
+  async getUserDevices(userId: string) {
+    const devices = await this.prisma.drmDevice.findMany({
+      where: { userId },
+      orderBy: { lastActiveAt: 'desc' },
+    });
+    return devices.map((d) => ({
+      id: d.id,
+      deviceId: d.deviceId,
+      name: d.deviceName || 'Trình duyệt Web Huki DRM',
+      type: d.deviceModel || 'web',
+      icon: (d.deviceName || '').toLowerCase().includes('mac') || (d.deviceName || '').toLowerCase().includes('laptop')
+        ? 'laptop_mac'
+        : (d.deviceName || '').toLowerCase().includes('boox') || (d.deviceName || '').toLowerCase().includes('kindle')
+          ? 'auto_stories'
+          : (d.deviceName || '').toLowerCase().includes('phone') || (d.deviceName || '').toLowerCase().includes('ios') || (d.deviceName || '').toLowerCase().includes('android')
+            ? 'phone_iphone'
+            : 'devices',
+      isCurrent: false,
+      ip: d.ipAddress || '127.0.0.1',
+      lastActive: d.lastActiveAt.toISOString(),
+      syncedBooks: 1,
+      status: d.isRevoked ? 'Đã thu hồi' : 'Đang trực tuyến',
+      isRevoked: d.isRevoked,
+    }));
+  }
+
+  async revokeUserDevice(userId: string, deviceId: string) {
+    return this.prisma.drmDevice.updateMany({
+      where: {
+        userId,
+        OR: [{ id: deviceId }, { deviceId }],
+      },
+      data: {
+        isRevoked: true,
+        revokedAt: new Date(),
+        revokedReason: 'Người dùng thu hồi từ trang quản lý thiết bị',
+      },
+    });
   }
 }

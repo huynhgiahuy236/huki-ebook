@@ -113,9 +113,13 @@ services:
       JWT_SECRET: ${JWT_SECRET:-change-this-in-production-min-32-chars-key}
       JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-change-this-refresh-min-32-chars-key}
       INTERNAL_SERVICE_KEY: ${INTERNAL_SERVICE_KEY:-huki-production-internal-key}
-      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:3100}
+      JWT_ACCESS_EXPIRES_IN: ${JWT_ACCESS_EXPIRES_IN:-15m}
+      JWT_REFRESH_EXPIRES_IN: ${JWT_REFRESH_EXPIRES_IN:-7d}
+      BCRYPT_ROUNDS: ${BCRYPT_ROUNDS:-10}
+      CORS_ORIGIN: ${CORS_ORIGIN:-https://hukiebook.duckdns.org,http://localhost:3100}
+      CORS_ORIGINS: ${CORS_ORIGINS:-https://hukiebook.duckdns.org,http://localhost:3100}
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:3000/api/v1/health/live"]
       interval: 10s
@@ -147,11 +151,21 @@ services:
       DATABASE_PASSWORD: ${POSTGRES_PASSWORD:-postgres123}
       DATABASE_NAME: huki_identity
       DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-postgres123}@postgres:5432/huki_identity?schema=public
+      IDENTITY_DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-postgres123}@postgres:5432/huki_identity?schema=public
+      FRONTEND_URL: ${FRONTEND_URL:-https://hukiebook.duckdns.org}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET}
+      GOOGLE_CALLBACK_URL: ${GOOGLE_CALLBACK_URL:-https://hukiebook.duckdns.org/api/v1/auth/google/callback}
       JWT_SECRET: ${JWT_SECRET:-change-this-in-production-min-32-chars-key}
       JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-change-this-refresh-min-32-chars-key}
       INTERNAL_SERVICE_KEY: ${INTERNAL_SERVICE_KEY:-huki-production-internal-key}
+      COMMERCE_SERVICE_URL: http://commerce-service:3003
+      BUSINESS_SERVICE_URL: http://business-service:3002
+      GMAIL_USER: ${GMAIL_USER}
+      GMAIL_APP_PASSWORD: ${GMAIL_APP_PASSWORD}
       REDIS_HOST: redis
       REDIS_PORT: 6379
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-guest}:${RABBITMQ_PASS:-guest123}@rabbitmq:5672
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:3001/api/v1/health/live"]
       interval: 10s
@@ -161,6 +175,8 @@ services:
       postgres:
         condition: service_healthy
       redis:
+        condition: service_healthy
+      rabbitmq:
         condition: service_healthy
     networks:
       - huki-network
@@ -181,7 +197,16 @@ services:
       DATABASE_PASSWORD: ${POSTGRES_PASSWORD:-postgres123}
       DATABASE_NAME: huki_business
       DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-postgres123}@postgres:5432/huki_business?schema=public
+      IDENTITY_DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-postgres123}@postgres:5432/huki_identity?schema=public
+      BUSINESS_DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-postgres123}@postgres:5432/huki_business?schema=public
+      JWT_SECRET: ${JWT_SECRET:-change-this-in-production-min-32-chars-key}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-change-this-in-production-refresh-token-key}
       INTERNAL_SERVICE_KEY: ${INTERNAL_SERVICE_KEY:-huki-production-internal-key}
+      IDENTITY_SERVICE_URL: http://identity-service:3001
+      GMAIL_USER: ${GMAIL_USER}
+      GMAIL_APP_PASSWORD: ${GMAIL_APP_PASSWORD}
+      FRONTEND_URL: ${FRONTEND_URL:-https://hukiebook.duckdns.org}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-guest}:${RABBITMQ_PASS:-guest123}@rabbitmq:5672
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:3002/api/v1/health/live"]
       interval: 10s
@@ -189,6 +214,8 @@ services:
       retries: 5
     depends_on:
       postgres:
+        condition: service_healthy
+      rabbitmq:
         condition: service_healthy
     networks:
       - huki-network
@@ -203,17 +230,58 @@ services:
     environment:
       PORT: 3003
       COMMERCE_SERVICE_PORT: 3003
+      FRONTEND_URL: ${FRONTEND_URL:-https://hukiebook.duckdns.org}
       DATABASE_HOST: postgres
       DATABASE_PORT: 5432
       DATABASE_USER: postgres
       DATABASE_PASSWORD: ${POSTGRES_PASSWORD:-postgres123}
       DATABASE_NAME: huki_commerce
+      CLOUDFLARE_R2_ENDPOINT: ${CLOUDFLARE_R2_ENDPOINT}
+      CLOUDFLARE_R2_ACCESS_KEY_ID: ${CLOUDFLARE_R2_ACCESS_KEY_ID}
+      CLOUDFLARE_R2_SECRET_ACCESS_KEY: ${CLOUDFLARE_R2_SECRET_ACCESS_KEY}
+      CLOUDFLARE_R2_BUCKET: ${CLOUDFLARE_R2_BUCKET:-huki-ebooks}
+      CLOUDINARY_CLOUD_NAME: ${CLOUDINARY_CLOUD_NAME}
+      CLOUDINARY_API_KEY: ${CLOUDINARY_API_KEY}
+      CLOUDINARY_API_SECRET: ${CLOUDINARY_API_SECRET}
+      PAYOS_CLIENT_ID: ${PAYOS_CLIENT_ID}
+      PAYOS_API_KEY: ${PAYOS_API_KEY}
+      PAYOS_CHECKSUM_KEY: ${PAYOS_CHECKSUM_KEY}
+      PROMOTION_SERVICE_URL: http://promotion-service:3007
+      PROMOTION_SERVICE_HOST: promotion-service
+      PROMOTION_SERVICE_PORT: 3007
+      SHIPPING_SERVICE_URL: http://shipping-service:3004
+      SHIPPING_SERVICE_HOST: shipping-service
+      SHIPPING_SERVICE_PORT: 3004
+      BUSINESS_SERVICE_URL: http://business-service:3002
+      BUSINESS_SERVICE_HOST: business-service
+      BUSINESS_SERVICE_PORT: 3002
+      BUSINESS_DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-postgres123}@postgres:5432/huki_business?schema=public
+      CHECKOUT_SESSION_TTL_MINUTES: ${CHECKOUT_SESSION_TTL_MINUTES:-15}
+      CHECKOUT_SHIPPING_BASE_FEE: ${CHECKOUT_SHIPPING_BASE_FEE:-25000}
+      BOOK_COVER_MAX_BYTES: ${BOOK_COVER_MAX_BYTES:-5242880}
+      BOOK_PDF_MAX_BYTES: ${BOOK_PDF_MAX_BYTES:-104857600}
+      ORDER_PAYMENT_TTL_SECONDS: ${ORDER_PAYMENT_TTL_SECONDS:-900}
+      MERCHANT_DISPATCH_DEADLINE_HOURS: ${MERCHANT_DISPATCH_DEADLINE_HOURS:-48}
+      AUTO_CANCEL_ON_DISPATCH_TIMEOUT: ${AUTO_CANCEL_ON_DISPATCH_TIMEOUT:-true}
+      PLATFORM_COMMISSION_PERCENT: ${PLATFORM_COMMISSION_PERCENT:-10}
+      PLATFORM_VOUCHER_SUBSIDY_RATE: ${PLATFORM_VOUCHER_SUBSIDY_RATE:-100}
+      SHIPPING_PRICING_MODEL: ${SHIPPING_PRICING_MODEL:-TIERED}
+      FEATURE_COIN_ENABLED: ${FEATURE_COIN_ENABLED:-true}
+      COMMISSION_CALCULATION_BASIS: ${COMMISSION_CALCULATION_BASIS:-NET_SALES}
+      VAT_INVOICE_MODE: ${VAT_INVOICE_MODE:-ENABLED}
       DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-postgres123}@postgres:5432/huki_commerce?schema=public
+      COMMERCE_DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-postgres123}@postgres:5432/huki_commerce?schema=public
+      JWT_SECRET: ${JWT_SECRET:-change-this-in-production-min-32-chars-key}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-change-this-in-production-refresh-token-key}
       REDIS_HOST: redis
       REDIS_PORT: 6379
       RABBITMQ_HOST: rabbitmq
       RABBITMQ_PORT: 5672
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-guest}:${RABBITMQ_PASS:-guest123}@rabbitmq:5672
       INTERNAL_SERVICE_KEY: ${INTERNAL_SERVICE_KEY:-huki-production-internal-key}
+      IDENTITY_SERVICE_URL: http://identity-service:3001
+      GMAIL_USER: ${GMAIL_USER}
+      GMAIL_APP_PASSWORD: ${GMAIL_APP_PASSWORD}
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:3003/api/v1/health/live"]
       interval: 10s
@@ -245,7 +313,11 @@ services:
       DATABASE_PASSWORD: ${POSTGRES_PASSWORD:-postgres123}
       DATABASE_NAME: huki_shipping
       DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-postgres123}@postgres:5432/huki_shipping?schema=public
+      SHIPPING_DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-postgres123}@postgres:5432/huki_shipping?schema=public
+      JWT_SECRET: ${JWT_SECRET:-change-this-in-production-min-32-chars-key}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-change-this-in-production-refresh-token-key}
       INTERNAL_SERVICE_KEY: ${INTERNAL_SERVICE_KEY:-huki-production-internal-key}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-guest}:${RABBITMQ_PASS:-guest123}@rabbitmq:5672
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:3004/api/v1/health/live"]
       interval: 10s
@@ -253,6 +325,8 @@ services:
       retries: 5
     depends_on:
       postgres:
+        condition: service_healthy
+      rabbitmq:
         condition: service_healthy
     networks:
       - huki-network
@@ -268,7 +342,16 @@ services:
       PORT: 3005
       COMMUNITY_SERVICE_PORT: 3005
       MONGODB_URI: mongodb://mongo:27017/community_db
+      COMMERCE_SERVICE_URL: http://commerce-service:3003
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      JWT_SECRET: ${JWT_SECRET:-change-this-in-production-min-32-chars-key}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-change-this-in-production-refresh-token-key}
       INTERNAL_SERVICE_KEY: ${INTERNAL_SERVICE_KEY:-huki-production-internal-key}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-guest}:${RABBITMQ_PASS:-guest123}@rabbitmq:5672
+    ports:
+      - "127.0.0.1:3005:3005"
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:3005/api/v1/health/live"]
       interval: 10s
@@ -276,6 +359,10 @@ services:
       retries: 5
     depends_on:
       mongo:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
         condition: service_healthy
     networks:
       - huki-network
@@ -296,9 +383,19 @@ services:
       DATABASE_PASSWORD: ${POSTGRES_PASSWORD:-postgres123}
       DATABASE_NAME: huki_promotion
       DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-postgres123}@postgres:5432/huki_promotion?schema=public
+      PROMOTION_DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-postgres123}@postgres:5432/huki_promotion?schema=public
+      BUSINESS_DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-postgres123}@postgres:5432/huki_business?schema=public
+      COMMERCE_SERVICE_URL: http://commerce-service:3003
+      COMMERCE_SERVICE_HOST: commerce-service
+      COMMERCE_SERVICE_PORT: 3003
+      BUSINESS_SERVICE_URL: http://business-service:3002
+      IDENTITY_SERVICE_URL: http://identity-service:3001
+      JWT_SECRET: ${JWT_SECRET:-change-this-in-production-min-32-chars-key}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-change-this-in-production-refresh-token-key}
       REDIS_HOST: redis
       REDIS_PORT: 6379
       INTERNAL_SERVICE_KEY: ${INTERNAL_SERVICE_KEY:-huki-production-internal-key}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-guest}:${RABBITMQ_PASS:-guest123}@rabbitmq:5672
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:3007/api/v1/health/live"]
       interval: 10s
@@ -308,6 +405,8 @@ services:
       postgres:
         condition: service_healthy
       redis:
+        condition: service_healthy
+      rabbitmq:
         condition: service_healthy
     networks:
       - huki-network
@@ -322,12 +421,16 @@ services:
     environment:
       PORT: 3008
       ANALYTICS_SERVICE_PORT: 3008
+      CATALOG_SERVICE_URL: http://commerce-service:3003
       DATABASE_HOST: postgres
       DATABASE_PORT: 5432
       DATABASE_USER: postgres
       DATABASE_PASSWORD: ${POSTGRES_PASSWORD:-postgres123}
       DATABASE_NAME: huki_analytics
       DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-postgres123}@postgres:5432/huki_analytics?schema=public
+      ANALYTICS_DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-postgres123}@postgres:5432/huki_analytics?schema=public
+      JWT_SECRET: ${JWT_SECRET:-change-this-in-production-min-32-chars-key}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-change-this-in-production-refresh-token-key}
       INTERNAL_SERVICE_KEY: ${INTERNAL_SERVICE_KEY:-huki-production-internal-key}
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:3008/api/v1/health/live"]
@@ -352,11 +455,12 @@ services:
     environment:
       PORT: 3100
       API_GATEWAY_URL: http://api-gateway:3000
-      NEXT_PUBLIC_GATEWAY_URL: ${NEXT_PUBLIC_GATEWAY_URL:-http://api-gateway:3000}
+      MAINTENANCE_BYPASS_KEY: ${MAINTENANCE_BYPASS_KEY:-}
+      NEXT_PUBLIC_GATEWAY_URL: ${NEXT_PUBLIC_GATEWAY_URL:-https://hukiebook.duckdns.org}
       NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-/api/v1}
-      NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:-http://localhost:3100}
+      NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:-https://hukiebook.duckdns.org}
     ports:
-      - "3100:3100"
+      - "127.0.0.1:3100:3100"
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:3100/api/health?probe=live"]
       interval: 10s

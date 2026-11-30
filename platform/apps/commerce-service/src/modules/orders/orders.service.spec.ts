@@ -24,6 +24,7 @@ describe("OrdersService (Prisma)", () => {
       orderStatusHistory: { create: jest.fn(), findMany: jest.fn(), findFirst: jest.fn() },
       returnRequest: { findUnique: jest.fn().mockResolvedValue(null), findMany: jest.fn().mockResolvedValue([]), update: jest.fn().mockResolvedValue({}) },
       outboxEvent: { create: jest.fn() },
+      bookAccess: { updateMany: jest.fn().mockResolvedValue({ count: 0 }), findUnique: jest.fn() },
       $transaction: jest.fn().mockImplementation(async (cb: any) => {
         if (typeof cb === "function") {
           return cb(prisma);
@@ -44,6 +45,7 @@ describe("OrdersService (Prisma)", () => {
       validateAndApplyVouchers: jest.fn().mockResolvedValue({ valid: true }),
       releaseVoucherUsage: jest.fn().mockResolvedValue(undefined),
       rollback: jest.fn().mockResolvedValue(undefined),
+      getUsagesByOrderIds: jest.fn().mockResolvedValue([]),
     };
     escrow = new EscrowService(prisma);
     const configService = {
@@ -1063,6 +1065,182 @@ describe("OrdersService (Prisma)", () => {
       expect(list.totalCount).toBe(1);
       expect(list.totalFrozenAmount).toBe(300000);
       expect(list.totalFrozenSellerPortion).toBe(255000); // 85% of 300,000
+    });
+  });
+
+  describe("BUG-043: Buyer View exposes paidAt SSOT", () => {
+    it("returns paidAt from succeeded payment in buyerDetail for digital order return window", async () => {
+      const paidTimestamp = new Date("2026-11-25T10:05:00Z");
+      prisma.order.findFirst.mockResolvedValue({
+        id: "ord-ebook-1",
+        code: "ORD-EBK-1",
+        userId: "buyer-1",
+        itemSubtotal: 99000,
+        shippingTotal: 0,
+        discountTotal: 0,
+        grandTotal: 99000,
+        paymentMethod: "ONLINE_PAYMENT",
+        paymentProvider: "PAYOS",
+        paymentStatus: PaymentStatus.SUCCEEDED,
+        status: OrderStatus.COMPLETED,
+        shippingAddress: null,
+        note: null,
+        cancelledAt: null,
+        cancelReason: null,
+        createdAt: new Date("2026-11-25T10:00:00Z"),
+        updatedAt: paidTimestamp,
+        payments: [{ paidAt: paidTimestamp }],
+        sellerOrders: [
+          {
+            id: "so-ebk-1",
+            orderId: "ord-ebook-1",
+            code: "SO-EBK-1",
+            storeId: "huki-official",
+            ownerUserId: "seller-1",
+            requiresShipping: false,
+            itemSubtotal: 99000,
+            shippingFee: 0,
+            grandTotal: 99000,
+            status: SellerOrderStatus.COMPLETED,
+            completedAt: paidTimestamp,
+            createdAt: new Date("2026-11-25T10:00:00Z"),
+            updatedAt: paidTimestamp,
+            items: [],
+          },
+        ],
+      });
+
+      const detail: any = await service.buyerDetail("buyer-1", "ord-ebook-1");
+      expect(detail.paidAt).toEqual(paidTimestamp);
+    });
+
+    it("BUG-27: exposes canonical and compatibility fields (bookTitle/title, bookCoverUrl/coverUrl, unitPrice/price, shippingTotal/shippingFee)", async () => {
+      prisma.order.findFirst = jest.fn().mockResolvedValue({
+        id: "ord-pay-1",
+        code: "ORD-PAY-1",
+        userId: "buyer-1",
+        itemSubtotal: 552000,
+        shippingTotal: 30000,
+        discountTotal: 15000,
+        grandTotal: 567000,
+        paymentMethod: "ONLINE_PAYMENT",
+        paymentProvider: "PAYOS",
+        paymentStatus: "PROCESSING",
+        status: "PENDING_PAYMENT",
+        shippingAddress: { recipientName: "Huỳnh Gia Huy", phone: "0901234567" },
+        note: null,
+        createdAt: new Date("2026-11-26T09:00:00Z"),
+        updatedAt: new Date("2026-11-26T09:00:00Z"),
+        payments: [],
+        sellerOrders: [
+          {
+            id: "so-pay-1",
+            orderId: "ord-pay-1",
+            code: "ORD-PAY-1-S1",
+            storeId: "77777777-0000-4000-8000-000000000001",
+            ownerUserId: "99999999-0000-4000-8000-000000000001",
+            requiresShipping: true,
+            itemSubtotal: 552000,
+            shippingFee: 30000,
+            grandTotal: 567000,
+            status: SellerOrderStatus.PENDING_PAYMENT,
+            createdAt: new Date("2026-11-26T09:00:00Z"),
+            updatedAt: new Date("2026-11-26T09:00:00Z"),
+            items: [
+              {
+                id: "oi-1",
+                bookId: "book-1",
+                bookTitle: "Nhà Giả Kim",
+                bookCoverUrl: "https://cdn.huki.vn/alchemist.jpg",
+                bookIsbn: "978-604-53-7890-1",
+                format: "PHYSICAL",
+                quantity: 2,
+                unitPrice: 98000,
+                subtotal: 196000,
+              },
+            ],
+          },
+        ],
+      });
+
+      const detail: any = await service.buyerDetail("buyer-1", "ord-pay-1");
+      expect(detail.shippingTotal).toBe(30000);
+      expect(detail.shippingFee).toBe(30000);
+      expect(detail.discountTotal).toBe(15000);
+      expect(detail.discountAmount).toBe(15000);
+      const item = detail.sellerOrders[0].items[0];
+      expect(item.bookTitle).toBe("Nhà Giả Kim");
+      expect(item.title).toBe("Nhà Giả Kim");
+      expect(item.bookCoverUrl).toBe("https://cdn.huki.vn/alchemist.jpg");
+      expect(item.coverUrl).toBe("https://cdn.huki.vn/alchemist.jpg");
+      expect(item.coverImage).toBe("https://cdn.huki.vn/alchemist.jpg");
+      expect(item.unitPrice).toBe(98000);
+      expect(item.price).toBe(98000);
+      expect(item.subtotal).toBe(196000);
+    });
+  });
+
+  describe("BUG-045: Admin Escrow SSOT synced with Ledger/Wallet settlements & 3-min rule", () => {
+    it("marks item as RELEASED in adminListEscrowItems when settled in Ledger/Wallet even if stale HOLDING history exists", async () => {
+      const recentPaidAt = new Date(Date.now() - 30_000); // only 30s ago, yet already settled in wallet
+      prisma.order.findMany = jest.fn().mockResolvedValue([
+        {
+          id: "ord-settled-1",
+          code: "ORD-SET-1",
+          grandTotal: 150000,
+          paymentMethod: "ONLINE_PAYMENT",
+          paymentStatus: PaymentStatus.SUCCEEDED,
+          status: OrderStatus.COMPLETED,
+          shippingAddress: { recipientName: "Huỳnh Gia Huy", phone: "0901234567" },
+          createdAt: recentPaidAt,
+          updatedAt: recentPaidAt,
+          sellerOrders: [
+            {
+              id: "so-settled-1",
+              orderId: "ord-settled-1",
+              code: "SO-SET-1",
+              storeId: "huki-official",
+              requiresShipping: true,
+              shippingFee: 0,
+              status: SellerOrderStatus.COMPLETED,
+              completedAt: recentPaidAt,
+              updatedAt: recentPaidAt,
+              items: [
+                {
+                  id: "oi-set-1",
+                  bookId: "book-1",
+                  bookTitle: "Sách Giấy Demo",
+                  format: "PHYSICAL",
+                  quantity: 1,
+                  unitPrice: 150000,
+                  subtotal: 150000,
+                },
+              ],
+            },
+          ],
+        },
+      ]);
+      prisma.orderStatusHistory.findMany = jest.fn().mockResolvedValue([
+        {
+          orderId: "ord-settled-1",
+          toStatus: "ESCROW_HOLDING",
+          createdAt: recentPaidAt,
+          metadata: { orderItemId: "oi-set-1", targetStatus: "HOLDING" },
+        },
+      ]);
+      prisma.ledgerTransaction = {
+        findMany: jest.fn().mockResolvedValue([{ referenceId: "so-settled-1" }]),
+      };
+      prisma.walletTransaction = {
+        findMany: jest.fn().mockResolvedValue([]),
+      };
+      prisma.payment = {
+        findMany: jest.fn().mockResolvedValue([{ orderId: "ord-settled-1", paidAt: recentPaidAt }]),
+      };
+
+      const rows = await service.adminListEscrowItems({ sub: "admin-1", role: "PLATFORM_ADMIN" } as any);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].escrowStatus).toBe("RELEASED");
     });
   });
 });

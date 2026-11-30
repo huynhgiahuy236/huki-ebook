@@ -7,15 +7,21 @@ export const REPORT_TARGET_TYPES = [
   'REVIEW',
   'USER',
   'STORE',
+  'BOOK',
 ] as const;
 export const REPORT_REASONS = [
   'SPAM',
   'HARASSMENT',
   'OFFENSIVE',
+  'LANGUAGE_VIOLATION',
   'MISINFORMATION',
   'COPYRIGHT',
+  'FAKE_BOOK',
+  'INAPPROPRIATE',
+  'SCAM_PRICE',
   'OTHER',
 ] as const;
+export const REPORT_DETECTION_SOURCES = ['USER_REPORT', 'AUTO_MODERATION'] as const;
 export const REPORT_STATUSES = [
   'PENDING',
   'REVIEWING',
@@ -32,6 +38,7 @@ export const MODERATION_ACTIONS = [
 
 export type ReportTargetType = (typeof REPORT_TARGET_TYPES)[number];
 export type ReportReason = (typeof REPORT_REASONS)[number];
+export type ReportDetectionSource = (typeof REPORT_DETECTION_SOURCES)[number];
 export type ReportStatus = (typeof REPORT_STATUSES)[number];
 export type ModerationAction = (typeof MODERATION_ACTIONS)[number];
 export type ReportDocument = HydratedDocument<Report>;
@@ -55,6 +62,19 @@ export class Report {
 
   @Prop({ type: String, trim: true, maxlength: 2_000 })
   description?: string;
+
+  @Prop({
+    type: String,
+    enum: REPORT_DETECTION_SOURCES,
+    default: 'USER_REPORT',
+  })
+  detectionSource?: ReportDetectionSource;
+
+  @Prop({ type: String, trim: true })
+  violationCategory?: string;
+
+  @Prop({ type: [String], default: [] })
+  matchedKeywords?: string[];
 
   @Prop({
     required: true,
@@ -81,6 +101,9 @@ export class Report {
 
   @Prop({ type: String, trim: true, maxlength: 2_000 })
   resolutionNote?: string;
+
+  @Prop({ type: Object, default: {} })
+  metadata?: Record<string, any>;
 
   createdAt!: Date;
   updatedAt!: Date;

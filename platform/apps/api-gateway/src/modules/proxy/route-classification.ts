@@ -1,4 +1,4 @@
-export type RouteTier = 'PUBLIC' | 'AUTHENTICATED' | 'SELLER' | 'ADMIN';
+export type RouteTier = 'PUBLIC' | 'AUTHENTICATED' | 'SELLER' | 'ADMIN' | 'SHIPPER';
 
 export const ADMIN_ROLES = new Set(['PLATFORM_ADMIN', 'ADMIN', 'SUPER_ADMIN']);
 export const SELLER_ROLES = new Set([
@@ -10,14 +10,60 @@ export const SELLER_ROLES = new Set([
   'ADMIN',
   'SUPER_ADMIN',
 ]);
+export const SHIPPER_ROLES = new Set([
+  'DELIVERY_STAFF',
+  'SHIPPER',
+  'PLATFORM_ADMIN',
+  'ADMIN',
+  'SUPER_ADMIN',
+]);
 
 /**
  * Strips global prefix (/api/v1) and query strings to get a normalized path.
+ * Normalizes trailing slashes, duplicate slashes, and case-insensitivity.
  */
 export function normalizePath(originalUrl: string): string {
   const pathWithoutQuery = originalUrl.split('?')[0];
-  const stripped = pathWithoutQuery.replace(/^\/api\/v1/, '');
-  return stripped.startsWith('/') ? stripped : `/${stripped}`;
+  // 1. Collapse duplicate slashes first
+  const collapsed = pathWithoutQuery.replace(/\/+/g, '/');
+  // 2. Strip /api/v1 prefix (case-insensitive)
+  let stripped = collapsed.replace(/^\/api\/v1/i, '');
+  if (!stripped.startsWith('/')) stripped = '/' + stripped;
+  // 3. Strip trailing slash if longer than 1 character
+  if (stripped.length > 1 && stripped.endsWith('/')) {
+    stripped = stripped.slice(0, -1);
+  }
+  return stripped;
+}
+
+/**
+ * Detects whether a path targets an internal service-to-service endpoint.
+ */
+export function isInternalRoute(originalUrl: string): boolean {
+  const norm = normalizePath(originalUrl).toLowerCase();
+  return (
+    norm === '/internal' ||
+    norm.startsWith('/internal/') ||
+    norm.includes('/internal/') ||
+    norm.endsWith('/internal')
+  );
+}
+
+/**
+ * Detects whether a path is an external payment or logistics webhook endpoint.
+ */
+export function isPaymentWebhookRoute(originalUrl: string): boolean {
+  const norm = normalizePath(originalUrl).toLowerCase();
+  return (
+    norm === '/payments/webhook' ||
+    norm.startsWith('/payments/webhook') ||
+    norm === '/payments/webhooks' ||
+    norm.startsWith('/payments/webhooks/') ||
+    norm === '/callbacks' ||
+    norm.startsWith('/callbacks/') ||
+    norm === '/shipping/callbacks' ||
+    norm.startsWith('/shipping/callbacks/')
+  );
 }
 
 /**
@@ -32,16 +78,38 @@ export function classifyRoute(method: string, originalUrl: string): RouteTier {
     normPath === '/system/maintenance' ||
     normPath.startsWith('/system/maintenance') ||
     normPath === '/system-maintenance' ||
+    normPath.startsWith('/system-maintenance/') ||
+    normPath === '/maintenance' ||
+    normPath.startsWith('/maintenance/') ||
     normPath === '/broadcast-notifications' ||
     normPath.startsWith('/broadcast-notifications') ||
     normPath === '/seller/feature-flags' ||
     normPath.startsWith('/seller/feature-flags') ||
     normPath === '/seller-features' ||
-    normPath.startsWith('/seller-features')
+    normPath.startsWith('/seller-features') ||
+    normPath === '/seller/penalties' ||
+    normPath.startsWith('/seller/penalties') ||
+    normPath === '/seller-penalties' ||
+    normPath.startsWith('/seller-penalties')
   ) {
-    if (upperMethod === 'GET') {
+    if (upperMethod === 'GET' || upperMethod === 'HEAD') {
       return 'PUBLIC';
     }
+  }
+
+  // 0. WebSocket Socket.IO handshake is always PUBLIC
+  if (normPath === '/socket.io' || normPath.startsWith('/socket.io')) {
+    return 'PUBLIC';
+  }
+
+  // Public client telemetry analytics events
+  if (
+    normPath === '/events' ||
+    normPath.startsWith('/events/') ||
+    normPath === '/analytics/events' ||
+    normPath.startsWith('/analytics/events/')
+  ) {
+    return 'PUBLIC';
   }
 
   // 1. Health checks & Swagger documentation are always PUBLIC
@@ -64,31 +132,56 @@ export function classifyRoute(method: string, originalUrl: string): RouteTier {
     normPath === '/auth/forgot-password' ||
     normPath === '/auth/reset-password' ||
     normPath === '/auth/verify-email' ||
+    normPath === '/auth/resend-verification' ||
     normPath === '/auth/verify-reset-token' ||
-    normPath.startsWith('/auth/google')
+    normPath.startsWith('/auth/google') ||
+    normPath === '/chat/ai' ||
+    normPath.startsWith('/chat/ai')
   ) {
     return 'PUBLIC';
   }
 
   // 3. Webhooks & Callbacks from external payment/logistics providers
   if (
+    normPath === '/callbacks' ||
     normPath.startsWith('/callbacks/') ||
+    normPath === '/shipping/callbacks' ||
     normPath.startsWith('/shipping/callbacks/') ||
-    normPath.startsWith('/payments/webhook')
+    normPath === '/payments/webhook' ||
+    normPath.startsWith('/payments/webhook') ||
+    normPath === '/payments/webhooks' ||
+    normPath.startsWith('/payments/webhooks/')
   ) {
     return 'PUBLIC';
   }
 
-  // 4. ADMIN Routes: Dedicated admin prefixes & endpoints
+  // 4. ADMIN Routes: Dedicated admin prefixes & endpoints (BUG-MOD07-01, BUG-MOD07-08)
   if (
     normPath === '/admin' ||
     normPath.startsWith('/admin/') ||
+    normPath.includes('/admin/') ||
+    normPath.endsWith('/admin') ||
     normPath === '/moderation' ||
-    normPath.startsWith('/moderation/') ||
+    (normPath.startsWith('/moderation/') && !normPath.endsWith('/report')) ||
     normPath.startsWith('/businesses/admin') ||
     normPath.startsWith('/stores/admin') ||
     normPath.startsWith('/users/admin') ||
-    normPath.startsWith('/ledger/admin')
+    normPath.startsWith('/ledger/admin') ||
+    normPath.startsWith('/wallet/admin') ||
+    normPath.startsWith('/payout/admin') ||
+    normPath.startsWith('/sanctions') ||
+    ((normPath === '/broadcast-notifications' || normPath.startsWith('/broadcast-notifications')) && upperMethod !== 'GET') ||
+    (
+      (
+        normPath.startsWith('/system/maintenance') ||
+        normPath === '/system-maintenance' ||
+        normPath.startsWith('/system-maintenance/') ||
+        normPath === '/maintenance' ||
+        normPath.startsWith('/maintenance/')
+      ) &&
+      upperMethod !== 'GET' &&
+      upperMethod !== 'HEAD'
+    )
   ) {
     return 'ADMIN';
   }
@@ -103,6 +196,15 @@ export function classifyRoute(method: string, originalUrl: string): RouteTier {
     return 'SELLER';
   }
 
+  // 5b. SHIPPER Routes: Dedicated delivery and shipper operations
+  if (
+    normPath.startsWith('/orders/shipper') ||
+    normPath.startsWith('/delivery-staff') ||
+    normPath.startsWith('/shipments/delivery')
+  ) {
+    return 'SHIPPER';
+  }
+
   // Mutations to book reviews require standard customer authentication (not SELLER)
   if (
     normPath.includes('/reviews') &&
@@ -111,24 +213,39 @@ export function classifyRoute(method: string, originalUrl: string): RouteTier {
     return 'AUTHENTICATED';
   }
 
-  // Mutations to books catalog require SELLER role
+  // Mutations to books catalog require SELLER role (user book reports are allowed publicly)
   if (
     (normPath === '/books' || normPath.startsWith('/books/')) &&
     ['POST', 'PUT', 'PATCH', 'DELETE'].includes(upperMethod)
   ) {
+    if (normPath.endsWith('/report')) {
+      return 'PUBLIC';
+    }
     return 'SELLER';
   }
 
   // 6. Public read-only catalog, browsing, and content
-  if (upperMethod === 'GET') {
+  if (normPath === '/discounts/batch-active' && upperMethod === 'POST') {
+    return 'PUBLIC';
+  }
+
+  if (upperMethod === 'GET' || upperMethod === 'HEAD') {
     if (
       normPath.startsWith('/catalog') ||
       normPath.startsWith('/categories') ||
       normPath.startsWith('/authors') ||
       normPath.startsWith('/publishers') ||
+      normPath.startsWith('/issuing-companies') ||
+      normPath.startsWith('/translators') ||
       normPath.startsWith('/banners') ||
+      normPath.startsWith('/discounts/active') ||
+      normPath.startsWith('/analytics/recommendations/similar') ||
       normPath === '/vouchers' ||
-      normPath.startsWith('/reviews') ||
+      normPath === '/ai-audio/plans' ||
+      normPath.startsWith('/ai-audio/plans') ||
+      (normPath.startsWith('/reviews') &&
+        !normPath.startsWith('/reviews/me') &&
+        !normPath.startsWith('/reviews/seller')) ||
       /^\/stores\/[^/]+\/reviews/.test(normPath) ||
       /^\/books\/[^/]+\/reviews/.test(normPath) ||
       normPath === '/shipping/rates' ||
@@ -143,17 +260,20 @@ export function classifyRoute(method: string, originalUrl: string): RouteTier {
       return 'PUBLIC';
     }
 
-    // Public businesses & stores storefront endpoints (excluding private seller/admin/my endpoints)
+    // Public businesses & stores storefront endpoints (GET only; POST/PATCH/DELETE require auth)
     if (
+      method === 'GET' &&
       (normPath === '/businesses' || normPath.startsWith('/businesses/')) &&
       !normPath.startsWith('/businesses/admin') &&
       !normPath.startsWith('/businesses/my') &&
-      !normPath.startsWith('/businesses/following')
+      !normPath.startsWith('/businesses/following') &&
+      !normPath.includes('/follow')
     ) {
       return 'PUBLIC';
     }
 
     if (
+      method === 'GET' &&
       (normPath === '/stores' || normPath.startsWith('/stores/')) &&
       !normPath.startsWith('/stores/admin') &&
       !normPath.startsWith('/stores/my')

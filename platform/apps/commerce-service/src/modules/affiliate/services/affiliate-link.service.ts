@@ -16,6 +16,7 @@ import {
   AffiliateLinkTargetType,
   BookFormat,
 } from '../../../../prisma/generated/client';
+import { BusinessServiceClient } from '../../../common/business-service.client';
 
 const BOT_USER_AGENT_REGEX =
   /(bot|crawler|spider|googlebot|bingbot|slurp|duckduckbot|baiduspider|yandexbot|facebookexternalhit|twitterbot|rogerbot|linkedinbot|embedly|quora link preview|showyoubot|outbrain|pinterest\/0\.|pinterestbot|slackbot|vkShare|W3C_Validator|whatsapp)/i;
@@ -55,7 +56,30 @@ export class AffiliateLinkService {
   /**
    * 1. Create a new Affiliate Link
    */
-  async createLink(userId: string, dto: CreateAffiliateLinkDto) {
+  async createLink(userId: string, dto: CreateAffiliateLinkDto, userRole?: string) {
+    // 0. Seller/Admin restriction check
+    const restrictedRoles = ['BUSINESS', 'PLATFORM_ADMIN', 'DELIVERY_STAFF'];
+    if (userRole && restrictedRoles.includes(userRole)) {
+      throw new ForbiddenException(
+        'Tài khoản Chủ doanh nghiệp (Seller) hoặc Quản trị viên không được phép tạo liên kết tiếp thị.',
+      );
+    }
+
+    try {
+      const scope = await BusinessServiceClient.getInstance().getSellerScope(userId);
+      if (
+        scope.isPlatformAdmin ||
+        (scope.storeIds && scope.storeIds.length > 0) ||
+        (scope.businessIds && scope.businessIds.length > 0)
+      ) {
+        throw new ForbiddenException(
+          'Tài khoản Chủ doanh nghiệp (Seller) hoặc Quản trị viên không được phép tạo liên kết tiếp thị.',
+        );
+      }
+    } catch (e: any) {
+      if (e instanceof ForbiddenException) throw e;
+    }
+
     // 1. Verify user profile exists and is ACTIVE
     const profile = await this.prisma.affiliateProfile.findUnique({
       where: { userId },
@@ -78,14 +102,24 @@ export class AffiliateLinkService {
       dto.targetStoreId,
     );
 
-    // 3. If target is BOOK, verify book exists and check affiliate eligibility
+    // 3. If target is BOOK, verify book exists (by ID or SEO slug) and check affiliate eligibility
     if (parsedTarget.targetBookId) {
-      const book = await this.prisma.book.findUnique({
-        where: { id: parsedTarget.targetBookId },
+      const book = await this.prisma.book.findFirst({
+        where: {
+          OR: [
+            { id: parsedTarget.targetBookId },
+            { slug: parsedTarget.targetBookId },
+          ],
+        },
         include: {
           affiliateSetting: true,
         },
       });
+
+      if (book) {
+        // Normalize to canonical book UUID for foreign key integrity
+        parsedTarget.targetBookId = book.id;
+      }
 
       if (!book) {
         throw new NotFoundException('Sách không tồn tại trong hệ thống');
@@ -364,8 +398,13 @@ export class AffiliateLinkService {
    * 4. Get Book Commission Details & Active Link for /book/:id card
    */
   async getBookCommissionForAffiliate(userId: string | null, bookId: string) {
-    const book = await this.prisma.book.findUnique({
-      where: { id: bookId },
+    const book = await this.prisma.book.findFirst({
+      where: {
+        OR: [
+          { id: bookId },
+          { slug: bookId },
+        ],
+      },
       include: {
         affiliateSetting: true,
       },

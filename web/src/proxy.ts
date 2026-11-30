@@ -6,6 +6,11 @@
 
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
+import {
+  getMaintenanceBypassKey,
+  MAINTENANCE_BYPASS_COOKIE_NAME,
+  verifyMaintenanceBypassToken,
+} from "@/lib/maintenance-bypass";
 
 /**
  * Legacy path mappings to new App Router routes
@@ -15,7 +20,7 @@ const legacyMappings: Record<string, string> = {
   "/messages": "/account/messages",
   "/addresses": "/profile/addresses",
   "/security": "/profile/security",
-  "/wallet": "/profile/wallet",
+  // "/wallet": "/profile/wallet",
   "/devices": "/library/devices",
   "/order/success": "/order-success",
   "/orders/success": "/order-success",
@@ -24,7 +29,7 @@ const legacyMappings: Record<string, string> = {
   "/account/orders": "/orders",
 };
 
-export function proxy(request: NextRequest) {
+export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
   // Skip static files, API routes, and Next.js internals
@@ -40,7 +45,17 @@ export function proxy(request: NextRequest) {
 
   // System Maintenance Gate: If maintenance active cookie is '1', redirect public/seller/shipper users to /maintenance
   const isMaintenanceActive = request.cookies.get('huki_maintenance_active')?.value === '1';
-  const hasBypassToken = Boolean(request.cookies.get('huki_bypass_token')?.value);
+  const bypassToken = request.cookies.get(MAINTENANCE_BYPASS_COOKIE_NAME)?.value;
+  const bypassKey = getMaintenanceBypassKey();
+  let hasBypassToken = false;
+
+  if (bypassToken && bypassKey) {
+    try {
+      hasBypassToken = await verifyMaintenanceBypassToken(bypassToken, bypassKey);
+    } catch (error) {
+      console.error('[NextProxy] Failed to verify maintenance bypass token.', error);
+    }
+  }
 
   if (isMaintenanceActive && !hasBypassToken) {
     if (

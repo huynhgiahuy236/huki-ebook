@@ -5,7 +5,7 @@ import {
   ORDER_EVENTS,
   PAYMENT_EVENTS,
   SHIPPING_EVENTS,
-} from '../../../../../libs/shared/src';
+} from '@huki/shared';
 import { Prisma, SellerOrderStatus } from '../../../prisma/generated/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { InventoryReservationService } from './inventory-reservation.service';
@@ -76,7 +76,8 @@ export class OrderCompletionService {
         if (
           status &&
           sellerOrder.status !== SellerOrderStatus.CANCELLED &&
-          sellerOrder.status !== SellerOrderStatus.COMPLETED
+          sellerOrder.status !== SellerOrderStatus.COMPLETED &&
+          sellerOrder.status !== SellerOrderStatus.DELIVERED
         ) {
           await tx.sellerOrder.update({
             where: { id: sellerOrder.id },
@@ -88,7 +89,8 @@ export class OrderCompletionService {
                   ? new Date(event.occurredAt)
                   : undefined,
               completedAt:
-                status === SellerOrderStatus.COMPLETED
+                status === SellerOrderStatus.COMPLETED ||
+                status === SellerOrderStatus.DELIVERED
                   ? new Date(event.occurredAt)
                   : undefined,
             },
@@ -100,7 +102,8 @@ export class OrderCompletionService {
               fromStatus: sellerOrder.status,
               toStatus: status,
               title:
-                status === SellerOrderStatus.COMPLETED
+                status === SellerOrderStatus.COMPLETED ||
+                status === SellerOrderStatus.DELIVERED
                   ? 'Order delivered'
                   : 'Shipment status updated',
               description: `Shipping event: ${event.eventType}`,
@@ -120,7 +123,10 @@ export class OrderCompletionService {
               data: { status: 'SHIPPING' },
             });
           }
-          if (status === SellerOrderStatus.COMPLETED) {
+          if (
+            status === SellerOrderStatus.COMPLETED ||
+            status === SellerOrderStatus.DELIVERED
+          ) {
             if (this.affiliateLifecycleService) {
               await this.affiliateLifecycleService.handleOrderDelivered(
                 sellerOrder.orderId,
@@ -178,7 +184,11 @@ export class OrderCompletionService {
       where: {
         orderId,
         status: {
-          notIn: [SellerOrderStatus.COMPLETED, SellerOrderStatus.CANCELLED],
+          notIn: [
+            SellerOrderStatus.DELIVERED,
+            SellerOrderStatus.COMPLETED,
+            SellerOrderStatus.CANCELLED,
+          ],
         },
       },
     });
@@ -273,6 +283,33 @@ export class OrderCompletionService {
         ...(codPaid ? { paymentStatus: 'SUCCEEDED' } : {}),
       },
     });
+
+    // Ensure bookAccess is granted and active for all purchased books in completed order
+    if (order.userId && order.sellerOrders) {
+      for (const so of order.sellerOrders) {
+        for (const item of (so.items || [])) {
+          if (item.bookId) {
+            await tx.bookAccess.upsert({
+              where: {
+                userId_bookId: { userId: order.userId, bookId: item.bookId },
+              },
+              create: {
+                userId: order.userId,
+                bookId: item.bookId,
+                orderId: order.id,
+                sellerOrderId: so.id,
+                status: 'ACTIVE',
+              },
+              update: {
+                status: 'ACTIVE',
+                orderId: order.id,
+                sellerOrderId: so.id,
+              },
+            }).catch(() => null);
+          }
+        }
+      }
+    }
     if (this.affiliateLifecycleService) {
       await this.affiliateLifecycleService.handleOrderDelivered(
         orderId,
@@ -349,6 +386,12 @@ export class OrderCompletionService {
       }
     }
 
+    if (this.settlementService) {
+      for (const so of order.sellerOrders) {
+        this.settlementService.settleSellerOrder(so.id).catch(() => {});
+      }
+    }
+
     return true;
   }
 
@@ -363,7 +406,7 @@ export class OrderCompletionService {
       return SellerOrderStatus.SHIPPED;
     }
     return eventType === SHIPPING_EVENTS.DELIVERED
-      ? SellerOrderStatus.COMPLETED
+      ? SellerOrderStatus.DELIVERED
       : null;
   }
 }

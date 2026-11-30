@@ -7,6 +7,7 @@ import { tokenStorage } from '../api/tokenStorage';
 import { soundEffects } from '../utils/soundEffects';
 import { useToast } from '../context/ToastContext';
 import { realtimeSyncBus } from '../services/realtimeSyncBus';
+import { markNotificationSocketActive } from './useFlashSaleRealtimeSync';
 
 export interface RealtimeNotification {
   id: string;
@@ -50,6 +51,7 @@ export function useRealtimeNotifications(options: UseRealtimeNotificationsOption
   const [isConnected, setIsConnected] = useState<boolean>(false);
 
   const socketRef = useRef<Socket | null>(null);
+  const seenNotifIdsRef = useRef<Set<string>>(new Set());
 
   // Fetch unread count
   const fetchUnreadCount = useCallback(async () => {
@@ -243,26 +245,73 @@ export function useRealtimeNotifications(options: UseRealtimeNotificationsOption
   useEffect(() => {
     const token = tokenStorage.getAccessToken();
     if (!token) return;
+    markNotificationSocketActive(true);
 
-    const socketUrl = process.env.NEXT_PUBLIC_SOCKET_URL || 'http://localhost:3005';
+    let socketUrl = process.env.NEXT_PUBLIC_SOCKET_URL || 'http://localhost:3005';
+    if (typeof window !== 'undefined' && window.location.hostname !== 'localhost' && window.location.hostname !== '127.0.0.1') {
+      if (socketUrl.includes('localhost') || socketUrl.includes('127.0.0.1')) {
+        socketUrl = window.location.origin;
+      }
+    }
     const socket = io(`${socketUrl}/notifications`, {
-      transports: ['websocket', 'polling'],
+      transports: ['polling', 'websocket'],
       auth: { token },
-      reconnectionAttempts: 5,
-      reconnectionDelay: 2000,
+      reconnection: true,
+      reconnectionAttempts: 10,
+      reconnectionDelay: 3000,
+      reconnectionDelayMax: 30000,
+      randomizationFactor: 0.5,
+      timeout: 10000,
     });
 
     socketRef.current = socket;
 
     socket.on('connect', () => {
       setIsConnected(true);
+      // RF-002: Auto-sync inbox & unread badge on connect/reconnect to prevent offline drops
+      fetchUnreadCount();
+      if (autoFetch) {
+        fetchNotifications(1, false, isReadFilter);
+      }
     });
 
-    socket.on('disconnect', () => {
+    socket.on('disconnect', (reason) => {
       setIsConnected(false);
+      if (reason === 'io server disconnect') {
+        socket.connect();
+      }
     });
+
+    socket.on('connect_error', (err) => {
+      setIsConnected(false);
+      console.warn('[useRealtimeNotifications] Kết nối socket thông báo đang chờ thử lại:', err?.message || err);
+    });
+
+    const handleFocusOrOnline = () => {
+      if (document.visibilityState === 'visible' || (typeof navigator !== 'undefined' && navigator.onLine)) {
+        fetchUnreadCount();
+        if (autoFetch) {
+          fetchNotifications(1, false, isReadFilter);
+        }
+      }
+    };
+
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', handleFocusOrOnline);
+      document.addEventListener('visibilitychange', handleFocusOrOnline);
+    }
 
     socket.on('notification', (newNoti: RealtimeNotification) => {
+      // Deduplicate by notification id so reconnects or multi-room broadcasts never double-count or double-toast
+      if (!newNoti?.id || seenNotifIdsRef.current.has(newNoti.id)) {
+        return;
+      }
+      seenNotifIdsRef.current.add(newNoti.id);
+      if (seenNotifIdsRef.current.size > 500) {
+        const first = seenNotifIdsRef.current.values().next().value;
+        if (first) seenNotifIdsRef.current.delete(first);
+      }
+
       // Filter by recipientType if specified
       if (recipientType) {
         const matches =
@@ -272,36 +321,114 @@ export function useRealtimeNotifications(options: UseRealtimeNotificationsOption
         }
       }
 
-      // 1. Play priority sound
-      soundEffects.playPriorityAlert(newNoti.priority || 'NORMAL');
+      // 1. Play priority sound (skip toast & sound if user is already viewing chat page for NEW_MESSAGE)
+      const isChatMsg = newNoti.type === 'NEW_MESSAGE';
+      const activePath = typeof window !== 'undefined' ? window.location.pathname : '';
+      const isOnChatRoute =
+        activePath.startsWith('/seller/chat') || activePath.startsWith('/account/messages');
 
-      // 2. Prepend to list
-      setNotifications((prev) => [newNoti, ...prev.filter((n) => n.id !== newNoti.id)]);
+      if (!(isChatMsg && isOnChatRoute)) {
+        soundEffects.playPriorityAlert(newNoti.priority || 'NORMAL');
+      }
 
-      // 3. Increment unread count
-      setUnreadCount((prev) => prev + 1);
-      setTotalCount((prev) => prev + 1);
+      // 2. Prepend to list & increment unread count only if truly new
+      setNotifications((prev) => {
+        if (prev.some((n) => n.id === newNoti.id)) return prev;
+        if (!newNoti.isRead) {
+          setUnreadCount((c) => c + 1);
+        }
+        setTotalCount((t) => t + 1);
+        return [newNoti, ...prev];
+      });
 
       // 4. Show Toast popup with appropriate priority style
-      const toastType =
-        newNoti.priority === 'CRITICAL'
-          ? 'error'
-          : newNoti.priority === 'HIGH'
-          ? 'warning'
-          : 'info';
+      if (!(isChatMsg && isOnChatRoute)) {
+        const toastType =
+          newNoti.priority === 'CRITICAL'
+            ? 'error'
+            : newNoti.priority === 'HIGH'
+              ? 'warning'
+              : 'info';
 
-      showToast({
-        title: `${newNoti.priority === 'CRITICAL' ? '' : newNoti.priority === 'HIGH' ? '' : ''}${newNoti.title}`,
-        message: newNoti.message,
-        type: toastType,
-        actionUrl: newNoti.actionUrl,
-        actionLabel: newNoti.actionUrl ? 'Xem ngay' : undefined,
-        duration: newNoti.priority === 'CRITICAL' ? 10000 : 6000,
-        playSound: false, // already played priority sound above
-      });
+        const chatMsgId = (newNoti.payload as any)?.message?.id;
+        showToast({
+          id: isChatMsg && chatMsgId ? `chat_msg_${chatMsgId}` : undefined,
+          title: `${newNoti.priority === 'CRITICAL' ? '' : newNoti.priority === 'HIGH' ? '' : ''}${newNoti.title}`,
+          message: newNoti.message,
+          type: toastType,
+          actionUrl: newNoti.actionUrl,
+          actionLabel: newNoti.actionUrl ? 'Xem ngay' : undefined,
+          duration: newNoti.priority === 'CRITICAL' ? 10000 : 6000,
+          playSound: false, // already played priority sound above
+        });
+      }
 
       // 5. Broadcast to internal app bus
       realtimeSyncBus.publish('NOTIFICATIONS_UPDATED', newNoti);
+      const evtType = String((newNoti.payload as any)?.eventType || '');
+      if (evtType === 'AFFILIATE_COMMISSION_AVAILABLE') {
+        realtimeSyncBus.publish('WALLET_BALANCE_UPDATED', newNoti.payload as any);
+      } else if (evtType === 'AFFILIATE_COMMISSION_CREATED') {
+        realtimeSyncBus.publish('AFFILIATE_COMMISSION_CREATED', newNoti.payload as any);
+      } else if (evtType === 'business.update_requested' || newNoti.actionUrl === '/admin/business-requests') {
+        realtimeSyncBus.publish('BUSINESS_REVISION_SUBMITTED', newNoti.payload as any);
+      } else if (
+        evtType === 'business.update_approved' ||
+        evtType === 'business.update_rejected' ||
+        newNoti.actionUrl === '/seller/business/notifications'
+      ) {
+        realtimeSyncBus.publish('BUSINESS_STATUS_UPDATED', newNoti.payload as any);
+      }
+      if (
+        evtType.startsWith('flash_sale.') ||
+        String(newNoti.type || '').toUpperCase() === 'PROMOTION'
+      ) {
+        realtimeSyncBus.publish('FLASH_SALE_UPDATED', newNoti.payload as any);
+      }
+      if (newNoti.recipientType === 'ADMIN' || newNoti.type === 'WATCHDOG_ALERT') {
+        realtimeSyncBus.publish('MODERATION_UPDATED' as any, newNoti);
+      }
+    });
+
+    socket.on('flash_sale:updated', (evt: any) => {
+      realtimeSyncBus.publish('FLASH_SALE_UPDATED', evt);
+    });
+
+    socket.on('moderation:created', (evt: any) => {
+      realtimeSyncBus.publish('MODERATION_UPDATED' as any, evt);
+      realtimeSyncBus.publish('BOOK_REPORTED' as any, evt);
+    });
+
+    socket.on('book:reported', (evt: any) => {
+      realtimeSyncBus.publish('BOOK_REPORTED' as any, evt);
+    });
+
+    socket.on('book:moderated', (evt: any) => {
+      realtimeSyncBus.publish('BOOK_MODERATED' as any, evt);
+    });
+
+    socket.on('book:appealed', (evt: any) => {
+      realtimeSyncBus.publish('BOOK_APPEALED' as any, evt);
+    });
+
+    socket.on('moderation:resolved', (evt: any) => {
+      realtimeSyncBus.publish('MODERATION_UPDATED' as any, evt);
+    });
+
+    socket.on('notification:revoked', (payload: { id?: string }) => {
+      const revokedId = payload?.id;
+      if (!revokedId) return;
+      seenNotifIdsRef.current.delete(revokedId);
+      setNotifications((prev) => {
+        const target = prev.find((n) => n.id === revokedId);
+        if (target && !target.isRead) {
+          setUnreadCount((c) => Math.max(0, c - 1));
+        }
+        if (target) {
+          setTotalCount((t) => Math.max(0, t - 1));
+        }
+        return prev.filter((n) => n.id !== revokedId);
+      });
     });
 
     socket.on('notification_read', ({ notificationId }: { notificationId: string }) => {
@@ -316,9 +443,27 @@ export function useRealtimeNotifications(options: UseRealtimeNotificationsOption
       setUnreadCount(0);
     });
 
+    // Gentle fallback polling only when offline or socket is disconnected (prevents redundant background reqs)
+    const fallbackPoll = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        if (!socketRef.current?.connected) {
+          fetchUnreadCount();
+          if (autoFetch) {
+            fetchNotifications(1, false, isReadFilter);
+          }
+        }
+      }
+    }, 30000);
+
     return () => {
+      clearInterval(fallbackPoll);
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('online', handleFocusOrOnline);
+        document.removeEventListener('visibilitychange', handleFocusOrOnline);
+      }
       socket.disconnect();
       socketRef.current = null;
+      markNotificationSocketActive(false);
     };
   }, [showToast, recipientType]);
 

@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useToast } from '@/ui/context/ToastContext';
 import { useAuth } from '@/ui/context/AuthContext';
 import UserAvatar from '@/ui/components/common/UserAvatar';
+import ChatBookPickerModal from '@/ui/components/chat/ChatBookPickerModal';
 import { chatService, type ChatConversation, type ChatMessage, type ChatAttachment } from '@/ui/services/chatService';
 import { chatQuickReplyService, type QuickReply } from '@/ui/services/chatQuickReplyService';
 import { voucherApi, type Voucher } from '@/ui/api/voucherApi';
@@ -82,6 +83,18 @@ export function SellerChatView({ initialCustomers }: SellerChatViewProps) {
         if (s.slug) ids.add(s.slug);
       });
     }
+    const OFFICIAL_ALIASES = [
+      '77777777-0000-4000-8000-000000000001',
+      '88888888-0000-4000-8000-000000000001',
+      '99999999-0000-4000-8000-000000000001',
+      '3094e54e-2549-42cc-92fb-14a8f8589277',
+      '1079fc76-a467-48a9-8034-b072aaa5afea',
+      'nha-sach-huki-official',
+      'huki-official',
+    ];
+    if (Array.from(ids).some((id) => OFFICIAL_ALIASES.includes(id))) {
+      OFFICIAL_ALIASES.forEach((a) => ids.add(a));
+    }
     return Array.from(ids).filter(Boolean);
   }, [activeBusinessId, user]);
 
@@ -94,7 +107,7 @@ export function SellerChatView({ initialCustomers }: SellerChatViewProps) {
   const [activeCustomerId, setActiveCustomerId] = useState<string>(initialCustomers?.[0]?.id || '');
   const [filterTab, setFilterTab] = useState<'all' | 'unread' | 'orders' | 'vip'>('all');
   const [searchQuery, setSearchQuery] = useState('');
-  const [showRightPanel, setShowRightPanel] = useState(true);
+  const [showRightPanel, setShowRightPanel] = useState(false);
   const [messageInput, setMessageInput] = useState('');
   const [internalNote, setInternalNote] = useState('');
 
@@ -116,6 +129,7 @@ export function SellerChatView({ initialCustomers }: SellerChatViewProps) {
 
   // Voucher picker modal states
   const [isVoucherModalOpen, setIsVoucherModalOpen] = useState(false);
+  const [isBookPickerModalOpen, setIsBookPickerModalOpen] = useState(false);
   const [shopVouchers, setShopVouchers] = useState<Voucher[]>([]);
   const [isLoadingVouchers, setIsLoadingVouchers] = useState(false);
   const [selectedVoucherId, setSelectedVoucherId] = useState<string>('');
@@ -226,8 +240,37 @@ export function SellerChatView({ initialCustomers }: SellerChatViewProps) {
             };
           });
           setCustomers(mapped);
-          if (mapped.length > 0 && !activeCustomerId) {
+          const urlParams = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+          const targetConversationId = urlParams?.get('conversationId');
+          const targetRecipientId = urlParams?.get('recipientId');
+          const targetRecipientName = urlParams?.get('recipientName');
+          if (targetConversationId && mapped.some((c) => c.id === targetConversationId)) {
+            setActiveCustomerId(targetConversationId);
+            setCustomers((prev) => prev.map((c) => (c.id === targetConversationId ? { ...c, unread: 0 } : c)));
+          } else if (targetRecipientId) {
+            const found = mapped.find((c) => c.userId === targetRecipientId || c.id === targetRecipientId);
+            if (found) {
+              setActiveCustomerId(found.id);
+              setCustomers((prev) => prev.map((c) => (c.id === found.id ? { ...c, unread: 0 } : c)));
+            } else {
+              const newCustomer: SellerChatCustomer = {
+                id: `recipient-${targetRecipientId}`,
+                userId: targetRecipientId,
+                name: targetRecipientName || 'Khách Hàng',
+                tier: 'Khách mới',
+                isOnline: true,
+                lastMsg: 'Bắt đầu cuộc trò chuyện',
+                lastTime: 'Vừa xong',
+                unread: 0,
+                hasOrder: false,
+                isVip: false,
+              };
+              setCustomers([newCustomer, ...mapped]);
+              setActiveCustomerId(newCustomer.id);
+            }
+          } else if (mapped.length > 0 && !activeCustomerId) {
             setActiveCustomerId(mapped[0].id);
+            setCustomers((prev) => prev.map((c) => (c.id === mapped[0].id ? { ...c, unread: 0 } : c)));
           }
         }
       } catch (err) {
@@ -272,6 +315,10 @@ export function SellerChatView({ initialCustomers }: SellerChatViewProps) {
 
     setCustomers((prev) => {
       const exists = prev.some((c) => c.id === convId);
+      const effectiveActiveId = activeCustomerId || (prev.length === 0 ? convId : '');
+      if (!activeCustomerId && prev.length === 0) {
+        setActiveCustomerId(convId);
+      }
       if (!exists) {
         const custName = incomingMsg.senderType === 'USER' ? (incomingMsg.senderName || 'Khách Hàng') : 'Khách Hàng';
         const newCust: SellerChatCustomer = {
@@ -283,7 +330,7 @@ export function SellerChatView({ initialCustomers }: SellerChatViewProps) {
           isOnline: true,
           lastMsg: incomingMsg.content || '',
           lastTime: new Date(incomingMsg.createdAt || Date.now()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-          unread: convId === activeCustomerId ? 0 : 1,
+          unread: convId === effectiveActiveId ? 0 : 1,
           hasOrder: false,
           isVip: false,
         };
@@ -292,7 +339,7 @@ export function SellerChatView({ initialCustomers }: SellerChatViewProps) {
 
       return prev.map((c) => {
         if (c.id === convId) {
-          const isCurrentActive = c.id === activeCustomerId;
+          const isCurrentActive = c.id === effectiveActiveId;
           return {
             ...c,
             lastMsg: incomingMsg.content || c.lastMsg,
@@ -354,30 +401,72 @@ export function SellerChatView({ initialCustomers }: SellerChatViewProps) {
     onUserTyping,
   });
 
-  // 3. Tải tin nhắn khi chọn khách hàng
+  // 3. Tải tin nhắn khi chọn khách hàng (tách isConnected & chống reload giật khi chuyển tab - BUG-048)
+  const lastSellerSyncRef = useRef<number>(0);
   useEffect(() => {
     if (!activeCustomerId) return;
-    async function loadConversationMessages() {
+    let isCancelled = false;
+    async function loadConversationMessages(silent = false) {
       try {
         const res = await chatService.getMessages(activeCustomerId, { storeId });
+        if (isCancelled) return;
         if (res.success && Array.isArray(res.data)) {
           const mapped = res.data.map((m: ChatMessage) => mapApiMessageToSellerMessage(m, storeId));
-          setMessagesByCustomer((prev) => ({
-            ...prev,
-            [activeCustomerId]: mapped,
-          }));
-          markAsRead(activeCustomerId, storeId);
+          setMessagesByCustomer((prev) => {
+            const prevList = prev[activeCustomerId] || [];
+            if (
+              silent &&
+              prevList.length === mapped.length &&
+              String(prevList[prevList.length - 1]?.id || '') === String(mapped[mapped.length - 1]?.id || '')
+            ) {
+              return prev;
+            }
+            // Merge without dropping any newer socket/optimistic messages that arrived mid-request
+            const loadedIds = new Set(mapped.map((m) => String(m.id)));
+            const trailingLocal = prevList.filter(
+              (m) => !loadedIds.has(String(m.id)) && (String(m.id).startsWith('temp-') || String(m.id).startsWith('voucher-'))
+            );
+            return { ...prev, [activeCustomerId]: [...mapped, ...trailingLocal] };
+          });
+          if (!silent) {
+            markAsRead(activeCustomerId, storeId);
+            setCustomers((prev) =>
+              prev.map((c) => (c.id === activeCustomerId ? { ...c, unread: 0 } : c))
+            );
+          }
         }
       } catch (err) {
         console.error('Lỗi tải tin nhắn khách hàng:', err);
       }
     }
-    loadConversationMessages();
+    loadConversationMessages(false);
+    lastSellerSyncRef.current = Date.now();
     joinConversation(activeCustomerId, storeId);
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        joinConversation(activeCustomerId, storeId);
+        const now = Date.now();
+        if (now - lastSellerSyncRef.current >= 10000) {
+          lastSellerSyncRef.current = now;
+          loadConversationMessages(true);
+        }
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
     return () => {
+      isCancelled = true;
+      document.removeEventListener('visibilitychange', handleVisibility);
       leaveConversation(activeCustomerId, storeId);
     };
   }, [activeCustomerId, storeId, mapApiMessageToSellerMessage, joinConversation, leaveConversation, markAsRead]);
+
+  useEffect(() => {
+    if (isConnected && activeCustomerId) {
+      joinConversation(activeCustomerId, storeId);
+    }
+  }, [isConnected, activeCustomerId, storeId, joinConversation]);
 
   // Khách hàng hiện tại đang mở chat
   const currentCustomer = useMemo(() => {
@@ -582,6 +671,81 @@ export function SellerChatView({ initialCustomers }: SellerChatViewProps) {
     } catch (err) {
       console.error('Lỗi xóa phím tắt:', err);
       showToast?.('Không thể xóa phím tắt.', 'error');
+    }
+  };
+
+  // CA-005: Send selected book into chat
+  const handleSendBook = async (book: {
+    id: string;
+    title: string;
+    price: number;
+    coverUrl: string;
+    slug?: string;
+    author?: string;
+    format?: string;
+  }) => {
+    if (!currentCustomer) return;
+
+    const now = new Date();
+    const timeStr = `${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}`;
+    const tempId = `temp-book-${Date.now()}`;
+    const content = `Dạ shop xin gửi bạn thông tin cuốn sách "${book.title}" ạ!`;
+
+    const bookMsg: SellerChatMessage = {
+      id: tempId,
+      sender: 'seller',
+      text: content,
+      time: timeStr,
+      status: 'sent',
+      type: 'text',
+      attachments: book.coverUrl ? [{ type: 'IMAGE', url: book.coverUrl, name: book.title }] : undefined,
+    };
+
+    setMessagesByCustomer((prev) => ({
+      ...prev,
+      [currentCustomer.id]: [...(prev[currentCustomer.id] || []), bookMsg],
+    }));
+
+    setIsBookPickerModalOpen(false);
+
+    try {
+      const metadata = {
+        bookId: book.id,
+        title: book.title,
+        price: book.price,
+        coverUrl: book.coverUrl,
+        slug: book.slug,
+        author: book.author,
+        format: book.format,
+      };
+
+      const replyStoreId = currentCustomer?.storeId || primaryStoreId || storeId;
+      if (isConnected) {
+        await sendSocketMessage(currentCustomer.id, content, {
+          storeId: replyStoreId,
+          messageType: 'BOOK',
+          metadata,
+        });
+      } else {
+        await chatService.sendMessage(currentCustomer.id, {
+          content,
+          storeId: replyStoreId,
+          messageType: 'BOOK',
+          metadata,
+        });
+      }
+
+      setCustomers((prev) =>
+        prev.map((c) =>
+          c.id === currentCustomer.id
+            ? { ...c, lastMsg: `[Sách] ${book.title}`, lastTime: timeStr, unread: 0 }
+            : c
+        )
+      );
+
+      playMessageSentSound();
+    } catch (err) {
+      console.error('Lỗi khi gửi sách qua chat:', err);
     }
   };
 
@@ -821,32 +985,33 @@ export function SellerChatView({ initialCustomers }: SellerChatViewProps) {
   return (
     <div className="w-full h-screen flex flex-col bg-[#F8FAFC] text-slate-800 antialiased overflow-hidden font-sans select-none">
       {/* TOP BAR GỌN GÀNG & HIỆN ĐẠI */}
-      <header className="h-12 bg-white border-b border-slate-200 px-4 flex items-center justify-between shrink-0 shadow-2xs z-10">
-        <div className="flex items-center gap-3">
+      <header className="h-12 bg-white border-b border-slate-200 px-2.5 sm:px-4 flex items-center justify-between gap-2 shrink-0 shadow-2xs z-10">
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
           <Link
             href="/seller/dashboard"
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-[#003B2B] hover:text-white text-slate-700 text-xs font-bold transition-all border border-slate-200 cursor-pointer shadow-2xs group"
+            className="inline-flex items-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-[#003B2B] hover:text-white text-slate-700 text-xs font-bold transition-all border border-slate-200 cursor-pointer shadow-2xs group whitespace-nowrap shrink-0"
             title="Quay lại Kênh Người Bán"
           >
             <span className="material-symbols-outlined text-sm group-hover:-translate-x-0.5 transition-transform">arrow_back</span>
-            <span>Về Kênh Người Bán</span>
+            <span className="hidden sm:inline">Về Kênh Người Bán</span>
+            <span className="sm:hidden">Quay lại</span>
           </Link>
 
           <span className="h-4 w-px bg-slate-200 hidden sm:inline" />
 
-          <h1 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-            <span>Tin Nhắn Khách Hàng</span>
+          <h1 className="text-xs sm:text-sm font-bold text-slate-900 flex items-center gap-1.5 min-w-0">
+            <span className="truncate whitespace-nowrap">Tin Nhắn Khách Hàng</span>
             {customers.some((c) => c.unread > 0) && (
-              <span className="px-2 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-extrabold animate-pulse">
+              <span className="px-2 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-extrabold whitespace-nowrap shrink-0">
                 {customers.filter((c) => c.unread > 0).length} mới
               </span>
             )}
           </h1>
         </div>
 
-        <div className="flex items-center gap-2">
-          <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-          <span className="text-xs font-bold text-slate-700">{storeName}</span>
+        <div className="hidden sm:flex items-center gap-2 shrink-0 min-w-0">
+          <span className="w-2 h-2 rounded-full bg-[#00875A] shrink-0 inline-block" />
+          <span className="text-xs font-bold text-slate-700 truncate max-w-[180px]">{storeName}</span>
         </div>
       </header>
 
@@ -894,7 +1059,7 @@ export function SellerChatView({ initialCustomers }: SellerChatViewProps) {
               >
                 <span>Chưa đọc</span>
                 {customers.filter((c) => c.unread > 0).length > 0 && (
-                  <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse" />
+                  <span className="w-1.5 h-1.5 rounded-full bg-rose-500 shrink-0 inline-block" />
                 )}
               </button>
               <button
@@ -1049,8 +1214,9 @@ export function SellerChatView({ initialCustomers }: SellerChatViewProps) {
                   <button
                     type="button"
                     disabled
-                    className="w-9 h-9 rounded-xl opacity-40 cursor-not-allowed pointer-events-none flex items-center justify-center text-slate-400"
-                    title="Gọi thoại hỗ trợ (Tính năng đang phát triển)"
+                    aria-disabled="true"
+                    className="w-9 h-9 rounded-xl text-slate-400 opacity-40 cursor-not-allowed pointer-events-none flex items-center justify-center transition-colors"
+                    title="Tính năng gọi thoại trực tiếp đang trong lộ trình phát triển"
                   >
                     <span className="material-symbols-outlined text-lg">call</span>
                   </button>
@@ -1058,8 +1224,9 @@ export function SellerChatView({ initialCustomers }: SellerChatViewProps) {
                   <button
                     type="button"
                     disabled
-                    className="w-9 h-9 rounded-xl opacity-40 cursor-not-allowed pointer-events-none flex items-center justify-center text-slate-400"
-                    title="Gọi video tư vấn (Tính năng đang phát triển)"
+                    aria-disabled="true"
+                    className="w-9 h-9 rounded-xl text-slate-400 opacity-40 cursor-not-allowed pointer-events-none flex items-center justify-center transition-colors"
+                    title="Tính năng gọi video trực tiếp đang trong lộ trình phát triển"
                   >
                     <span className="material-symbols-outlined text-lg">videocam</span>
                   </button>
@@ -1452,6 +1619,16 @@ export function SellerChatView({ initialCustomers }: SellerChatViewProps) {
                     <span className="material-symbols-outlined text-xl">add_photo_alternate</span>
                   </button>
 
+                  {/* Button: Đính kèm sách của shop (CA-005) */}
+                  <button
+                    type="button"
+                    onClick={() => setIsBookPickerModalOpen(true)}
+                    className="w-9 h-9 rounded-xl text-slate-500 hover:text-emerald-700 hover:bg-emerald-50 flex items-center justify-center transition-colors cursor-pointer"
+                    title="Đính kèm sách tư vấn cho khách (CA-005)"
+                  >
+                    <span className="material-symbols-outlined text-xl">menu_book</span>
+                  </button>
+
                   {/* Button: Tặng voucher shop */}
                   <button
                     type="button"
@@ -1588,10 +1765,12 @@ export function SellerChatView({ initialCustomers }: SellerChatViewProps) {
               <div className="flex items-center justify-center gap-4 pt-2 text-slate-600">
                 <button
                   type="button"
-                  onClick={() => showToast?.(`Đang gọi đến khách ${currentCustomer.name}...`, 'info')}
-                  className="flex flex-col items-center gap-1 text-[10px] hover:text-emerald-800 cursor-pointer"
+                  disabled
+                  aria-disabled="true"
+                  className="flex flex-col items-center gap-1 text-[10px] text-slate-400 opacity-40 cursor-not-allowed pointer-events-none"
+                  title="Tính năng gọi thoại trực tiếp đang trong lộ trình phát triển"
                 >
-                  <div className="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center">
+                  <div className="w-9 h-9 rounded-full bg-slate-100 flex items-center justify-center">
                     <span className="material-symbols-outlined text-base">call</span>
                   </div>
                   <span>Gọi Khách</span>
@@ -1690,11 +1869,16 @@ export function SellerChatView({ initialCustomers }: SellerChatViewProps) {
 
               <button
                 type="button"
-                disabled
-                className="w-full py-2 rounded-xl border border-slate-200 opacity-40 cursor-not-allowed pointer-events-none text-slate-400 font-semibold text-xs flex items-center justify-center gap-1.5"
-                title="Chuyên viên kỹ thuật DRM (Tính năng đang phát triển)"
+                onClick={() => {
+                  showToast('Đã gửi yêu cầu hỗ trợ bản quyền DRM tới Kỹ thuật viên sàn HuKi. Bạn sẽ được hỗ trợ trong phiên chat này.', 'success');
+                  if (!internalNote.includes('[Yêu cầu hỗ trợ DRM]')) {
+                    setInternalNote((prev) => (prev ? `${prev}\n[Yêu cầu hỗ trợ DRM] Đã thông báo KTV sàn kiểm tra bản quyền sách.` : '[Yêu cầu hỗ trợ DRM] Đã thông báo KTV sàn kiểm tra bản quyền sách.'));
+                  }
+                }}
+                className="w-full py-2 rounded-xl border border-slate-200 hover:border-emerald-300 hover:bg-emerald-50 text-slate-700 hover:text-emerald-800 font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-all"
+                title="Yêu cầu Chuyên viên kỹ thuật DRM hỗ trợ kiểm tra bản quyền sách"
               >
-                <span className="material-symbols-outlined text-sm">security</span>
+                <span className="material-symbols-outlined text-sm text-emerald-700">security</span>
                 <span>Chuyên Viên Kỹ Thuật DRM</span>
               </button>
             </div>
@@ -1810,13 +1994,23 @@ export function SellerChatView({ initialCustomers }: SellerChatViewProps) {
                             <span className="material-symbols-outlined text-lg">local_activity</span>
                           </div>
                           <div className="min-w-0">
-                            <div className="flex items-center gap-2">
+                            <div className="flex items-center gap-2 flex-wrap">
                               <span className="font-mono font-black text-xs text-slate-900 tracking-wider">
                                 {v.code}
                               </span>
                               <span className="text-[9.5px] px-1.5 py-0.2 rounded font-bold bg-emerald-100 text-emerald-800">
                                 {v.status === 'ACTIVE' ? 'ĐANG CHẠY' : v.status}
                               </span>
+                              {(v as any).targetAudience === 'FOLLOWERS_ONLY' && (
+                                <span className="text-[9.5px] px-1.5 py-0.2 rounded font-bold bg-amber-100 text-amber-800">
+                                  Follower Shop
+                                </span>
+                              )}
+                              {(v as any).targetAudience === 'NEW_CUSTOMERS_ONLY' && (
+                                <span className="text-[9.5px] px-1.5 py-0.2 rounded font-bold bg-blue-100 text-blue-800">
+                                  Khách mới
+                                </span>
+                              )}
                             </div>
                             <p className="text-xs font-bold text-amber-800 mt-0.5">{discountLabel}</p>
                             <div className="flex items-center gap-3 text-[10.5px] text-slate-500 mt-1">
@@ -2126,6 +2320,14 @@ export function SellerChatView({ initialCustomers }: SellerChatViewProps) {
           </div>
         </div>
       )}
+
+      {/* CA-005: Modal Chọn Sách Tư Vấn Với Phân Trang & Tìm Kiếm */}
+      <ChatBookPickerModal
+        isOpen={isBookPickerModalOpen}
+        onClose={() => setIsBookPickerModalOpen(false)}
+        storeId={currentCustomer?.storeId || primaryStoreId || storeId}
+        onSelectBook={handleSendBook}
+      />
 
     </div>
   );

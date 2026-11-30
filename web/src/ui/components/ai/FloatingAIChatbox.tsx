@@ -1,7 +1,10 @@
 "use client";
 
-import React, { useState, useRef, useEffect, useCallback } from 'react';
-import { useRouter } from 'next/navigation';
+import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
+import { useRouter, usePathname } from 'next/navigation';
+import { useAuth } from '@/ui/context/AuthContext';
+import { useCart } from '@/ui/context/CartContext';
+import { useToast } from '@/ui/context/ToastContext';
 import { apiClient } from '../../api/apiClient';
 import { personalizationService } from '../../services/personalizationService';
 
@@ -15,6 +18,18 @@ export interface SuggestedBookItem {
   slug?: string;
   format?: string;
   soldCount?: number;
+  storeId?: string;
+  storeName?: string;
+  category?: string;
+  categoryId?: string;
+  rating?: number;
+}
+
+export interface AiChatAction {
+  type: 'ADD_TO_CART' | 'BUY_NOW' | 'TRACK_ORDER' | 'VIEW_BOOK';
+  bookId?: string;
+  bookTitle?: string;
+  format?: string;
 }
 
 export interface AIMessage {
@@ -23,6 +38,7 @@ export interface AIMessage {
   content: string;
   time: string;
   suggestedBooks?: SuggestedBookItem[];
+  action?: AiChatAction;
 }
 
 const QUICK_PROMPTS = [
@@ -38,20 +54,61 @@ const DEFAULT_WELCOME_MESSAGE: AIMessage = {
   id: 'welcome',
   role: 'assistant',
   content:
-    'Xin chào bạn! Tôi là tư vấn viên hỗ trợ HUKI.\nTôi có thể giúp bạn tìm kiếm sách trong kho, hướng dẫn đọc Ebook DRM hoặc giải đáp thắc mắc về đơn hàng. Bạn cần tư vấn điều gì hôm nay?',
+    'Dạ Bé Cáo chào bạn nha! 🦊✨ Mình là trợ lý thủ thư thông thái của sàn sách HUKI.\nMình có thể giúp bạn tìm sách theo thể loại hay ngân sách, tóm tắt nội dung, hướng dẫn đọc Ebook DRM hoặc giải đáp thắc mắc về đơn hàng. Hôm nay bạn cần Bé Cáo hỗ trợ điều gì nè?',
   time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
 };
 
 export default function FloatingAIChatbox() {
   const router = useRouter();
+  const pathname = usePathname();
+  const { user } = useAuth();
+  const { addToCart, selectStoreExclusive } = useCart();
+  const { showToast } = useToast();
+  const [addingBookId, setAddingBookId] = useState<string | null>(null);
+  const [addedBookIds, setAddedBookIds] = useState<Record<string, boolean>>({});
   const [isOpen, setIsOpen] = useState(false);
   const [inputMessage, setInputMessage] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [sessionId, setSessionId] = useState('');
   const [messages, setMessages] = useState<AIMessage[]>([DEFAULT_WELCOME_MESSAGE]);
 
+  const lastAssistantMsg = [...messages].reverse().find((m) => m.role === 'assistant');
+  const activePrompts = useMemo(() => {
+    if (lastAssistantMsg?.suggestedBooks && lastAssistantMsg.suggestedBooks.length > 0) {
+      return [
+        'Gợi ý sách cùng thể loại',
+        'Còn cuốn khác không?',
+        'Có cuốn nào rẻ hơn không?',
+        'Xem mục gợi ý cho bạn',
+      ];
+    }
+    if (lastAssistantMsg?.content?.includes('giá niêm yết') || lastAssistantMsg?.content?.includes('nói về')) {
+      return [
+        'Gợi ý sách cùng thể loại',
+        'Có bản Ebook không?',
+        'Tìm sách rẻ hơn đi',
+        'Xem mục gợi ý cho bạn',
+      ];
+    }
+    return [
+      'Gợi ý cho bạn',
+      'Sách bán chạy nhất',
+      'Có cuốn nào về kinh doanh không?',
+      'Hướng dẫn đọc Ebook DRM',
+    ];
+  }, [lastAssistantMsg]);
+
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
+
+  const handleAbort = () => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+    setIsLoading(false);
+  };
 
   // Khởi tạo và khôi phục lịch sử chat với cơ chế Smart Session Inactivity Timeout (30 phút)
   useEffect(() => {
@@ -115,9 +172,79 @@ export default function FloatingAIChatbox() {
     }
   }, [isOpen, messages, scrollToBottom]);
 
+  const handleAddToCartItem = async (book: SuggestedBookItem, e?: React.MouseEvent) => {
+    if (e) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+    try {
+      setAddingBookId(book.id);
+      await addToCart({
+        id: book.id,
+        bookId: book.id,
+        title: book.title,
+        price: book.price,
+        originalPrice: book.originalPrice,
+        cover: book.coverUrl,
+        format: book.format || 'Sách giấy',
+        type: book.format?.toLowerCase().includes('ebook') ? 'ebook' : 'physical',
+        storeId: book.storeId || '77777777-0000-4000-8000-000000000001',
+        storeName: book.storeName || 'Nhà Sách HuKi Official',
+      });
+      try {
+        personalizationService.recordBookInteraction(book.id);
+      } catch {}
+      setAddedBookIds((prev) => ({ ...prev, [book.id]: true }));
+      // addToCart đã tự động hiển thị showToast thông báo chuẩn -> Triệt tiêu hoàn toàn lỗi 2 thông báo cùng lúc!
+      setTimeout(() => {
+        setAddedBookIds((prev) => ({ ...prev, [book.id]: false }));
+      }, 3000);
+    } catch (err) {
+      console.error('Lỗi khi thêm giỏ hàng từ chat:', err);
+    } finally {
+      setAddingBookId(null);
+    }
+  };
+
+  const handleBuyNowItem = async (book: SuggestedBookItem, e?: React.MouseEvent) => {
+    if (e) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+    const isEbook = book.format?.toLowerCase().includes('ebook') || book.format?.toLowerCase().includes('drm');
+    const directItem = {
+      id: `${book.id}-direct-ai`,
+      bookId: book.id,
+      title: book.title,
+      author: book.author || 'Tác giả HUKI',
+      price: Number(book.price || 0),
+      originalPrice: Number(book.originalPrice || book.price || 0),
+      cover: book.coverUrl || '/banners/hero-library.jpg',
+      quantity: 1,
+      format: isEbook ? 'DIGITAL' : 'PHYSICAL',
+      type: isEbook ? 'ebook' : 'physical',
+      storeId: book.storeId || '77777777-0000-4000-8000-000000000001',
+      storeName: book.storeName || 'Nhà Sách HuKi Official',
+    };
+    if (typeof window !== 'undefined') {
+      sessionStorage.setItem('huki_direct_checkout_item', JSON.stringify(directItem));
+    }
+    try {
+      personalizationService.recordBookInteraction(book.id);
+    } catch {}
+    setIsOpen(false);
+    router.push('/checkout?direct=1');
+  };
+
   const handleSendMessage = async (textToSend?: string) => {
     const text = (textToSend !== undefined ? textToSend : inputMessage).trim();
     if (!text || isLoading) return;
+
+    if (text === 'Xem mục gợi ý cho bạn') {
+      router.push('/books?filter=for-you');
+      setIsOpen(false);
+      return;
+    }
 
     const userMsg: AIMessage = {
       id: `user-${Date.now()}`,
@@ -135,6 +262,12 @@ export default function FloatingAIChatbox() {
       personalizationService.recordSearch(text);
     } catch {}
 
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    const timeoutId = setTimeout(() => {
+      controller.abort();
+    }, 15000); // CA-002: 15s timeout to avoid freezing UI
+
     try {
       const historyPayload = messages
         .filter((m) => m.id !== 'welcome' && m.id !== 'welcome-reset')
@@ -145,6 +278,7 @@ export default function FloatingAIChatbox() {
         reply: string;
         extractedInterests?: string[];
         suggestedBooks?: SuggestedBookItem[];
+        action?: AiChatAction;
         isFallback: boolean;
       }>('/chat/ai', {
         method: 'POST',
@@ -152,8 +286,11 @@ export default function FloatingAIChatbox() {
           message: text,
           history: historyPayload,
           sessionId: sessionId || undefined,
+          userId: user?.id || undefined,
+          currentPage: pathname || undefined,
         }),
         skipAuth: true,
+        signal: controller.signal,
       });
 
       const replyText =
@@ -168,27 +305,43 @@ export default function FloatingAIChatbox() {
       }
 
       const suggestedBooks = res.data?.suggestedBooks || (res as any)?.suggestedBooks;
+      const action = res.data?.action || (res as any)?.action;
 
       const assistantMsg: AIMessage = {
         id: `assistant-${Date.now()}`,
         role: 'assistant',
         content: replyText,
         suggestedBooks: Array.isArray(suggestedBooks) ? suggestedBooks : undefined,
+        action,
         time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       };
       setMessages((prev) => [...prev, assistantMsg]);
-    } catch (err) {
+
+      if (action?.type === 'ADD_TO_CART' && action.bookId) {
+        const bookToAdd = Array.isArray(suggestedBooks)
+          ? suggestedBooks.find((b: SuggestedBookItem) => b.id === action.bookId)
+          : undefined;
+        if (bookToAdd) {
+          handleAddToCartItem(bookToAdd);
+        }
+      }
+    } catch (err: any) {
       console.error('Lỗi khi gọi API AI Chat backend:', err);
+      const isAbort = err?.name === 'AbortError' || controller.signal.aborted;
       setMessages((prev) => [
         ...prev,
         {
           id: `assistant-err-${Date.now()}`,
           role: 'assistant',
-          content: 'Xin lỗi bạn nhé, hệ thống đang bận một chút. Bạn vui lòng thử lại sau giây lát nha!',
+          content: isAbort
+            ? 'Bé Cáo đang bị quá tải suy nghĩ một chút, bạn bấm thử lại nhé! 🦊'
+            : 'Xin lỗi bạn nhé, hệ thống đang bận một chút. Bạn vui lòng thử lại sau giây lát nha!',
           time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         },
       ]);
     } finally {
+      clearTimeout(timeoutId);
+      abortControllerRef.current = null;
       setIsLoading(false);
     }
   };
@@ -304,7 +457,7 @@ export default function FloatingAIChatbox() {
             <span className="text-xs font-semibold tracking-tight pr-1 hidden sm:inline">
               Tư vấn trực tuyến
             </span>
-            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+            <span className="w-2 h-2 rounded-full bg-[#00875A] shrink-0 inline-block" />
           </button>
         </div>
       )}
@@ -321,11 +474,11 @@ export default function FloatingAIChatbox() {
 
               <div>
                 <div className="flex items-center gap-1.5">
-                  <h3 className="font-bold text-xs tracking-tight">Tư Vấn Khách Hàng HUKI</h3>
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                  <h3 className="font-sans font-semibold text-xs tracking-normal">Hỗ trợ trực tuyến</h3>
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#00875A] shrink-0 inline-block" />
                 </div>
-                <p className="text-[10px] text-emerald-200/90 font-medium">
-                  Tra cứu sách, đơn hàng &amp; bản quyền DRM
+                <p className="text-[10px] text-emerald-200/90 font-normal">
+                  Sẵn sàng giải đáp mọi thắc mắc
                 </p>
               </div>
             </div>
@@ -375,44 +528,103 @@ export default function FloatingAIChatbox() {
                     {renderMessageTextWithLinks(msg.content)}
                   </div>
 
-                  {/* THẺ SÁCH GỢI Ý BẤM RA NGAY TRANG CHI TIẾT SÁCH */}
+                  {/* THẺ SÁCH GỢI Ý BẤM RA NGAY TRANG CHI TIẾT SÁCH HOẶC LÊN ĐƠN TRỰC TIẾP */}
                   {msg.suggestedBooks && msg.suggestedBooks.length > 0 && (
                     <div className="mt-3 pt-2.5 border-t border-slate-100 flex flex-col gap-2">
-                      <div className="text-[10px] font-bold text-[#003B2B] flex items-center gap-1">
-                        <span className="material-symbols-outlined text-[13px] text-amber-500">menu_book</span>
-                        <span>Sách trong kho HUKI (bấm xem ngay):</span>
+                      <div className="text-[10px] font-bold text-[#003B2B] flex items-center justify-between">
+                        <div className="flex items-center gap-1">
+                          <span className="material-symbols-outlined text-[13px] text-amber-500">menu_book</span>
+                          <span>Sách trong kho HUKI (mua & xem ngay):</span>
+                        </div>
                       </div>
 
-                      <div className="flex flex-col gap-1.5">
+                      <div className="flex flex-col gap-2">
                         {msg.suggestedBooks.map((book) => (
                           <div
                             key={book.id}
-                            onClick={() => router.push(`/book/${book.id}`)}
-                            className="flex items-center gap-2.5 p-2 rounded-xl bg-slate-50 hover:bg-emerald-50/80 border border-slate-200/80 hover:border-emerald-300 transition-all cursor-pointer group shadow-2xs"
+                            className="p-2.5 rounded-xl bg-slate-50 hover:bg-emerald-50/60 border border-slate-200/80 hover:border-emerald-300 transition-all shadow-2xs group"
                           >
-                            <img
-                              src={book.coverUrl || 'https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?auto=format&fit=crop&w=400&q=80'}
-                              alt={book.title}
-                              className="w-10 h-13 object-cover rounded-md shadow-2xs shrink-0 group-hover:scale-105 transition-transform"
-                            />
-                            <div className="min-w-0 flex-1">
-                              <h4 className="font-bold text-[11px] text-slate-900 group-hover:text-[#003B2B] truncate transition-colors">
-                                {book.title}
-                              </h4>
-                              <p className="text-[10px] text-slate-500 truncate">{book.author}</p>
-                              <div className="flex items-center justify-between mt-1">
-                                <span className="font-bold text-[11px] text-[#003B2B]">
-                                  {book.price.toLocaleString('vi-VN')}đ
-                                </span>
-                                <span className="text-[9.5px] text-emerald-800 bg-emerald-100/80 group-hover:bg-[#003B2B] group-hover:text-white px-2 py-0.5 rounded-full font-bold transition-all flex items-center gap-0.5">
-                                  <span>Xem sách</span>
-                                  <span className="material-symbols-outlined text-[10px]">arrow_forward</span>
-                                </span>
+                            <div
+                              onClick={() => {
+                                try { personalizationService.recordBookInteraction(book.id); } catch {}
+                                router.push(`/book/${book.id}`);
+                              }}
+                              className="flex items-center gap-2.5 cursor-pointer"
+                            >
+                              <img
+                                src={book.coverUrl || 'https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?auto=format&fit=crop&w=400&q=80'}
+                                alt={book.title}
+                                className="w-10 h-13 object-cover rounded-md shadow-2xs shrink-0 group-hover:scale-105 transition-transform"
+                              />
+                              <div className="min-w-0 flex-1">
+                                <h4 className="font-bold text-[11px] text-slate-900 group-hover:text-[#003B2B] truncate transition-colors">
+                                  {book.title}
+                                </h4>
+                                <p className="text-[10px] text-slate-500 truncate">{book.author}</p>
+                                <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
+                                  <span className="font-bold text-[11px] text-[#003B2B]">
+                                    {book.price.toLocaleString('vi-VN')}đ
+                                  </span>
+                                  {book.format && (
+                                    <span className="text-[9px] bg-slate-200/80 text-slate-700 px-1.5 py-0.2 rounded font-medium">
+                                      {book.format}
+                                    </span>
+                                  )}
+                                  {book.storeName && (
+                                    <span className="text-[9px] bg-emerald-50 text-emerald-800 border border-emerald-200 px-1.5 py-0.2 rounded font-medium truncate max-w-[120px]" title={`Gian hàng: ${book.storeName}`}>
+                                      🏪 {book.storeName}
+                                    </span>
+                                  )}
+                                </div>
                               </div>
+                            </div>
+
+                            {/* Action Buttons: Thêm giỏ & Mua ngay */}
+                            <div className="flex items-center justify-end gap-1.5 mt-2 pt-2 border-t border-slate-200/60">
+                              <button
+                                type="button"
+                                onClick={(e) => handleAddToCartItem(book, e)}
+                                disabled={addingBookId === book.id}
+                                className={`text-[10px] font-bold px-2 py-1 rounded-md flex items-center gap-1 transition-all cursor-pointer ${
+                                  addedBookIds[book.id]
+                                    ? 'bg-emerald-600 text-white'
+                                    : 'bg-emerald-100 text-emerald-900 hover:bg-[#003B2B] hover:text-white'
+                                }`}
+                                title="Thêm vào giỏ hàng"
+                              >
+                                <span className="material-symbols-outlined text-[12px]">
+                                  {addedBookIds[book.id] ? 'check' : 'add_shopping_cart'}
+                                </span>
+                                <span>{addedBookIds[book.id] ? 'Đã thêm' : '+ Giỏ hàng'}</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={(e) => handleBuyNowItem(book, e)}
+                                className="text-[10px] font-bold px-2.5 py-1 rounded-md bg-[#003B2B] hover:bg-[#00281d] text-white flex items-center gap-1 transition-all cursor-pointer shadow-2xs active:scale-95"
+                                title="Mua ngay cuốn sách này"
+                              >
+                                <span className="material-symbols-outlined text-[12px]">bolt</span>
+                                <span>Mua ngay</span>
+                              </button>
                             </div>
                           </div>
                         ))}
                       </div>
+                    </div>
+                  )}
+
+                  {/* NÚT HÀNH ĐỘNG TRA CỨU ĐƠN HÀNG */}
+                  {msg.action?.type === 'TRACK_ORDER' && (
+                    <div className="mt-2.5 pt-2 border-t border-slate-100 flex items-center justify-start">
+                      <button
+                        type="button"
+                        onClick={() => router.push('/account/orders')}
+                        className="text-[10.5px] font-bold px-3 py-1.5 rounded-lg bg-[#003B2B] hover:bg-[#00281d] text-white flex items-center gap-1.5 transition-all shadow-xs cursor-pointer"
+                      >
+                        <span className="material-symbols-outlined text-[14px]">local_shipping</span>
+                        <span>Xem chi tiết danh sách Đơn hàng ↗</span>
+                      </button>
                     </div>
                   )}
 
@@ -446,7 +658,7 @@ export default function FloatingAIChatbox() {
 
           {/* Quick Prompts Bar */}
           <div className="px-3 py-1.5 bg-white border-t border-slate-100 flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0">
-            {QUICK_PROMPTS.map((prompt, idx) => (
+            {activePrompts.map((prompt, idx) => (
               <button
                 key={idx}
                 type="button"
@@ -477,14 +689,25 @@ export default function FloatingAIChatbox() {
                 className="flex-1 bg-transparent border-none outline-none text-xs text-slate-800 placeholder-slate-400"
               />
 
-              <button
-                type="submit"
-                disabled={!inputMessage.trim() || isLoading}
-                className="w-7 h-7 rounded-full bg-[#003B2B] disabled:opacity-40 text-white flex items-center justify-center shrink-0 hover:bg-[#00281d] transition-all cursor-pointer active:scale-95"
-                title="Gửi tin nhắn"
-              >
-                <span className="material-symbols-outlined text-sm">send</span>
-              </button>
+              {isLoading ? (
+                <button
+                  type="button"
+                  onClick={handleAbort}
+                  className="w-7 h-7 rounded-full bg-rose-600 text-white flex items-center justify-center shrink-0 hover:bg-rose-700 transition-all cursor-pointer active:scale-95 shadow-xs"
+                  title="Dừng phản hồi"
+                >
+                  <span className="material-symbols-outlined text-sm">stop</span>
+                </button>
+              ) : (
+                <button
+                  type="submit"
+                  disabled={!inputMessage.trim() || isLoading}
+                  className="w-7 h-7 rounded-full bg-[#003B2B] disabled:opacity-40 text-white flex items-center justify-center shrink-0 hover:bg-[#00281d] transition-all cursor-pointer active:scale-95"
+                  title="Gửi tin nhắn"
+                >
+                  <span className="material-symbols-outlined text-sm">send</span>
+                </button>
+              )}
             </form>
 
             <div className="mt-1 text-center">

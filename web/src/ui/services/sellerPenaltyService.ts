@@ -5,6 +5,7 @@
  */
 
 import { realtimeSyncBus } from './realtimeSyncBus';
+import { tokenStorage } from '../api/tokenStorage';
 
 export type ViolationType =
   | 'NON_FULFILLMENT'       // Tỷ lệ hủy đơn cao do lỗi người bán (+1 hoặc +2 điểm)
@@ -17,8 +18,11 @@ export type PenaltyTier =
   | 'TIER_0_GOOD'               // 0 - 1 điểm: Rất tốt, đủ điều kiện Flash Sale Sàn 100%
   | 'TIER_1_WARNING'            // 2 điểm: Cảnh báo, giới hạn tối đa 3 sách / Slot Sàn
   | 'TIER_2_BLOCKED_FLASH_SALE' // 3 - 5 điểm: Chế tài Cấp 1: CẤM Flash Sale Sàn 28 ngày
+  | 'TIER_2_RESTRICTED'         // Alias DB enum
   | 'TIER_3_SEARCH_DEBOOST'     // 6 - 8 điểm: Chế tài Cấp 2: Cấm Flash Sale Sàn + Giảm hiển thị tìm kiếm
-  | 'TIER_4_FROZEN';            // >= 9 điểm: Chế tài Cấp 3: Tạm khóa gian hàng
+  | 'TIER_3_CRITICAL'           // Alias DB enum
+  | 'TIER_4_FROZEN'             // >= 9 điểm: Chế tài Cấp 3: Tạm khóa gian hàng
+  | 'TIER_4_SUSPENDED';         // Alias DB enum
 
 export interface PenaltyRecord {
   id: string;
@@ -74,13 +78,31 @@ export const PENALTY_TIER_CONFIG: Record<PenaltyTier, { name: string; points: st
     color: 'rose',
     description: 'Bị tước quyền đăng ký Flash Sale của Sàn trong 28 ngày do điểm Sao Quả Tạ đạt từ 3 điểm.',
   },
+  TIER_2_RESTRICTED: {
+    name: 'Khóa Flash Sale Sàn',
+    points: '3-5 điểm',
+    color: 'rose',
+    description: 'Bị tước quyền đăng ký Flash Sale của Sàn trong 28 ngày do điểm Sao Quả Tạ đạt từ 3 điểm.',
+  },
   TIER_3_SEARCH_DEBOOST: {
     name: 'Giảm Hiển Thị',
     points: '6-8 điểm',
     color: 'purple',
     description: 'Tước quyền Flash Sale Sàn và giảm độ ưu tiên hiển thị trên trang tìm kiếm.',
   },
+  TIER_3_CRITICAL: {
+    name: 'Giảm Hiển Thị',
+    points: '6-8 điểm',
+    color: 'purple',
+    description: 'Tước quyền Flash Sale Sàn và giảm độ ưu tiên hiển thị trên trang tìm kiếm.',
+  },
   TIER_4_FROZEN: {
+    name: 'Đóng Băng',
+    points: '≥9 điểm',
+    color: 'slate',
+    description: 'Gian hàng vi phạm nghiêm trọng quy chuẩn sàn, tạm dừng giao dịch.',
+  },
+  TIER_4_SUSPENDED: {
     name: 'Đóng Băng',
     points: '≥9 điểm',
     color: 'slate',
@@ -116,184 +138,8 @@ export interface StorePenaltyProfile {
 
 const STORAGE_KEY = 'huki_seller_penalty_profiles_v1';
 
-// Seed default data
-const DEFAULT_SEED_PROFILES: Record<string, StorePenaltyProfile> = {
-  'default-store': {
-    storeId: 'default-store',
-    storeName: 'Nhà Sách Tri Thức HuKi',
-    totalPoints: 0,
-    penaltyPoints: 0,
-    tier: 'TIER_0_GOOD',
-    tierLabel: '🟢 Hạng Tốt (Sức Khỏe Xuất Sắc)',
-    tierDescription: 'Gian hàng tuân thủ quy chuẩn chất lượng, đủ điều kiện tham gia Flash Sale của Sàn.',
-    badgeColor: 'emerald',
-    canJoinPlatformFlashSale: true,
-    maxBooksPerPlatformSlot: 20,
-    quarterlyResetDate: '2027-01-01',
-    metrics: {
-      nonFulfillmentRate: 0.8,
-      lateShipmentRate: 1.5,
-      responseRate: 96,
-      rating: 4.9,
-    },
-    history: [],
-    violationHistory: [],
-    quarterCycle: 'Q4-2026',
-    checklist: [],
-  },
-  '3094e54e-2549-42cc-92fb-14a8f8589277': {
-    storeId: '3094e54e-2549-42cc-92fb-14a8f8589277',
-    storeName: 'NXB Trí Tuệ Việt (Phương Thúy)',
-    totalPoints: 0,
-    penaltyPoints: 0,
-    tier: 'TIER_0_GOOD',
-    tierLabel: '🟢 Hạng Tốt (Sức Khỏe Xuất Sắc)',
-    tierDescription: 'Gian hàng tuân thủ quy chuẩn chất lượng, đủ điều kiện tham gia Flash Sale của Sàn.',
-    badgeColor: 'emerald',
-    canJoinPlatformFlashSale: true,
-    maxBooksPerPlatformSlot: 20,
-    quarterlyResetDate: '2027-01-01',
-    metrics: {
-      nonFulfillmentRate: 0.5,
-      lateShipmentRate: 1.2,
-      responseRate: 98,
-      rating: 4.9,
-    },
-    history: [],
-    violationHistory: [],
-    quarterCycle: 'Q4-2026',
-    checklist: [],
-  },
-  'store-youth': {
-    storeId: 'store-youth',
-    storeName: 'Nhà Sách Tuổi Trẻ & Kỹ Năng',
-    totalPoints: 2,
-    penaltyPoints: 2,
-    tier: 'TIER_1_WARNING',
-    tierLabel: '🟡 Cảnh Báo Nhẹ (2 Sao Quả Tạ)',
-    tierDescription: 'Gian hàng có vi phạm nhỏ. Giới hạn tối đa 3 cuốn sách cho mỗi slot Flash Sale Sàn.',
-    badgeColor: 'amber',
-    canJoinPlatformFlashSale: true,
-    maxBooksPerPlatformSlot: 3,
-    quarterlyResetDate: '2027-01-01',
-    metrics: {
-      nonFulfillmentRate: 3.2,
-      lateShipmentRate: 8.5,
-      responseRate: 88,
-      rating: 4.5,
-    },
-    history: [
-      {
-        id: 'pen-youth-01',
-        storeId: 'store-youth',
-        violationType: 'LATE_SHIPMENT',
-        violationName: 'Giao hàng trễ hạn cho bưu tá (> 24h)',
-        points: 2,
-        reason: 'Có 6 đơn sách kỹ năng giao trễ cho Shipper vượt quá 24h quy định.',
-        relatedOrderId: 'ORD-98214',
-        createdAt: new Date(Date.now() - 3600000 * 48).toISOString(),
-        expiresAt: new Date(Date.now() + 3600000 * 24 * 26).toISOString(),
-        isAppealed: false,
-        appealStatus: 'NONE',
-      },
-    ],
-    violationHistory: [],
-    quarterCycle: 'Q4-2026',
-    checklist: [],
-  },
-  'store-saigon': {
-    storeId: 'store-saigon',
-    storeName: 'Sách Hay Sài Gòn (Books & Coffee)',
-    totalPoints: 3,
-    penaltyPoints: 3,
-    tier: 'TIER_2_BLOCKED_FLASH_SALE',
-    tierLabel: '🟠 Chế Tài Cấp 1 (3-5 Sao Quả Tạ)',
-    tierDescription: 'Bị tước quyền đăng ký Flash Sale của Sàn trong 28 ngày do điểm Sao Quả Tạ đạt từ 3 điểm.',
-    badgeColor: 'rose',
-    canJoinPlatformFlashSale: false,
-    maxBooksPerPlatformSlot: 0,
-    activeSanctionMessage: 'BỊ KHÓA QUYỀN THAM GIA FLASH SALE SÀN TRONG 28 NGÀY. (Vẫn được tạo Flash Sale riêng của Shop).',
-    quarterlyResetDate: '2027-01-01',
-    metrics: {
-      nonFulfillmentRate: 6.8,
-      lateShipmentRate: 11.2,
-      responseRate: 72,
-      rating: 4.1,
-    },
-    history: [
-      {
-        id: 'pen-saigon-01',
-        storeId: 'store-saigon',
-        violationType: 'COPYRIGHT_VIOLATION',
-        violationName: 'Bán sách vi phạm bản quyền / DRM lậu',
-        points: 3,
-        reason: 'Phát hiện đăng bán bản scan PDF chưa có chứng nhận tác quyền HuKi DRM.',
-        relatedBookTitle: 'Bộ Sách Tâm Lý Học Ứng Dụng Tập 1 & 2',
-        createdAt: new Date(Date.now() - 3600000 * 20).toISOString(),
-        expiresAt: new Date(Date.now() + 3600000 * 24 * 27).toISOString(),
-        isAppealed: true,
-        canAppeal: true,
-        appealStatus: 'PENDING',
-        appealReason: 'Chúng tôi đã ký hợp đồng chuyển nhượng tác quyền với NXB Phương Đông từ tuần trước, đính kèm giấy phép scan hợp lệ số 482/GP-XB.',
-        appealProof: 'https://cdn.huki.vn/evidence/license_482_phuongdong.pdf',
-      },
-    ],
-    violationHistory: [],
-    quarterCycle: 'Q4-2026',
-    checklist: [],
-  },
-  'store-hanoi': {
-    storeId: 'store-hanoi',
-    storeName: 'Tiệm Sách Cổ Điển Hà Nội',
-    totalPoints: 7,
-    penaltyPoints: 7,
-    tier: 'TIER_3_SEARCH_DEBOOST',
-    tierLabel: '🔴 Chế Tài Cấp 2 (6-8 Sao Quả Tạ)',
-    tierDescription: 'Tước quyền Flash Sale Sàn và giảm độ ưu tiên hiển thị trên trang tìm kiếm.',
-    badgeColor: 'purple',
-    canJoinPlatformFlashSale: false,
-    maxBooksPerPlatformSlot: 0,
-    activeSanctionMessage: 'CẤM FLASH SALE SÀN & GIẢM HIỂN THỊ TÌM KIẾM.',
-    quarterlyResetDate: '2027-01-01',
-    metrics: {
-      nonFulfillmentRate: 14.5,
-      lateShipmentRate: 18.0,
-      responseRate: 61,
-      rating: 3.7,
-    },
-    history: [
-      {
-        id: 'pen-hanoi-01',
-        storeId: 'store-hanoi',
-        violationType: 'PROMOTION_FRAUD',
-        violationName: 'Gian lận khuyến mãi / Đơn ảo Flash Sale',
-        points: 4,
-        reason: 'Hệ thống AI phát hiện tạo 18 đơn hàng ảo tự mua sách giảm giá Flash Sale.',
-        createdAt: new Date(Date.now() - 3600000 * 72).toISOString(),
-        expiresAt: new Date(Date.now() + 3600000 * 24 * 25).toISOString(),
-        isAppealed: true,
-        appealStatus: 'REJECTED',
-        appealReason: 'Đây là các khách hàng thân thiết mua tặng hội sách chứ không phải đơn ảo.',
-        appealAdminNote: 'Hội đồng Sàn HuKi từ chối: Cùng dải IP và cùng phương thức thanh toán thẻ test nội bộ.',
-      },
-      {
-        id: 'pen-hanoi-02',
-        storeId: 'store-hanoi',
-        violationType: 'NON_FULFILLMENT',
-        violationName: 'Tỷ lệ hủy đơn hàng cao (NFR > 5%)',
-        points: 3,
-        reason: 'Tự ý hủy 12 đơn của khách hàng vì lý do hết sách giấy trong kho.',
-        createdAt: new Date(Date.now() - 3600000 * 120).toISOString(),
-        expiresAt: new Date(Date.now() + 3600000 * 24 * 23).toISOString(),
-        isAppealed: false,
-        appealStatus: 'NONE',
-      },
-    ],
-    violationHistory: [],
-    quarterCycle: 'Q4-2026',
-    checklist: [],
-  },
-};
+// Zero hardcoded mock stores — hydrated dynamically from real DB stores
+const DEFAULT_SEED_PROFILES: Record<string, StorePenaltyProfile> = {};
 
 /**
  * Tính toán Hạng chế tài và Quyền lợi dựa trên số điểm Sao Quả Tạ
@@ -310,7 +156,7 @@ export function calculatePenaltyTier(points: number): {
   if (points <= 1) {
     return {
       tier: 'TIER_0_GOOD',
-      tierLabel: '🟢 Hạng Tốt (Uy Tín)',
+      tierLabel: 'Hạng Tốt (Uy Tín)',
       tierDescription: 'Gian hàng có chỉ số vận hành xuất sắc. Được quyền đăng ký mọi slot Flash Sale của Sàn.',
       badgeColor: 'emerald',
       canJoinPlatformFlashSale: true,
@@ -321,7 +167,7 @@ export function calculatePenaltyTier(points: number): {
   if (points === 2) {
     return {
       tier: 'TIER_1_WARNING',
-      tierLabel: '🟡 Cảnh Báo Nhẹ (2 Sao Quả Tạ)',
+      tierLabel: 'Cảnh Báo Nhẹ (2 điểm)',
       tierDescription: 'Gian hàng có vi phạm nhỏ. Giới hạn tối đa 3 cuốn sách cho mỗi slot Flash Sale Sàn.',
       badgeColor: 'amber',
       canJoinPlatformFlashSale: true,
@@ -333,7 +179,7 @@ export function calculatePenaltyTier(points: number): {
   if (points >= 3 && points <= 5) {
     return {
       tier: 'TIER_2_BLOCKED_FLASH_SALE',
-      tierLabel: '🟠 Chế Tài Cấp 1 (3-5 Sao Quả Tạ)',
+      tierLabel: 'Chế Tài Cấp 1 (3-5 điểm)',
       tierDescription: 'Bị tước quyền đăng ký Flash Sale của Sàn trong 28 ngày do chỉ số hủy đơn/giao trễ cao.',
       badgeColor: 'rose',
       canJoinPlatformFlashSale: false,
@@ -345,7 +191,7 @@ export function calculatePenaltyTier(points: number): {
   if (points >= 6 && points <= 8) {
     return {
       tier: 'TIER_3_SEARCH_DEBOOST',
-      tierLabel: '🔴 Chế Tài Cấp 2 (6-8 Sao Quả Tạ)',
+      tierLabel: 'Chế Tài Cấp 2 (6-8 điểm)',
       tierDescription: 'Tước quyền Flash Sale Sàn và giảm độ ưu tiên hiển thị trên trang tìm kiếm.',
       badgeColor: 'purple',
       canJoinPlatformFlashSale: false,
@@ -356,7 +202,7 @@ export function calculatePenaltyTier(points: number): {
 
   return {
     tier: 'TIER_4_FROZEN',
-    tierLabel: '⛔ Chế Tài Cấp 3 (≥9 Sao Quả Tạ)',
+    tierLabel: 'Chế Tài Cấp 3 (≥9 điểm)',
     tierDescription: 'Gian hàng vi phạm nghiêm trọng quy chuẩn sàn, tạm dừng giao dịch.',
     badgeColor: 'slate',
     canJoinPlatformFlashSale: false,
@@ -460,13 +306,18 @@ export function validateBookForFlashSale(
     return { isValid: false, reason: 'Giá Flash Sale phải thấp hơn giá niêm yết', maxAllowedSalePrice: originalPrice - 1 };
   }
 
-  const baseline = lowestPrice30Days && lowestPrice30Days > 0 ? lowestPrice30Days : originalPrice;
-  const maxAllowed = Math.round(baseline * (1 - requiredDiscountPercent / 100));
+  // 1. Giá trần tính theo tỷ lệ giảm giá yêu cầu từ giá gốc (ví dụ: giảm tối thiểu 30% thì salePrice <= orig * 0.7)
+  const maxByOriginal = Math.round(originalPrice * (1 - requiredDiscountPercent / 100));
+
+  // 2. Chống giá ảo (Anti-Fake Discount): Giá Flash Sale không được cao hơn giá bán thấp nhất trong 30 ngày qua (nếu có khuyến mãi trước đó)
+  const maxAllowed = lowestPrice30Days && lowestPrice30Days > 0 && lowestPrice30Days < originalPrice
+    ? Math.min(maxByOriginal, lowestPrice30Days)
+    : maxByOriginal;
 
   if (salePrice > maxAllowed) {
     return {
       isValid: false,
-      reason: `Chống giá ảo (Quy chế 30 ngày): Giá Flash Sale (${salePrice.toLocaleString('vi-VN')} đ) phải thấp hơn ít nhất ${requiredDiscountPercent}% so với giá thấp nhất 30 ngày qua (${baseline.toLocaleString('vi-VN')} đ, tối đa ${maxAllowed.toLocaleString('vi-VN')} đ)`,
+      reason: `Chống giá ảo (Quy chế 30 ngày): Giá Flash Sale (${salePrice.toLocaleString('vi-VN')} đ) phải thấp hơn hoặc bằng ${maxAllowed.toLocaleString('vi-VN')} đ (đảm bảo giảm ít nhất ${requiredDiscountPercent}% so với giá gốc ${originalPrice.toLocaleString('vi-VN')} đ)`,
       maxAllowedSalePrice: maxAllowed,
     };
   }
@@ -484,23 +335,113 @@ class SellerPenaltyService {
   constructor() {
     this.loadFromStorage();
     if (typeof window !== 'undefined') {
-      this.syncFromServer();
-      window.addEventListener('focus', () => this.syncFromServer());
+      void this.syncFromServer();
+      window.addEventListener('focus', () => void this.syncFromServer());
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) void this.syncFromServer();
+      });
+      setInterval(() => {
+        if (typeof document !== 'undefined' && !document.hidden) {
+          void this.syncFromServer();
+        }
+      }, 4000);
     }
   }
 
-  public async syncFromServer(): Promise<void> {
+  public registerRealStores(stores: Array<{ id: string; name: string }>): void {
+    const legacyMockKeys = ['default-store', 'store-youth', 'store-saigon', 'store-hanoi'];
+    let changed = false;
+    for (const k of legacyMockKeys) {
+      if (this.profiles[k]) {
+        delete this.profiles[k];
+        changed = true;
+      }
+    }
+    for (const st of stores) {
+      if (!st.id) continue;
+      if (!this.profiles[st.id]) {
+        const tierInfo = calculatePenaltyTier(0);
+        this.profiles[st.id] = {
+          storeId: st.id,
+          storeName: st.name || `Gian Hàng ${st.id.slice(0, 8)}`,
+          totalPoints: 0,
+          penaltyPoints: 0,
+          tier: tierInfo.tier,
+          tierLabel: tierInfo.tierLabel,
+          tierDescription: tierInfo.tierDescription,
+          badgeColor: tierInfo.badgeColor,
+          canJoinPlatformFlashSale: tierInfo.canJoinPlatformFlashSale,
+          maxBooksPerPlatformSlot: tierInfo.maxBooksPerPlatformSlot,
+          quarterlyResetDate: '2027-01-01',
+          metrics: {
+            nonFulfillmentRate: 0,
+            lateShipmentRate: 0,
+            responseRate: 100,
+            rating: 5.0,
+          },
+          history: [],
+          violationHistory: [],
+          quarterCycle: 'Q4-2026',
+          checklist: [],
+        };
+        changed = true;
+      } else if (st.name && this.profiles[st.id].storeName !== st.name) {
+        this.profiles[st.id].storeName = st.name;
+        changed = true;
+      }
+    }
+    if (changed && typeof window !== 'undefined') {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(this.profiles));
+      } catch {}
+    }
+  }
+
+  public async syncFromServer(storeId?: string): Promise<void> {
     if (typeof window === 'undefined' || this.isSyncing) return;
     this.isSyncing = true;
     try {
-      const res = await fetch('/api/seller/penalties', { cache: 'no-store' });
+      const token = tokenStorage.getAccessToken();
+      const headers: Record<string, string> = {};
+      if (token) headers['Authorization'] = `Bearer ${token}`;
+      const query = storeId ? `?storeId=${encodeURIComponent(storeId)}` : '';
+      const res = await fetch(`/api/v1/seller/penalties${query}`, { headers, cache: 'no-store' });
       if (res.ok) {
         const json = await res.json();
-        if (json.success && json.data && typeof json.data === 'object') {
-          this.profiles = { ...DEFAULT_SEED_PROFILES, ...json.data };
-          try {
-            localStorage.setItem(STORAGE_KEY, JSON.stringify(this.profiles));
-          } catch {}
+        if (json.success && json.data) {
+          let changed = false;
+          if (Array.isArray(json.data)) {
+            for (const p of json.data as StorePenaltyProfile[]) {
+              if (p && p.storeId) {
+                const existing = this.profiles[p.storeId];
+                this.profiles[p.storeId] = {
+                  ...p,
+                  storeName:
+                    p.storeName && !p.storeName.startsWith('Gian Hàng ')
+                      ? p.storeName
+                      : existing?.storeName || p.storeName,
+                };
+                changed = true;
+              }
+            }
+          } else if (typeof json.data === 'object' && (json.data as StorePenaltyProfile).storeId) {
+            const p = json.data as StorePenaltyProfile;
+            const existing = this.profiles[p.storeId];
+            this.profiles[p.storeId] = {
+              ...p,
+              storeName:
+                p.storeName && !p.storeName.startsWith('Gian Hàng ')
+                  ? p.storeName
+                  : existing?.storeName || p.storeName,
+            };
+            changed = true;
+          }
+          if (changed) {
+            try {
+              localStorage.setItem(STORAGE_KEY, JSON.stringify(this.profiles));
+            } catch {}
+            window.dispatchEvent(new CustomEvent('huki_seller_penalty_updated', { detail: { storeId } }));
+          }
         }
       }
     } catch {
@@ -537,15 +478,38 @@ class SellerPenaltyService {
     if (typeof window === 'undefined') return;
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(this.profiles));
-    } catch {}
+    } catch { }
+  }
 
-    // Persist to server if running in real browser with origin
-    if (typeof window !== 'undefined' && window.location?.origin && window.location.origin.startsWith('http')) {
-      fetch('/api/seller/penalties', {
+  private async persistAction(payload: Record<string, any>): Promise<void> {
+    if (typeof window === 'undefined' || !window.location?.origin?.startsWith('http')) return;
+    try {
+      const token = tokenStorage.getAccessToken();
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (token) headers['Authorization'] = `Bearer ${token}`;
+      const res = await fetch('/api/v1/seller/penalties', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ profiles: this.profiles }),
-      }).catch(() => {});
+        headers,
+        body: JSON.stringify(payload),
+      });
+      if (res.ok) {
+        const json = await res.json().catch(() => ({}));
+        const p = json?.data as StorePenaltyProfile | undefined;
+        if (p && p.storeId) {
+          const existing = this.profiles[p.storeId];
+          this.profiles[p.storeId] = {
+            ...p,
+            storeName:
+              p.storeName && !p.storeName.startsWith('Gian Hàng ')
+                ? p.storeName
+                : existing?.storeName || p.storeName,
+          };
+          this.saveToStorage();
+          window.dispatchEvent(new CustomEvent('huki_seller_penalty_updated', { detail: { storeId: p.storeId } }));
+        }
+      }
+    } catch {
+      // ignore offline error
     }
   }
 
@@ -732,6 +696,16 @@ class SellerPenaltyService {
 
     this.profiles[storeId] = profile;
     this.saveToStorage();
+    void this.persistAction({
+      action: 'ADD_POINTS',
+      storeId,
+      violationType,
+      violationName: newRecord.violationName,
+      points,
+      reason,
+      relatedOrderId: metadata?.orderId,
+      relatedBookTitle: metadata?.bookTitle,
+    });
 
     // Broadcast Realtime Event
     realtimeSyncBus.publish('SELLER_PENALTY_UPDATED', {
@@ -771,6 +745,13 @@ class SellerPenaltyService {
 
     this.profiles[storeId] = profile;
     this.saveToStorage();
+    void this.persistAction({
+      action: 'APPEAL_VIOLATION',
+      storeId,
+      recordId,
+      reason: appealReason,
+      proof: evidenceNotes || '',
+    });
 
     realtimeSyncBus.publish('SELLER_PENALTY_UPDATED', {
       storeId,
@@ -815,6 +796,13 @@ class SellerPenaltyService {
 
     this.profiles[storeId] = profile;
     this.saveToStorage();
+    void this.persistAction({
+      action: 'ADMIN_REVIEW_APPEAL',
+      storeId,
+      recordId,
+      decision: isApproved ? 'APPROVED' : 'REJECTED',
+      adminNote: adminNote || '',
+    });
 
     realtimeSyncBus.publish('SELLER_PENALTY_UPDATED', {
       storeId,
@@ -844,6 +832,10 @@ class SellerPenaltyService {
 
     this.profiles[storeId] = profile;
     this.saveToStorage();
+    void this.persistAction({
+      action: 'RESET_POINTS',
+      storeId,
+    });
 
     realtimeSyncBus.publish('SELLER_PENALTY_UPDATED', {
       storeId,

@@ -1,11 +1,15 @@
 import type { SellerEscrowItem, WalletData, PayoutRequestItem, WalletTransactionItem } from '@/ui/api/walletApi';
+import { ESCROW_CONFIG } from '@/ui/constants/escrowConfig';
+
+export { ESCROW_CONFIG };
 
 export interface SellerFinancialMetrics {
   // 1. Tổng quan Doanh thu
   totalGrossGMV: number;          // 100% Tổng giá trị đơn hàng (Gross Merchandise Value)
   platformFeePercent: number;     // Tỷ lệ phí sàn (Mặc định 5%)
   totalPlatformFee: number;       // 5% phí sàn khấu trừ
-  totalNetRevenue: number;        // 95% Tổng doanh thu thực nhận về Shop
+  totalAffiliateFee: number;      // Tổng hoa hồng CTV Affiliate đã trích
+  totalNetRevenue: number;        // Thực nhận về Shop (sau trừ phí sàn và trích hoa hồng CTV)
 
   // 2. 4 Giai đoạn chu trình dòng tiền chuẩn Shopee (Cash Flow Pipeline)
   // Giai đoạn 1: Đang vận chuyển (In-Transit)
@@ -66,6 +70,21 @@ export interface SellerFinancialMetrics {
   totalCount: number;             // Alias
 }
 
+export const DEFAULT_PLATFORM_COMMISSION_PERCENT = 5;
+export const DEFAULT_PARTNER_REVENUE_PERCENT = 100 - DEFAULT_PLATFORM_COMMISSION_PERCENT;
+export const DEFAULT_PLATFORM_FEE_RATE = DEFAULT_PLATFORM_COMMISSION_PERCENT / 100;
+
+export function formatRevenueSplitLabel(
+  platformPercent = DEFAULT_PLATFORM_COMMISSION_PERCENT,
+  style: 'dot' | 'dash' | 'slash' = 'dot',
+): string {
+  const safePlatform = Math.min(100, Math.max(0, Math.round(platformPercent)));
+  const partnerPercent = 100 - safePlatform;
+  if (style === 'dash') return `${partnerPercent}% NXB - ${safePlatform}% Sàn`;
+  if (style === 'slash') return `${partnerPercent}% NXB / ${safePlatform}% Sàn`;
+  return `${partnerPercent}% Đối tác • ${safePlatform}% Sàn`;
+}
+
 export interface CalculateFinanceOptions {
   escrowItems: SellerEscrowItem[];
   wallet?: WalletData | null;
@@ -79,7 +98,7 @@ export interface CalculateFinanceOptions {
  * Đảm bảo 100% tính toán đồng nhất, không mock, khớp từng đồng giữa /seller/finance, /seller/reports và /seller/escrow.
  */
 export function calculateSellerFinancials(options: CalculateFinanceOptions): SellerFinancialMetrics {
-  const { escrowItems = [], wallet, payouts = [], transactions = [], platformFeeRate = 0.05 } = options;
+  const { escrowItems = [], wallet, payouts = [], transactions = [], platformFeeRate = DEFAULT_PLATFORM_FEE_RATE } = options;
 
   // Lọc chỉ lấy các đơn hợp lệ (bỏ qua CANCELLED / REFUNDED)
   const validItems = escrowItems.filter((it) => {
@@ -92,6 +111,7 @@ export function calculateSellerFinancials(options: CalculateFinanceOptions): Sel
 
   let totalGrossGMV = 0;
   let totalPlatformFee = 0;
+  let totalAffiliateFee = 0;
   let totalNetRevenue = 0;
 
   let inTransitGross = 0;
@@ -120,11 +140,13 @@ export function calculateSellerFinancials(options: CalculateFinanceOptions): Sel
 
   validItems.forEach((it) => {
     const subtotal = Number(it.subtotal) || (Number(it.unitPrice) * Number(it.quantity)) || 0;
-    const fee = Number(it.platformFee) || Math.round(subtotal * platformFeeRate);
-    const net = Number(it.sellerNet) || Math.max(0, subtotal - fee);
+    const fee = Number(it.platformFee) !== undefined && !isNaN(Number(it.platformFee)) ? Number(it.platformFee) : Math.round(subtotal * platformFeeRate);
+    const affFee = Number((it as any).affiliateCommission || 0);
+    const net = (it.sellerNet !== undefined && !isNaN(Number(it.sellerNet))) ? Number(it.sellerNet) : Math.max(0, subtotal - fee - affFee);
 
     totalGrossGMV += subtotal;
     totalPlatformFee += fee;
+    totalAffiliateFee += affFee;
     totalNetRevenue += net;
 
     // Phân loại COD vs PayOS
@@ -138,12 +160,12 @@ export function calculateSellerFinancials(options: CalculateFinanceOptions): Sel
       payosCount += 1;
     }
 
-    // Phân loại giai đoạn dòng tiền (Tự động chuyển RELEASED nếu hết hạn đổi trả 2 phút)
+    // Phân loại giai đoạn dòng tiền (Tự động chuyển RELEASED nếu hết hạn đổi trả)
     let effectiveStatus = it.escrowStatus;
     const isDelivered = it.orderStatus === 'DELIVERED' || it.orderStatus === 'COMPLETED' || Boolean(it.deliveredAt);
     if (effectiveStatus === 'HOLDING' && isDelivered) {
       const startMs = new Date(it.deliveredAt || it.orderCreatedAt).getTime();
-      if (!isNaN(startMs) && startMs > 0 && (Date.now() - startMs) >= 120 * 1000) {
+      if (!isNaN(startMs) && startMs > 0 && (Date.now() - startMs) >= ESCROW_CONFIG.HOLD_DURATION_SECONDS * 1000) {
         effectiveStatus = 'RELEASED';
       }
     }
@@ -200,6 +222,7 @@ export function calculateSellerFinancials(options: CalculateFinanceOptions): Sel
     totalGrossGMV,
     platformFeePercent: Math.round(platformFeeRate * 100),
     totalPlatformFee,
+    totalAffiliateFee,
     totalNetRevenue,
 
     inTransitAmount,

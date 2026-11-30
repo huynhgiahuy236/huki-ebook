@@ -30,8 +30,8 @@ export const PolicySidebar: React.FC<PolicySidebarProps> = ({ onItemClick }) => 
   });
 
   return (
-    <aside className="w-full lg:w-80 2xl:w-[340px] flex-shrink-0">
-      <div className="sticky top-20 bg-white dark:bg-stone-900 rounded-3xl p-5 shadow-sm border border-stone-200 dark:border-stone-800 space-y-6">
+    <aside className="w-full lg:w-72 xl:w-80 flex-shrink-0 lg:sticky lg:top-24 lg:self-start">
+      <div className="bg-white dark:bg-stone-900 rounded-3xl p-5 shadow-sm border border-stone-200 dark:border-stone-800 space-y-6">
         <div className="px-2 pt-1 border-b border-stone-100 dark:border-stone-800 pb-4">
           <Link
             href="/policy"

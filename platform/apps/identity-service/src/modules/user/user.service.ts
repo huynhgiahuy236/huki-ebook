@@ -1,8 +1,14 @@
-import { Injectable, NotFoundException, BadRequestException, ForbiddenException } from '@nestjs/common';
+import {
+  Injectable,
+  NotFoundException,
+  BadRequestException,
+  ForbiddenException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { Prisma, User, UserRole, UserStatus } from '../../../prisma/generated/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
-import { AuditAction, AuditDiffHelper, EmailService } from '../../../../../libs/shared/src';
+import { AuditAction, AuditDiffHelper, EmailService } from '@huki/shared';
 import * as bcrypt from 'bcrypt';
 import { randomUUID } from 'node:crypto';
 import { UpdateProfileDto } from './dto/update-profile.dto';
@@ -15,22 +21,87 @@ export class UserService {
     private readonly emailService: EmailService,
   ) {}
 
-  private getCommerceDbClient() {
-    const { Client } = require('pg');
-    const commerceDbUrl =
-      process.env.COMMERCE_DATABASE_URL ||
-      process.env.DATABASE_URL?.replace(/\/[^\/]+$/, '/huki_commerce') ||
-      'postgresql://postgres:postgres123@localhost:5432/huki_commerce';
-    return new Client({ connectionString: commerceDbUrl });
+  async createBusinessMemberAccount(dto: { fullName: string; email: string; phone?: string | null; password: string }) {
+    const email = dto.email.trim().toLowerCase();
+    const existing = await this.findByEmail(email);
+    if (existing) throw new BadRequestException('Email already exists');
+    const password = dto.password?.trim();
+    if (!password) throw new BadRequestException('Password is required');
+    const user = await this.prisma.user.create({
+      data: {
+        id: randomUUID(), email, passwordHash: await bcrypt.hash(password, 12),
+        fullName: dto.fullName.trim(), phone: dto.phone?.trim() || null,
+        role: UserRole.BUSINESS, status: UserStatus.ACTIVE, emailVerifiedAt: new Date(), mustChangePassword: true,
+      },
+    });
+    await this.auditService.log({ actorId: 'BUSINESS_SERVICE', actorRole: 'SERVICE', service: 'identity-service', module: 'ACCOUNTS', action: AuditAction.CREATE, resource: 'User', resourceId: user.id, afterState: user, changedFields: ['id', 'email', 'fullName', 'phone', 'role', 'status'] });
+    return { id: user.id, role: user.role };
   }
 
-  private getBusinessDbClient() {
-    const { Client } = require('pg');
-    const businessDbUrl =
-      process.env.BUSINESS_DATABASE_URL ||
-      process.env.DATABASE_URL?.replace(/\/[^\/]+$/, '/huki_business') ||
-      'postgresql://postgres:postgres123@localhost:5432/huki_business';
-    return new Client({ connectionString: businessDbUrl });
+  async prepareBusinessMemberAccess(id: string) {
+    const user = await this.findById(id);
+    if (user.role === UserRole.PLATFORM_ADMIN) throw new ForbiddenException('Cannot grant member access to platform admin');
+    const updated = await this.prisma.user.update({ where: { id }, data: { ...(user.role === UserRole.USER ? { role: UserRole.BUSINESS } : {}), mustChangePassword: true } });
+    await this.auditService.log({ actorId: 'BUSINESS_SERVICE', actorRole: 'SERVICE', module: 'ACCOUNTS', action: AuditAction.UPDATE, resource: 'User', resourceId: id, beforeState: user, afterState: updated, changedFields: ['role', 'mustChangePassword'] });
+    return { id: updated.id, role: updated.role };
+  }
+
+  async resetPasswordInternally(id: string, password: string) {
+    if (!password?.trim()) throw new BadRequestException('Password is required');
+    const user = await this.findById(id);
+    await this.prisma.user.update({ where: { id }, data: { passwordHash: await bcrypt.hash(password.trim(), 12), mustChangePassword: true } });
+    await this.auditService.log({ actorId: 'BUSINESS_SERVICE', actorRole: 'SERVICE', module: 'ACCOUNTS', action: AuditAction.UPDATE, resource: 'User', resourceId: id, changedFields: ['passwordReset', 'mustChangePassword'] });
+    return { id: user.id };
+  }
+
+  async setBusinessRoleInternally(id: string) {
+    const user = await this.findById(id);
+    if (user.role === UserRole.PLATFORM_ADMIN) throw new ForbiddenException('Cannot change platform admin role');
+    const updated = await this.prisma.user.update({ where: { id }, data: { role: UserRole.BUSINESS } });
+    await this.auditService.log({ actorId: 'BUSINESS_SERVICE', actorRole: 'SERVICE', module: 'ACCOUNTS', action: AuditAction.UPDATE, resource: 'User', resourceId: id, beforeState: { role: user.role }, afterState: { role: updated.role }, changedFields: ['role'] });
+    return { id: updated.id, role: updated.role };
+  }
+
+  async getPublicProfiles(userIds: string[]) {
+    if (!userIds.length) return [];
+    const users = await this.prisma.user.findMany({ where: { id: { in: [...new Set(userIds)] }, deletedAt: null }, select: { id: true, fullName: true, email: true, phone: true, avatar: true, status: true } });
+    return users;
+  }
+
+  async findUsersByRole(role: string) {
+    return this.prisma.user.findMany({
+      where: { role: role as any, deletedAt: null },
+      select: {
+        id: true,
+        fullName: true,
+        email: true,
+        phone: true,
+        status: true,
+        createdAt: true,
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+  }
+
+  private get commerceServiceUrl(): string {
+    return (
+      process.env.COMMERCE_SERVICE_URL ||
+      `http://localhost:${process.env.COMMERCE_SERVICE_PORT || 3003}`
+    ).replace(/\/$/, '');
+  }
+
+  private get businessServiceUrl(): string {
+    return (
+      process.env.BUSINESS_SERVICE_URL ||
+      `http://localhost:${process.env.BUSINESS_SERVICE_PORT || 3002}`
+    ).replace(/\/$/, '');
+  }
+
+  private get internalServiceKey(): string {
+    return (
+      process.env.INTERNAL_SERVICE_KEY ||
+      'huki-local-internal-service'
+    );
   }
 
   async findById(id: string, includeDeleted = false): Promise<User> {
@@ -114,6 +185,7 @@ export class UserService {
     if (params.role && params.role !== 'ALL') {
       if (params.role === 'CUSTOMER') where.role = UserRole.USER;
       else if (params.role === 'SELLER_ADMIN' || params.role === 'SELLER_STAFF') where.role = UserRole.BUSINESS;
+      else if (params.role === 'DELIVERY_STAFF' || params.role === 'SHIPPER') where.role = UserRole.DELIVERY_STAFF;
       else if (params.role === 'PLATFORM_ADMIN') where.role = UserRole.PLATFORM_ADMIN;
     }
 
@@ -132,49 +204,39 @@ export class UserService {
       take: 200,
     });
 
-    // Query stores and members info from business DB
+    // Query stores and members info from business service internal API
     let storeMapByOwner: Record<string, string> = {};
     let storeMapByMember: Record<string, { storeName: string; role: string }> = {};
 
     try {
-      const pgClient = this.getBusinessDbClient();
-      await pgClient.connect();
-
-      // Get businesses and stores
-      const bizRes = await pgClient.query(`
-        SELECT b.id as business_id, b.owner_id, b.name as business_name, s.name as store_name
-        FROM businesses b
-        LEFT JOIN stores s ON s.business_id = b.id AND s.deleted_at IS NULL
-        WHERE b.deleted_at IS NULL
-      `);
-
-      for (const row of bizRes.rows) {
-        if (row.owner_id) {
-          storeMapByOwner[row.owner_id] = row.store_name || row.business_name || 'Gian hàng';
-        }
-      }
-
-      // Get members
-      const memRes = await pgClient.query(`
-        SELECT m.user_id, m.role, s.name as store_name, b.name as business_name
-        FROM members m
-        JOIN businesses b ON b.id = m.business_id AND b.deleted_at IS NULL
-        LEFT JOIN stores s ON s.business_id = b.id AND s.deleted_at IS NULL
-        WHERE m.deleted_at IS NULL
-      `);
-
-      for (const row of memRes.rows) {
-        if (row.user_id) {
-          storeMapByMember[row.user_id] = {
-            storeName: row.store_name || row.business_name || 'Gian hàng',
-            role: row.role,
+      const userIds = users.map((u) => u.id);
+      if (userIds.length > 0) {
+        const response = await fetch(
+          `${this.businessServiceUrl}/api/v1/internal/user-store-mappings`,
+          {
+            method: 'POST',
+            headers: {
+              'content-type': 'application/json',
+              'x-internal-service-key': this.internalServiceKey,
+            },
+            body: JSON.stringify({ userIds }),
+            signal: AbortSignal.timeout(5000),
+          },
+        );
+        if (response.ok) {
+          const mapping = (await response.json()) as {
+            storeMapByOwner?: Record<string, string>;
+            storeMapByMember?: Record<string, { storeName: string; role: string }>;
           };
+          storeMapByOwner = mapping.storeMapByOwner || {};
+          storeMapByMember = mapping.storeMapByMember || {};
         }
       }
-
-      await pgClient.end();
-    } catch (err) {
-      console.warn('[UserService] Could not load store details from business DB:', err);
+    } catch (err: any) {
+      console.warn(
+        '[UserService] Could not load store details from business service:',
+        err?.message || err,
+      );
     }
 
     const formattedUsers = users.map((u) => {
@@ -195,6 +257,9 @@ export class UserService {
           roleLabel = 'Admin Seller';
           storeName = storeMapByOwner[u.id] || (storeMapByMember[u.id]?.storeName) || 'Nhà Sách HUKI Official';
         }
+      } else if (u.role === UserRole.DELIVERY_STAFF) {
+        roleKey = 'DELIVERY_STAFF';
+        roleLabel = 'Bưu tá (Shipper)';
       } else {
         roleKey = 'CUSTOMER';
         roleLabel = 'Khách hàng';
@@ -228,7 +293,7 @@ export class UserService {
       throw new BadRequestException('Email đã tồn tại trong hệ thống');
     }
 
-    const pass = dto.password?.trim() || 'Customer123!@#';
+    const pass = dto.password?.trim() || randomUUID().replace(/-/g, '').slice(0, 16);
     const passwordHash = await bcrypt.hash(pass, 12);
     const newId = randomUUID();
 
@@ -276,7 +341,7 @@ export class UserService {
     };
   }
 
-  async updateUserByAdmin(id: string, dto: { fullName?: string; email?: string; phone?: string; password?: string; role?: string; status?: string; storeName?: string }) {
+  async updateUserByAdmin(id: string, dto: { fullName?: string; email?: string; phone?: string; role?: string; status?: string; storeName?: string }) {
     const user = await this.findById(id);
 
     const updateData: Prisma.UserUpdateInput = {};
@@ -289,13 +354,10 @@ export class UserService {
       updateData.email = email;
     }
 
-    if (dto.password && dto.password.trim()) {
-      updateData.passwordHash = await bcrypt.hash(dto.password.trim(), 12);
-    }
-
     if (dto.role && user.role !== UserRole.PLATFORM_ADMIN) {
-      if (dto.role === 'CUSTOMER') updateData.role = UserRole.USER;
-      else if (dto.role === 'SELLER_ADMIN' || dto.role === 'SELLER_STAFF') updateData.role = UserRole.BUSINESS;
+      if (dto.role === 'CUSTOMER' || dto.role === 'USER') updateData.role = UserRole.USER;
+      else if (dto.role === 'SELLER_ADMIN' || dto.role === 'BUSINESS') updateData.role = UserRole.BUSINESS;
+      else if (dto.role === 'DELIVERY_STAFF' || dto.role === 'SHIPPER') updateData.role = UserRole.DELIVERY_STAFF;
     }
 
     if (dto.status && user.role !== UserRole.PLATFORM_ADMIN) {
@@ -306,6 +368,17 @@ export class UserService {
       where: { id },
       data: updateData,
     });
+
+    if (updateData.status === UserStatus.BLOCKED) {
+      await this.prisma.authSession.updateMany({
+        where: { userId: id, revokedAt: null },
+        data: { revokedAt: new Date() },
+      }).catch(() => {});
+      await this.prisma.refreshToken.updateMany({
+        where: { session: { userId: id }, revokedAt: null },
+        data: { revokedAt: new Date(), revokedReason: 'admin_account_blocked' },
+      }).catch(() => {});
+    }
 
     const diff = AuditDiffHelper.computeDiff(user, updated);
     await this.auditService.log({
@@ -340,6 +413,17 @@ export class UserService {
       data: { status: nextStatus },
     });
 
+    if (nextStatus === UserStatus.BLOCKED) {
+      await this.prisma.authSession.updateMany({
+        where: { userId: id, revokedAt: null },
+        data: { revokedAt: new Date() },
+      }).catch(() => {});
+      await this.prisma.refreshToken.updateMany({
+        where: { session: { userId: id }, revokedAt: null },
+        data: { revokedAt: new Date(), revokedReason: 'admin_account_blocked' },
+      }).catch(() => {});
+    }
+
     const diff = AuditDiffHelper.computeDiff(user, updated);
     await this.auditService.log({
       actorId: 'ADMIN',
@@ -361,6 +445,61 @@ export class UserService {
   }
 
   // ===================== DELETION LIFECYCLE APIS (7-DAY GRACE PERIOD & ANTI-SPAM) =====================
+  /**
+   * Kiểm tra nghĩa vụ thương mại trước khi cho phép xóa tài khoản (Bảo vệ người mua & người bán)
+   */
+  private async checkCommercialObligations(userId: string): Promise<void> {
+    try {
+      const response = await fetch(
+        `${this.commerceServiceUrl}/api/v1/internal/orders/commercial-obligations/${encodeURIComponent(userId)}`,
+        {
+          method: 'GET',
+          headers: {
+            'x-internal-service-key': this.internalServiceKey,
+          },
+          signal: AbortSignal.timeout(5000),
+        },
+      );
+
+      if (!response.ok) {
+        throw new Error(`Commerce service returned status ${response.status}`);
+      }
+
+      const result = (await response.json()) as {
+        hasActiveBuyerOrders: boolean;
+        buyerOrders?: Array<{ id: string; code: string; status: string }>;
+        hasActiveSellerOrders: boolean;
+        sellerOrderCount: number;
+      };
+
+      // 1. Kiểm tra đơn mua chưa hoàn tất
+      if (result.hasActiveBuyerOrders && result.buyerOrders && result.buyerOrders.length > 0) {
+        const codes = result.buyerOrders.map((r: any) => r.code || r.id).join(', ');
+        throw new BadRequestException(
+          `Không thể yêu cầu xóa tài khoản do bạn đang có ${result.buyerOrders.length} đơn hàng chưa hoàn tất (Mã: ${codes}). Vui lòng chờ nhận hàng thành công hoặc hủy đơn trước khi xóa tài khoản.`,
+        );
+      }
+
+      // 2. Kiểm tra đơn bán chưa hoàn tất (nếu tài khoản là Người bán / Đối tác)
+      if (result.hasActiveSellerOrders && result.sellerOrderCount > 0) {
+        throw new BadRequestException(
+          `Không thể yêu cầu xóa tài khoản do gian hàng của bạn đang có ${result.sellerOrderCount} đơn bán đang chờ xử lý hoặc giao hàng. Vui lòng hoàn tất nghĩa vụ giao dịch trước khi xóa tài khoản.`,
+        );
+      }
+    } catch (err: any) {
+      if (err instanceof BadRequestException || err instanceof ForbiddenException) {
+        throw err;
+      }
+      console.error(
+        '[UserService] Could not verify commercial obligations before deletion:',
+        err?.message || err,
+      );
+      throw new ServiceUnavailableException(
+        'Hệ thống thương mại đang bận hoặc bảo trì, không thể xác minh trạng thái đơn hàng. Vui lòng thử lại sau ít phút.',
+      );
+    }
+  }
+
   async requestDeletionOtp(userId: string) {
     const user = await this.findById(userId);
     if (user.role === UserRole.PLATFORM_ADMIN) {
@@ -373,33 +512,8 @@ export class UserService {
       );
     }
 
-    // Kiểm tra đơn hàng chưa hoàn tất trong Commerce DB
-    try {
-      const commerceClient = this.getCommerceDbClient();
-      await commerceClient.connect();
-      try {
-        const orderRes = await commerceClient.query(
-          `SELECT id, code, status FROM orders 
-           WHERE user_id = $1 
-             AND status IN ('PENDING', 'PENDING_PAYMENT', 'PROCESSING', 'SHIPPING') 
-           LIMIT 5`,
-          [userId]
-        );
-        if (orderRes.rows && orderRes.rows.length > 0) {
-          const codes = orderRes.rows.map((r: any) => r.code).join(', ');
-          throw new BadRequestException(
-            `Không thể yêu cầu xóa tài khoản do bạn đang có ${orderRes.rows.length} đơn hàng chưa hoàn tất (Mã: ${codes}). Vui lòng chờ hoàn thành đơn hoặc hủy đơn trước khi xóa.`,
-          );
-        }
-      } finally {
-        await commerceClient.end().catch(() => {});
-      }
-    } catch (err: any) {
-      if (err instanceof BadRequestException || err instanceof ForbiddenException) {
-        throw err;
-      }
-      console.warn('[UserService] Could not verify orders before deletion OTP:', err?.message || err);
-    }
+    // Kiểm tra đơn hàng chưa hoàn tất trong Commerce DB (Bảo vệ người mua & người bán)
+    await this.checkCommercialObligations(userId);
 
     // Tạo mã OTP 6 số ngẫu nhiên
     const otp = Math.floor(100000 + Math.random() * 900000).toString();
@@ -413,7 +527,11 @@ export class UserService {
       },
     });
 
-    console.log(`[USER DELETION OTP] OTP for ${user.email}: ${otp}`);
+    if (process.env.NODE_ENV !== 'production') {
+      console.log(`[USER DELETION OTP DEV ONLY] OTP for ${user.email}: ${otp}`);
+    } else {
+      console.log(`[USER DELETION OTP] OTP dispatched to ${user.email.replace(/(.{2})(.*)(@.*)/, '$1***$3')}`);
+    }
 
     try {
       await this.emailService.sendVerificationEmail(user.email, otp);
@@ -474,6 +592,9 @@ export class UserService {
       throw new BadRequestException('Mã xác thực OTP đã hết hạn (quá 15 phút). Vui lòng yêu cầu gửi lại mã mới.');
     }
 
+    // Kiểm tra nghĩa vụ đơn hàng lần cuối trước khi kích hoạt chờ xóa
+    await this.checkCommercialObligations(userId);
+
     // 3. Thiết lập chế độ Chờ xóa 7 ngày (Grace Period)
     const now = new Date();
     const scheduledAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
@@ -493,10 +614,18 @@ export class UserService {
     });
 
     // Thu hồi các phiên đăng nhập khác để bảo đảm an toàn
-    await this.prisma.authSession.updateMany({
-      where: { userId },
-      data: { revokedAt: new Date() },
-    }).catch(() => {});
+    try {
+      await this.prisma.authSession.updateMany({
+        where: { userId },
+        data: { revokedAt: new Date() },
+      });
+      await this.prisma.refreshToken.updateMany({
+        where: { session: { userId }, revokedAt: null },
+        data: { revokedAt: new Date(), revokedReason: 'account_pending_deletion' },
+      });
+    } catch (err: any) {
+      console.error(`[UserService] Failed to revoke sessions during confirmDeletion:`, err?.message || err);
+    }
 
     await this.auditService.log({
       actorId: userId,
@@ -563,6 +692,7 @@ export class UserService {
       message: 'Đã hủy yêu cầu xóa tài khoản thành công! Tài khoản của bạn đã được khôi phục hoạt động bình thường.',
       data: {
         status: updated.status,
+        deletionCount: updated.deletionCount ?? 0,
       },
     };
   }
@@ -635,32 +765,7 @@ export class UserService {
     }
 
     // 1. KIỂM TRA ĐƠN HÀNG ĐANG XỬ LÝ / ĐANG GIAO (BẢO VỆ CHUỖI CUNG ỨNG TMĐT)
-    try {
-      const commerceClient = this.getCommerceDbClient();
-      await commerceClient.connect();
-      try {
-        const orderRes = await commerceClient.query(
-          `SELECT id, code, status FROM orders 
-           WHERE user_id = $1 
-             AND status IN ('PENDING', 'PENDING_PAYMENT', 'PROCESSING', 'SHIPPING') 
-           LIMIT 5`,
-          [userId]
-        );
-        if (orderRes.rows && orderRes.rows.length > 0) {
-          const codes = orderRes.rows.map((r: any) => r.code).join(', ');
-          throw new BadRequestException(
-            `Không thể xóa tài khoản do bạn đang có ${orderRes.rows.length} đơn hàng chưa hoàn tất (Mã: ${codes}). Vui lòng chờ đơn hàng được giao thành công hoặc hủy đơn trước khi xóa tài khoản.`
-          );
-        }
-      } finally {
-        await commerceClient.end().catch(() => {});
-      }
-    } catch (err: any) {
-      if (err instanceof BadRequestException || err instanceof ForbiddenException) {
-        throw err;
-      }
-      console.warn('Could not verify active orders before deletion:', err?.message || err);
-    }
+    await this.checkCommercialObligations(userId);
 
     // 2. TIẾN HÀNH SOFT DELETE, ẨN DANH DỮ LIỆU (NGHỊ ĐỊNH 13) VÀ THU HỒI PHIÊN ĐĂNG NHẬP
     const anonymizedEmail = `deleted_${Date.now()}_${user.id.substring(0, 8)}_${user.email}`;
@@ -755,5 +860,46 @@ export class UserService {
       limit: params.limit,
       action: params.action,
     });
+  }
+  async purgeExpiredPendingDeletions() {
+    const now = new Date();
+    const expiredUsers = await this.prisma.user.findMany({
+      where: {
+        status: UserStatus.PENDING_DELETION,
+        deletionScheduledAt: { lte: now },
+      },
+    });
+
+    for (const u of expiredUsers) {
+      try {
+        const anonymizedEmail = `deleted_${Date.now()}_${u.id.substring(0, 8)}_${u.email.replace(/@.*/, '')}@anonymized.huki.vn`;
+        await this.prisma.$transaction([
+          this.prisma.user.update({
+            where: { id: u.id },
+            data: {
+              status: UserStatus.DELETED,
+              deletedAt: now,
+              deletionScheduledAt: null,
+              email: anonymizedEmail,
+              fullName: 'Người dùng đã xóa',
+              phone: null,
+              avatar: null,
+            },
+          }),
+          this.prisma.authSession.updateMany({
+            where: { userId: u.id, revokedAt: null },
+            data: { revokedAt: now },
+          }),
+          this.prisma.refreshToken.updateMany({
+            where: { session: { userId: u.id }, revokedAt: null },
+            data: { revokedAt: now, revokedReason: 'account_purged' },
+          }),
+        ]);
+        console.log(`[USER PURGE] Successfully purged expired pending deletion user: ${u.id}`);
+      } catch (err: any) {
+        console.error(`[USER PURGE] Failed to purge user ${u.id}:`, err?.message || err);
+      }
+    }
+    return { purgedCount: expiredUsers.length };
   }
 }

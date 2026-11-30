@@ -9,6 +9,9 @@ import { adminApi } from '@/ui/api/adminApi';
 import { businessApi } from '@/ui/api/businessApi';
 import { soundEffects } from '@/ui/utils/soundEffects';
 import UniversalNotificationBell from '@/ui/components/common/UniversalNotificationBell';
+import { useToast } from '@/ui/context/ToastContext';
+import { realtimeSyncBus, playRoleNotificationChime } from '@/ui/services/realtimeSyncBus';
+import { HukiLogo } from '@/components/brand/HukiLogo';
 
 export interface AdminLayoutProps {
   children?: React.ReactNode;
@@ -17,12 +20,20 @@ export interface AdminLayoutProps {
 export function AdminLayout({ children }: AdminLayoutProps) {
   const pathname = usePathname() || '';
   const router = useRouter();
-  const { user, logout } = useAuth();
+  const { user, isLoggedIn, isLoading, logout } = useAuth();
+  const { showToast } = useToast();
   const [searchQuery, setSearchQuery] = useState('');
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
   const [openSections, setOpenSections] = useState<Record<string, boolean>>({});
+  useEffect(() => {
+    if (!isLoading) {
+      if (!isLoggedIn || user?.role !== 'PLATFORM_ADMIN') {
+        router.replace('/auth/login?redirect=' + encodeURIComponent(pathname));
+      }
+    }
+  }, [isLoading, isLoggedIn, user, pathname, router]);
 
   useEffect(() => {
     setIsMuted(soundEffects.getIsMuted());
@@ -88,18 +99,61 @@ export function AdminLayout({ children }: AdminLayoutProps) {
     fetchNavStats();
   }, [fetchNavStats, pathname]);
 
-  // Lắng nghe sự kiện đồng bộ chấm đỏ Admin khi xem / duyệt / từ chối yêu cầu
+  // Lắng nghe sự kiện đồng bộ chấm đỏ Admin khi xem / duyệt / từ chối yêu cầu, cùng sự kiện báo cáo & đánh giá sách
   useEffect(() => {
     const handleAdminSync = () => {
       fetchNavStats();
     };
     window.addEventListener('huki_admin_noti_updated', handleAdminSync);
     window.addEventListener('storage', handleAdminSync);
+
+    const unsubscribe = realtimeSyncBus.subscribe((event) => {
+      if (event.type === 'BOOK_REPORTED') {
+        fetchNavStats();
+        // Nếu không đang ở trang kiểm duyệt sách thì phát thông báo toast toàn sàn
+        if (pathname !== '/admin/book-moderation') {
+          playRoleNotificationChime('ADMIN');
+          const p = event.payload as any;
+          showToast({
+            title: 'Báo cáo vi phạm tác phẩm mới',
+            message: `Độc giả vừa gửi báo cáo về sách: ${p?.bookTitle || 'Sách'} (${p?.reporterName || 'Độc giả'})`,
+            type: 'warning',
+            actionUrl: '/admin/book-moderation',
+            actionLabel: 'Kiểm duyệt',
+          });
+        }
+      }
+      if (event.type === 'BOOK_APPEALED') {
+        fetchNavStats();
+        if (pathname !== '/admin/book-moderation') {
+          playRoleNotificationChime('ADMIN');
+          const p = event.payload as any;
+          showToast({
+            title: 'Shop yêu cầu mở khóa sách',
+            message: `Gian hàng vừa gửi giải trình mở khóa cho sách: ${p?.bookTitle || 'Tác phẩm'}`,
+            type: 'info',
+            actionUrl: '/admin/book-moderation',
+            actionLabel: 'Xem & Duyệt',
+          });
+        }
+      }
+      if (event.type === 'BOOK_REVIEWED') {
+        playRoleNotificationChime('ADMIN');
+        const p = event.payload as any;
+        showToast({
+          title: 'Đánh giá tác phẩm mới',
+          message: `${p?.reviewerName || 'Độc giả'} vừa gửi đánh giá ${p?.rating ? p.rating + '★' : ''} cho sách: ${p?.bookTitle || 'Tác phẩm'}`,
+          type: 'info',
+        });
+      }
+    });
+
     return () => {
+      unsubscribe();
       window.removeEventListener('huki_admin_noti_updated', handleAdminSync);
       window.removeEventListener('storage', handleAdminSync);
     };
-  }, [fetchNavStats]);
+  }, [fetchNavStats, pathname, showToast]);
 
   const adminName = user?.fullName || user?.name || 'HUKI Super Admin';
 
@@ -123,13 +177,14 @@ export function AdminLayout({ children }: AdminLayoutProps) {
     '/admin/categories': { parent: 'Quản Trị Catalog', title: 'Danh Mục & Tác Giả' },
     '/admin/health': { parent: 'Hạ Tầng Kỹ Thuật', title: 'Sức Khỏe Hệ Thống Microservices' },
     '/admin/system/health': { parent: 'Hạ Tầng Kỹ Thuật', title: 'Sức Khỏe Hệ Thống Microservices' },
-    '/admin/users': { parent: 'Độc Giả & Hội Viên', title: 'Danh Sách Bạn Đọc' },
+    '/admin/users': { parent: 'Quản Trị Người Dùng', title: 'Quản Lý Người Dùng Toàn Sàn' },
     '/admin/accounts': { parent: 'Quản Trị Người Dùng', title: 'Quản Lý Người Dùng Toàn Sàn' },
     '/admin/users-management': { parent: 'Quản Trị Người Dùng', title: 'Quản Lý Người Dùng Toàn Sàn' },
     '/admin/finance': { parent: 'Tài Chính & Kế Toán', title: 'Báo Cáo & Đối Soát Doanh Thu' },
     '/admin/escrow': { parent: 'Tài Chính & Vận Hành', title: 'Tài Khoản Trung Gian & Quản Lý Dòng Tiền' },
     '/admin/return-requests': { parent: 'Tài Chính & Vận Hành', title: 'Quản Lý Yêu Cầu Đổi Trả' },
     '/admin/disputes': { parent: 'Tài Chính & Vận Hành', title: 'Trọng Tài Khiếu Nại & Tranh Chấp' },
+    '/admin/moderation': { parent: 'Hậu Mãi & Trọng Tài', title: 'Kiểm Duyệt Nội Dung & Báo Cáo' },
     '/admin/shippers': { parent: 'Tài Chính & Vận Hành', title: 'Quản Lý Đội Ngũ Bưu Tá (Shipper)' },
     '/admin/notifications': { parent: 'Quản Lý Ưu Đãi & Truyền Thông', title: 'Quản Lý & Phát Sóng Thông Báo' },
     '/admin/vouchers': { parent: 'Quản Lý Ưu Đãi & Truyền Thông', title: 'Mã Giảm Giá Toàn Sàn (Voucher)' },
@@ -175,8 +230,7 @@ export function AdminLayout({ children }: AdminLayoutProps) {
       group: 'NGƯỜI DÙNG & ĐỐI TÁC',
       icon: 'domain',
       items: [
-        { label: 'Quản Lý Người Dùng', to: '/admin/accounts', icon: 'manage_accounts' },
-        { label: 'Danh Sách Bạn Đọc', to: '/admin/users', icon: 'groups' },
+        { label: 'Quản Lý Người Dùng', to: '/admin/users', icon: 'manage_accounts' },
         {
           label: 'Quản Lý Đối Tác & Gian Hàng',
           to: '/admin/businesses',
@@ -234,6 +288,7 @@ export function AdminLayout({ children }: AdminLayoutProps) {
       items: [
         { label: 'Yêu Cầu Đổi Trả', to: '/admin/return-requests', icon: 'assignment_return' },
         { label: 'Trọng Tài Khiếu Nại', to: '/admin/disputes', icon: 'gavel' },
+        { label: 'Kiểm Duyệt Nội Dung', to: '/admin/moderation', icon: 'shield_person' },
       ],
     },
     {
@@ -289,8 +344,15 @@ export function AdminLayout({ children }: AdminLayoutProps) {
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
-    if (searchQuery.trim()) {
-      router.push(`/admin/books?search=${encodeURIComponent(searchQuery)}`);
+    const q = searchQuery.trim();
+    if (!q) return;
+    if (/^#?ORD-/i.test(q)) {
+      const cleanCode = q.replace(/^#/, '');
+      router.push(`/admin/escrow?q=${encodeURIComponent(cleanCode)}`);
+    } else if (q.includes('@') || /^\+?[0-9]{9,12}$/.test(q)) {
+      router.push(`/admin/users?search=${encodeURIComponent(q)}`);
+    } else {
+      router.push(`/admin/books?search=${encodeURIComponent(q)}`);
     }
   };
 
@@ -299,18 +361,29 @@ export function AdminLayout({ children }: AdminLayoutProps) {
     router.push('/auth/login');
   };
 
+  if (isLoading || !isLoggedIn || user?.role !== 'PLATFORM_ADMIN') {
+    return (
+      <div className="min-h-screen bg-slate-900 flex items-center justify-center p-4">
+        <div className="flex flex-col items-center gap-3 text-slate-400">
+          <div className="w-8 h-8 border-2 border-emerald-500 border-t-transparent rounded-full animate-spin" />
+          <span className="text-xs">Đang kiểm tra quyền quản trị...</span>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="admin-portal h-screen w-full bg-white text-[#1E293B] flex flex-col font-sans antialiased overflow-hidden selection:bg-[#00875A] selection:text-white">
       {/* 1. TOP APP BAR / HEADER */}
-      <header className="h-[54px] min-h-[54px] border-b border-[#E2E8F0] pl-0 pr-3.5 sm:pr-5 lg:pr-6 flex items-center justify-between gap-3 shrink-0 bg-white z-30">
+      <header className="h-14 min-h-14 border-b border-[#E2E8F0] pl-0 pr-3.5 sm:pr-5 lg:pr-6 flex items-center justify-between gap-3 shrink-0 bg-white z-30 relative">
         {/* Left: Sidebar Toggle & Brand Identity */}
-        <div className="flex items-center">
+        <div className="flex items-center h-full z-10">
           {/* Hamburger / Sidebar Toggle Container - exactly w-[60px] to align perfectly with collapsed sidebar */}
           <div className="w-[64px] flex items-center justify-center shrink-0">
             {/* Desktop Sidebar Collapse Toggle Button */}
             <button
               onClick={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
-              className="hidden lg:flex w-9 h-9 items-center justify-center rounded-xl text-gray-500 hover:text-[#003B2B] hover:bg-gray-100 transition-all cursor-pointer border border-[#E2E8F0] hover:border-[#003B2B]/30 shadow-2xs active:scale-95"
+              className="hidden lg:flex w-9 h-9 items-center justify-center rounded-md text-gray-500 hover:text-[#003B2B] hover:bg-gray-100 transition-all cursor-pointer border border-[#E2E8F0] hover:border-[#003B2B]/30 shadow-2xs active:scale-95"
               title={isSidebarCollapsed ? 'Mở rộng thanh menu (Sidebar)' : 'Thu gọn thanh menu (Sidebar)'}
               aria-label="Toggle sidebar"
             >
@@ -322,57 +395,63 @@ export function AdminLayout({ children }: AdminLayoutProps) {
             {/* Mobile Menu Toggle */}
             <button
               onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
-              className="lg:hidden w-9 h-9 flex items-center justify-center rounded-xl text-gray-600 hover:bg-gray-100 border border-[#E2E8F0] cursor-pointer active:scale-95"
+              className="lg:hidden w-9 h-9 flex items-center justify-center rounded-md text-gray-600 hover:bg-gray-100 border border-[#E2E8F0] cursor-pointer active:scale-95"
               aria-label="Toggle mobile menu"
             >
               <span className="material-symbols-outlined text-[20px] text-[#003B2B]">menu</span>
             </button>
           </div>
 
-          {/* Logo & Portal Identity - Chuẩn nhận diện Home (Không dùng logo icon chữ H) */}
-          <Link href="/admin/dashboard" className="flex flex-col group select-none pl-1 pr-3">
-            <div className="flex items-center gap-1.5">
-              <span className="font-editorial text-base sm:text-lg font-black tracking-tight text-[#003B2B] leading-none">
-                HUKI EBOOK
-              </span>
-              <span className="bg-[#003B2B] text-white text-[7.5px] sm:text-[8px] font-black uppercase px-1.5 py-0.5 rounded tracking-wider">
+          {/* Logo & Portal Identity */}
+          <Link href="/admin/dashboard" className="flex flex-col justify-center group select-none pl-1 pr-3">
+            <div className="flex items-center gap-2">
+              <HukiLogo variant="dark" className="h-5 sm:h-[22px] w-auto" priority />
+              <span className="mt-0.5 bg-[#003B2B] text-white text-[8px] font-extrabold uppercase px-1.5 py-0.5 rounded tracking-wider leading-none">
                 ADMIN
               </span>
             </div>
-            <span className="text-[7.5px] sm:text-[8px] uppercase tracking-widest text-[#006953] font-bold mt-0.5">
+            <span className="text-[7.5px] sm:text-[8px] uppercase tracking-widest text-[#006953] font-bold mt-0.5 leading-none whitespace-nowrap">
               Ban Quản Trị Hệ Thống
             </span>
           </Link>
+        </div>
 
-          {/* Global Search Bar */}
-          <form onSubmit={handleSearch} className="relative hidden md:block w-56 lg:w-72 ml-1">
-            <span className="material-symbols-outlined absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400 text-[16px]">search</span>
+        {/* Center: Global Search Bar - Absolute centering to stay in the exact dead-center of the screen */}
+        <div className="hidden md:flex absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-80 lg:w-[460px] xl:w-[520px] z-10 pointer-events-none">
+          <form onSubmit={handleSearch} className="relative w-full pointer-events-auto group">
+            <span className="material-symbols-outlined absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 group-focus-within:text-[#003B2B] text-[18px] transition-colors pointer-events-none">
+              search
+            </span>
             <input
               type="text"
               placeholder="Tìm sách, doanh nghiệp, ISBN..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-8 pr-3 py-1.5 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] text-xs text-gray-800 placeholder:text-gray-400 focus:outline-none focus:border-[#003B2B] focus:bg-white transition-all shadow-2xs"
+              className="w-full h-9 pl-11 pr-14 rounded-full bg-[#F8FAFC] hover:bg-[#F1F5F9] focus:bg-white border border-[#E2E8F0] focus:border-[#003B2B] text-xs font-medium text-slate-800 placeholder:text-slate-400 focus:outline-none transition-all shadow-2xs focus:shadow-xs"
             />
+            {searchQuery ? (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5 rounded-full hover:bg-slate-200 transition-colors cursor-pointer"
+                aria-label="Xóa tìm kiếm"
+              >
+                <span className="material-symbols-outlined text-[14px] block">close</span>
+              </button>
+            ) : (
+              <span className="absolute right-3 top-1/2 -translate-y-1/2 hidden lg:inline-flex items-center px-1.5 py-0.5 text-[9.5px] font-semibold text-slate-400 bg-white border border-slate-200 rounded-md pointer-events-none shadow-2xs">
+                Ctrl K
+              </span>
+            )}
           </form>
         </div>
 
-        {/* Right: Storefront link, Microservice Health, User info & Logout */}
-        <div className="flex items-center gap-2 sm:gap-3">
-          {/* Back to Storefront Link */}
-          <Link
-            href="/"
-            className="flex items-center gap-1.5 px-3 py-1 rounded-xl border border-emerald-600/30 bg-emerald-50 hover:bg-emerald-100 text-xs font-bold text-emerald-900 transition-colors shadow-2xs"
-            title="Trở về Xem Cửa Hàng / Sàn HuKi"
-          >
-            <span className="material-symbols-outlined text-[16px] text-emerald-700">storefront</span>
-            <span className="hidden sm:inline">Xem Sàn HuKi</span>
-          </Link>
-
+        {/* Right: Microservice Health, Sound, Bell, User info, Storefront link */}
+        <div className="flex items-center gap-2 sm:gap-2.5 z-10">
           {/* Health quick status badge */}
           <Link
             href="/admin/health"
-            className="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] hover:bg-gray-100 text-xs font-semibold text-gray-700 transition-colors shadow-2xs"
+            className="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] hover:bg-gray-100 text-xs font-semibold text-gray-700 transition-colors"
           >
             <span className={`w-2 h-2 rounded-full ${stats.healthStatus === 'ok' ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'}`} />
             <span className="text-gray-500">Hệ Thống:</span>
@@ -388,7 +467,7 @@ export function AdminLayout({ children }: AdminLayoutProps) {
               const newMuted = soundEffects.toggleMute();
               setIsMuted(newMuted);
             }}
-            className="flex items-center justify-center w-8 h-8 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] hover:bg-gray-100 text-gray-600 hover:text-[#003B2B] transition-colors relative shadow-2xs cursor-pointer"
+            className="flex items-center justify-center w-8 h-8 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] hover:bg-gray-100 text-gray-600 hover:text-[#003B2B] transition-colors relative cursor-pointer"
             title={isMuted ? "Bật âm thanh chuông thông báo" : "Tắt âm thanh chuông thông báo"}
             aria-label="Bật/Tắt âm thanh"
           >
@@ -411,15 +490,6 @@ export function AdminLayout({ children }: AdminLayoutProps) {
                 Super Admin
               </span>
             </div>
-
-            <button
-              onClick={handleLogout}
-              className="p-1 rounded-lg text-gray-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
-              title="Đăng xuất"
-              aria-label="Đăng xuất"
-            >
-              <span className="material-symbols-outlined text-[17px]">logout</span>
-            </button>
           </div>
         </div>
       </header>
@@ -446,9 +516,8 @@ export function AdminLayout({ children }: AdminLayoutProps) {
                     <button
                       type="button"
                       onClick={() => toggleSection(sec.group)}
-                      className={`flex items-center justify-between px-2.5 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-wider transition-colors cursor-pointer select-none ${
-                        hasActiveChild ? 'text-white bg-white/10' : 'text-white/60 hover:text-white hover:bg-white/5'
-                      }`}
+                      className={`flex items-center justify-between px-2.5 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-wider transition-colors cursor-pointer select-none ${hasActiveChild ? 'text-white bg-white/10' : 'text-white/60 hover:text-white hover:bg-white/5'
+                        }`}
                       title={`Bấm để ${isSectionOpen ? 'thu gọn' : 'mở rộng'} ${sec.group}`}
                     >
                       <div className="flex items-center gap-1.5 truncate">
@@ -502,11 +571,10 @@ export function AdminLayout({ children }: AdminLayoutProps) {
                               <div className="flex items-center justify-center py-0.5">
                                 <Link
                                   href={item.to}
-                                  className={`flex items-center justify-center w-10 h-10 rounded-xl transition-all duration-150 relative shrink-0 ${
-                                    isActive
-                                      ? 'bg-white text-[#003B2B] shadow-sm font-bold border border-white/40'
-                                      : 'text-white/80 hover:bg-white/15 hover:text-white border border-transparent'
-                                  }`}
+                                  className={`flex items-center justify-center w-10 h-10 rounded-xl transition-all duration-150 relative shrink-0 ${isActive
+                                    ? 'bg-white text-[#003B2B] shadow-sm font-bold border border-white/40'
+                                    : 'text-white/80 hover:bg-white/15 hover:text-white border border-transparent'
+                                    }`}
                                 >
                                   <span className="material-symbols-outlined text-[19px] shrink-0">{item.icon}</span>
                                   {item.count && (
@@ -527,17 +595,15 @@ export function AdminLayout({ children }: AdminLayoutProps) {
                               /* Expanded Clean Item View */
                               <Link
                                 href={item.to}
-                                className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs transition-all duration-150 shrink-0 ${
-                                  isActive
-                                    ? 'bg-white text-[#003B2B] font-bold shadow-sm border border-white/40'
-                                    : 'text-white/85 font-medium hover:bg-white/15 hover:text-white border border-transparent'
-                                }`}
+                                className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs transition-all duration-150 shrink-0 ${isActive
+                                  ? 'bg-white text-[#003B2B] font-bold shadow-sm border border-white/40'
+                                  : 'text-white/85 font-medium hover:bg-white/15 hover:text-white border border-transparent'
+                                  }`}
                               >
                                 <div className="flex items-center gap-2 min-w-0 flex-1">
                                   <span
-                                    className={`material-symbols-outlined text-[18px] shrink-0 ${
-                                      isActive ? 'text-[#003B2B] font-bold' : 'text-white/75 group-hover:text-white'
-                                    }`}
+                                    className={`material-symbols-outlined text-[18px] shrink-0 ${isActive ? 'text-[#003B2B] font-bold' : 'text-white/75 group-hover:text-white'
+                                      }`}
                                   >
                                     {item.icon}
                                   </span>
@@ -545,9 +611,8 @@ export function AdminLayout({ children }: AdminLayoutProps) {
                                 </div>
                                 {item.count && (
                                   <span
-                                    className={`text-[9px] px-1.5 py-0.2 rounded-full font-black whitespace-nowrap shrink-0 ${
-                                      item.badgeColor || (isActive ? 'bg-[#003B2B]/15 text-[#003B2B]' : 'bg-rose-500 text-white animate-pulse')
-                                    }`}
+                                    className={`text-[9px] px-1.5 py-0.2 rounded-full font-black whitespace-nowrap shrink-0 ${item.badgeColor || (isActive ? 'bg-[#003B2B]/15 text-[#003B2B]' : 'bg-rose-500 text-white animate-pulse')
+                                      }`}
                                   >
                                     {item.count}
                                   </span>
@@ -566,6 +631,28 @@ export function AdminLayout({ children }: AdminLayoutProps) {
 
           {/* Sidebar Footer */}
           <div className="p-2.5 border-t border-white/10 bg-black/15 flex flex-col gap-1 shrink-0">
+            <Link
+              href="/"
+              target="_blank"
+              rel="noopener noreferrer"
+              title="Mở trang chủ Sàn HuKi trong tab mới"
+              className={`w-full flex items-center rounded-lg text-xs font-semibold text-white/80 hover:text-white hover:bg-white/10 transition-colors ${isSidebarCollapsed ? 'justify-center p-2' : 'gap-2.5 px-2.5 py-2'
+                }`}
+            >
+              <span className="material-symbols-outlined text-[18px] shrink-0 text-white/75">storefront</span>
+              {!isSidebarCollapsed && <span>Xem Sàn</span>}
+            </Link>
+            <button
+              type="button"
+              onClick={handleLogout}
+              title="Đăng xuất"
+              aria-label="Đăng xuất"
+              className={`w-full flex items-center rounded-lg text-xs font-semibold text-white/80 hover:text-white hover:bg-white/10 transition-colors cursor-pointer ${isSidebarCollapsed ? 'justify-center p-2' : 'gap-2.5 px-2.5 py-2'
+                }`}
+            >
+              <span className="material-symbols-outlined text-[18px] shrink-0 text-white/75">logout</span>
+              {!isSidebarCollapsed && <span>Đăng xuất</span>}
+            </button>
             {!isSidebarCollapsed ? (
               <div className="flex items-center justify-between text-[10px] text-white/60 px-1 py-0.5">
                 <span className="font-semibold text-white/80">HUKI v2.0 Platform</span>
@@ -581,23 +668,24 @@ export function AdminLayout({ children }: AdminLayoutProps) {
 
         {/* MOBILE DRAWER SIDEBAR */}
         {isMobileMenuOpen && (
-          <div className="fixed inset-0 z-50 lg:hidden flex">
+          <div className="fixed inset-0 z-50 lg:hidden">
             <div
-              className="fixed inset-0 bg-black/50 backdrop-blur-xs transition-opacity"
+              className="fixed inset-0 bg-black/50 backdrop-blur-xs transition-opacity cursor-pointer"
+              role="button"
+              tabIndex={0}
+              aria-label="Đóng menu điều hành"
               onClick={() => setIsMobileMenuOpen(false)}
             />
             <div className="relative w-[300px] sm:w-[320px] max-w-[88vw] bg-[#003B2B] text-white h-full flex flex-col shadow-2xl z-10">
               <div className="p-3.5 border-b border-white/10 flex items-center justify-between bg-black/10">
                 <div className="flex flex-col select-none">
                   <div className="flex items-center gap-1.5">
-                    <span className="font-editorial text-base font-black tracking-tight text-white leading-none">
-                      HUKI EBOOK
-                    </span>
-                    <span className="bg-white/20 text-white text-[7.5px] font-black uppercase px-1.5 py-0.5 rounded">
+                    <HukiLogo variant="mint" className="h-5 w-auto" />
+                    <span className="bg-white/20 text-white text-[7.5px] font-black uppercase px-1.5 py-0.5 rounded leading-none">
                       ADMIN
                     </span>
                   </div>
-                  <span className="text-[7.5px] uppercase tracking-widest text-emerald-300 font-bold mt-0.5">
+                  <span className="text-[7.5px] uppercase tracking-widest text-emerald-300 font-bold mt-1">
                     Ban Quản Trị Hệ Thống
                   </span>
                 </div>
@@ -619,9 +707,8 @@ export function AdminLayout({ children }: AdminLayoutProps) {
                       <button
                         type="button"
                         onClick={() => toggleSection(sec.group)}
-                        className={`flex items-center justify-between px-2.5 py-1.5 rounded-lg text-[9px] font-extrabold uppercase tracking-widest text-left ${
-                          hasActiveChild ? 'text-white bg-white/15' : 'text-white/60 hover:text-white'
-                        }`}
+                        className={`flex items-center justify-between px-2.5 py-1.5 rounded-lg text-[9px] font-extrabold uppercase tracking-widest text-left ${hasActiveChild ? 'text-white bg-white/15' : 'text-white/60 hover:text-white'
+                          }`}
                       >
                         <div className="flex items-center gap-1.5">
                           <span className="material-symbols-outlined text-[14px]">{sec.icon}</span>
@@ -641,11 +728,10 @@ export function AdminLayout({ children }: AdminLayoutProps) {
                                 key={iIdx}
                                 href={item.to}
                                 onClick={() => setIsMobileMenuOpen(false)}
-                                className={`flex items-center justify-between px-2.5 h-9 rounded-xl text-xs font-semibold transition-all ${
-                                  isActive
-                                    ? 'bg-white text-[#003B2B] shadow-xs font-bold'
-                                    : 'text-white/80 hover:bg-white/10 hover:text-white'
-                                }`}
+                                className={`flex items-center justify-between px-2.5 h-9 rounded-xl text-xs font-semibold transition-all ${isActive
+                                  ? 'bg-white text-[#003B2B] shadow-xs font-bold'
+                                  : 'text-white/80 hover:bg-white/10 hover:text-white'
+                                  }`}
                               >
                                 <div className="flex items-center gap-2">
                                   <span className={`material-symbols-outlined text-[17px] ${isActive ? 'text-[#003B2B]' : 'text-white/70'}`}>
@@ -666,6 +752,30 @@ export function AdminLayout({ children }: AdminLayoutProps) {
                     </div>
                   );
                 })}
+              </div>
+
+              <div className="p-3 border-t border-white/10 bg-black/15 shrink-0 flex flex-col gap-1">
+                <Link
+                  href="/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => setIsMobileMenuOpen(false)}
+                  className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-white/85 hover:text-white hover:bg-white/10 transition-colors"
+                >
+                  <span className="material-symbols-outlined text-[18px] text-white/75">storefront</span>
+                  <span>Xem Sàn</span>
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsMobileMenuOpen(false);
+                    handleLogout();
+                  }}
+                  className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-white/85 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+                >
+                  <span className="material-symbols-outlined text-[18px] text-white/75">logout</span>
+                  <span>Đăng xuất</span>
+                </button>
               </div>
             </div>
           </div>

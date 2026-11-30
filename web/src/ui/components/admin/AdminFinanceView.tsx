@@ -46,8 +46,8 @@ function formatDate(dateStr?: string | null): string {
 export function AdminFinanceView() {
   const { showToast } = useToast();
 
-  // Primary Section Tab: Live Payout Requests Queue vs EOD Reconciliation vs Wallet Transactions vs Periodic NXB Batches
-  const [viewSection, setViewSection] = useState<'live_requests' | 'eod_reconciliation' | 'wallet_transactions' | 'periodic_batches'>('live_requests');
+  // Primary Section Tab: Live Payout Requests Queue vs EOD Reconciliation vs Wallet Transactions
+  const [viewSection, setViewSection] = useState<'live_requests' | 'eod_reconciliation' | 'wallet_transactions'>('live_requests');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'PENDING' | 'APPROVED' | 'PROCESSING' | 'COMPLETED' | 'FAILED' | 'REJECTED'>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -55,7 +55,6 @@ export function AdminFinanceView() {
   const [currentPageLive, setCurrentPageLive] = useState(1);
   const [currentPageEod, setCurrentPageEod] = useState(1);
   const [currentPageWallet, setCurrentPageWallet] = useState(1);
-  const [currentPageBatches, setCurrentPageBatches] = useState(1);
   const pageSize = 10;
 
   // Real Wallet Transactions State (Commerce Service Financial Traceability)
@@ -78,6 +77,8 @@ export function AdminFinanceView() {
   const [isLoadingEod, setIsLoadingEod] = useState(false);
   const [isRunningEod, setIsRunningEod] = useState(false);
   const [selectedEodRun, setSelectedEodRun] = useState<EodReconciliationRunView | null>(null);
+  const [discPage, setDiscPage] = useState(1);
+  const discPageSize = 10;
   const [eodDateInput, setEodDateInput] = useState('');
 
   // Review Modal State (Approve / Reject)
@@ -109,55 +110,6 @@ export function AdminFinanceView() {
   const [isDisbursing, setIsDisbursing] = useState(false);
   const [disbursingId, setDisbursingId] = useState<string | null>(null);
 
-  // Periodic Settlement Batches State
-  const [payoutBatches] = useState([
-    {
-      id: 'PAY-202606-01',
-      publisher: 'Công Ty CP Văn Hóa & Truyền Thông Nhã Nam',
-      code: 'NHANAM',
-      ordersCount: 2840,
-      grossSales: 620400000,
-      shareRatio: '85% NXB / 15% Sàn',
-      platformFee: 93060000,
-      taxWithheld: 6204000,
-      netPayout: 521136000,
-      bankAccount: 'Ngân hàng Vietcombank - CN Ba Đình (001100489281)',
-      period: 'Kỳ 1: 01/06 - 15/06/2026',
-      status: 'pending_approval',
-      statusLabel: 'Chờ Ký Duyệt Giải Ngân',
-    },
-    {
-      id: 'PAY-202606-02',
-      publisher: 'Nhà Xuất Bản Trẻ',
-      code: 'TRE',
-      ordersCount: 2150,
-      grossSales: 485600000,
-      shareRatio: '85% NXB / 15% Sàn',
-      platformFee: 72840000,
-      taxWithheld: 4856000,
-      netPayout: 407904000,
-      bankAccount: 'Ngân hàng VietinBank - CN TP.HCM (102893847291)',
-      period: 'Kỳ 1: 01/06 - 15/06/2026',
-      status: 'pending_approval',
-      statusLabel: 'Chờ Ký Duyệt Giải Ngân',
-    },
-    {
-      id: 'PAY-202606-03',
-      publisher: 'Nhà Xuất Bản Kim Đồng',
-      code: 'KIMDONG',
-      ordersCount: 2420,
-      grossSales: 512300000,
-      shareRatio: '85% NXB / 15% Sàn',
-      platformFee: 76845000,
-      taxWithheld: 5123000,
-      netPayout: 430332000,
-      bankAccount: 'Ngân hàng BIDV - CN Hà Nội (12010009827361)',
-      period: 'Kỳ 1: 01/06 - 15/06/2026',
-      status: 'paid',
-      statusLabel: 'Đã Chuyển Khoản Thành Công',
-    },
-  ]);
-
   const fetchLivePayoutRequests = useCallback(async (isSilent = false) => {
     if (!isSilent) setIsLoadingLive(true);
     setLiveError(null);
@@ -180,11 +132,13 @@ export function AdminFinanceView() {
     fetchLivePayoutRequests();
   }, [fetchLivePayoutRequests]);
 
-  // Silent Background Polling (3.5s) & Lắng nghe sự kiện rút tiền thời gian thực
+  // Gentle Fallback Polling (8s) & Lắng nghe sự kiện rút tiền thời gian thực
   useEffect(() => {
     const pollTimer = setInterval(() => {
-      fetchLivePayoutRequests(true);
-    }, 3500);
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        fetchLivePayoutRequests(true);
+      }
+    }, 8000);
 
     const unsubscribe = realtimeSyncBus.subscribe((msg) => {
       if (msg.type === 'PAYOUT_REQUESTED') {
@@ -370,10 +324,8 @@ export function AdminFinanceView() {
   }, [showToast]);
 
   useEffect(() => {
-    if (viewSection === 'eod_reconciliation') {
-      fetchEodData();
-    }
-  }, [viewSection, fetchEodData]);
+    fetchEodData();
+  }, [fetchEodData]);
 
   // Real Wallet Transactions Methods (Financial Traceability)
   const fetchWalletTransactions = useCallback(async (page = 1) => {
@@ -398,10 +350,25 @@ export function AdminFinanceView() {
   }, [pageSize]);
 
   useEffect(() => {
-    if (viewSection === 'wallet_transactions') {
-      fetchWalletTransactions(currentPageWallet);
+    fetchWalletTransactions(currentPageWallet);
+  }, [currentPageWallet, fetchWalletTransactions]);
+
+  const formatWalletReason = (desc?: string | null): string => {
+    if (!desc) return 'Biến động số dư ví';
+    if (desc.startsWith('Escrow released net proceeds for sub-order ')) {
+      return desc.replace('Escrow released net proceeds for sub-order ', 'Giải ngân doanh thu đơn phụ ');
     }
-  }, [viewSection, currentPageWallet, fetchWalletTransactions]);
+    if (desc.startsWith('Pending revenue credited from sub-order ')) {
+      return desc.replace('Pending revenue credited from sub-order ', 'Ghi nhận doanh thu chờ đối soát đơn phụ ');
+    }
+    if (desc.startsWith('Freeze available balance for payout ')) {
+      return desc.replace('Freeze available balance for payout ', 'Đóng băng số dư cho lệnh rút ');
+    }
+    if (desc.startsWith('Unfreeze payout balance ')) {
+      return desc.replace('Unfreeze payout balance ', 'Hoàn trả số dư lệnh rút ');
+    }
+    return desc;
+  };
 
   const mappedWalletTransactions: FinancialTransactionItem[] = useMemo(() => {
     return walletTransactions.map((tx) => ({
@@ -414,7 +381,7 @@ export function AdminFinanceView() {
       balanceAfter: tx.availableAfter,
       status: 'COMPLETED',
       referenceId: tx.referenceId,
-      reason: tx.description,
+      reason: formatWalletReason(tx.description),
       metadata: {
         walletId: tx.walletId,
         storeId: tx.storeId,
@@ -525,6 +492,27 @@ export function AdminFinanceView() {
   const failedCount = useMemo(() => liveRequests.filter((r) => r.status === 'FAILED').length, [liveRequests]);
   const rejectedCount = useMemo(() => liveRequests.filter((r) => r.status === 'REJECTED').length, [liveRequests]);
 
+  const pendingAmount = useMemo(
+    () => liveRequests.filter((r) => r.status === 'PENDING').reduce((sum, r) => sum + (Number(r.amount) || 0), 0),
+    [liveRequests]
+  );
+  const approvedAmount = useMemo(
+    () => liveRequests.filter((r) => r.status === 'APPROVED').reduce((sum, r) => sum + (Number(r.amount) || 0), 0),
+    [liveRequests]
+  );
+  const completedAmount = useMemo(
+    () => liveRequests.filter((r) => r.status === 'COMPLETED').reduce((sum, r) => sum + (Number(r.amount) || 0), 0),
+    [liveRequests]
+  );
+  const failedAmount = useMemo(
+    () => liveRequests.filter((r) => r.status === 'FAILED').reduce((sum, r) => sum + (Number(r.amount) || 0), 0),
+    [liveRequests]
+  );
+  const rejectedAmount = useMemo(
+    () => liveRequests.filter((r) => r.status === 'REJECTED').reduce((sum, r) => sum + (Number(r.amount) || 0), 0),
+    [liveRequests]
+  );
+
   // Live Requests Pagination
   const totalPagesLive = Math.ceil(filteredLiveRequests.length / pageSize) || 1;
   const paginatedLiveRequests = useMemo(() => {
@@ -539,12 +527,7 @@ export function AdminFinanceView() {
     return eodRuns.slice(start, start + pageSize);
   }, [eodRuns, currentPageEod, pageSize]);
 
-  // Batches Pagination
-  const totalPagesBatches = Math.ceil(payoutBatches.length / pageSize) || 1;
-  const paginatedBatches = useMemo(() => {
-    const start = (currentPageBatches - 1) * pageSize;
-    return payoutBatches.slice(start, start + pageSize);
-  }, [payoutBatches, currentPageBatches, pageSize]);
+
 
   // Columns Definitions
   const payoutColumns: Column<PayoutRequestView>[] = useMemo(
@@ -606,13 +589,13 @@ export function AdminFinanceView() {
         align: 'center',
         className: 'whitespace-nowrap',
         render: (status: string) => {
-          if (status === 'PENDING') return <AdminStatusBadge status="warning" label="Chờ Duyệt" icon="hourglass_top" />;
-          if (status === 'APPROVED') return <AdminStatusBadge status="info" label="Đã Duyệt" icon="verified" />;
-          if (status === 'PROCESSING') return <AdminStatusBadge status="purple" label="Đang Xử Lý" icon="sync" />;
-          if (status === 'COMPLETED') return <AdminStatusBadge status="success" label="Đã Chi" icon="task_alt" />;
-          if (status === 'FAILED') return <AdminStatusBadge status="danger" label="Chi Lỗi" icon="warning" />;
-          if (status === 'REJECTED') return <AdminStatusBadge status="neutral" label="Từ Chối" icon="cancel" />;
-          return <AdminStatusBadge status="neutral" label={status} />;
+          if (status === 'PENDING') return <AdminStatusBadge status="warning" label="Chờ duyệt" className="rounded-md border-0" />;
+          if (status === 'APPROVED') return <AdminStatusBadge status="info" label="Đã duyệt" className="rounded-md border-0" />;
+          if (status === 'PROCESSING') return <AdminStatusBadge status="purple" label="Đang xử lý" className="rounded-md border-0" />;
+          if (status === 'COMPLETED') return <AdminStatusBadge status="success" label="Đã chi" className="rounded-md border-0" />;
+          if (status === 'FAILED') return <AdminStatusBadge status="danger" label="Chi lỗi" className="rounded-md border-0" />;
+          if (status === 'REJECTED') return <AdminStatusBadge status="neutral" label="Từ chối" className="rounded-md border-0" />;
+          return <AdminStatusBadge status="neutral" label={status} className="rounded-md border-0" />;
         },
       },
       {
@@ -643,24 +626,20 @@ export function AdminFinanceView() {
         render: (_val, req) => (
           <div className="flex items-center justify-end">
             {req.status === 'COMPLETED' ? (
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 font-bold text-[11px] border border-emerald-200">
-                <span className="material-symbols-outlined text-[13px]">verified</span>
-                <span>Tự động giải ngân (Mã PIN)</span>
+              <span className="text-[11px] font-medium text-slate-500">
+                Tự động qua mã PIN
               </span>
             ) : req.status === 'FAILED' ? (
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 font-bold text-[11px] border border-rose-200">
-                <span className="material-symbols-outlined text-[13px]">error</span>
-                <span>Chuyển khoản thất bại</span>
+              <span className="text-[11px] font-medium text-rose-600">
+                Chuyển khoản thất bại
               </span>
             ) : req.status === 'REJECTED' ? (
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-gray-50 text-gray-500 font-medium text-[11px] border border-gray-200">
-                <span className="material-symbols-outlined text-[13px]">block</span>
-                <span>Đã hủy</span>
+              <span className="text-[11px] font-medium text-slate-400">
+                Đã hủy
               </span>
             ) : (
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 font-medium text-[11px] border border-blue-200">
-                <span className="material-symbols-outlined text-[13px]">sync</span>
-                <span>Đã xác thực PIN — Đang hạch toán</span>
+              <span className="text-[11px] font-medium text-blue-600">
+                Đã xác thực PIN
               </span>
             )}
           </div>
@@ -703,10 +682,11 @@ export function AdminFinanceView() {
         align: 'center',
         className: 'whitespace-nowrap',
         render: (status: string) => {
-          if (status === 'COMPLETED_PASS') return <AdminStatusBadge status="success" label="COMPLETED_PASS" icon="check_circle" />;
-          if (status === 'COMPLETED_WARNING') return <AdminStatusBadge status="warning" label="COMPLETED_WARNING" icon="warning" />;
-          if (status === 'RUNNING') return <AdminStatusBadge status="info" label="RUNNING" icon="sync" />;
-          return <AdminStatusBadge status="danger" label={status} icon="error" />;
+          if (status === 'COMPLETED_PASS') return <AdminStatusBadge status="success" label="Đạt chuẩn" className="rounded-md border-0" />;
+          if (status === 'COMPLETED_WARNING') return <AdminStatusBadge status="warning" label="Có cảnh báo" className="rounded-md border-0" />;
+          if (status === 'COMPLETED_FAIL') return <AdminStatusBadge status="warning" label="Có sai lệch" className="rounded-md border-0" />;
+          if (status === 'RUNNING') return <AdminStatusBadge status="info" label="Đang chạy" className="rounded-md border-0" />;
+          return <AdminStatusBadge status="danger" label="Lỗi chạy" className="rounded-md border-0" />;
         },
       },
       {
@@ -725,6 +705,9 @@ export function AdminFinanceView() {
         title: 'Sai Lệch',
         className: 'whitespace-nowrap',
         render: (_val, run) => {
+          if (run.status === 'FAILED') {
+            return <span className="text-gray-400">—</span>;
+          }
           if (run.counts?.totalDiscrepancies) {
             return (
               <span className="inline-flex items-center gap-1 font-bold text-amber-700">
@@ -757,7 +740,10 @@ export function AdminFinanceView() {
         render: (_val, run) => (
           <button
             type="button"
-            onClick={() => setSelectedEodRun(run)}
+            onClick={() => {
+              setSelectedEodRun(run);
+              setDiscPage(1);
+            }}
             className="px-2.5 py-1 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold text-[11px] cursor-pointer"
           >
             Xem Chi Tiết
@@ -766,94 +752,6 @@ export function AdminFinanceView() {
       },
     ],
     [currentPageEod, pageSize]
-  );
-
-  const batchColumns: Column<any>[] = useMemo(
-    () => [
-      {
-        key: 'batchPartner',
-        title: 'Kỳ Đối Soát & Đối Tác',
-        sortable: true,
-        render: (_val, batch) => (
-          <div className="flex flex-col gap-0.5">
-            <div className="flex items-center gap-1.5">
-              <span className="font-mono text-xs text-[#00875A] font-bold">#{batch.id}</span>
-              <span className="text-[10px] text-gray-400 bg-slate-100 px-1.5 py-0.2 rounded font-mono">{batch.period}</span>
-            </div>
-            <span className="font-bold text-gray-900 text-xs truncate max-w-[200px]" title={batch.publisher}>
-              {batch.publisher}
-            </span>
-          </div>
-        ),
-      },
-      {
-        key: 'ordersGross',
-        title: 'Đơn Hàng & GMV Doanh Số',
-        sortable: true,
-        render: (_val, batch) => (
-          <div className="flex flex-col gap-0.5">
-            <span className="font-extrabold text-gray-900 font-mono text-xs">
-              {(batch.grossSales || 0).toLocaleString()}₫
-            </span>
-            <span className="text-[11px] text-gray-500 font-medium">
-              {(batch.ordersCount || 0).toLocaleString()} đơn hàng
-            </span>
-          </div>
-        ),
-      },
-      {
-        key: 'feesAndTax',
-        title: 'Phí Sàn 15% & Thuế',
-        render: (_val, batch) => (
-          <div className="flex flex-col gap-0.5 text-[11px]">
-            <span className="font-bold text-amber-700 font-mono">
-              -{(batch.platformFee || 0).toLocaleString()}₫ <span className="text-gray-400 font-normal">({batch.shareRatio || '85/15'})</span>
-            </span>
-            <span className="text-gray-500 font-mono text-[10.5px]">
-              Thuế: -{(batch.taxWithheld || 0).toLocaleString()}₫
-            </span>
-          </div>
-        ),
-      },
-      {
-        key: 'netPayoutStatus',
-        title: 'Thực Nhận NXB & Trạng Thái',
-        render: (_val, batch) => (
-          <div className="flex flex-col gap-1">
-            <span className="font-extrabold text-xs text-[#00875A] font-mono">
-              {(batch.netPayout || 0).toLocaleString()}₫
-            </span>
-            <div>
-              {batch.status === 'paid' ? (
-                <AdminStatusBadge status="success" label="Đã Chuyển Khoản" icon="check_circle" />
-              ) : (
-                <AdminStatusBadge status="warning" label="Chờ Ký Duyệt" icon="hourglass_top" />
-              )}
-            </div>
-          </div>
-        ),
-      },
-      {
-        key: 'accountAction',
-        title: 'Tài Khoản & Thao Tác',
-        align: 'right',
-        render: (_val, batch) => (
-          <div className="flex flex-col items-end gap-1">
-            <span className="text-[10.5px] text-gray-600 font-mono max-w-[160px] truncate block" title={batch.bankAccount}>
-              {batch.bankAccount || 'Tài khoản mặc định'}
-            </span>
-            <button
-              type="button"
-              onClick={() => showToast(`Kỳ đối soát #${batch.id} - ${batch.publisher}: Thực nhận ${(batch.netPayout || 0).toLocaleString()}₫`, 'info')}
-              className="px-2 py-0.5 rounded-lg bg-gray-100 hover:bg-[#00875A] hover:text-white text-gray-700 font-semibold text-[10.5px] transition-colors cursor-pointer"
-            >
-              Chi Tiết
-            </button>
-          </div>
-        ),
-      },
-    ],
-    [currentPageBatches, pageSize, showToast]
   );
 
   return (
@@ -893,56 +791,71 @@ export function AdminFinanceView() {
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
         <div className="bg-white rounded-2xl p-4 border border-[#E2E8F0] shadow-2xs">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-gray-500">Chờ Duyệt (Pending)</span>
+            <span className="text-xs font-semibold text-gray-500">Chờ Duyệt</span>
             <span className="w-7 h-7 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center font-bold">
               <span className="material-symbols-outlined text-[16px]">hourglass_top</span>
             </span>
           </div>
-          <div className="text-xl font-extrabold text-gray-900 mt-1.5">{pendingCount}</div>
+          <div className="mt-1.5 flex items-baseline gap-1.5 flex-wrap">
+            <span className="text-xl font-extrabold text-gray-900">{pendingCount}</span>
+            <span className="text-xs font-bold text-amber-700 font-mono">({formatVND(pendingAmount)})</span>
+          </div>
           <div className="mt-1.5 text-[11px] text-amber-700 font-bold">Cần kế toán xác nhận</div>
         </div>
 
         <div className="bg-white rounded-2xl p-4 border border-[#E2E8F0] shadow-2xs">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-gray-500">Đã Duyệt (Approved)</span>
+            <span className="text-xs font-semibold text-gray-500">Đã Duyệt</span>
             <span className="w-7 h-7 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center font-bold">
               <span className="material-symbols-outlined text-[16px]">verified</span>
             </span>
           </div>
-          <div className="text-xl font-extrabold text-gray-900 mt-1.5">{approvedCount}</div>
-          <div className="mt-1.5 text-[11px] text-blue-600 font-medium">Sẵn sàng chi trả Task 77</div>
+          <div className="mt-1.5 flex items-baseline gap-1.5 flex-wrap">
+            <span className="text-xl font-extrabold text-blue-700">{approvedCount}</span>
+            <span className="text-xs font-bold text-blue-600 font-mono">({formatVND(approvedAmount)})</span>
+          </div>
+          <div className="mt-1.5 text-[11px] text-blue-600 font-medium">Sẵn sàng chi trả</div>
         </div>
 
         <div className="bg-white rounded-2xl p-4 border border-[#E2E8F0] shadow-2xs">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-gray-500">Đã Giải Ngân (Completed)</span>
+            <span className="text-xs font-semibold text-gray-500">Đã Giải Ngân</span>
             <span className="w-7 h-7 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center font-bold">
               <span className="material-symbols-outlined text-[16px]">task_alt</span>
             </span>
           </div>
-          <div className="text-xl font-extrabold text-[#00875A] mt-1.5">{completedCount}</div>
-          <div className="mt-1.5 text-[11px] text-emerald-700 font-medium">Đã ghi sổ DEBIT_FROZEN</div>
+          <div className="mt-1.5 flex items-baseline gap-1.5 flex-wrap">
+            <span className="text-xl font-extrabold text-[#00875A]">{completedCount}</span>
+            <span className="text-xs font-bold text-emerald-700 font-mono">({formatVND(completedAmount)})</span>
+          </div>
+          <div className="mt-1.5 text-[11px] text-emerald-700 font-medium">Bao gồm tự động giải ngân qua PIN</div>
         </div>
 
         <div className="bg-white rounded-2xl p-4 border border-[#E2E8F0] shadow-2xs">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-gray-500">Chi Thất Bại (Failed)</span>
+            <span className="text-xs font-semibold text-gray-500">Chi Thất Bại</span>
             <span className="w-7 h-7 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center font-bold">
               <span className="material-symbols-outlined text-[16px]">warning</span>
             </span>
           </div>
-          <div className="text-xl font-extrabold text-amber-600 mt-1.5">{failedCount}</div>
+          <div className="mt-1.5 flex items-baseline gap-1.5 flex-wrap">
+            <span className="text-xl font-extrabold text-amber-600">{failedCount}</span>
+            <span className="text-xs font-bold text-amber-700 font-mono">({formatVND(failedAmount)})</span>
+          </div>
           <div className="mt-1.5 text-[11px] text-amber-600 font-medium">Có thể thử lại / hoàn tiền</div>
         </div>
 
         <div className="bg-white rounded-2xl p-4 border border-[#E2E8F0] shadow-2xs">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-gray-500">Đã Từ Chối (Rejected)</span>
+            <span className="text-xs font-semibold text-gray-500">Đã Từ Chối</span>
             <span className="w-7 h-7 rounded-lg bg-rose-50 text-rose-600 flex items-center justify-center font-bold">
               <span className="material-symbols-outlined text-[16px]">cancel</span>
             </span>
           </div>
-          <div className="text-xl font-extrabold text-gray-900 mt-1.5">{rejectedCount}</div>
+          <div className="mt-1.5 flex items-baseline gap-1.5 flex-wrap">
+            <span className="text-xl font-extrabold text-gray-900">{rejectedCount}</span>
+            <span className="text-xs font-bold text-rose-600 font-mono">({formatVND(rejectedAmount)})</span>
+          </div>
           <div className="mt-1.5 text-[11px] text-rose-600 font-medium">Đã hoàn trả số dư khả dụng</div>
         </div>
       </div>
@@ -951,11 +864,10 @@ export function AdminFinanceView() {
       <div className="flex items-center gap-2 border-b border-[#E2E8F0] pb-2.5">
         <button
           onClick={() => setViewSection('live_requests')}
-          className={`px-3.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-all ${
-            viewSection === 'live_requests'
-              ? 'bg-[#00875A] text-white shadow-xs'
-              : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
-          }`}
+          className={`px-3.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-all ${viewSection === 'live_requests'
+            ? 'bg-[#00875A] text-white shadow-xs'
+            : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
+            }`}
         >
           <span className="material-symbols-outlined text-[16px]">payments</span>
           <span>Nhật Ký Rút Tiền Seller ({liveRequests.length})</span>
@@ -963,38 +875,24 @@ export function AdminFinanceView() {
 
         <button
           onClick={() => setViewSection('eod_reconciliation')}
-          className={`px-3.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-all ${
-            viewSection === 'eod_reconciliation'
-              ? 'bg-[#00875A] text-white shadow-xs'
-              : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
-          }`}
+          className={`px-3.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-all ${viewSection === 'eod_reconciliation'
+            ? 'bg-[#00875A] text-white shadow-xs'
+            : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
+            }`}
         >
           <span className="material-symbols-outlined text-[16px]">account_balance_wallet</span>
-          <span>Đối Soát EOD ({eodRuns.length})</span>
+          <span>Đối Soát Cuối Ngày ({eodRuns.length})</span>
         </button>
 
         <button
           onClick={() => setViewSection('wallet_transactions')}
-          className={`px-3.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-all ${
-            viewSection === 'wallet_transactions'
-              ? 'bg-[#00875A] text-white shadow-xs'
-              : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
-          }`}
+          className={`px-3.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-all ${viewSection === 'wallet_transactions'
+            ? 'bg-[#00875A] text-white shadow-xs'
+            : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
+            }`}
         >
           <span className="material-symbols-outlined text-[16px]">receipt_long</span>
           <span>Sổ Giao Dịch Ví ({totalWalletTransactions || walletTransactions.length})</span>
-        </button>
-
-        <button
-          onClick={() => setViewSection('periodic_batches')}
-          className={`px-3.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-all ${
-            viewSection === 'periodic_batches'
-              ? 'bg-[#00875A] text-white shadow-xs'
-              : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
-          }`}
-        >
-          <span className="material-symbols-outlined text-[16px]">calendar_month</span>
-          <span>Lịch Sử Quyết Toán</span>
         </button>
       </div>
 
@@ -1075,61 +973,42 @@ export function AdminFinanceView() {
         </div>
       )}
 
-      {/* SECTION 2: EOD FINANCIAL RECONCILIATION & AUDIT REPORTS (Task 78) */}
+      {/* SECTION 2: EOD FINANCIAL RECONCILIATION & AUDIT REPORTS */}
       {viewSection === 'eod_reconciliation' && (
         <div className="space-y-5">
-          {/* 1. Governance & Limitation Alert Banner */}
-          <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200/80 text-amber-900 text-xs space-y-1.5">
-            <div className="flex items-center gap-2 font-bold text-xs text-amber-800">
-              <span className="material-symbols-outlined text-[16px]">verified_user</span>
-              <span>Kiểm Soát Tài Chính Cuối Ngày &amp; Giới Hạn Hệ Thống (Task 78 Invariants)</span>
-            </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-2 pt-1 text-[11px] text-amber-900/90 leading-relaxed">
-              <div className="flex items-start gap-1.5">
-                <span className="text-amber-600 font-bold">•</span>
-                <span><strong>EXTERNAL CASH ACCOUNTING:</strong> GAP / NOT PROVEN. Số dư có mở (credit balance) trên tài khoản <code>PAYOUT_CLEARING</code> là bình thường do sàn chưa tích hợp hạch toán sao kê ngân hàng ngoại bảng.</span>
-              </div>
-              <div className="flex items-start gap-1.5">
-                <span className="text-amber-600 font-bold">•</span>
-                <span><strong>LIVE EXTERNAL BANK PROVIDER:</strong> NOT PROVEN (Sử dụng MockBankTransferProvider cho môi trường kiểm thử/staging).</span>
-              </div>
-              <div className="flex items-start gap-1.5">
-                <span className="text-amber-600 font-bold">•</span>
-                <span><strong>AUTOMATED SCHEDULER:</strong> NOT PROVEN (Chạy thủ công hoặc theo lệnh gọi API; tiến trình cron tự động chưa triển khai).</span>
-              </div>
-              <div className="flex items-start gap-1.5">
-                <span className="text-amber-600 font-bold">•</span>
-                <span><strong>MÚI GIỜ KINH DOANH:</strong> Asia/Ho_Chi_Minh (Engineering Default — Canonical Policy: PENDING / NOT PROVEN).</span>
-              </div>
-            </div>
-          </div>
-
-          {/* 2. Controls & Trigger Header */}
+          {/* Controls & Trigger Header */}
           <div className="bg-white rounded-2xl p-4 border border-[#E2E8F0] shadow-2xs flex flex-col md:flex-row items-center justify-between gap-4">
             <div className="space-y-0.5">
               <div className="flex items-center gap-2">
-                <h3 className="font-extrabold text-gray-900 text-sm">Đối Soát Tài Chính EOD</h3>
+                <h3 className="font-extrabold text-gray-900 text-sm">Đối Soát Tài Chính Cuối Ngày</h3>
                 {latestEodRun && (
-                  <span
-                    className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10.5px] font-bold ${
+                  <AdminStatusBadge
+                    variant={
                       latestEodRun.status === 'COMPLETED_PASS'
-                        ? 'bg-emerald-50 text-[#00875A] border border-emerald-200'
+                        ? 'success'
+                        : latestEodRun.status === 'COMPLETED_WARNING' || latestEodRun.status === 'COMPLETED_FAIL'
+                          ? 'warning'
+                          : latestEodRun.status === 'RUNNING'
+                            ? 'info'
+                            : 'danger'
+                    }
+                    label={
+                      latestEodRun.status === 'COMPLETED_PASS'
+                        ? 'Đạt chuẩn'
                         : latestEodRun.status === 'COMPLETED_WARNING'
-                        ? 'bg-amber-50 text-amber-700 border border-amber-200'
-                        : latestEodRun.status === 'RUNNING'
-                        ? 'bg-blue-50 text-blue-700 border border-blue-200'
-                        : 'bg-rose-50 text-rose-700 border border-rose-200'
-                    }`}
-                  >
-                    <span className="material-symbols-outlined text-[12px]">
-                      {latestEodRun.status === 'COMPLETED_PASS' ? 'check_circle' : latestEodRun.status === 'RUNNING' ? 'sync' : 'warning'}
-                    </span>
-                    <span>{latestEodRun.status}</span>
-                  </span>
+                          ? 'Có cảnh báo'
+                          : latestEodRun.status === 'COMPLETED_FAIL'
+                            ? 'Có sai lệch'
+                            : latestEodRun.status === 'RUNNING'
+                              ? 'Đang chạy'
+                              : 'Lỗi chạy'
+                    }
+                    className="rounded-md border-0"
+                  />
                 )}
               </div>
               <p className="text-[11px] text-gray-500">
-                Quét toàn bộ bất biến Double-Entry Ledger, Seller Wallet, Escrow Settlement và Payout Clearing.
+                Kiểm tra đối khớp sổ cái kép, số dư ví Seller, ký quỹ đơn hàng và các lệnh rút tiền trong hệ thống.
               </p>
             </div>
 
@@ -1160,27 +1039,27 @@ export function AdminFinanceView() {
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3.5">
               <div className="bg-white rounded-2xl p-4 border border-[#E2E8F0] shadow-2xs space-y-1.5">
                 <div className="flex justify-between items-center text-xs text-gray-500 font-semibold">
-                  <span>Ví Seller &amp; Bất Biến WAL-001</span>
+                  <span>Ví Seller &amp; Số Dư</span>
                   <span className="material-symbols-outlined text-emerald-600 text-[16px]">account_balance_wallet</span>
                 </div>
                 <div className="text-lg font-extrabold text-gray-900">
-                  {latestEodRun.summary.walletsHealthy} / {latestEodRun.summary.walletsAudited} Ví Khỏe
+                  {latestEodRun.summary.walletsHealthy} / {latestEodRun.summary.walletsAudited} Ví Hợp Lệ
                 </div>
                 <div className="text-[10.5px] text-gray-500">
-                  Số dư không âm &amp; tái tạo lịch sử giao dịch ví khớp 100%
+                  Số dư không âm &amp; khớp lịch sử giao dịch 100%
                 </div>
               </div>
 
               <div className="bg-white rounded-2xl p-4 border border-[#E2E8F0] shadow-2xs space-y-1.5">
                 <div className="flex justify-between items-center text-xs text-gray-500 font-semibold">
-                  <span>Ghi Sổ Kép &amp; Ký Quỹ Escrow</span>
+                  <span>Sổ Cái Kép &amp; Ký Quỹ</span>
                   <span className="material-symbols-outlined text-blue-600 text-[16px]">receipt_long</span>
                 </div>
                 <div className="text-lg font-extrabold text-gray-900">
-                  {latestEodRun.summary.ledgerTransactionsAudited} Ledger / {latestEodRun.summary.escrowRecordsAudited} Đơn
+                  {latestEodRun.summary.ledgerTransactionsAudited} Bút toán / {latestEodRun.summary.escrowRecordsAudited} Đơn
                 </div>
                 <div className="text-[10.5px] text-gray-500">
-                  Nợ = Có (Debit = Credit) &amp; giải phóng ký quỹ hợp lệ
+                  Tổng Nợ = Tổng Có &amp; giải phóng ký quỹ hợp lệ
                 </div>
               </div>
 
@@ -1193,13 +1072,13 @@ export function AdminFinanceView() {
                   {formatVND(latestEodRun.summary.totalPayoutsCompletedAmount)}
                 </div>
                 <div className="text-[10.5px] text-gray-500">
-                  {latestEodRun.summary.payoutsCompleted} Đã chi, {latestEodRun.summary.payoutsPending + latestEodRun.summary.payoutsApproved} Phong tỏa ({formatVND(latestEodRun.summary.totalPayoutsReservedAmount)})
+                  {latestEodRun.summary.payoutsCompleted} Đã chi, {latestEodRun.summary.payoutsPending + latestEodRun.summary.payoutsApproved} Đang phong tỏa ({formatVND(latestEodRun.summary.totalPayoutsReservedAmount)})
                 </div>
               </div>
 
               <div className="bg-white rounded-2xl p-4 border border-[#E2E8F0] shadow-2xs space-y-1.5">
                 <div className="flex justify-between items-center text-xs text-gray-500 font-semibold">
-                  <span>Tài Khoản PAYOUT_CLEARING</span>
+                  <span>Tài Khoản Thanh Toán Bù Trừ</span>
                   <span className="material-symbols-outlined text-amber-600 text-[16px]">balance</span>
                 </div>
                 <div className="text-lg font-extrabold font-mono text-gray-900">
@@ -1238,7 +1117,7 @@ export function AdminFinanceView() {
             <div>
               <h3 className="font-extrabold text-gray-900 text-sm">Sổ Nhật Ký Giao Dịch Ví Toàn Sàn</h3>
               <p className="text-[11px] text-gray-500">
-                Truy xuất trực tiếp từ Commerce Service với 10 trường số dư nguyên tử (Available, Pending, Frozen).
+                Truy xuất biến động số dư ví Seller theo thời gian thực (Khả dụng, Chờ đối soát, Đóng băng).
               </p>
             </div>
             <button
@@ -1271,92 +1150,6 @@ export function AdminFinanceView() {
         </div>
       )}
 
-      {/* SECTION 4: PERIODIC SETTLEMENT BATCHES */}
-      {viewSection === 'periodic_batches' && (
-        <GroupedDataTable<any>
-          data={paginatedBatches}
-          columns={batchColumns}
-          keyField="id"
-          expandable={true}
-          expandedRowRender={(batch) => (
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5 p-4 bg-slate-50/80 rounded-2xl border border-slate-200">
-              {/* Card 1: Doanh thu & GMV */}
-              <div className="bg-white p-3.5 rounded-xl border border-slate-200/80 shadow-2xs space-y-2">
-                <div className="flex items-center gap-2 pb-1.5 border-b border-slate-100">
-                  <span className="material-symbols-outlined text-[16px] text-[#00875A]">analytics</span>
-                  <h4 className="text-xs font-bold text-gray-900 uppercase tracking-wide">Doanh Thu &amp; GMV Kỳ Đối Soát</h4>
-                </div>
-                <div className="text-[11px] space-y-1.5 text-gray-600">
-                  <div><span className="text-gray-400">Mã đợt:</span> <strong className="font-mono text-gray-900 font-bold">#{batch.id}</strong></div>
-                  <div><span className="text-gray-400">Đơn vị thụ hưởng:</span> <span className="font-semibold text-gray-800">{batch.publisher}</span></div>
-                  <div><span className="text-gray-400">Chu kỳ kế toán:</span> <span className="font-mono text-gray-700 bg-slate-100 px-1.5 py-0.5 rounded">{batch.period}</span></div>
-                  <div><span className="text-gray-400">Tổng sản lượng:</span> <strong className="text-gray-900">{(batch.ordersCount || 0).toLocaleString()} đơn hàng</strong></div>
-                  <div><span className="text-gray-400">Tổng GMV gộp:</span> <strong className="font-mono text-gray-900 text-xs">{(batch.grossSales || 0).toLocaleString()}₫</strong></div>
-                </div>
-              </div>
-
-              {/* Card 2: Phí sàn & Khấu trừ */}
-              <div className="bg-white p-3.5 rounded-xl border border-slate-200/80 shadow-2xs space-y-2">
-                <div className="flex items-center gap-2 pb-1.5 border-b border-slate-100">
-                  <span className="material-symbols-outlined text-[16px] text-amber-600">account_balance</span>
-                  <h4 className="text-xs font-bold text-gray-900 uppercase tracking-wide">Khấu Trừ Sàn &amp; Nghĩa Vụ Thuế</h4>
-                </div>
-                <div className="text-[11px] space-y-1.5 text-gray-600">
-                  <div><span className="text-gray-400">Tỷ lệ phân chia:</span> <strong className="text-gray-900">{batch.shareRatio || '85% NXB / 15% Sàn'}</strong></div>
-                  <div><span className="text-gray-400">Phí hoa hồng sàn:</span> <span className="font-mono font-bold text-amber-700">-{(batch.platformFee || 0).toLocaleString()}₫</span></div>
-                  <div><span className="text-gray-400">Thuế TNCN/TNDN tạm khấu:</span> <span className="font-mono text-gray-700">-{(batch.taxWithheld || 0).toLocaleString()}₫</span></div>
-                  <div className="pt-1 border-t border-slate-100"><span className="text-gray-400">Thực nhận sau khấu trừ:</span> <strong className="font-mono text-[#00875A] text-xs block">{(batch.netPayout || 0).toLocaleString()}₫</strong></div>
-                </div>
-              </div>
-
-              {/* Card 3: Thụ hưởng & Thao tác */}
-              <div className="bg-white p-3.5 rounded-xl border border-slate-200/80 shadow-2xs space-y-2.5 flex flex-col justify-between">
-                <div>
-                  <div className="flex items-center gap-2 pb-1.5 border-b border-slate-100">
-                    <span className="material-symbols-outlined text-[16px] text-blue-600">credit_card</span>
-                    <h4 className="text-xs font-bold text-gray-900 uppercase tracking-wide">Thanh Toán &amp; Ký Duyệt</h4>
-                  </div>
-                  <div className="text-[11px] space-y-1 text-gray-600 mt-1">
-                    <div>Tài khoản ngân hàng: <span className="font-mono font-bold text-gray-800">{batch.bankAccount || 'Theo hợp đồng B2B'}</span></div>
-                    <div>Trạng thái: <span className={`font-semibold ${batch.status === 'paid' ? 'text-emerald-700' : 'text-amber-700'}`}>{batch.status === 'paid' ? 'Đã giải ngân chuyển khoản' : 'Chờ kế toán trưởng ký duyệt'}</span></div>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2 pt-2 border-t border-slate-100">
-                  <button
-                    type="button"
-                    onClick={() => showToast(`Đã xuất báo cáo đối soát chi tiết kỳ #${batch.id}`, 'success')}
-                    className="flex-1 py-1.5 px-3 rounded-lg bg-[#00875A] hover:bg-[#00734c] text-white font-bold text-xs flex items-center justify-center gap-1 transition-all cursor-pointer shadow-2xs"
-                  >
-                    <span className="material-symbols-outlined text-[14px]">download</span>
-                    <span>Xuất Báo Cáo</span>
-                  </button>
-                  {batch.status !== 'paid' && (
-                    <button
-                      type="button"
-                      onClick={() => showToast(`Đã duyệt giải ngân kỳ đối soát #${batch.id} thành công!`, 'success')}
-                      className="py-1.5 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center justify-center gap-1 transition-all cursor-pointer shadow-2xs"
-                    >
-                      <span className="material-symbols-outlined text-[14px]">check</span>
-                      <span>Ký Duyệt</span>
-                    </button>
-                  )}
-                </div>
-              </div>
-            </div>
-          )}
-          emptyTitle="Chưa Có Kỳ Đối Soát Nào"
-          emptyMessage="Không tìm thấy kỳ đối soát nào."
-          pagination={{
-            currentPage: currentPageBatches,
-            totalPages: totalPagesBatches,
-            totalItems: payoutBatches.length,
-            pageSize,
-            onPageChange: setCurrentPageBatches,
-          }}
-        />
-      )}
-
       {/* 3. EOD RUN DETAILS IN-PAGE PANEL */}
       {selectedEodRun && (
         <div
@@ -1365,8 +1158,10 @@ export function AdminFinanceView() {
         >
           <div className="flex items-center justify-between border-b border-gray-100 pb-3">
             <div>
-              <h4 className="font-bold text-base text-gray-900">Chi Tiết Phiên Đối Soát EOD</h4>
-              <p className="text-xs text-gray-500 font-mono">ID: #{selectedEodRun.id} &bull; Ngày: {(selectedEodRun as any).reconciliationDate || selectedEodRun.id}</p>
+              <h4 className="font-bold text-base text-gray-900">Chi Tiết Phiên Đối Soát Cuối Ngày</h4>
+              <p className="text-xs text-gray-500 font-mono">
+                Mã đợt: #{selectedEodRun.runNumber || selectedEodRun.id.slice(0, 8)} &bull; Ngày: {selectedEodRun.businessDate || (selectedEodRun as any).reconciliationDate || 'N/A'}
+              </p>
             </div>
             <button
               type="button"
@@ -1381,7 +1176,15 @@ export function AdminFinanceView() {
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
               <div className="p-3 bg-gray-50 rounded-xl">
                 <div className="text-gray-400 text-[10px]">Trạng Thái</div>
-                <div className="font-bold text-xs uppercase">{selectedEodRun.status}</div>
+                <div className="font-bold text-xs">
+                  {selectedEodRun.status === 'COMPLETED_PASS'
+                    ? 'Đạt chuẩn'
+                    : selectedEodRun.status === 'COMPLETED_WARNING'
+                      ? 'Có cảnh báo'
+                      : selectedEodRun.status === 'RUNNING'
+                        ? 'Đang chạy'
+                        : 'Phát hiện sai lệch'}
+                </div>
               </div>
               <div className="p-3 bg-gray-50 rounded-xl">
                 <div className="text-gray-400 text-[10px]">Thời Lượng</div>
@@ -1404,30 +1207,74 @@ export function AdminFinanceView() {
                   <span className="material-symbols-outlined text-[18px]">check_circle</span>
                   <span>Tuyệt vời! Không phát hiện bất kỳ sai lệch nào trên toàn hệ thống kế toán kép &amp; ví seller.</span>
                 </div>
-              ) : (
-                <div className="space-y-2">
-                  {selectedEodRun.discrepancies.map((disc, idx) => (
-                    <div key={idx} className="p-3 rounded-xl bg-gray-50 border border-gray-200 text-xs space-y-1">
-                      <div className="flex items-center justify-between">
-                        <span className="font-mono font-bold text-gray-900">{disc.type}</span>
-                        <span
-                          className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                            disc.severity === 'CRITICAL' || disc.severity === 'ERROR'
-                              ? 'bg-rose-100 text-rose-800'
-                              : 'bg-amber-100 text-amber-800'
-                          }`}
-                        >
-                          {disc.severity}
-                        </span>
-                      </div>
-                      <div className="text-gray-600">{disc.details}</div>
-                      <div className="text-[11px] text-gray-500 font-mono">
-                        Kỳ vọng: {disc.expected} | Thực tế: {disc.actual}
-                      </div>
+              ) : (() => {
+                const totalDisc = selectedEodRun.discrepancies.length;
+                const totalDiscPages = Math.ceil(totalDisc / discPageSize) || 1;
+                const safeDiscPage = Math.min(discPage, totalDiscPages);
+                const startIdx = (safeDiscPage - 1) * discPageSize;
+                const pageItems = selectedEodRun.discrepancies.slice(startIdx, startIdx + discPageSize);
+
+                return (
+                  <div className="space-y-3">
+                    <div className="space-y-2">
+                      {pageItems.map((disc, idx) => (
+                        <div key={startIdx + idx} className="p-3 rounded-xl bg-gray-50 border border-gray-200 text-xs space-y-1">
+                          <div className="flex items-center justify-between">
+                            <span className="font-mono font-bold text-gray-900">{disc.type}</span>
+                            <span
+                              className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${disc.severity === 'CRITICAL' || disc.severity === 'ERROR'
+                                ? 'bg-rose-100 text-rose-800'
+                                : 'bg-amber-100 text-amber-800'
+                                }`}
+                            >
+                              {disc.severity === 'CRITICAL'
+                                ? 'Nghiêm trọng'
+                                : disc.severity === 'ERROR'
+                                  ? 'Lỗi'
+                                  : disc.severity === 'WARNING'
+                                    ? 'Cảnh báo'
+                                    : 'Thông tin'}
+                            </span>
+                          </div>
+                          <div className="text-gray-600">{disc.details}</div>
+                          <div className="text-[11px] text-gray-500 font-mono">
+                            Kỳ vọng: {disc.expected} | Thực tế: {disc.actual}
+                          </div>
+                        </div>
+                      ))}
                     </div>
-                  ))}
-                </div>
-              )}
+
+                    {totalDiscPages > 1 && (
+                      <div className="flex items-center justify-between pt-2 border-t border-gray-100 text-xs">
+                        <span className="text-gray-500">
+                          Hiển thị <strong>{startIdx + 1} - {Math.min(startIdx + discPageSize, totalDisc)}</strong> / {totalDisc} mục
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={safeDiscPage <= 1}
+                            onClick={() => setDiscPage((p) => Math.max(1, p - 1))}
+                            className="px-2.5 py-1 rounded-lg border border-gray-200 text-gray-600 hover:bg-gray-50 disabled:opacity-40 cursor-pointer font-semibold"
+                          >
+                            Trang trước
+                          </button>
+                          <span className="px-2.5 py-1 rounded-lg bg-[#00875A] text-white font-bold">
+                            {safeDiscPage} / {totalDiscPages}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={safeDiscPage >= totalDiscPages}
+                            onClick={() => setDiscPage((p) => Math.min(totalDiscPages, p + 1))}
+                            className="px-2.5 py-1 rounded-lg border border-gray-200 text-gray-600 hover:bg-gray-50 disabled:opacity-40 cursor-pointer font-semibold"
+                          >
+                            Trang sau
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
           </div>
 
@@ -1447,15 +1294,13 @@ export function AdminFinanceView() {
       {selectedRequest && reviewAction && (
         <div
           ref={reviewFormRef}
-          className={`mt-6 bg-white rounded-3xl p-6 sm:p-8 shadow-sm border-2 max-w-2xl animate-in fade-in slide-in-from-top-4 duration-300 space-y-4 ${
-            reviewAction === 'APPROVE' ? 'border-[#00875A]/40' : 'border-rose-300'
-          }`}
+          className={`mt-6 bg-white rounded-3xl p-6 sm:p-8 shadow-sm border-2 max-w-2xl animate-in fade-in slide-in-from-top-4 duration-300 space-y-4 ${reviewAction === 'APPROVE' ? 'border-[#00875A]/40' : 'border-rose-300'
+            }`}
         >
           <div className="flex items-center justify-between border-b border-gray-100 pb-3">
             <div className="flex items-center gap-2.5">
-              <span className={`material-symbols-outlined text-2xl ${
-                reviewAction === 'APPROVE' ? 'text-[#00875A]' : 'text-rose-600'
-              }`}>
+              <span className={`material-symbols-outlined text-2xl ${reviewAction === 'APPROVE' ? 'text-[#00875A]' : 'text-rose-600'
+                }`}>
                 {reviewAction === 'APPROVE' ? 'verified' : 'cancel'}
               </span>
               <div>
@@ -1463,8 +1308,8 @@ export function AdminFinanceView() {
                   {reviewAction === 'APPROVE'
                     ? 'Xác Nhận Phê Duyệt Lệnh Rút Tiền'
                     : reviewAction === 'CANCEL_REFUND'
-                    ? 'Hủy Lệnh Chi Thất Bại & Hoàn Số Dư Khả Dụng'
-                    : 'Từ Chối Lệnh Rút Tiền & Hoàn Tiền'}
+                      ? 'Hủy Lệnh Chi Thất Bại & Hoàn Số Dư Khả Dụng'
+                      : 'Từ Chối Lệnh Rút Tiền & Hoàn Tiền'}
                 </h3>
                 <p className="text-xs text-gray-500">Mã lệnh: #{selectedRequest.id}</p>
               </div>
@@ -1482,8 +1327,8 @@ export function AdminFinanceView() {
             {reviewAction === 'APPROVE'
               ? 'Lệnh rút tiền sẽ được chuyển sang trạng thái APPROVED và sẵn sàng giải ngân chuyển khoản ngân hàng.'
               : reviewAction === 'CANCEL_REFUND'
-              ? 'Lệnh rút tiền thất bại sẽ chuyển sang trạng thái REJECTED và hoàn trả toàn bộ số tiền đang phong tỏa về số dư khả dụng.'
-              : 'Tiền đang đóng băng trong ví sẽ tự động được hoàn trả về số dư khả dụng của gian hàng.'}
+                ? 'Lệnh rút tiền thất bại sẽ chuyển sang trạng thái REJECTED và hoàn trả toàn bộ số tiền đang phong tỏa về số dư khả dụng.'
+                : 'Tiền đang đóng băng trong ví sẽ tự động được hoàn trả về số dư khả dụng của gian hàng.'}
           </p>
 
           <div className="p-4 rounded-2xl bg-gray-50 border border-gray-200 space-y-2 text-xs text-gray-700">
@@ -1528,9 +1373,8 @@ export function AdminFinanceView() {
                     ? 'Nhập lý do hủy lệnh chi lỗi (ví dụ: Số tài khoản thụ hưởng bị khóa, ngân hàng từ chối nhận tiền...)'
                     : 'Nhập lý do từ chối (ví dụ: Thông tin tài khoản ngân hàng không khớp hồ sơ thuế, nghi vấn gian lận...)'
                 }
-                className={`w-full p-3 rounded-xl border text-xs text-gray-800 placeholder:text-gray-400 focus:outline-none transition-all ${
-                  rejectReasonError ? 'border-rose-400 focus:border-rose-500 bg-rose-50/30' : 'border-gray-300 focus:border-rose-500'
-                }`}
+                className={`w-full p-3 rounded-xl border text-xs text-gray-800 placeholder:text-gray-400 focus:outline-none transition-all ${rejectReasonError ? 'border-rose-400 focus:border-rose-500 bg-rose-50/30' : 'border-gray-300 focus:border-rose-500'
+                  }`}
               />
               {rejectReasonError && (
                 <p className="text-xs text-rose-500 mt-1.5 flex items-center gap-1 font-medium animate-in fade-in">
@@ -1554,9 +1398,8 @@ export function AdminFinanceView() {
               type="button"
               disabled={isSubmittingReview}
               onClick={handleSubmitReview}
-              className={`px-4 py-2 rounded-xl text-white font-bold text-xs shadow-sm cursor-pointer flex items-center gap-1.5 disabled:opacity-50 ${
-                reviewAction === 'APPROVE' ? 'bg-[#00875A] hover:bg-[#00734c]' : 'bg-rose-600 hover:bg-rose-700'
-              }`}
+              className={`px-4 py-2 rounded-xl text-white font-bold text-xs shadow-sm cursor-pointer flex items-center gap-1.5 disabled:opacity-50 ${reviewAction === 'APPROVE' ? 'bg-[#00875A] hover:bg-[#00734c]' : 'bg-rose-600 hover:bg-rose-700'
+                }`}
             >
               {isSubmittingReview ? (
                 <span>Đang Xử Lý...</span>
@@ -1569,8 +1412,8 @@ export function AdminFinanceView() {
                     {reviewAction === 'APPROVE'
                       ? 'Xác Nhận Phê Duyệt'
                       : reviewAction === 'CANCEL_REFUND'
-                      ? 'Xác Nhận Hủy & Hoàn Tiền'
-                      : 'Xác Nhận Từ Chối'}
+                        ? 'Xác Nhận Hủy & Hoàn Tiền'
+                        : 'Xác Nhận Từ Chối'}
                   </span>
                 </>
               )}

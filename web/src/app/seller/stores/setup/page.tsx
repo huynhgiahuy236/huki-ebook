@@ -8,6 +8,7 @@ import { walletApi } from '@/ui/api/walletApi';
 import { useAuth } from '@/ui/context/AuthContext';
 import { useToast } from '@/ui/context/ToastContext';
 import { getUniqueBanks, VietnamBank } from '@/data/vietnam-banks';
+import { compressImageToDataUrl, sanitizeImageUrl } from '@/ui/utils/imageUtils';
 
 export default function SellerSetupStorePage() {
   const router = useRouter();
@@ -18,6 +19,7 @@ export default function SellerSetupStorePage() {
   const [stores, setStores] = useState<StoreData[]>([]);
   const [currentStore, setCurrentStore] = useState<StoreData | null>(null);
   const [loading, setLoading] = useState(true);
+  const [fetchError, setFetchError] = useState<string | null>(null);
   const [savingStep, setSavingStep] = useState(false);
   const isRedirectingRef = React.useRef(false);
 
@@ -91,9 +93,12 @@ export default function SellerSetupStorePage() {
 
         // Kiểm tra nếu đã hoàn tất setup Onboarding trước đó -> chuyển thẳng vào Dashboard (chỉ hiển thị 1 lần)
         if (typeof window !== 'undefined' && b.id) {
-          const isCompleted = localStorage.getItem(`huki_store_setup_completed_${b.id}`);
+          const isCompleted = localStorage.getItem(`huki_store_setup_completed_${b.id}`) || localStorage.getItem('huki_store_setup_completed_');
           if (isCompleted === 'true') {
-            router.replace('/seller/dashboard');
+            if (!isRedirectingRef.current) {
+              isRedirectingRef.current = true;
+              router.replace('/seller/dashboard');
+            }
             return;
           }
         }
@@ -120,8 +125,8 @@ export default function SellerSetupStorePage() {
               setStoreForm({
                 name: primaryStore.name || b.name || '',
                 description: primaryStore.description || '',
-                logo: primaryStore.logo || '',
-                banner: primaryStore.banner || '',
+                logo: sanitizeImageUrl(primaryStore.logo) || '',
+                banner: sanitizeImageUrl(primaryStore.banner) || '',
               });
 
               // Check security PIN status
@@ -137,17 +142,27 @@ export default function SellerSetupStorePage() {
               setStoreForm({
                 name: b.stores?.[0]?.name || b.name || '',
                 description: b.stores?.[0]?.description || '',
-                logo: b.stores?.[0]?.logo || '',
-                banner: b.stores?.[0]?.banner || '',
+                logo: sanitizeImageUrl(b.stores?.[0]?.logo) || '',
+                banner: sanitizeImageUrl(b.stores?.[0]?.banner) || '',
               });
             }
           }
         }
       } else {
-        router.replace('/seller/register');
+        // Nếu lỗi 404 hoặc thực sự chưa có business thì mới về register
+        if ((bizRes as any)?.statusCode === 404 || (!bizRes.data && user?.role !== 'BUSINESS')) {
+          if (!isRedirectingRef.current) {
+            isRedirectingRef.current = true;
+            router.replace('/seller/register');
+          }
+        } else {
+          // Lỗi máy chủ (502, 500...) -> KHÔNG ĐƯỢC redirect sang register vì layout sẽ đá ngược lại gây ping-pong loop!
+          setFetchError((bizRes as any)?.message || (bizRes as any)?.error || 'Không thể kết nối đến máy chủ Doanh Nghiệp (502/500). Vui lòng thử lại sau.');
+        }
       }
-    } catch (err) {
+    } catch (err: any) {
       console.error('Error loading setup data:', err);
+      setFetchError(err?.message || 'Có lỗi xảy ra khi tải thông tin gian hàng.');
     } finally {
       setLoading(false);
     }
@@ -205,6 +220,12 @@ export default function SellerSetupStorePage() {
   };
 
   const validateStep3 = () => {
+    // Nếu gian hàng đã có PIN và để trống cả 2 ô -> xem như giữ nguyên PIN hiện tại
+    if (hasPinConfigured && !pinForm.pin && !pinForm.confirmPin) {
+      setPinErrors({});
+      return true;
+    }
+
     const errors: Record<string, string> = {};
     if (!pinForm.pin) {
       errors.pin = 'Vui lòng nhập Mã PIN rút tiền (6 chữ số).';
@@ -310,16 +331,25 @@ export default function SellerSetupStorePage() {
 
   // Step 3: Save PIN
   const handleSaveStep3 = async () => {
+    // Nếu gian hàng đã có mã PIN và người dùng không nhập mã PIN mới -> Giữ nguyên mã PIN và tiếp tục
+    if (hasPinConfigured && !pinForm.pin && !pinForm.confirmPin) {
+      showToast('Đã giữ nguyên Mã PIN bảo mật hiện tại!', 'success');
+      setCurrentStep(4);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+
     if (!validateStep3()) return;
 
     setSavingStep(true);
     try {
       const storeId = currentStore?.id || stores[0]?.id;
       if (storeId) {
-        const res = await walletApi.setupPin(storeId, pinForm.pin);
+        // Truyền allowUpdate: true để cho phép đổi/cập nhật đè mã PIN mới ngay tại giao diện thiết lập gian hàng
+        const res = await walletApi.setupPin(storeId, pinForm.pin, true);
         if (res.success || res.data) {
           setHasPinConfigured(true);
-          showToast('Thiết lập Mã PIN 6 số an toàn thành công!', 'success');
+          showToast(hasPinConfigured ? 'Cập nhật Mã PIN 6 số an toàn thành công!' : 'Thiết lập Mã PIN 6 số an toàn thành công!', 'success');
           setCurrentStep(4);
           window.scrollTo({ top: 0, behavior: 'smooth' });
         } else {
@@ -375,14 +405,36 @@ export default function SellerSetupStorePage() {
     );
   }
 
+  if (fetchError && !business) {
+    return (
+      <div className="min-h-[70vh] flex flex-col items-center justify-center gap-4 p-6 text-center select-none">
+        <div className="w-16 h-16 rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-600 mb-1 shadow-sm">
+          <span className="material-symbols-outlined text-3xl">cloud_off</span>
+        </div>
+        <h2 className="text-lg font-bold text-slate-900">Máy chủ Doanh Nghiệp tạm thời không phản hồi</h2>
+        <p className="text-sm text-slate-600 max-w-md">{fetchError}</p>
+        <button
+          type="button"
+          onClick={() => {
+            setLoading(true);
+            setFetchError(null);
+            loadData();
+          }}
+          className="mt-2 px-6 py-2.5 rounded-xl bg-[#003B2B] text-white text-sm font-semibold hover:bg-[#002a1f] transition-all cursor-pointer shadow-sm active:scale-95"
+        >
+          Thử kết nối lại
+        </button>
+      </div>
+    );
+  }
+
   return (
     <main id="main-content" tabIndex={-1} className="min-h-screen bg-[#FAF8F5] text-slate-900 py-8 antialiased">
       <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
         
         {/* Top Header Banner */}
         <div className="bg-emerald-900 text-white rounded-3xl p-6 sm:p-8 mb-8 shadow-sm relative overflow-hidden">
-          <div className="absolute top-0 right-0 -mt-10 -mr-10 w-48 h-48 rounded-full bg-emerald-700/20 blur-2xl pointer-events-none"></div>
-          <div className="relative z-10 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                    <div className="relative z-10 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
             <div className="space-y-1.5">
               <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-800/80 text-emerald-200 text-xs font-semibold border border-emerald-700">
                 <span className="material-symbols-outlined text-sm text-emerald-400">verified</span>
@@ -535,11 +587,16 @@ export default function SellerSetupStorePage() {
                               type="file"
                               accept="image/*"
                               className="hidden"
-                              onChange={(e) => {
+                              onChange={async (e) => {
                                 const file = e.target.files?.[0];
                                 if (file) {
-                                  setStoreForm({ ...storeForm, logo: URL.createObjectURL(file) });
-                                  showToast('Đã chọn logo gian hàng!', 'success');
+                                  try {
+                                    const compressed = await compressImageToDataUrl(file, 400, 400, 0.85);
+                                    setStoreForm((prev) => ({ ...prev, logo: compressed }));
+                                    showToast('Đã tải & tối ưu logo gian hàng!', 'success');
+                                  } catch {
+                                    showToast('Không thể đọc tệp ảnh logo. Vui lòng thử ảnh khác.', 'error');
+                                  }
                                 }
                               }}
                             />
@@ -584,11 +641,16 @@ export default function SellerSetupStorePage() {
                               type="file"
                               accept="image/*"
                               className="hidden"
-                              onChange={(e) => {
+                              onChange={async (e) => {
                                 const file = e.target.files?.[0];
                                 if (file) {
-                                  setStoreForm({ ...storeForm, banner: URL.createObjectURL(file) });
-                                  showToast('Đã chọn banner gian hàng!', 'success');
+                                  try {
+                                    const compressed = await compressImageToDataUrl(file, 1200, 400, 0.85);
+                                    setStoreForm((prev) => ({ ...prev, banner: compressed }));
+                                    showToast('Đã tải & tối ưu banner gian hàng!', 'success');
+                                  } catch {
+                                    showToast('Không thể đọc tệp ảnh banner. Vui lòng thử ảnh khác.', 'error');
+                                  }
                                 }
                               }}
                             />
@@ -946,7 +1008,7 @@ export default function SellerSetupStorePage() {
                       <span>Đang lưu...</span>
                     </>
                   ) : (
-                    <span>{hasPinConfigured && !wantsToChangePin ? 'Giữ nguyên Mã PIN & Tiếp tục →' : hasPinConfigured ? 'Cập nhật Mã PIN & Tiếp tục →' : 'Lưu & Xem lại Tổng quan →'}</span>
+                    <span>{hasPinConfigured && !pinForm.pin ? 'Giữ nguyên Mã PIN & Tiếp tục →' : hasPinConfigured ? 'Cập nhật Mã PIN & Tiếp tục →' : 'Lưu & Xem lại Tổng quan →'}</span>
                   )}
                 </button>
               </div>

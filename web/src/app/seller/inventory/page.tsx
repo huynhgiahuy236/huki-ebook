@@ -240,15 +240,29 @@ export default function SellerInventoryPage() {
     fetchInventory();
   }, [fetchInventory]);
 
-  // Shopee-style: Tự động quét tồn kho server ngầm mỗi 3.5 giây để đồng bộ liên thiết bị
+  // Shopee-style: Tự động quét tồn kho server ngầm mỗi 30 giây để đồng bộ liên thiết bị
   useEffect(() => {
     const pollTimer = setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
         fetchInventory(true);
       }
-    }, 3500);
+    }, 30000);
 
-    return () => clearInterval(pollTimer);
+    const handleVisibilityChange = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        fetchInventory(true);
+      }
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+    }
+
+    return () => {
+      clearInterval(pollTimer);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
+      }
+    };
   }, [fetchInventory]);
 
   // Listen to order lifecycle changes to keep inventory synced with backend
@@ -516,9 +530,12 @@ export default function SellerInventoryPage() {
         const payload = (res.data as any)?.data || (res.data as any)?.items || res.data || [];
         const logList = Array.isArray(payload) ? payload : (Array.isArray(payload?.data) ? payload.data : []);
         const meta = (res.data as any)?.meta || (res as any).meta || {};
+        const total = meta.total ?? (res.data as any)?.total ?? (res as any)?.total ?? logList.length;
+        const limit = meta.limit ?? 8;
+        const computedTotalPages = meta.totalPages || Math.ceil(total / limit) || 1;
         setLogs(Array.isArray(logList) ? logList : []);
         setLogPage(meta.page || pageNum);
-        setLogTotalPages(meta.totalPages || 1);
+        setLogTotalPages(computedTotalPages);
       }
     } catch (err) {
       console.error('Failed to load inventory logs', err);
@@ -656,29 +673,29 @@ export default function SellerInventoryPage() {
       {
         key: 'actions',
         title: 'Thao Tác',
-        width: 220,
+        width: 255,
         align: 'right',
         render: (_val, book) => (
-          <div className="flex items-center justify-end gap-1.5 flex-wrap">
+          <div className="flex items-center justify-end gap-1.5 flex-nowrap whitespace-nowrap">
             <SellerActionButton
               type="button"
               variant="primary"
               size="sm"
-              icon="add_box"
+              icon="add"
               label="Nhập"
               onClick={() => handleOpenAdjust(book, 'ADD')}
             />
             <SellerActionButton
               type="button"
-              variant="secondary"
+              variant="neutral"
               size="sm"
-              icon="remove_circle_outline"
+              icon="remove"
               label="Xuất"
               onClick={() => handleOpenAdjust(book, 'SUBTRACT')}
             />
             <SellerActionButton
               type="button"
-              variant="ghost"
+              variant="neutral"
               size="sm"
               icon="history"
               label="Lịch sử"

@@ -20,6 +20,9 @@ describe('route-classification', () => {
       expect(classifyRoute('GET', '/health')).toBe('PUBLIC');
       expect(classifyRoute('GET', '/api/openapi.json')).toBe('PUBLIC');
       expect(classifyRoute('GET', '/api/docs')).toBe('PUBLIC');
+      expect(classifyRoute('GET', '/socket.io')).toBe('PUBLIC');
+      expect(classifyRoute('POST', '/api/v1/events/batch')).toBe('PUBLIC');
+      expect(classifyRoute('POST', '/api/v1/analytics/events/batch')).toBe('PUBLIC');
     });
 
     it('classifies public auth endpoints as PUBLIC', () => {
@@ -29,6 +32,7 @@ describe('route-classification', () => {
       expect(classifyRoute('POST', '/api/v1/auth/forgot-password')).toBe('PUBLIC');
       expect(classifyRoute('POST', '/api/v1/auth/reset-password')).toBe('PUBLIC');
       expect(classifyRoute('GET', '/api/v1/auth/verify-email?token=xyz')).toBe('PUBLIC');
+      expect(classifyRoute('POST', '/api/v1/auth/resend-verification')).toBe('PUBLIC');
       expect(classifyRoute('GET', '/api/v1/auth/google')).toBe('PUBLIC');
     });
 
@@ -53,6 +57,13 @@ describe('route-classification', () => {
       expect(classifyRoute('GET', '/api/v1/businesses/admin/all')).toBe('ADMIN');
       expect(classifyRoute('GET', '/api/v1/stores/admin/all')).toBe('ADMIN');
       expect(classifyRoute('GET', '/api/v1/users/admin/list')).toBe('ADMIN');
+      expect(classifyRoute('POST', '/api/v1/system/maintenance')).toBe('ADMIN');
+      expect(classifyRoute('POST', '/api/v1/system-maintenance')).toBe('ADMIN');
+      expect(classifyRoute('POST', '/api/v1/maintenance')).toBe('ADMIN');
+      expect(classifyRoute('GET', '/api/v1/maintenance')).toBe('PUBLIC');
+      expect(classifyRoute('GET', '/api/v1/wallet/admin/transactions')).toBe('ADMIN');
+      expect(classifyRoute('POST', '/api/v1/payout/admin/process')).toBe('ADMIN');
+      expect(classifyRoute('POST', '/api/v1/sanctions')).toBe('ADMIN');
     });
 
     it('classifies seller endpoints as SELLER', () => {

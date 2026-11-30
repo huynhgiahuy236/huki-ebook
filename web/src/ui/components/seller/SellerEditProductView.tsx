@@ -1,13 +1,17 @@
 "use client";
 
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import Link from 'next/link';
 import { useRouter, useParams } from 'next/navigation';
 import { useToast } from '@/ui/context/ToastContext';
 import { useAuth } from '@/ui/context/AuthContext';
 import { catalogApi, CategoryData, BookFormat, CatalogEntity, BookData } from '@/ui/api/catalogApi';
+import { memberApi } from '@/ui/api/memberApi';
+import { realtimeSyncBus } from '@/ui/utils/realtimeSyncBus';
+import SecurityPinModal from '@/ui/components/common/SecurityPinModal';
 import { affiliateApi } from '@/lib/affiliate/affiliateApi';
 import { can, PERMISSIONS, PermissionKey } from '@/ui/utils/permissions';
+import { validateBookPricing } from '@/ui/utils/bookPricingValidation';
 
 export interface SellerEditProductViewProps {
   productId?: string;
@@ -29,15 +33,27 @@ export default function SellerEditProductView({ productId: propProductId }: Sell
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [activeSection, setActiveSection] = useState('sec-basic');
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const initialSnapshotRef = useRef<Record<string, any> | null>(null);
+  const [pinModalConfig, setPinModalConfig] = useState<{
+    isOpen: boolean;
+    actionName: string;
+    description: string;
+    onSuccess: (pin: string) => Promise<void> | void;
+  }>({
+    isOpen: false,
+    actionName: '',
+    description: '',
+    onSuccess: () => {},
+  });
 
   const [categories, setCategories] = useState<CategoryData[]>([]);
   const [authors, setAuthors] = useState<CatalogEntity[]>([]);
   const [publishers, setPublishers] = useState<CatalogEntity[]>([]);
+  const [issuingCompanies, setIssuingCompanies] = useState<CatalogEntity[]>([]);
 
   // Modes
   const [categoryMode, setCategoryMode] = useState<'EXISTING' | 'CUSTOM'>('EXISTING');
   const [authorMode, setAuthorMode] = useState<'EXISTING' | 'CUSTOM'>('EXISTING');
-  const [publisherMode, setPublisherMode] = useState<'SELF' | 'PARTNER'>('SELF');
   const [serpDevice, setSerpDevice] = useState<'mobile' | 'desktop'>('mobile');
 
   // Form State
@@ -47,6 +63,7 @@ export default function SellerEditProductView({ productId: propProductId }: Sell
     description: '',
     language: 'Tiếng Việt',
     isbn: '',
+    publishingLicenseNumber: '',
     edition: '',
     pages: '',
     sku: '',
@@ -57,12 +74,15 @@ export default function SellerEditProductView({ productId: propProductId }: Sell
     authorId: '',
     customAuthorName: '',
     authorName: '',
+    translatorName: '',
     publisherId: '',
+    issuingCompanyId: '',
     customPublisherName: '',
-    publisherName: currentBizName,
+    publisherName: '',
     coverUrl: '',
     price: '',
     originalPrice: '',
+    physicalPrice: '',
     ebookPrice: '',
     comboPrice: '',
     stock: '',
@@ -79,9 +99,11 @@ export default function SellerEditProductView({ productId: propProductId }: Sell
   const [tags, setTags] = useState<string[]>([]);
   const [newTag, setNewTag] = useState('');
 
-  // Local File Upload for Cover Image
+  // Local File Upload for Cover Image & Ebook PDF
   const coverFileInputRef = React.useRef<HTMLInputElement>(null);
   const [coverFileInfo, setCoverFileInfo] = useState<{ name: string; size: string } | null>(null);
+  const [existingPdfAvailable, setExistingPdfAvailable] = useState<boolean>(false);
+  const [newEbookFile, setNewEbookFile] = useState<File | null>(null);
 
   const handleCoverImageUpload = (file: File) => {
     if (!file.type.startsWith('image/')) {
@@ -129,15 +151,17 @@ export default function SellerEditProductView({ productId: propProductId }: Sell
     let isMounted = true;
     const loadMasterData = async () => {
       try {
-        const [catRes, authRes, pubRes] = await Promise.all([
+        const [catRes, authRes, pubRes, issuingRes] = await Promise.all([
           catalogApi.getCategories(),
           catalogApi.getAuthors(),
           catalogApi.getPublishers(),
+          catalogApi.getIssuingCompanies(),
         ]);
         if (isMounted) {
           if (catRes.success && Array.isArray(catRes.data)) setCategories(catRes.data);
           if (authRes.success && Array.isArray(authRes.data)) setAuthors(authRes.data);
           if (pubRes.success && Array.isArray(pubRes.data)) setPublishers(pubRes.data);
+          if (issuingRes.success && Array.isArray(issuingRes.data)) setIssuingCompanies(issuingRes.data);
         }
       } catch (err) {
         console.warn('Could not load master data:', err);
@@ -257,6 +281,39 @@ export default function SellerEditProductView({ productId: propProductId }: Sell
         book = KNOWN_BOOKS[bookId] || Object.values(KNOWN_BOOKS).find(b => b.id === bookId || (bookId && b.title.toLowerCase().includes(bookId.toLowerCase())));
       }
 
+      let currentCategories = categories;
+      let currentAuthors = authors;
+      let currentPublishers = publishers;
+      let currentIssuingCompanies = issuingCompanies;
+
+      // Ensure master data is available before mapping book metadata
+      if (currentCategories.length === 0 || currentAuthors.length === 0 || currentPublishers.length === 0 || currentIssuingCompanies.length === 0) {
+        try {
+          const [catRes, authRes, pubRes, issuingRes] = await Promise.all([
+            catalogApi.getCategories(),
+            catalogApi.getAuthors(),
+            catalogApi.getPublishers(),
+            catalogApi.getIssuingCompanies(),
+          ]);
+          if (catRes.success && Array.isArray(catRes.data)) {
+            currentCategories = catRes.data;
+            setCategories(catRes.data);
+          }
+          if (authRes.success && Array.isArray(authRes.data)) {
+            currentAuthors = authRes.data;
+            setAuthors(authRes.data);
+          }
+          if (pubRes.success && Array.isArray(pubRes.data)) {
+            currentPublishers = pubRes.data;
+            setPublishers(pubRes.data);
+          }
+          if (issuingRes.success && Array.isArray(issuingRes.data)) {
+            currentIssuingCompanies = issuingRes.data;
+            setIssuingCompanies(issuingRes.data);
+          }
+        } catch {}
+      }
+
       if (book) {
         const fmt = (book.format as BookFormat) || 'PHYSICAL';
 
@@ -266,7 +323,7 @@ export default function SellerEditProductView({ productId: propProductId }: Sell
         let authorIdVal = book.authorId || (typeof rawAuthor === 'object' ? rawAuthor?.id : '') || '';
 
         // Match in authors list
-        const matchedAuthor = authors.find(a => (authorIdVal && a.id === authorIdVal) || a.name.toLowerCase() === authorNameStr.toLowerCase());
+        const matchedAuthor = currentAuthors.find(a => (authorIdVal && a.id === authorIdVal) || a.name.toLowerCase() === authorNameStr.toLowerCase());
         if (matchedAuthor) {
           authorIdVal = matchedAuthor.id;
         } else if (authorNameStr) {
@@ -281,7 +338,7 @@ export default function SellerEditProductView({ productId: propProductId }: Sell
         let categoryIdVal = book.categoryId || (typeof rawCategory === 'object' ? rawCategory?.id : '') || '';
 
         // Match in categories list
-        const matchedCategory = categories.find(c => (categoryIdVal && c.id === categoryIdVal) || c.name.toLowerCase() === categoryNameStr.toLowerCase());
+        const matchedCategory = currentCategories.find(c => (categoryIdVal && c.id === categoryIdVal) || c.name.toLowerCase() === categoryNameStr.toLowerCase());
         if (matchedCategory) {
           categoryIdVal = matchedCategory.id;
         } else if (categoryNameStr) {
@@ -290,53 +347,139 @@ export default function SellerEditProductView({ productId: propProductId }: Sell
           setCategories(prev => prev.some(c => c.id === generatedCatId || c.name.toLowerCase() === categoryNameStr.toLowerCase()) ? prev : [...prev, { id: generatedCatId, name: categoryNameStr, slug: 'danh-muc-sach' }]);
         }
 
-        // 3. Publisher Resolution
+        // 3. Publisher, Issuing Company & Translator Resolution
         const rawPublisher = book.publisher;
-        const publisherNameStr = (typeof rawPublisher === 'string' ? rawPublisher : rawPublisher?.name || book.publisherName || '').trim() || (book.title?.includes('Đắc Nhân Tâm') ? 'NXB Tổng Hợp TP.HCM' : (currentBizName || 'HUKI EBOOK'));
+        const publisherNameStr = (typeof rawPublisher === 'string' ? rawPublisher : rawPublisher?.name || book.publisherName || '').trim() || (book.title?.includes('Đắc Nhân Tâm') ? 'NXB Tổng hợp TP.HCM' : '');
         let publisherIdVal = book.publisherId || (typeof rawPublisher === 'object' ? rawPublisher?.id : '') || '';
 
-        const matchedPublisher = publishers.find(p => (publisherIdVal && p.id === publisherIdVal) || p.name.toLowerCase() === publisherNameStr.toLowerCase());
+        const matchedPublisher = currentPublishers.find(p => (publisherIdVal && p.id === publisherIdVal) || (publisherNameStr && p.name.toLowerCase() === publisherNameStr.toLowerCase()));
         if (matchedPublisher) {
           publisherIdVal = matchedPublisher.id;
-          setPublisherMode('PARTNER');
-        } else if (publisherNameStr && publisherNameStr.toLowerCase() === currentBizName.toLowerCase()) {
-          setPublisherMode('SELF');
         } else if (publisherNameStr) {
           const generatedPubId = publisherIdVal || `pub-${Date.now()}`;
           publisherIdVal = generatedPubId;
           setPublishers(prev => prev.some(p => p.id === generatedPubId || p.name.toLowerCase() === publisherNameStr.toLowerCase()) ? prev : [...prev, { id: generatedPubId, name: publisherNameStr }]);
-          setPublisherMode('PARTNER');
         }
 
+        const rawIssuing = book.issuingCompany;
+        const issuingNameStr = (typeof rawIssuing === 'string' ? rawIssuing : rawIssuing?.name || '').trim();
+        let issuingIdVal = book.issuingCompanyId || (typeof rawIssuing === 'object' ? rawIssuing?.id : '') || '';
+        const matchedIssuing = currentIssuingCompanies.find(c => (issuingIdVal && c.id === issuingIdVal) || (issuingNameStr && c.name.toLowerCase() === issuingNameStr.toLowerCase()));
+        if (matchedIssuing) {
+          issuingIdVal = matchedIssuing.id;
+        }
+
+        const rawTranslator = book.translator;
+        const translatorNameStr = (typeof rawTranslator === 'string' ? rawTranslator : rawTranslator?.name || '').trim();
+
         // 4. Dimensions & Page Count
-        const dimStr = book.physicalDetails?.dimensions || '';
-        const dimParts = dimStr.split('x').map((s: string) => s.trim());
-        const lengthVal = book.physicalDetails?.length != null ? String(book.physicalDetails.length) : (dimParts[0] || '20.5');
-        const widthVal = book.physicalDetails?.width != null ? String(book.physicalDetails.width) : (dimParts[1] || '14.5');
-        const heightVal = book.physicalDetails?.height != null ? String(book.physicalDetails.height) : (dimParts[2] || '2.0');
+        let lengthVal = '20.5';
+        let widthVal = '14.5';
+        let heightVal = '2.0';
+        let parsedPricePaper: number | undefined = undefined;
+        let parsedPriceEbook: number | undefined = undefined;
+        let parsedPriceCombo: number | undefined = undefined;
+
+        const rawDim = book.physicalDetails?.dimensions || '';
+        if (rawDim) {
+          try {
+            const parsed = typeof rawDim === 'string' ? JSON.parse(rawDim) : rawDim;
+            if (parsed && typeof parsed === 'object') {
+              if (parsed.pricePaper !== undefined) parsedPricePaper = Number(parsed.pricePaper);
+              if (parsed.priceEbook !== undefined) parsedPriceEbook = Number(parsed.priceEbook);
+              if (parsed.priceCombo !== undefined) parsedPriceCombo = Number(parsed.priceCombo);
+              if (parsed.dimensions && typeof parsed.dimensions === 'string') {
+                const parts = parsed.dimensions.split('x').map((s: string) => s.trim());
+                if (parts[0]) lengthVal = parts[0];
+                if (parts[1]) widthVal = parts[1];
+                if (parts[2]) heightVal = parts[2];
+              }
+            } else if (typeof rawDim === 'string') {
+              const parts = rawDim.split('x').map((s: string) => s.trim());
+              if (parts[0]) lengthVal = parts[0];
+              if (parts[1]) widthVal = parts[1];
+              if (parts[2]) heightVal = parts[2];
+            }
+          } catch {
+            const parts = String(rawDim).split('x').map((s: string) => s.trim());
+            if (parts[0]) lengthVal = parts[0];
+            if (parts[1]) widthVal = parts[1];
+            if (parts[2]) heightVal = parts[2];
+          }
+        }
+        if (book.physicalDetails?.length != null) lengthVal = String(book.physicalDetails.length);
+        if (book.physicalDetails?.width != null) widthVal = String(book.physicalDetails.width);
+        if (book.physicalDetails?.height != null) heightVal = String(book.physicalDetails.height);
         const pageCountVal = book.physicalDetails?.pageCount != null ? String(book.physicalDetails.pageCount) : (book.pageCount != null ? String(book.pageCount) : (book.pages ? String(book.pages) : '320'));
 
         // 5. Teaser & Description
-        const descVal = book.description || 'Đắc Nhân Tâm là cuốn sách đầu tiên và hay nhất của mọi thời đại về nghệ thuật đối nhân xử thế, đem lại thành công và hạnh phúc cho hàng triệu độc giả trên toàn thế giới.';
+        const descVal = book.description || '';
         const teaserVal = book.teaser || (descVal.length > 140 ? descVal.slice(0, 140) + '...' : descVal);
 
-        // 6. Tags
-        const tagsVal = Array.isArray(book.tags) && book.tags.length > 0 ? book.tags : ['DacNhanTam', 'KyNangSong', 'PhatTrienBanThan', 'SachKinhDien'];
-        setTags(tagsVal);
+        // 6. Tags: Extract from book if present, or generate sensible clean tags based on book title/category
+        let tagsVal: string[] = [];
+        if (Array.isArray(book.tags) && book.tags.length > 0) {
+          tagsVal = book.tags;
+        } else if (book.title) {
+          tagsVal = book.title
+            .replace(/[^\p{L}\p{N}\s]/gu, '')
+            .split(/\s+/)
+            .filter((w: string) => w.length > 2)
+            .slice(0, 4)
+            .map((w: string) => w.charAt(0).toUpperCase() + w.slice(1));
+        }
+        setTags(tagsVal.length > 0 ? tagsVal : ['SachHay', 'TriThuc']);
 
-        // 7. Pricing
-        const basePrice = book.price ? String(book.price) : '98000';
-        const origPrice = book.originalPrice ? String(book.originalPrice) : String(Math.round(Number(basePrice) * 1.25));
-        const ebPrice = book.ebookPrice ? String(book.ebookPrice) : String(Math.round(Number(basePrice) * 0.7));
-        const cbPrice = book.comboPrice ? String(book.comboPrice) : String(Math.round(Number(basePrice) * 1.15));
+        // 7. Pricing Resolution (Preserve SSOT and handle all formats)
+        const basePrice = book.price != null ? String(book.price) : '';
+        const origPrice = book.originalPrice != null
+          ? String(book.originalPrice)
+          : (basePrice ? String(Math.round(Number(basePrice) * 1.25)) : '');
+        const physPrice = book.pricePaper != null
+          ? String(book.pricePaper)
+          : (parsedPricePaper != null
+            ? String(parsedPricePaper)
+            : ((book as any).physicalPrice != null
+              ? String((book as any).physicalPrice)
+              : basePrice));
+        const ebPrice = book.priceEbook != null
+          ? String(book.priceEbook)
+          : (parsedPriceEbook != null
+            ? String(parsedPriceEbook)
+            : ((book as any).ebookPrice != null
+              ? String((book as any).ebookPrice)
+              : (basePrice ? String(Math.round(Number(basePrice) * 0.7)) : '')));
+        const cbPrice = book.priceCombo != null
+          ? String(book.priceCombo)
+          : (parsedPriceCombo != null
+            ? String(parsedPriceCombo)
+            : ((book as any).comboPrice != null
+              ? String((book as any).comboPrice)
+              : basePrice));
+
+        const stockVal = book.physicalDetails?.stock != null ? String(book.physicalDetails.stock) : (book.stock != null ? String(book.stock) : '0');
+        initialSnapshotRef.current = {
+          title: book.title || '',
+          description: descVal,
+          status: (book.status as any) || 'PUBLISHED',
+          format: fmt,
+          price: basePrice ? Number(basePrice) : 0,
+          originalPrice: origPrice ? Number(origPrice) : undefined,
+          pricePaper: physPrice ? Number(physPrice) : undefined,
+          priceEbook: ebPrice ? Number(ebPrice) : undefined,
+          priceCombo: cbPrice ? Number(cbPrice) : undefined,
+          stock: Number(stockVal || 0),
+          isbn: book.isbn || '',
+        };
 
         setForm({
-          title: book.title || 'Đắc Nhân Tâm - How to Win Friends and Influence People',
+          title: book.title || '',
           teaser: teaserVal,
           description: descVal,
           language: book.language || 'Tiếng Việt',
-          isbn: book.isbn || '978-604-58-1234-5',
-          edition: book.edition || 'Tái bản đặc biệt 2026',
+          isbn: book.isbn || '',
+          publishingLicenseNumber: book.publishingLicenseNumber || '',
+          edition: book.edition || 'Tái bản lần 1',
           pages: pageCountVal,
           sku: book.sku || `HUKI-${(book.id || 'BOOK').slice(0, 8).toUpperCase()}`,
           format: fmt,
@@ -346,15 +489,18 @@ export default function SellerEditProductView({ productId: propProductId }: Sell
           authorId: authorIdVal,
           customAuthorName: authorNameStr,
           authorName: authorNameStr,
+          translatorName: translatorNameStr,
           publisherId: publisherIdVal,
+          issuingCompanyId: issuingIdVal,
           customPublisherName: publisherNameStr,
           publisherName: publisherNameStr,
-          coverUrl: book.coverUrl || book.coverImage || book.cover || 'https://images.unsplash.com/photo-1512820790803-83ca734da794?w=400&q=80',
+          coverUrl: book.coverUrl || book.coverImage || book.cover || '',
           price: basePrice,
           originalPrice: origPrice,
+          physicalPrice: physPrice,
           ebookPrice: ebPrice,
           comboPrice: cbPrice,
-          stock: book.physicalDetails?.stock != null ? String(book.physicalDetails.stock) : (book.stock != null ? String(book.stock) : '150'),
+          stock: book.physicalDetails?.stock != null ? String(book.physicalDetails.stock) : (book.stock != null ? String(book.stock) : '0'),
           weight: book.physicalDetails?.weight != null ? String(book.physicalDetails.weight) : (book.weight != null ? String(book.weight) : '350'),
           length: lengthVal,
           width: widthVal,
@@ -367,6 +513,7 @@ export default function SellerEditProductView({ productId: propProductId }: Sell
 
         setAuthorMode('EXISTING');
         setCategoryMode('EXISTING');
+        setExistingPdfAvailable(Boolean(book.hasPdf || book.hasSourceFile || book.digitalDetails?.hasSourceFile));
       } else {
         showToast?.('Không tìm thấy thông tin sản phẩm sách này.', 'error');
       }
@@ -428,12 +575,47 @@ export default function SellerEditProductView({ productId: propProductId }: Sell
     };
   }, [form.title, form.description, form.coverUrl, form.isbn, tags]);
 
+  // Combo Savings Helper (Hiển thị % ưu đãi khi mua trọn gói Combo)
+  const comboSavings = useMemo(() => {
+    const phys = Number(form.physicalPrice) || 0;
+    const eb = Number(form.ebookPrice) || 0;
+    const combo = Number(form.comboPrice || form.price) || 0;
+    if (form.format === 'BOTH' && phys > 0 && eb > 0 && combo > 0) {
+      const sum = phys + eb;
+      const saved = sum - combo;
+      const percent = Math.round((saved / sum) * 100);
+      return { sum, saved, percent, isDiscounted: saved > 0, isOverpriced: saved < 0 };
+    }
+    return null;
+  }, [form.physicalPrice, form.ebookPrice, form.comboPrice, form.price, form.format]);
+
+  // Cash Flow Breakdown Helper (Dự toán dòng tiền thực nhận ví người bán)
+  const cashFlowPreview = useMemo(() => {
+    let sellingPrice = Number(form.price) || 0;
+    if (form.format === 'BOTH' && form.comboPrice) {
+      sellingPrice = Number(form.comboPrice);
+    } else if (form.format === 'PHYSICAL' && form.physicalPrice) {
+      sellingPrice = Number(form.physicalPrice);
+    } else if (form.format === 'DIGITAL' && form.ebookPrice) {
+      sellingPrice = Number(form.ebookPrice);
+    }
+    const feeRate = 0.05; // 5% phí sàn cố định HUKI
+    const platformFee = Math.round(sellingPrice * feeRate);
+    const sellerNet = Math.max(0, sellingPrice - platformFee);
+    return {
+      sellingPrice,
+      platformFee,
+      sellerNet,
+      platformFeeRatePercent: 5,
+    };
+  }, [form.price, form.comboPrice, form.physicalPrice, form.ebookPrice, form.format]);
+
   // Section Error Helpers
   const sectionErrors = useMemo(() => ({
-    basic: Boolean(errors.title || errors.description),
+    basic: Boolean(errors.title || errors.description || errors.pages),
     taxonomy: Boolean(errors.categoryId || errors.customCategoryName || errors.authorId || errors.customAuthorName || errors.publisherId),
     media: Boolean(errors.coverUrl),
-    pricing: Boolean(errors.price),
+    pricing: Boolean(errors.price || errors.physicalPrice || errors.ebookPrice || errors.comboPrice),
     inventory: Boolean(errors.stock || errors.weight),
   }), [errors]);
 
@@ -464,13 +646,33 @@ export default function SellerEditProductView({ productId: propProductId }: Sell
       newErrors.customAuthorName = 'Vui lòng nhập tên tác giả mới.';
     }
 
+    if (!form.publisherId) {
+      newErrors.publisherId = 'Vui lòng chọn Nhà xuất bản (cơ quan cấp phép) từ danh sách chuẩn.';
+    }
+
+    const rawPages = String(form.pages || '').trim();
+    if (rawPages && (!/^\d+$/.test(rawPages) || Number(rawPages) <= 0)) {
+      newErrors.pages = 'Số trang bắt buộc phải là số nguyên dương (Integer > 0).';
+    }
+
     if (form.coverUrl && !form.coverUrl.startsWith('data:') && !form.coverUrl.startsWith('blob:') && !form.coverUrl.startsWith('http://') && !form.coverUrl.startsWith('https://') && !form.coverUrl.startsWith('/')) {
       newErrors.coverUrl = 'Định dạng ảnh không hợp lệ (hỗ trợ tệp tải từ máy hoặc HTTPS).';
     }
 
-    const priceNum = Number(form.price || form.comboPrice || form.ebookPrice);
-    if (!priceNum || priceNum <= 0) {
-      newErrors.price = 'Giá bán niêm yết phải lớn hơn 0 ₫.';
+    // Pricing validation by format
+    const pricingErrors = validateBookPricing({
+      format: form.format,
+      price: form.price,
+      physicalPrice: form.physicalPrice,
+      ebookPrice: form.ebookPrice,
+      comboPrice: form.comboPrice,
+    });
+    if (pricingErrors.physicalPrice && form.format === 'PHYSICAL') {
+      newErrors.price = pricingErrors.physicalPrice;
+    } else if (pricingErrors.ebookPrice && form.format === 'DIGITAL') {
+      newErrors.price = pricingErrors.ebookPrice;
+    } else {
+      Object.assign(newErrors, pricingErrors);
     }
 
     if (form.format === 'PHYSICAL' || form.format === 'BOTH') {
@@ -486,13 +688,13 @@ export default function SellerEditProductView({ productId: propProductId }: Sell
       setErrors(newErrors);
       showToast?.('Vui lòng kiểm tra lại các thông tin bắt buộc còn thiếu hoặc chưa hợp lệ.', 'error');
       
-      if (newErrors.title || newErrors.description) {
+      if (newErrors.title || newErrors.description || newErrors.pages) {
         scrollToSection('sec-basic');
-      } else if (newErrors.categoryId || newErrors.customCategoryName || newErrors.authorId || newErrors.customAuthorName) {
+      } else if (newErrors.categoryId || newErrors.customCategoryName || newErrors.authorId || newErrors.customAuthorName || newErrors.publisherId) {
         scrollToSection('sec-taxonomy');
       } else if (newErrors.coverUrl) {
         scrollToSection('sec-media');
-      } else if (newErrors.price) {
+      } else if (newErrors.price || newErrors.physicalPrice || newErrors.ebookPrice || newErrors.comboPrice) {
         scrollToSection('sec-pricing');
       } else if (newErrors.stock || newErrors.weight) {
         scrollToSection('sec-inventory');
@@ -505,17 +707,39 @@ export default function SellerEditProductView({ productId: propProductId }: Sell
       const isPhysical = form.format === 'PHYSICAL' || form.format === 'BOTH';
       const isDigital = form.format === 'DIGITAL' || form.format === 'BOTH';
 
+      let sellingPrice = Number(form.price || 0);
+      if (form.format === 'BOTH' && form.comboPrice) {
+        sellingPrice = Number(form.comboPrice);
+      } else if (form.format === 'PHYSICAL' && form.physicalPrice) {
+        sellingPrice = Number(form.physicalPrice);
+      } else if (form.format === 'DIGITAL' && form.ebookPrice) {
+        sellingPrice = Number(form.ebookPrice);
+      }
+
+      const parsedPageCount = form.pages && /^\d+$/.test(form.pages.trim()) && Number(form.pages.trim()) > 0
+        ? Number(form.pages.trim())
+        : undefined;
+
       const payload: any = {
         title: form.title.trim(),
         description: form.description.trim() || form.teaser.trim(),
-        price: priceNum,
+        price: sellingPrice,
+        originalPrice: form.originalPrice ? Number(form.originalPrice) : undefined,
+        pricePaper: isPhysical && form.physicalPrice ? Number(form.physicalPrice) : undefined,
+        priceEbook: isDigital && form.ebookPrice ? Number(form.ebookPrice) : undefined,
+        priceCombo: form.format === 'BOTH' && form.comboPrice ? Number(form.comboPrice) : undefined,
         format: form.format,
         isbn: form.isbn.trim() || undefined,
+        publishingLicenseNumber: form.publishingLicenseNumber.trim() || undefined,
+        language: form.language || 'Tiếng Việt',
+        pageCount: parsedPageCount,
+        translatorName: form.translatorName.trim(),
         coverUrl: form.coverUrl.trim() || undefined,
         status: form.status,
         ...(form.categoryId ? { categoryId: form.categoryId } : {}),
         ...(form.authorId ? { authorId: form.authorId } : {}),
         ...(form.publisherId ? { publisherId: form.publisherId } : {}),
+        issuingCompanyId: form.issuingCompanyId || undefined,
         ...(isPhysical && {
           physicalDetails: {
             stock: Number(form.stock || 0),
@@ -523,6 +747,7 @@ export default function SellerEditProductView({ productId: propProductId }: Sell
             length: Number(form.length || 20.5),
             width: Number(form.width || 14.5),
             height: Number(form.height || 2.0),
+            pageCount: parsedPageCount,
             physicalEnabled: true,
           }
         }),
@@ -537,33 +762,159 @@ export default function SellerEditProductView({ productId: propProductId }: Sell
         enableAffiliate: form.enableAffiliate,
       };
 
-      const res = await catalogApi.updateBook(bookId, payload);
-
-      if (res.success) {
-        // Also sync store-level affiliate book setting
-        if (currentBizId) {
-          try {
-            await affiliateApi.updateBookAffiliateSetting(currentBizId, bookId, {
-              isEligible: form.enableAffiliate,
-            });
-          } catch { /* ignore fallback */ }
-        }
-
-        // Also sync inventory if stock changed
-        if (isPhysical && form.stock !== '') {
-          try {
-            await catalogApi.updateInventory(bookId, Number(form.stock));
-          } catch { /* ignore inventory log error */ }
-        }
-
-        showToast?.(`Cập nhật sách "${form.title}" thành công!`, 'success');
-        router.push('/seller/products');
-      } else {
-        showToast?.(res.error?.message || 'Có lỗi khi cập nhật thông tin sách.', 'error');
+      const prevSnap = initialSnapshotRef.current || {};
+      const trackedFields: Array<{ key: string; nextVal: any }> = [
+        { key: 'title', nextVal: payload.title },
+        { key: 'description', nextVal: payload.description },
+        { key: 'status', nextVal: payload.status },
+        { key: 'format', nextVal: payload.format },
+        { key: 'price', nextVal: payload.price },
+        { key: 'originalPrice', nextVal: payload.originalPrice },
+        { key: 'pricePaper', nextVal: payload.pricePaper },
+        { key: 'priceEbook', nextVal: payload.priceEbook },
+        { key: 'priceCombo', nextVal: payload.priceCombo },
+        { key: 'isbn', nextVal: payload.isbn || '' },
+      ];
+      if (isPhysical) {
+        trackedFields.push({ key: 'stock', nextVal: Number(form.stock || 0) });
       }
+
+      const changedFields: string[] = [];
+      const beforeState: Record<string, any> = {};
+      const afterState: Record<string, any> = {};
+      for (const f of trackedFields) {
+        const prevVal = prevSnap[f.key];
+        if (String(prevVal ?? '') !== String(f.nextVal ?? '')) {
+          changedFields.push(f.key);
+          beforeState[f.key] = prevVal ?? null;
+          afterState[f.key] = f.nextVal ?? null;
+        }
+      }
+
+      const sensitiveKeys = new Set(['price', 'originalPrice', 'pricePaper', 'priceEbook', 'priceCombo', 'stock', 'status']);
+      const needsPin = changedFields.some((k) => sensitiveKeys.has(k));
+
+      const executeBookUpdate = async (pinVerified = false) => {
+        setIsSubmitting(true);
+        try {
+          const res = await catalogApi.updateBook(bookId, payload);
+
+          if (res.success) {
+            realtimeSyncBus.publish('BOOK_UPDATED', {
+              bookId,
+              storeId: currentBizId,
+              format: form.format,
+              changedFields,
+              updatedAt: new Date().toISOString(),
+            });
+            if (isDigital && newEbookFile) {
+              const uploadRes = await catalogApi.uploadBookFile(bookId, newEbookFile);
+              if (!uploadRes.success) {
+                showToast?.(
+                  uploadRes.error?.message || 'Đã cập nhật sách nhưng tải tệp PDF lên chưa thành công.',
+                  'warning',
+                );
+              } else {
+                setExistingPdfAvailable(true);
+                setNewEbookFile(null);
+              }
+            }
+            if (currentBizId) {
+              try {
+                await affiliateApi.updateBookAffiliateSetting(currentBizId, bookId, {
+                  isEligible: form.enableAffiliate,
+                });
+              } catch { /* ignore fallback */ }
+            }
+
+            if (isPhysical && form.stock !== '') {
+              try {
+                await catalogApi.updateInventory(bookId, Number(form.stock));
+              } catch { /* ignore inventory log error */ }
+            }
+
+            // Record audit log for product/price/stock changes
+            if (currentBizId) {
+              const actorName = user?.fullName || user?.name || user?.email || 'Chủ gian hàng';
+              const actorRole = user?.role || 'BUSINESS';
+              const auditPayload = {
+                action: 'UPDATE',
+                resource: 'Product',
+                resourceId: bookId,
+                actorName,
+                actorEmail: user?.email,
+                actorRole,
+                beforeState: Object.keys(beforeState).length > 0 ? beforeState : { title: form.title.trim() },
+                afterState: Object.keys(afterState).length > 0 ? afterState : { title: form.title.trim() },
+                changedFields: changedFields.length > 0 ? changedFields : ['title'],
+                metadata: {
+                  bookId,
+                  bookTitle: form.title.trim(),
+                  staffName: actorName,
+                  staffEmail: user?.email,
+                  staffRole: actorRole,
+                  pinVerified,
+                },
+              };
+              const localLog = {
+                id: `log-book-${Date.now()}`,
+                timestamp: new Date().toISOString(),
+                actorId: user?.id || 'seller',
+                actorName,
+                actorEmail: user?.email,
+                actorRole,
+                action: 'UPDATE',
+                resource: 'Product',
+                resourceId: bookId,
+                storeId: currentBizId,
+                changedFields: auditPayload.changedFields,
+                stateBefore: auditPayload.beforeState,
+                stateAfter: auditPayload.afterState,
+                metadata: auditPayload.metadata,
+              };
+              realtimeSyncBus.publish('STAFF_AUDIT_LOG_CREATED', {
+                log: localLog,
+                businessId: currentBizId,
+              });
+              try {
+                const cacheKey = `huki_seller_audit_logs_${currentBizId}`;
+                const existing = localStorage.getItem(cacheKey);
+                const list = existing ? JSON.parse(existing) : [];
+                list.unshift(localLog);
+                localStorage.setItem(cacheKey, JSON.stringify(list.slice(0, 100)));
+              } catch {}
+              memberApi.recordMemberAuditLog(currentBizId, auditPayload).catch(() => {});
+            }
+
+            showToast?.(`Cập nhật sách "${form.title}" thành công!`, 'success');
+            router.push('/seller/products');
+          } else {
+            showToast?.(res.error?.message || 'Có lỗi khi cập nhật thông tin sách.', 'error');
+          }
+        } catch (err: any) {
+          showToast?.(err?.message || 'Không thể kết nối đến máy chủ.', 'error');
+        } finally {
+          setIsSubmitting(false);
+        }
+      };
+
+      if (needsPin) {
+        setIsSubmitting(false);
+        setPinModalConfig({
+          isOpen: true,
+          actionName: `Xác nhận thay đổi thông tin quan trọng (${form.title.trim()})`,
+          description:
+            'Bạn đang thay đổi giá bán, tồn kho hoặc trạng thái hiển thị sách. Vui lòng nhập mã PIN 6 số để xác thực và ghi nhật ký.',
+          onSuccess: async () => {
+            await executeBookUpdate(true);
+          },
+        });
+        return;
+      }
+
+      await executeBookUpdate(false);
     } catch (err: any) {
       showToast?.(err?.message || 'Không thể kết nối đến máy chủ.', 'error');
-    } finally {
       setIsSubmitting(false);
     }
   };
@@ -667,6 +1018,12 @@ export default function SellerEditProductView({ productId: propProductId }: Sell
 
                   <button
                     type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      scrollToSection(step.id);
+                    }}
+                    title={`Chuyển đến Bước ${step.num}: ${step.title}`}
+                    aria-label={`Chuyển đến Bước ${step.num}: ${step.title}`}
                     className={`relative z-10 w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center font-bold text-xs sm:text-sm transition-all duration-200 cursor-pointer ${
                       step.hasError
                         ? 'bg-rose-500 text-white ring-4 ring-rose-200 shadow-rose-200 shadow-md animate-pulse'
@@ -779,7 +1136,7 @@ export default function SellerEditProductView({ productId: propProductId }: Sell
                 )}
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">Ngôn Ngữ Phát Hành</label>
                   <select
@@ -787,7 +1144,7 @@ export default function SellerEditProductView({ productId: propProductId }: Sell
                     onChange={(e) => handleChange('language', e.target.value)}
                     className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 bg-slate-50/50 text-slate-900 focus:outline-none focus:border-[#00875A] cursor-pointer"
                   >
-                    <option value="Tiếng Việt">Tiếng Việt (Bản dịch có bản quyền)</option>
+                    <option value="Tiếng Việt">Tiếng Việt</option>
                     <option value="Tiếng Anh">Tiếng Anh (English)</option>
                     <option value="Song ngữ Việt - Anh">Song ngữ Việt - Anh</option>
                     <option value="Tiếng Pháp">Tiếng Pháp</option>
@@ -805,14 +1162,32 @@ export default function SellerEditProductView({ productId: propProductId }: Sell
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Số Trang</label>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Số Giấy Phép Xuất Bản</label>
                   <input
-                    type="number"
-                    value={form.pages}
-                    onChange={(e) => handleChange('pages', e.target.value)}
-                    placeholder="VD: 320"
+                    type="text"
+                    value={form.publishingLicenseNumber}
+                    onChange={(e) => handleChange('publishingLicenseNumber', e.target.value)}
+                    placeholder="VD: 1234/QĐ-NXBTH"
                     className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 bg-slate-50/50 text-slate-900 focus:outline-none focus:border-[#00875A]"
                   />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Số Trang (Số nguyên dương)</label>
+                  <input
+                    type="number"
+                    min={1}
+                    step={1}
+                    inputMode="numeric"
+                    value={form.pages}
+                    onChange={(e) => handleChange('pages', e.target.value.replace(/[^\d]/g, ''))}
+                    placeholder="VD: 320"
+                    className={`w-full px-3 py-2 text-xs rounded-xl border ${
+                      errors.pages ? 'border-rose-400 bg-rose-50/20 text-rose-900' : 'border-slate-200 bg-slate-50/50 text-slate-900'
+                    } focus:outline-none focus:border-[#00875A]`}
+                  />
+                  {errors.pages && (
+                    <p className="text-[11px] text-rose-600 font-medium mt-1">{errors.pages}</p>
+                  )}
                 </div>
               </div>
 
@@ -990,70 +1365,76 @@ export default function SellerEditProductView({ productId: propProductId }: Sell
                 )}
               </div>
 
-              {/* Publisher */}
+              {/* Dịch giả */}
               <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="text-xs font-semibold text-slate-700">
-                    Đơn Vị Phát Hành / NXB <span className="text-rose-500">*</span>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Dịch Giả <span className="text-[11px] font-normal text-slate-400">(Nếu là sách dịch)</span>
+                </label>
+                <input
+                  type="text"
+                  value={form.translatorName}
+                  onChange={(e) => handleChange('translatorName', e.target.value)}
+                  placeholder="VD: Nguyễn Hiến Lê, Dương Tường..."
+                  className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 bg-slate-50/50 text-slate-900 focus:outline-none focus:border-[#00875A]"
+                />
+              </div>
+
+              {/* Nhà xuất bản (Cấp phép) & Đơn vị phát hành */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Nhà Xuất Bản (Cấp phép) <span className="text-rose-500">*</span>
                   </label>
-                  <div className="flex items-center gap-2 text-[10.5px]">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setPublisherMode('SELF');
-                        setForm(prev => ({ ...prev, publisherName: currentBizName, publisherId: '' }));
-                      }}
-                      className={`font-semibold cursor-pointer ${publisherMode === 'SELF' ? 'text-[#00875A] underline' : 'text-slate-400'}`}
-                    >
-                      Gian hàng tự phát hành
-                    </button>
-                    <span>|</span>
-                    <button
-                      type="button"
-                      onClick={() => setPublisherMode('PARTNER')}
-                      className={`font-semibold cursor-pointer ${publisherMode === 'PARTNER' ? 'text-[#00875A] underline' : 'text-slate-400'}`}
-                    >
-                      NXB đối tác
-                    </button>
-                  </div>
+                  <select
+                    value={form.publisherId}
+                    onChange={(e) => {
+                      const selectedP = publishers.find(p => p.id === e.target.value);
+                      setForm(prev => ({
+                        ...prev,
+                        publisherId: e.target.value,
+                        publisherName: selectedP?.name || '',
+                        customPublisherName: selectedP?.name || '',
+                      }));
+                      if (errors.publisherId) {
+                        setErrors(prev => {
+                          const next = { ...prev };
+                          delete next.publisherId;
+                          return next;
+                        });
+                      }
+                    }}
+                    className={`w-full px-3 py-2 text-xs rounded-xl border ${
+                      errors.publisherId ? 'border-rose-400 bg-rose-50/20 text-rose-900' : 'border-slate-200 bg-slate-50/50 text-slate-900'
+                    } focus:outline-none focus:border-[#00875A] cursor-pointer`}
+                  >
+                    <option value="">-- Chọn Nhà Xuất Bản hợp pháp tại VN --</option>
+                    {publishers.map(p => (
+                      <option key={p.id} value={p.id}>{p.name}</option>
+                    ))}
+                  </select>
+                  {errors.publisherId && (
+                    <p className="text-[11px] text-rose-600 font-medium mt-1.5 flex items-center gap-1">
+                      <span className="material-symbols-outlined text-[14px]">error</span>
+                      <span>{errors.publisherId}</span>
+                    </p>
+                  )}
                 </div>
 
-                {publisherMode === 'SELF' ? (
-                  <div className="flex items-center gap-2 p-2.5 rounded-xl bg-emerald-50/50 border border-emerald-200/60 text-xs">
-                    <span className="material-symbols-outlined text-[#00875A] text-base">storefront</span>
-                    <span className="font-bold text-slate-800">{currentBizName || 'Chính Gian Hàng Người Bán'}</span>
-                    <span className="text-[10px] text-emerald-700 font-semibold bg-emerald-100 px-1.5 py-0.5 rounded-md ml-auto">Tự Xuất Bản</span>
-                  </div>
-                ) : (
-                  <div className="space-y-2">
-                    <select
-                      value={form.publisherId}
-                      onChange={(e) => {
-                        const selectedP = publishers.find(p => p.id === e.target.value);
-                        setForm(prev => ({
-                          ...prev,
-                          publisherId: e.target.value,
-                          publisherName: selectedP?.name || prev.publisherName,
-                          customPublisherName: selectedP?.name || prev.customPublisherName
-                        }));
-                      }}
-                      className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 bg-slate-50/50 text-slate-900 focus:outline-none focus:border-[#00875A] cursor-pointer"
-                    >
-                      <option value="">-- Chọn Nhà Xuất Bản Đối Tác --</option>
-                      {publishers.map(p => (
-                        <option key={p.id} value={p.id}>{p.name}</option>
-                      ))}
-                    </select>
-
-                    <input
-                      type="text"
-                      value={form.publisherName}
-                      onChange={(e) => handleChange('publisherName', e.target.value)}
-                      placeholder="Hoặc nhập tên NXB tùy chỉnh..."
-                      className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 bg-slate-50/50 text-slate-900 focus:outline-none focus:border-[#00875A]"
-                    />
-                  </div>
-                )}
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Đơn Vị Phát Hành / Công Ty Sách <span className="text-[11px] font-normal text-slate-400">(Tùy chọn)</span>
+                  </label>
+                  <select
+                    value={form.issuingCompanyId}
+                    onChange={(e) => handleChange('issuingCompanyId', e.target.value)}
+                    className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 bg-slate-50/50 text-slate-900 focus:outline-none focus:border-[#00875A] cursor-pointer"
+                  >
+                    <option value="">-- NXB tự phát hành / Không có --</option>
+                    {issuingCompanies.map(c => (
+                      <option key={c.id} value={c.id}>{c.name}</option>
+                    ))}
+                  </select>
+                </div>
               </div>
             </section>
 
@@ -1209,8 +1590,8 @@ export default function SellerEditProductView({ productId: propProductId }: Sell
                   sectionErrors.pricing ? 'bg-rose-100 text-rose-700' : 'bg-emerald-50 text-[#00875A]'
                 }`}>04</span>
                 <div>
-                  <h3 className="text-sm font-bold text-slate-900">Giá Bán &amp; Định Dạng</h3>
-                  <p className="text-[11px] text-slate-400">Giá bán niêm yết trên sàn HUKI Ebook.</p>
+                  <h3 className="text-sm font-bold text-slate-900">Giá Bán, Định Dạng &amp; Dòng Tiền</h3>
+                  <p className="text-[11px] text-slate-400">Thiết lập giá bìa niêm yết NXB, giá bán thực tế và xem dự toán dòng tiền ví người bán.</p>
                 </div>
               </div>
 
@@ -1245,36 +1626,232 @@ export default function SellerEditProductView({ productId: propProductId }: Sell
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Giá Bán Niêm Yết (₫) <span className="text-rose-500">*</span>
-                  </label>
-                  <input
-                    type="number"
-                    value={form.price}
-                    onChange={(e) => handleChange('price', e.target.value)}
-                    placeholder="VD: 120000"
-                    className={`w-full px-3 py-2 text-xs rounded-xl border font-mono font-bold ${
-                      errors.price ? 'border-rose-400 bg-rose-50/20 text-rose-900 focus:border-rose-500' : 'border-slate-200 bg-slate-50/50 text-slate-900 focus:border-[#00875A]'
-                    } focus:outline-none`}
-                  />
-                  {errors.price && (
-                    <p className="text-[11px] text-rose-600 font-medium mt-1.5 flex items-center gap-1">
-                      <span className="material-symbols-outlined text-[14px]">error</span>
-                      <span>{errors.price}</span>
+              {/* Giá Bìa Niêm Yết NXB (MSRP / Giá Gốc) */}
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/70 space-y-2">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-800">
+                      Giá Bìa Niêm Yết NXB (₫) - MSRP / Giá Gốc
+                    </label>
+                    <p className="text-[11px] text-slate-500">
+                      Giá in cố định ở bìa sau cuốn sách do NXB ấn định. Hệ thống hiển thị gạch ngang để người mua so sánh mức giảm giá.
                     </p>
-                  )}
+                  </div>
+                  <div className="w-full sm:w-48">
+                    <input
+                      type="number"
+                      value={form.originalPrice}
+                      onChange={(e) => handleChange('originalPrice', e.target.value)}
+                      placeholder="VD: 150000"
+                      className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 bg-white font-mono font-bold text-slate-900 focus:outline-none focus:border-[#00875A]"
+                    />
+                  </div>
                 </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Giá Bìa Gốc (₫)</label>
-                  <input
-                    type="number"
-                    value={form.originalPrice}
-                    onChange={(e) => handleChange('originalPrice', e.target.value)}
-                    placeholder="VD: 150000"
-                    className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 bg-slate-50/50 font-mono text-slate-900 focus:outline-none focus:border-[#00875A]"
-                  />
+              </div>
+
+              {/* Các mức giá bán thực tế theo định dạng */}
+              <div className="space-y-3 pt-1">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-slate-800">
+                    Giá Bán Thực Tế Cho Khách Hàng (₫) <span className="text-rose-500">*</span>
+                  </span>
+                  <span className="text-[11px] text-slate-400">
+                    {form.format === 'BOTH' ? 'Thiết lập giá lẻ từng món & giá ưu đãi khi mua combo' : 'Giá người mua thanh toán'}
+                  </span>
+                </div>
+
+                {/* Nếu chỉ chọn PHYSICAL */}
+                {form.format === 'PHYSICAL' && (
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Giá Bán Sách In (₫) <span className="text-rose-500">*</span>
+                    </label>
+                    <input
+                      type="number"
+                      value={form.physicalPrice || form.price}
+                      onChange={(e) => {
+                        handleChange('physicalPrice', e.target.value);
+                        handleChange('price', e.target.value);
+                      }}
+                      placeholder="VD: 120000"
+                      className={`w-full px-3 py-2 text-xs rounded-xl border font-mono font-bold ${
+                        errors.price ? 'border-rose-400 bg-rose-50/20 text-rose-900 focus:border-rose-500' : 'border-slate-200 bg-slate-50/50 text-slate-900 focus:border-[#00875A]'
+                      } focus:outline-none`}
+                    />
+                    {errors.price && (
+                      <p className="text-[11px] text-rose-600 font-medium mt-1.5 flex items-center gap-1">
+                        <span className="material-symbols-outlined text-[14px]">error</span>
+                        <span>{errors.price}</span>
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {/* Nếu chỉ chọn DIGITAL */}
+                {form.format === 'DIGITAL' && (
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Giá Bán Ebook DRM (₫) <span className="text-rose-500">*</span>
+                    </label>
+                    <input
+                      type="number"
+                      value={form.ebookPrice || form.price}
+                      onChange={(e) => {
+                        handleChange('ebookPrice', e.target.value);
+                        handleChange('price', e.target.value);
+                      }}
+                      placeholder="VD: 59000"
+                      className={`w-full px-3 py-2 text-xs rounded-xl border font-mono font-bold ${
+                        errors.price ? 'border-rose-400 bg-rose-50/20 text-rose-900 focus:border-rose-500' : 'border-slate-200 bg-slate-50/50 text-slate-900 focus:border-[#00875A]'
+                      } focus:outline-none`}
+                    />
+                    {errors.price && (
+                      <p className="text-[11px] text-rose-600 font-medium mt-1.5 flex items-center gap-1">
+                        <span className="material-symbols-outlined text-[14px]">error</span>
+                        <span>{errors.price}</span>
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {/* Nếu chọn BOTH (Combo Hybrid) */}
+                {form.format === 'BOTH' && (
+                  <div className="space-y-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">
+                          1. Giá Sách In Lẻ (₫) <span className="text-rose-500">*</span>
+                        </label>
+                        <input
+                          type="number"
+                          value={form.physicalPrice}
+                          onChange={(e) => handleChange('physicalPrice', e.target.value)}
+                          placeholder="VD: 120000"
+                          className={`w-full px-3 py-2 text-xs rounded-xl border font-mono font-bold ${
+                            errors.physicalPrice ? 'border-rose-400 bg-rose-50/20 text-rose-900 focus:border-rose-500' : 'border-slate-200 bg-slate-50/50 text-slate-900 focus:border-[#00875A]'
+                          } focus:outline-none`}
+                        />
+                        {errors.physicalPrice && (
+                          <p className="text-[11px] text-rose-600 font-medium mt-1 flex items-center gap-1">
+                            <span className="material-symbols-outlined text-[13px]">error</span>
+                            <span>{errors.physicalPrice}</span>
+                          </p>
+                        )}
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">
+                          2. Giá Ebook DRM Lẻ (₫) <span className="text-rose-500">*</span>
+                        </label>
+                        <input
+                          type="number"
+                          value={form.ebookPrice}
+                          onChange={(e) => handleChange('ebookPrice', e.target.value)}
+                          placeholder="VD: 59000"
+                          className={`w-full px-3 py-2 text-xs rounded-xl border font-mono font-bold ${
+                            errors.ebookPrice ? 'border-rose-400 bg-rose-50/20 text-rose-900 focus:border-rose-500' : 'border-slate-200 bg-slate-50/50 text-slate-900 focus:border-[#00875A]'
+                          } focus:outline-none`}
+                        />
+                        {errors.ebookPrice && (
+                          <p className="text-[11px] text-rose-600 font-medium mt-1 flex items-center gap-1">
+                            <span className="material-symbols-outlined text-[13px]">error</span>
+                            <span>{errors.ebookPrice}</span>
+                          </p>
+                        )}
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">
+                          3. Giá Combo Trọn Gói (₫) <span className="text-rose-500">*</span>
+                        </label>
+                        <input
+                          type="number"
+                          value={form.comboPrice}
+                          onChange={(e) => {
+                            handleChange('comboPrice', e.target.value);
+                            handleChange('price', e.target.value);
+                          }}
+                          placeholder="VD: 149000"
+                          className={`w-full px-3 py-2 text-xs rounded-xl border font-mono font-bold ${
+                            errors.comboPrice ? 'border-rose-400 bg-rose-50/20 text-rose-900 focus:border-rose-500' : 'border-slate-200 bg-slate-50/50 text-slate-900 focus:border-[#00875A]'
+                          } focus:outline-none`}
+                        />
+                        {errors.comboPrice && (
+                          <p className="text-[11px] text-rose-600 font-medium mt-1 flex items-center gap-1">
+                            <span className="material-symbols-outlined text-[13px]">error</span>
+                            <span>{errors.comboPrice}</span>
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Widget Tính Tiết Kiệm Khi Mua Combo */}
+                    {comboSavings && (
+                      <div className={`p-3 rounded-xl border text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 ${
+                        comboSavings.isDiscounted ? 'bg-emerald-50/80 border-emerald-200 text-emerald-800' : 'bg-amber-50/80 border-amber-200 text-amber-800'
+                      }`}>
+                        <div className="flex items-center gap-1.5">
+                          <span className="material-symbols-outlined text-[16px] text-emerald-600">savings</span>
+                          <span>Tổng giá mua lẻ từng món: <strong>{comboSavings.sum.toLocaleString('vi-VN')} ₫</strong></span>
+                        </div>
+                        <span className="font-semibold">
+                          {comboSavings.isDiscounted
+                            ? `Tiết kiệm: ${comboSavings.saved.toLocaleString('vi-VN')} ₫ (${comboSavings.percent}%) khi mua Combo`
+                            : 'Lưu ý: Giá Combo chưa có ưu đãi giảm so với mua lẻ'}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* BẢNG DỰ TOÁN DÒNG TIỀN & VÍ DOANH THU (CASH FLOW PREVIEW) */}
+              <div className="mt-4 p-4 rounded-xl bg-gradient-to-br from-emerald-50/60 to-slate-50 border border-emerald-200/80 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <span className="w-6 h-6 rounded-md bg-emerald-100 text-emerald-800 flex items-center justify-center font-bold text-xs">
+                      ₫
+                    </span>
+                    <span className="text-xs font-bold text-slate-900">
+                      Dự Toán Dòng Tiền &amp; Thực Nhận Ví Shop (Cash Flow Breakdown)
+                    </span>
+                  </div>
+                  <span className="text-[10.5px] font-semibold text-emerald-700 bg-emerald-100/60 px-2 py-0.5 rounded-full">
+                    Khấu trừ cố định 5%
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <div className="p-3 bg-white rounded-lg border border-slate-200/80 shadow-2xs">
+                    <span className="text-[11px] text-slate-500 block mb-0.5">Doanh Thu Bán Sách (100% GMV)</span>
+                    <span className="text-sm font-bold font-mono text-slate-900">
+                      {cashFlowPreview.sellingPrice.toLocaleString('vi-VN')} ₫
+                    </span>
+                    <span className="text-[10px] text-slate-400 block mt-0.5">Giá khách thanh toán</span>
+                  </div>
+
+                  <div className="p-3 bg-white rounded-lg border border-slate-200/80 shadow-2xs">
+                    <span className="text-[11px] text-slate-500 block mb-0.5">Phí Sàn HUKI (5%)</span>
+                    <span className="text-sm font-bold font-mono text-rose-600">
+                      -{cashFlowPreview.platformFee.toLocaleString('vi-VN')} ₫
+                    </span>
+                    <span className="text-[10px] text-slate-400 block mt-0.5">Phí vận hành &amp; bản quyền DRM</span>
+                  </div>
+
+                  <div className="p-3 bg-white rounded-lg border border-emerald-300 shadow-2xs bg-emerald-50/30">
+                    <span className="text-[11px] text-emerald-700 font-semibold block mb-0.5">Thực Nhận Ví Shop (95%)</span>
+                    <span className="text-sm font-bold font-mono text-emerald-700">
+                      +{cashFlowPreview.sellerNet.toLocaleString('vi-VN')} ₫
+                    </span>
+                    <span className="text-[10px] text-emerald-600 block mt-0.5">Doanh thu ròng của Shop</span>
+                  </div>
+                </div>
+
+                <div className="text-[11px] text-slate-500 flex items-start gap-1.5 pt-1 border-t border-slate-200/60">
+                  <span className="material-symbols-outlined text-[15px] text-emerald-600 shrink-0 mt-0.5">verified_user</span>
+                  <span>
+                    <strong>Bảo chứng Escrow:</strong> Tiền sau khi bán sách được tạm giữ an toàn trong <em>Ký quỹ đổi trả</em> (2 phút trên UAT / 3 ngày Production) trước khi tự động giải ngân sang <em>Số dư Khả dụng Ví Shop</em> để rút về tài khoản ngân hàng.
+                  </span>
                 </div>
               </div>
             </section>
@@ -1461,6 +2038,39 @@ export default function SellerEditProductView({ productId: propProductId }: Sell
                       <div className="text-[10.5px] text-slate-500">Độc giả đọc ngay trên trình đọc chuyên dụng của HUKI.</div>
                     </div>
                   </label>
+
+                  <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className="text-xs font-bold text-slate-800">Tệp Sách Điện Tử (PDF)</span>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10.5px] font-bold ${
+                          newEbookFile || existingPdfAvailable
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : 'bg-amber-100 text-amber-800'
+                        }`}
+                      >
+                        {newEbookFile
+                          ? `Sẽ thay thế bằng: ${newEbookFile.name}`
+                          : existingPdfAvailable
+                            ? 'Đã có bản đọc PDF trên hệ thống'
+                            : 'Chưa có tệp PDF'}
+                      </span>
+                    </div>
+                    <input
+                      type="file"
+                      accept=".pdf"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0] || null;
+                        setNewEbookFile(file);
+                      }}
+                      className="w-full px-3 py-2 text-xs rounded-xl bg-white border border-slate-200 text-slate-800 focus:outline-none focus:border-[#00875A]"
+                    />
+                    <p className="text-[10.5px] text-slate-500">
+                      {existingPdfAvailable
+                        ? 'Chọn tệp PDF mới nếu muốn thay thế bản đọc hiện tại.'
+                        : 'Tải lên tệp PDF để độc giả có thể mở đọc trực tiếp trong Trình đọc Ebook HUKI.'}
+                    </p>
+                  </div>
                 </div>
               </section>
             )}
@@ -1618,6 +2228,14 @@ export default function SellerEditProductView({ productId: propProductId }: Sell
           </div>
         </form>
       </div>
+      <SecurityPinModal
+        isOpen={pinModalConfig.isOpen}
+        actionName={pinModalConfig.actionName}
+        description={pinModalConfig.description}
+        storeId={currentBizId || 'store-default'}
+        onSuccess={pinModalConfig.onSuccess}
+        onClose={() => setPinModalConfig((prev) => ({ ...prev, isOpen: false }))}
+      />
     </div>
   );
 }

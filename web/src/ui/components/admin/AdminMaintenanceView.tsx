@@ -4,6 +4,7 @@ import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { maintenanceService, SystemMaintenanceConfig } from '@/ui/services/maintenanceService';
 import CustomModal from '@/ui/components/common/CustomModal';
+import { useToast } from '@/ui/context/ToastContext';
 
 export default function AdminMaintenanceView() {
   const [config, setConfig] = useState<SystemMaintenanceConfig>(maintenanceService.getConfig());
@@ -14,7 +15,6 @@ export default function AdminMaintenanceView() {
   );
   const [hotlineInput, setHotlineInput] = useState<string>(config.supportHotline);
   const [emailInput, setEmailInput] = useState<string>(config.supportEmail);
-  const [bypassKeyInput, setBypassKeyInput] = useState<string>(config.masterBypassKey);
   const [whitelistInput, setWhitelistInput] = useState<string>(config.whitelistIps.join(', '));
   const [allowOfflineDrm, setAllowOfflineDrm] = useState<boolean>(config.allowOfflineDrm);
   const [allowShipperCod, setAllowShipperCod] = useState<boolean>(config.allowShipperOfflineCod);
@@ -27,24 +27,39 @@ export default function AdminMaintenanceView() {
   const [scheduleDrainMinutes, setScheduleDrainMinutes] = useState<number>(5);
   const [scheduleReasonInput, setScheduleReasonInput] = useState<string>('Nâng cấp cụm máy chủ và bảo mật định kỳ');
 
-  // Modal confirmations
+  // Modal confirmations & 5s safety cooldown
   const [isBlackoutModalOpen, setIsBlackoutModalOpen] = useState(false);
   const [isDrainModalOpen, setIsDrainModalOpen] = useState(false);
   const [isRestoreModalOpen, setIsRestoreModalOpen] = useState(false);
-  const [successToast, setSuccessToast] = useState<string | null>(null);
+  const [modalCooldownSec, setModalCooldownSec] = useState<number>(0);
+  const { showToast } = useToast();
+
+  useEffect(() => {
+    if (!isBlackoutModalOpen && !isDrainModalOpen) {
+      setModalCooldownSec(0);
+      return;
+    }
+    setModalCooldownSec(5);
+    const cd = setInterval(() => {
+      setModalCooldownSec((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearInterval(cd);
+  }, [isBlackoutModalOpen, isDrainModalOpen]);
 
   // Remaining drain time
   const [remainingDrainSec, setRemainingDrainSec] = useState<number>(0);
+  const [mounted, setMounted] = useState<boolean>(false);
 
   // Sync state
   useEffect(() => {
+    setMounted(true);
+    void maintenanceService.syncFromServer();
     const handleUpdate = () => {
       const current = maintenanceService.getConfig();
       setConfig(current);
       setReasonInput(current.reason);
       setHotlineInput(current.supportHotline);
       setEmailInput(current.supportEmail);
-      setBypassKeyInput(current.masterBypassKey);
       setWhitelistInput(current.whitelistIps.join(', '));
       setAllowOfflineDrm(current.allowOfflineDrm);
       setAllowShipperCod(current.allowShipperOfflineCod);
@@ -70,63 +85,93 @@ export default function AdminMaintenanceView() {
   }, []);
 
   const showNotification = (msg: string) => {
-    setSuccessToast(msg);
-    setTimeout(() => setSuccessToast(null), 3500);
+    showToast({
+      type: 'success',
+      title: 'Cập nhật hệ thống',
+      message: msg,
+    });
   };
 
-  const handleSaveSettings = (e: React.FormEvent) => {
+  const showError = (msg: string) => {
+    showToast({
+      type: 'error',
+      title: 'Không thể cập nhật hệ thống',
+      message: msg,
+    });
+  };
+
+  const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     const ips = whitelistInput
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean);
 
-    const updated = maintenanceService.updateConfig({
-      reason: reasonInput,
-      scheduledEndTime: endTimeInput ? new Date(endTimeInput).toISOString() : undefined,
-      supportHotline: hotlineInput,
-      supportEmail: emailInput,
-      masterBypassKey: bypassKeyInput,
-      whitelistIps: ips,
-      allowOfflineDrm,
-      allowShipperOfflineCod: allowShipperCod,
-    });
+    try {
+      const updated = await maintenanceService.updateConfig({
+        reason: reasonInput,
+        scheduledEndTime: endTimeInput ? new Date(endTimeInput).toISOString() : undefined,
+        supportHotline: hotlineInput,
+        supportEmail: emailInput,
+        whitelistIps: ips,
+        allowOfflineDrm,
+        allowShipperOfflineCod: allowShipperCod,
+      });
 
-    setConfig(updated);
-    showNotification('Đã cập nhật các thông số kỹ thuật bảo trì thành công!');
+      setConfig(updated);
+      showNotification('Đã cập nhật các thông số kỹ thuật bảo trì thành công!');
+    } catch (error) {
+      console.error('[AdminMaintenanceView] Failed to save maintenance settings.', error);
+      showError('Không thể lưu cấu hình. Vui lòng kiểm tra quyền quản trị và kết nối máy chủ.');
+    }
   };
 
-  const handleTriggerInstantBlackout = () => {
-    const updated = maintenanceService.activateInstantBlackout({
-      reason: reasonInput,
-      scheduledEndTime: endTimeInput ? new Date(endTimeInput).toISOString() : undefined,
-      updatedBy: 'Admin Trung Tâm',
-    });
-    setConfig(updated);
-    setIsBlackoutModalOpen(false);
-    showNotification('ĐÃ KÍCH HOẠT CHẾ ĐỘ BẢO TRÌ KHẨN CẤP (BLACKOUT)!');
+  const handleTriggerInstantBlackout = async () => {
+    try {
+      const updated = await maintenanceService.activateInstantBlackout({
+        reason: reasonInput,
+        scheduledEndTime: endTimeInput ? new Date(endTimeInput).toISOString() : undefined,
+        updatedBy: 'Admin Trung Tâm',
+      });
+      setConfig(updated);
+      setIsBlackoutModalOpen(false);
+      showNotification('Đã bật chế độ bảo trì khẩn cấp.');
+    } catch (error) {
+      console.error('[AdminMaintenanceView] Failed to activate maintenance blackout.', error);
+      showError('Không thể bật bảo trì. Cấu hình chưa được lưu vào máy chủ.');
+    }
   };
 
-  const handleTriggerGracefulDrain = () => {
-    const updated = maintenanceService.activateGracefulDrain({
-      drainDurationMinutes: drainMinutes,
-      reason: reasonInput,
-      scheduledEndTime: endTimeInput ? new Date(endTimeInput).toISOString() : undefined,
-      updatedBy: 'Admin Trung Tâm',
-    });
-    setConfig(updated);
-    setIsDrainModalOpen(false);
-    showNotification(`ĐÃ KÍCH HOẠT XẢ ÊM DỊU: Đếm ngược ${drainMinutes} phút trước khi ngắt toàn hệ thống!`);
+  const handleTriggerGracefulDrain = async () => {
+    try {
+      const updated = await maintenanceService.activateGracefulDrain({
+        drainDurationMinutes: drainMinutes,
+        reason: reasonInput,
+        scheduledEndTime: endTimeInput ? new Date(endTimeInput).toISOString() : undefined,
+        updatedBy: 'Admin Trung Tâm',
+      });
+      setConfig(updated);
+      setIsDrainModalOpen(false);
+      showNotification('Đã bắt đầu xả tải trước khi bảo trì.');
+    } catch (error) {
+      console.error('[AdminMaintenanceView] Failed to start graceful maintenance.', error);
+      showError('Không thể bắt đầu bảo trì. Cấu hình chưa được lưu vào máy chủ.');
+    }
   };
 
-  const handleRestoreSystem = () => {
-    const updated = maintenanceService.deactivateMaintenance('Admin Trung Tâm');
-    setConfig(updated);
-    setIsRestoreModalOpen(false);
-    showNotification('HỆ THỐNG ĐÃ ĐƯỢC PHỤC HỒI HOÀN TOÀN! Các dịch vụ đã hoạt động bình thường.');
+  const handleRestoreSystem = async () => {
+    try {
+      const updated = await maintenanceService.deactivateMaintenance('Admin Trung Tâm');
+      setConfig(updated);
+      setIsRestoreModalOpen(false);
+      showNotification('Đã khôi phục hệ thống.');
+    } catch (error) {
+      console.error('[AdminMaintenanceView] Failed to restore the system.', error);
+      showError('Không thể khôi phục hệ thống. Vui lòng thử lại sau.');
+    }
   };
 
-  const handleSaveSchedule = () => {
+  const handleSaveSchedule = async () => {
     let targetStartMs: number;
     if (scheduleCustomTime) {
       targetStartMs = new Date(scheduleCustomTime).getTime();
@@ -134,28 +179,38 @@ export default function AdminMaintenanceView() {
       targetStartMs = Date.now() + schedulePresetMinutes * 60 * 1000;
     }
 
-    if (targetStartMs <= Date.now()) {
-      showNotification('Thời gian hẹn giờ phải lớn hơn thời điểm hiện tại!');
+    if (!Number.isFinite(targetStartMs) || targetStartMs <= Date.now()) {
+      showError('Thời gian hẹn giờ phải hợp lệ và lớn hơn thời điểm hiện tại.');
       return;
     }
 
-    const updated = maintenanceService.scheduleMaintenance({
-      scheduledStartTime: new Date(targetStartMs).toISOString(),
-      scheduledEndTime: endTimeInput ? new Date(endTimeInput).toISOString() : undefined,
-      drainMinutes: scheduleDrainMinutes,
-      reason: scheduleReasonInput.trim() || 'Bảo trì nâng cấp hệ thống định kỳ',
-      mode: scheduleMode,
-      updatedBy: 'Admin Trung Tâm',
-    });
+    try {
+      const updated = await maintenanceService.scheduleMaintenance({
+        scheduledStartTime: new Date(targetStartMs).toISOString(),
+        scheduledEndTime: endTimeInput ? new Date(endTimeInput).toISOString() : undefined,
+        drainMinutes: scheduleDrainMinutes,
+        reason: scheduleReasonInput.trim() || 'Bảo trì nâng cấp hệ thống định kỳ',
+        mode: scheduleMode,
+        updatedBy: 'Admin Trung Tâm',
+      });
 
-    setConfig(updated);
-    showNotification('ĐÃ THIẾT LẬP LỊCH HẸN GIỜ BẢO TRÌ TỰ ĐỘNG THÀNH CÔNG!');
+      setConfig(updated);
+      showNotification('ĐÃ THIẾT LẬP LỊCH HẸN GIỜ BẢO TRÌ TỰ ĐỘNG THÀNH CÔNG!');
+    } catch (error) {
+      console.error('[AdminMaintenanceView] Failed to schedule maintenance.', error);
+      showError('Không thể lưu lịch bảo trì. Vui lòng thử lại sau.');
+    }
   };
 
-  const handleCancelSchedule = () => {
-    const updated = maintenanceService.cancelScheduledMaintenance('Admin Trung Tâm');
-    setConfig(updated);
-    showNotification('Đã hủy lịch hẹn giờ bảo trì hệ thống.');
+  const handleCancelSchedule = async () => {
+    try {
+      const updated = await maintenanceService.cancelScheduledMaintenance('Admin Trung Tâm');
+      setConfig(updated);
+      showNotification('Đã hủy lịch hẹn giờ bảo trì hệ thống.');
+    } catch (error) {
+      console.error('[AdminMaintenanceView] Failed to cancel maintenance schedule.', error);
+      showError('Không thể hủy lịch bảo trì. Vui lòng thử lại sau.');
+    }
   };
 
   const isUnderDrain = maintenanceService.isUnderGracefulDrain();
@@ -163,14 +218,6 @@ export default function AdminMaintenanceView() {
 
   return (
     <div className="flex flex-col gap-6 w-full max-w-[1600px] mx-auto pb-12 font-sans animate-in fade-in duration-200">
-      {/* Toast Notification */}
-      {successToast && (
-        <div className="fixed top-5 right-5 z-50 flex items-center gap-2.5 px-4 py-3 rounded-xl bg-slate-900 text-white shadow-2xl border border-slate-700 animate-fade-in text-sm font-semibold">
-          <span className="material-symbols-outlined text-emerald-400">task_alt</span>
-          <span>{successToast}</span>
-        </div>
-      )}
-
       {/* Top Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-slate-200 pb-5">
         <div>
@@ -197,18 +244,6 @@ export default function AdminMaintenanceView() {
             <span>Xem Trang Bảo Trì</span>
           </Link>
 
-          <button
-            type="button"
-            onClick={() => {
-              navigator.clipboard.writeText(config.masterBypassKey);
-              showNotification('Đã sao chép Master Bypass Key vào clipboard!');
-            }}
-            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 transition-colors"
-            title="Sao chép khóa khẩn cấp"
-          >
-            <span className="material-symbols-outlined text-sm">key</span>
-            <span>Copy Master Key</span>
-          </button>
         </div>
       </div>
 
@@ -272,7 +307,7 @@ export default function AdminMaintenanceView() {
 
               <p className="text-xs text-slate-600 mt-1 max-w-2xl leading-relaxed">
                 {isFullBlackout
-                  ? 'Mọi người dùng truy cập web đều được tự động chuyển hướng đến /maintenance và khóa phím điều hướng lùi/lên. Chỉ Admin có khóa Master hoặc IP Whitelist mới có thể truy cập.'
+                  ? 'Mọi người dùng truy cập web đều được tự động chuyển hướng đến /maintenance. Chỉ quản trị viên đã đăng nhập và được xác thực mới có thể tiếp tục.'
                   : isUnderDrain
                   ? 'Cảnh báo bảo trì đang được phát toàn diện tới mọi màn hình. Sau khi đồng hồ đếm ngược kết thúc, hệ thống sẽ tự động chuyển sang chế độ Blackout hoàn toàn.'
                   : 'Hệ thống đang phục vụ bình thường. Các bộ đệm webhook thanh toán và quy trình bảo vệ sẵn sàng hoạt động khi có lệnh ngắt khẩn cấp.'}
@@ -331,11 +366,11 @@ export default function AdminMaintenanceView() {
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-amber-200 text-amber-900 border border-amber-300">
                   ĐANG HẸN GIỜ TỰ ĐỘNG
                 </span>
-                <span className="text-xs text-slate-500 font-medium">
-                  Kích hoạt lúc: {new Date(config.scheduledStartTime).toLocaleString('vi-VN')}
+                <span className="text-xs text-slate-500 font-medium" suppressHydrationWarning>
+                  Kích hoạt lúc: {mounted && config.scheduledStartTime ? new Date(config.scheduledStartTime).toLocaleString('vi-VN') : '--:--'}
                 </span>
               </div>
-              <h3 className="text-base font-bold text-slate-900">
+              <h3 className="text-base font-bold text-slate-900" suppressHydrationWarning>
                 Sàn sẽ tự động tắt sau: {Math.floor(remainingScheduleSec / 3600)} giờ {Math.floor((remainingScheduleSec % 3600) / 60)} phút {remainingScheduleSec % 60} giây
               </h3>
               <p className="text-xs text-slate-600 mt-0.5">
@@ -494,181 +529,103 @@ export default function AdminMaintenanceView() {
         </div>
       ) : null}
 
-      {/* Grid: Risk Mitigation Status & Controls */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Left Column: 5 Vulnerabilities Protection Cards */}
-        <div className="lg:col-span-1 space-y-4">
-          <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm">
-            <div className="flex items-center gap-2 text-xs font-bold text-slate-900 uppercase tracking-wider mb-3">
-              <span className="material-symbols-outlined text-base text-emerald-600">security</span>
-              <span>Trạng Thái 5 Điểm Yếu An Toàn</span>
-            </div>
+      {/* Settings Form (Clean, Plain Vietnamese + Collapsible Technical Details) */}
+      <form onSubmit={handleSaveSettings} className="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm space-y-5">
+        <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+          <div>
+            <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider flex items-center gap-2">
+              <span className="material-symbols-outlined text-emerald-700">edit_notifications</span>
+              <span>Nội Dung Thông Báo Bảo Trì (Hiển Thị Cho Khách Hàng)</span>
+            </h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Thông điệp, thời gian mở lại dự kiến và kênh hỗ trợ sẽ hiển thị trực tiếp trên trang /maintenance khi sàn tạm ngưng.
+            </p>
+          </div>
+          <span className="text-[11px] text-slate-400 shrink-0" suppressHydrationWarning>
+            Cập nhật: {mounted && config.updatedAt ? new Date(config.updatedAt).toLocaleTimeString('vi-VN') : '--:--'} ({config.updatedBy})
+          </span>
+        </div>
 
-            <div className="space-y-3">
-              {/* Point 1 */}
-              <div className="p-3 rounded-xl bg-slate-50 border border-slate-100 flex items-start gap-2.5">
-                <span className="material-symbols-outlined text-emerald-600 text-lg mt-0.5">account_balance</span>
-                <div>
-                  <p className="text-xs font-bold text-slate-900">1. Buffer Webhook Thanh Toán</p>
-                  <p className="text-[11px] text-slate-500 leading-normal">
-                    Endpoint <code className="text-emerald-700 bg-emerald-50 px-1 py-0.5 rounded">/api/payments/webhook/*</code> không bao giờ bị chặn để đảm bảo tiền thanh toán không bị thất lạc.
-                  </p>
-                </div>
-              </div>
+        {/* Maintenance Reason */}
+        <div>
+          <label className="block text-xs font-bold text-slate-700 mb-1.5">
+            Thông Điệp / Lý Do Bảo Trì
+          </label>
+          <textarea
+            value={reasonInput}
+            onChange={(e) => setReasonInput(e.target.value)}
+            rows={2}
+            className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 text-xs focus:outline-none focus:border-emerald-600 focus:bg-white transition-all leading-relaxed"
+            placeholder="Ví dụ: Hệ thống HuKi đang nâng cấp máy chủ định kỳ và sẽ sớm hoạt động trở lại..."
+            required
+          />
+        </div>
 
-              {/* Point 2 */}
-              <div className="p-3 rounded-xl bg-slate-50 border border-slate-100 flex items-start gap-2.5">
-                <span className="material-symbols-outlined text-teal-600 text-lg mt-0.5">local_shipping</span>
-                <div>
-                  <p className="text-xs font-bold text-slate-900">2. Bưu Tá Giao Offline COD</p>
-                  <p className="text-[11px] text-slate-500 leading-normal">
-                    Shipper đang ngoài đường tiếp tục giao hàng và lưu biên nhận COD cục bộ trên app, đồng bộ tự động khi mở lại sàn.
-                  </p>
-                </div>
-              </div>
+        {/* Scheduled End Time & Drain Duration & Hotline & Email */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div>
+            <label className="block text-xs font-bold text-slate-700 mb-1.5">
+              Dự Kiến Hoàn Tất Lúc
+            </label>
+            <input
+              type="datetime-local"
+              value={endTimeInput}
+              onChange={(e) => setEndTimeInput(e.target.value)}
+              className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 text-xs focus:outline-none focus:border-emerald-600 focus:bg-white"
+            />
+          </div>
 
-              {/* Point 3 */}
-              <div className="p-3 rounded-xl bg-slate-50 border border-slate-100 flex items-start gap-2.5">
-                <span className="material-symbols-outlined text-blue-600 text-lg mt-0.5">menu_book</span>
-                <div>
-                  <p className="text-xs font-bold text-slate-900">3. Bộ Đệm DRM Đọc Sách</p>
-                  <p className="text-[11px] text-slate-500 leading-normal">
-                    Người đọc đang mở sách Ebook không bị văng phiên đọc đột ngột, tiếp tục đọc được các trang đã tải offline.
-                  </p>
-                </div>
-              </div>
+          <div>
+            <label className="block text-xs font-bold text-slate-700 mb-1.5">
+              Thời Gian Xả Êm Dịu (Phút)
+            </label>
+            <select
+              value={drainMinutes}
+              onChange={(e) => setDrainMinutes(Number(e.target.value))}
+              className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 text-xs focus:outline-none focus:border-emerald-600 focus:bg-white"
+            >
+              <option value={3}>3 Phút (Cấp tốc)</option>
+              <option value={5}>5 Phút (Khuyến nghị chuẩn sàn)</option>
+              <option value={10}>10 Phút (Bảo trì quy mô lớn)</option>
+            </select>
+          </div>
 
-              {/* Point 4 */}
-              <div className="p-3 rounded-xl bg-slate-50 border border-slate-100 flex items-start gap-2.5">
-                <span className="material-symbols-outlined text-amber-600 text-lg mt-0.5">vpn_key</span>
-                <div>
-                  <p className="text-xs font-bold text-slate-900">4. Master Escape Hatch (Admin)</p>
-                  <p className="text-[11px] text-slate-500 leading-normal">
-                    Tránh kịch bản Admin tự nhốt chính mình. Luôn cho phép truy cập qua Master Bypass Key và IP Whitelist.
-                  </p>
-                </div>
-              </div>
+          <div>
+            <label className="block text-xs font-bold text-slate-700 mb-1.5">
+              Hotline Hỗ Trợ Khẩn
+            </label>
+            <input
+              type="text"
+              value={hotlineInput}
+              onChange={(e) => setHotlineInput(e.target.value)}
+              className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 text-xs focus:outline-none focus:border-emerald-600 focus:bg-white"
+              placeholder="1900 6868"
+            />
+          </div>
 
-              {/* Point 5 */}
-              <div className="p-3 rounded-xl bg-slate-50 border border-slate-100 flex items-start gap-2.5">
-                <span className="material-symbols-outlined text-purple-600 text-lg mt-0.5">travel_explore</span>
-                <div>
-                  <p className="text-xs font-bold text-slate-900">5. Bảo Toàn SEO (HTTP 503)</p>
-                  <p className="text-[11px] text-slate-500 leading-normal">
-                    Middleware gắn cờ 503 Service Unavailable kèm Retry-After, bảo vệ thứ hạng từ khóa Google không bị rớt.
-                  </p>
-                </div>
-              </div>
-            </div>
+          <div>
+            <label className="block text-xs font-bold text-slate-700 mb-1.5">
+              Email CSKH Tiếp Nhận
+            </label>
+            <input
+              type="email"
+              value={emailInput}
+              onChange={(e) => setEmailInput(e.target.value)}
+              className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 text-xs focus:outline-none focus:border-emerald-600 focus:bg-white"
+              placeholder="hotro@huki.vn"
+            />
           </div>
         </div>
 
-        {/* Right Column: Settings Form */}
-        <div className="lg:col-span-2">
-          <form onSubmit={handleSaveSettings} className="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm space-y-5">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider flex items-center gap-2">
-                <span className="material-symbols-outlined text-slate-700">tune</span>
-                <span>Cấu Hình Thông Số & Cổng Thoát Hiểm</span>
-              </h3>
-              <span className="text-[11px] text-slate-400">
-                Lần cập nhật cuối: {new Date(config.updatedAt).toLocaleTimeString('vi-VN')} ({config.updatedBy})
-              </span>
-            </div>
+        {/* Collapsible Technical & Bypass Settings */}
+        <details className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+          <summary className="cursor-pointer text-xs font-bold text-slate-700 flex items-center gap-2 select-none">
+            <span className="material-symbols-outlined text-base text-slate-500">settings_applications</span>
+            <span>Cài Đặt Kỹ Thuật Nâng Cao (IP Whitelist &amp; Bảo Vệ Offline)</span>
+          </summary>
 
-            {/* Maintenance Reason */}
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                Thông Điệp / Lý Do Bảo Trì (Hiển thị cho Khách hàng & Đối tác)
-              </label>
-              <textarea
-                value={reasonInput}
-                onChange={(e) => setReasonInput(e.target.value)}
-                rows={3}
-                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 text-xs focus:outline-none focus:border-emerald-600 focus:bg-white transition-all leading-relaxed"
-                placeholder="Nhập lý do bảo trì hệ thống..."
-                required
-              />
-            </div>
-
-            {/* Scheduled End Time & Drain Duration */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                  Thời Gian Dự Kiến Hoàn Tất
-                </label>
-                <input
-                  type="datetime-local"
-                  value={endTimeInput}
-                  onChange={(e) => setEndTimeInput(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 text-xs focus:outline-none focus:border-emerald-600 focus:bg-white"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                  Thời Gian Đếm Ngược Xả Êm Dịu (Phút)
-                </label>
-                <select
-                  value={drainMinutes}
-                  onChange={(e) => setDrainMinutes(Number(e.target.value))}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 text-xs focus:outline-none focus:border-emerald-600 focus:bg-white"
-                >
-                  <option value={3}>3 Phút (Cấp tốc)</option>
-                  <option value={5}>5 Phút (Khuyến nghị chuẩn sàn)</option>
-                  <option value={10}>10 Phút (Bảo trì quy mô lớn)</option>
-                </select>
-              </div>
-            </div>
-
-            {/* Support Hotline & Email */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                  Hotline Hỗ Trợ Khẩn
-                </label>
-                <input
-                  type="text"
-                  value={hotlineInput}
-                  onChange={(e) => setHotlineInput(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 text-xs focus:outline-none focus:border-emerald-600 focus:bg-white"
-                  placeholder="1900 6868"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                  Email CSKH Tiếp Nhận Khẩn
-                </label>
-                <input
-                  type="email"
-                  value={emailInput}
-                  onChange={(e) => setEmailInput(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 text-xs focus:outline-none focus:border-emerald-600 focus:bg-white"
-                  placeholder="hotro@huki.vn"
-                />
-              </div>
-            </div>
-
-            {/* Master Bypass Key & IP Whitelist */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                  Master Bypass Key (Khóa Thoát Hiểm Admin)
-                </label>
-                <input
-                  type="text"
-                  value={bypassKeyInput}
-                  onChange={(e) => setBypassKeyInput(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-950 font-mono text-xs focus:outline-none focus:border-amber-500 focus:bg-white font-bold"
-                  placeholder="HUKI_MASTER_ADMIN_2026"
-                  required
-                />
-                <p className="text-[10px] text-slate-400 mt-1">
-                  Dùng để vượt qua màn hình bảo trì khi Admin bị ngắt phiên làm việc.
-                </p>
-              </div>
-
+          <div className="mt-4 space-y-4">
+            <div className="grid grid-cols-1 gap-4">
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1.5">
                   Danh Sách IP Whitelist (Cách nhau dấu phẩy)
@@ -677,18 +634,20 @@ export default function AdminMaintenanceView() {
                   type="text"
                   value={whitelistInput}
                   onChange={(e) => setWhitelistInput(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 font-mono text-xs focus:outline-none focus:border-emerald-600 focus:bg-white"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-200 text-slate-900 font-mono text-xs focus:outline-none focus:border-emerald-600"
                   placeholder="127.0.0.1, 192.168.1.1"
                 />
-                <p className="text-[10px] text-slate-400 mt-1">
-                  Các địa chỉ IP này sẽ không bị chuyển hướng sang trang bảo trì.
-                </p>
               </div>
             </div>
 
-            {/* Offline Toggles */}
-            <div className="pt-2 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <label className="flex items-center gap-3 p-3 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer hover:bg-slate-100 transition-colors">
+            <p className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs leading-relaxed text-emerald-900">
+              Khóa truy cập khẩn cấp được cấu hình riêng trên máy chủ bằng biến
+              <code className="mx-1 font-mono font-bold">MAINTENANCE_BYPASS_KEY</code>;
+              khóa không được lưu hoặc hiển thị trong trình duyệt.
+            </p>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <label className="flex items-center gap-3 p-3 rounded-xl bg-white border border-slate-200 cursor-pointer hover:bg-slate-50 transition-colors">
                 <input
                   type="checkbox"
                   checked={allowOfflineDrm}
@@ -701,7 +660,7 @@ export default function AdminMaintenanceView() {
                 </div>
               </label>
 
-              <label className="flex items-center gap-3 p-3 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer hover:bg-slate-100 transition-colors">
+              <label className="flex items-center gap-3 p-3 rounded-xl bg-white border border-slate-200 cursor-pointer hover:bg-slate-50 transition-colors">
                 <input
                   type="checkbox"
                   checked={allowShipperCod}
@@ -714,20 +673,20 @@ export default function AdminMaintenanceView() {
                 </div>
               </label>
             </div>
+          </div>
+        </details>
 
-            {/* Submit */}
-            <div className="flex justify-end pt-3">
-              <button
-                type="submit"
-                className="px-5 py-2.5 rounded-xl text-xs font-bold bg-slate-900 hover:bg-slate-800 text-white shadow-sm flex items-center gap-1.5 transition-colors"
-              >
-                <span className="material-symbols-outlined text-sm">save</span>
-                <span>Lưu Thay Đổi Cấu Hình</span>
-              </button>
-            </div>
-          </form>
+        {/* Submit */}
+        <div className="flex justify-end pt-2">
+          <button
+            type="submit"
+            className="px-5 py-2.5 rounded-xl text-xs font-bold bg-[#003B2B] hover:bg-[#00281D] text-white shadow-sm flex items-center gap-1.5 transition-colors cursor-pointer"
+          >
+            <span className="material-symbols-outlined text-sm">save</span>
+            <span>Lưu Cấu Hình Thông Báo</span>
+          </button>
         </div>
-      </div>
+      </form>
 
       {/* Confirmation Modal 1: Instant Blackout */}
       <CustomModal
@@ -735,9 +694,9 @@ export default function AdminMaintenanceView() {
         onClose={() => setIsBlackoutModalOpen(false)}
         title="XÁC NHẬN BẬT BẢO TRÌ KHẨN CẤP (BLACKOUT)"
       >
-        <div className="space-y-4 text-xs text-slate-700">
+        <div className="space-y-4 px-5 pb-5 pt-1 text-xs text-slate-700">
           <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 flex items-start gap-2.5">
-            <span className="material-symbols-outlined text-xl text-rose-600 mt-0.5">warning</span>
+            <span className="material-symbols-outlined shrink-0 text-xl text-rose-600 mt-0.5">warning</span>
             <div>
               <p className="font-bold">Hành động này sẽ ngắt toàn bộ truy cập ngay lập tức!</p>
               <p className="mt-1 leading-relaxed">
@@ -750,21 +709,30 @@ export default function AdminMaintenanceView() {
             Hệ thống đảm bảo: Cổng lắng nghe Webhook thanh toán (<code className="bg-slate-100 px-1 py-0.5 rounded">/api/payments/webhook/*</code>) và phiên làm việc Quản trị viên Admin với Master Key vẫn hoạt động bình thường.
           </p>
 
-          <div className="flex justify-end gap-2 pt-3">
+          <div className="flex justify-end items-center gap-2.5 pt-3 border-t border-slate-100">
             <button
               type="button"
               onClick={() => setIsBlackoutModalOpen(false)}
-              className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100"
+              className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100 cursor-pointer"
             >
               Hủy Bỏ
             </button>
             <button
               type="button"
+              disabled={modalCooldownSec > 0}
               onClick={handleTriggerInstantBlackout}
-              className="px-4 py-2 rounded-xl text-xs font-bold bg-rose-600 hover:bg-rose-500 text-white shadow-md shadow-rose-600/30 flex items-center gap-1.5"
+              className={`px-4 py-2 rounded-xl text-xs font-bold text-white flex items-center gap-1.5 transition-all ${
+                modalCooldownSec > 0
+                  ? 'bg-rose-300 cursor-not-allowed'
+                  : 'bg-rose-600 hover:bg-rose-500 shadow-md shadow-rose-600/30 cursor-pointer'
+              }`}
             >
               <span className="material-symbols-outlined text-sm">power_settings_new</span>
-              <span>Kích Hoạt Blackout Ngay</span>
+              <span>
+                {modalCooldownSec > 0
+                  ? `Xác nhận lại sau ${modalCooldownSec}s...`
+                  : 'Kích Hoạt Blackout Ngay'}
+              </span>
             </button>
           </div>
         </div>
@@ -776,9 +744,9 @@ export default function AdminMaintenanceView() {
         onClose={() => setIsDrainModalOpen(false)}
         title="XÁC NHẬN KÍCH HOẠT XẢ LƯU LƯỢNG ÊM DỊU"
       >
-        <div className="space-y-4 text-xs text-slate-700">
+        <div className="space-y-4 px-5 pb-5 pt-1 text-xs text-slate-700">
           <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 flex items-start gap-2.5">
-            <span className="material-symbols-outlined text-xl text-amber-600 mt-0.5">timer</span>
+            <span className="material-symbols-outlined shrink-0 text-xl text-amber-600 mt-0.5">timer</span>
             <div>
               <p className="font-bold">Đếm ngược {drainMinutes} phút trước khi khóa toàn sàn</p>
               <p className="mt-1 leading-relaxed">
@@ -787,21 +755,30 @@ export default function AdminMaintenanceView() {
             </div>
           </div>
 
-          <div className="flex justify-end gap-2 pt-3">
+          <div className="flex justify-end items-center gap-2.5 pt-3 border-t border-slate-100">
             <button
               type="button"
               onClick={() => setIsDrainModalOpen(false)}
-              className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100"
+              className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100 cursor-pointer"
             >
               Hủy Bỏ
             </button>
             <button
               type="button"
+              disabled={modalCooldownSec > 0}
               onClick={handleTriggerGracefulDrain}
-              className="px-4 py-2 rounded-xl text-xs font-bold bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-md shadow-amber-500/20 flex items-center gap-1.5"
+              className={`px-4 py-2 rounded-xl text-xs font-bold text-slate-950 flex items-center gap-1.5 transition-all ${
+                modalCooldownSec > 0
+                  ? 'bg-amber-200 text-amber-800 cursor-not-allowed'
+                  : 'bg-amber-500 hover:bg-amber-400 shadow-md shadow-amber-500/20 cursor-pointer'
+              }`}
             >
               <span className="material-symbols-outlined text-sm">play_arrow</span>
-              <span>Bắt Đầu Đếm Ngược Xả {drainMinutes} Phút</span>
+              <span>
+                {modalCooldownSec > 0
+                  ? `Xác nhận lại sau ${modalCooldownSec}s...`
+                  : `Bắt Đầu Đếm Ngược Xả ${drainMinutes} Phút`}
+              </span>
             </button>
           </div>
         </div>
@@ -813,9 +790,9 @@ export default function AdminMaintenanceView() {
         onClose={() => setIsRestoreModalOpen(false)}
         title="XÁC NHẬN KHÔI PHỤC TOÀN HỆ THỐNG"
       >
-        <div className="space-y-4 text-xs text-slate-700">
+        <div className="space-y-4 px-5 pb-5 pt-1 text-xs text-slate-700">
           <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 flex items-start gap-2.5">
-            <span className="material-symbols-outlined text-xl text-emerald-600 mt-0.5">check_circle</span>
+            <span className="material-symbols-outlined shrink-0 text-xl text-emerald-600 mt-0.5">check_circle</span>
             <div>
               <p className="font-bold">Mở khóa toàn sàn và đưa người dùng trở lại hoạt động bình thường</p>
               <p className="mt-1 leading-relaxed">
@@ -824,11 +801,11 @@ export default function AdminMaintenanceView() {
             </div>
           </div>
 
-          <div className="flex justify-end gap-2 pt-3">
+          <div className="flex justify-end items-center gap-2.5 pt-3 border-t border-slate-100">
             <button
               type="button"
               onClick={() => setIsRestoreModalOpen(false)}
-              className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100"
+              className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100 cursor-pointer"
             >
               Hủy Bỏ
             </button>

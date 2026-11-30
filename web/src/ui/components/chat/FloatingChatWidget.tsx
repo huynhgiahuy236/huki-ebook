@@ -8,6 +8,7 @@ import { useToast } from '@/ui/context/ToastContext';
 import { useChatSocket } from '@/ui/hooks/useChatSocket';
 import { chatService, type ChatMessage, type ChatConversation, type ChatAttachment } from '@/ui/services/chatService';
 import { voucherApi } from '@/ui/api/voucherApi';
+import { businessApi } from '@/ui/api/businessApi';
 import { playChatPopSound, playMessageSentSound } from '@/ui/utils/chatSound';
 import { realtimeSyncBus } from '@/ui/services/realtimeSyncBus';
 
@@ -79,14 +80,18 @@ export default function FloatingChatWidget({ initialStoreId, initialStoreName }:
       .then((res) => {
         if (res.success && res.data) {
           const map: Record<string, boolean> = {};
+          const storeVouchers = Array.isArray(res.data.stores)
+            ? res.data.stores.flatMap((g: any) => (Array.isArray(g?.vouchers) ? g.vouchers : []))
+            : [];
           const all = [
             ...(res.data.platform?.all || []),
             ...(res.data.platform?.freeship || []),
             ...(res.data.platform?.discount || []),
+            ...storeVouchers,
           ];
-          all.forEach((v) => {
-            if (v.id) map[v.id] = true;
-            if (v.code) map[v.code] = true;
+          all.forEach((v: any) => {
+            if (v?.id) map[v.id] = true;
+            if (v?.code) map[v.code] = true;
           });
           setSavedVouchers(map);
         }
@@ -271,18 +276,49 @@ export default function FloatingChatWidget({ initialStoreId, initialStoreName }:
 
     setClaimingVoucherId(idToUse);
     try {
-      if (voucherId) {
-        await voucherApi.saveVoucher(voucherId);
+      let resolvedId = voucherId;
+      if (!resolvedId && voucherCode) {
+        const lookup = await voucherApi.getVoucherByCode(voucherCode);
+        if (lookup.success && lookup.data?.id) {
+          resolvedId = lookup.data.id;
+        }
       }
-      setSavedVouchers((prev) => ({
-        ...prev,
-        [idToUse]: true,
-        ...(voucherCode ? { [voucherCode]: true } : {}),
-      }));
-      playChatPopSound();
-      realtimeSyncBus.publish('VOUCHER_CLAIMED', { voucherId, voucherCode });
-    } catch (err) {
+
+      if (!resolvedId) {
+        showToast('Không tìm thấy thông tin mã voucher hợp lệ để lưu.', 'error');
+        return;
+      }
+
+      let res = await voucherApi.saveVoucher(resolvedId);
+      const errMsg = res.error?.message || (res as any)?.message || '';
+      if (
+        !res.success &&
+        activeStore.id &&
+        activeStore.id !== 'store-huki-default' &&
+        (errMsg.toLowerCase().includes('theo dõi') || errMsg.toLowerCase().includes('chưa đủ điều kiện'))
+      ) {
+        const followRes = await businessApi.followBusiness(activeStore.id);
+        if (followRes.success) {
+          res = await voucherApi.saveVoucher(resolvedId);
+        }
+      }
+
+      if (res.success) {
+        setSavedVouchers((prev) => ({
+          ...prev,
+          [idToUse]: true,
+          [resolvedId!]: true,
+          ...(voucherCode ? { [voucherCode]: true } : {}),
+        }));
+        playChatPopSound();
+        showToast(`Đã lưu mã [${voucherCode || resolvedId}] vào kho Voucher của bạn!`, 'success');
+        realtimeSyncBus.publish('VOUCHER_CLAIMED', { voucherId: resolvedId, voucherCode });
+      } else {
+        showToast(res.error?.message || (res as any)?.message || 'Không thể lưu voucher vào ví.', 'error');
+      }
+    } catch (err: any) {
       console.error('Lỗi khi lưu voucher:', err);
+      showToast(err?.message || 'Có lỗi xảy ra khi lưu voucher.', 'error');
     } finally {
       setClaimingVoucherId(null);
     }
@@ -379,7 +415,9 @@ export default function FloatingChatWidget({ initialStoreId, initialStoreName }:
         if (res.success && sentMsg) {
           setMessages((prev) => prev.map((m) => (m.id === tempId ? sentMsg : m)));
         } else {
-          showToast?.((res as any)?.message || (res as any)?.error?.message || 'Không thể tải ảnh/video lên máy chủ.', 'error');
+          const errMsg = (res as any)?.message || (res as any)?.error?.message || 'Không thể tải ảnh/video lên máy chủ.';
+          setMediaError(errMsg);
+          showToast?.(errMsg, 'error');
           setMessages((prev) => prev.filter((m) => m.id !== tempId));
         }
       } else {
@@ -391,6 +429,8 @@ export default function FloatingChatWidget({ initialStoreId, initialStoreName }:
       }
     } catch (err) {
       console.error('Lỗi gửi tin nhắn buyer:', err);
+      setMediaError('Gửi tin nhắn thất bại. Vui lòng thử lại.');
+      setMessages((prev) => prev.filter((m) => m.id !== tempId));
     } finally {
       setIsUploading(false);
     }
@@ -426,7 +466,7 @@ export default function FloatingChatWidget({ initialStoreId, initialStoreName }:
             chat
           </span>
           {unreadCount > 0 && (
-            <span className="absolute -top-1 -right-1 bg-rose-500 text-white text-[10px] font-black w-5 h-5 rounded-full flex items-center justify-center border-2 border-white animate-pulse">
+            <span className="absolute -top-1 -right-1 bg-rose-500 text-white text-[10px] font-black w-5 h-5 rounded-full flex items-center justify-center border-2 border-white">
               {unreadCount > 9 ? '9+' : unreadCount}
             </span>
           )}
@@ -450,7 +490,7 @@ export default function FloatingChatWidget({ initialStoreId, initialStoreName }:
               <div className="leading-tight">
                 <h3 className="text-xs font-bold truncate max-w-[170px]">{activeStore.name}</h3>
                 <span className="text-[10px] text-emerald-300 font-medium flex items-center gap-1">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
                   <span>Đang trực tuyến • Sẵn sàng tư vấn</span>
                 </span>
               </div>

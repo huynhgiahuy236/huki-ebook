@@ -3,6 +3,8 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import Link from 'next/link';
 import { orderApi } from '@/ui/api/orderApi';
+import { adminApi } from '@/ui/api/adminApi';
+import { realtimeSyncBus } from '@/ui/services/realtimeSyncBus';
 import GroupedDataTable, { Column } from '../common/GroupedDataTable';
 import { AdminStatusBadge } from './AdminUI';
 import {
@@ -24,6 +26,10 @@ interface ShipperRecord {
   rating: number;
   totalDeliveries: number;
   codDebt: number;
+  codOrdersCount?: number;
+  onlineOrdersCount?: number;
+  codCollected?: number;
+  onlineTotal?: number;
   walletBalance: number;
   status: 'ACTIVE' | 'OFFLINE' | 'SUSPENDED' | 'PENDING_APPROVAL';
   joinDate: string;
@@ -86,18 +92,26 @@ export default function AdminShippersView() {
 
   useEffect(() => {
     fetchData();
+    const unsub = realtimeSyncBus.subscribe((msg) => {
+      if (
+        msg.type === 'SHIPPER_PROFILE_UPDATED' ||
+        (msg.type as string) === 'SHIPPER_COD_REMITTED' ||
+        (msg.type as string) === 'COD_REMITTANCE' ||
+        msg.type === 'ADMIN_NOTIFICATIONS_UPDATED'
+      ) {
+        fetchData();
+      }
+    });
+    return () => unsub();
   }, [fetchData]);
 
-  const toggleStatus = (id: string) => {
-    setShippers((prev) =>
-      prev.map((s) => {
-        if (s.id === id) {
-          const nextStatus = s.status === 'SUSPENDED' ? 'ACTIVE' : 'SUSPENDED';
-          return { ...s, status: nextStatus };
-        }
-        return s;
-      })
-    );
+  const toggleStatus = async (id: string) => {
+    try {
+      await adminApi.toggleLockUser(id);
+      await fetchData();
+    } catch (err) {
+      console.error('Lỗi cập nhật trạng thái shipper:', err);
+    }
   };
 
   const shipperBulkActionGroups: BulkActionGroup[] = [
@@ -126,14 +140,20 @@ export default function AdminShippersView() {
     if (selectedShipperIds.length === 0) return;
     setBulkLoading(true);
     try {
-      if (actionValue === 'SET_ACTIVE') {
+      if (actionValue === 'SUSPEND' || actionValue === 'UNSUSPEND') {
+        const shouldLock = actionValue === 'SUSPEND';
+        for (const sid of selectedShipperIds) {
+          const shipper = shippers.find((s) => s.id === sid);
+          const isCurrentlyLocked = shipper?.status === 'SUSPENDED';
+          if ((shouldLock && !isCurrentlyLocked) || (!shouldLock && isCurrentlyLocked)) {
+            await adminApi.toggleLockUser(sid);
+          }
+        }
+        await fetchData();
+      } else if (actionValue === 'SET_ACTIVE') {
         setShippers(prev => prev.map(s => selectedShipperIds.includes(s.id) ? { ...s, status: 'ACTIVE' } : s));
       } else if (actionValue === 'SET_OFFLINE') {
         setShippers(prev => prev.map(s => selectedShipperIds.includes(s.id) ? { ...s, status: 'OFFLINE' } : s));
-      } else if (actionValue === 'SUSPEND') {
-        setShippers(prev => prev.map(s => selectedShipperIds.includes(s.id) ? { ...s, status: 'SUSPENDED' } : s));
-      } else if (actionValue === 'UNSUSPEND') {
-        setShippers(prev => prev.map(s => selectedShipperIds.includes(s.id) ? { ...s, status: 'ACTIVE' } : s));
       }
       setSelectedShipperIds([]);
     } finally {
@@ -241,18 +261,29 @@ export default function AdminShippersView() {
         key: 'finance',
         title: 'Nợ COD & Thu Nhập',
         render: (_val, shipper) => (
-          <div className="flex flex-col gap-0.5 font-mono">
-            <div className="text-xs">
-              <span className="text-gray-400 text-[10px]">Nợ COD: </span>
+          <div className="flex flex-col gap-1 font-mono text-xs">
+            <div>
+              <span className="text-gray-400 text-[10px]">Nợ COD sàn: </span>
               {shipper.codDebt > 0 ? (
                 <strong className="text-amber-700 font-bold">{shipper.codDebt.toLocaleString('vi-VN')}đ</strong>
               ) : (
-                <span className="text-emerald-600 font-medium">0đ</span>
+                <span className="text-emerald-600 font-medium">0đ (Đã nộp đủ)</span>
+              )}
+              {Boolean(shipper.codOrdersCount) && (
+                <span className="text-gray-500 text-[10px] block font-sans">
+                  ({shipper.codOrdersCount} đơn COD tiền mặt)
+                </span>
               )}
             </div>
-            <div className="text-xs">
-              <span className="text-gray-400 text-[10px]">Ví: </span>
-              <strong className="text-[#00875A] font-bold">{shipper.walletBalance.toLocaleString('vi-VN')}đ</strong>
+            <div>
+              <span className="text-gray-400 text-[10px]">Đơn PayOS: </span>
+              <span className="text-indigo-700 font-semibold text-[11px] font-sans">
+                {shipper.onlineOrdersCount || 0} đơn ({shipper.onlineTotal ? shipper.onlineTotal.toLocaleString('vi-VN') + 'đ' : '0đ'})
+              </span>
+            </div>
+            <div>
+              <span className="text-gray-400 text-[10px]">Ví công: </span>
+              <strong className="text-[#00875A] font-bold">+{shipper.walletBalance.toLocaleString('vi-VN')}đ</strong>
             </div>
           </div>
         ),

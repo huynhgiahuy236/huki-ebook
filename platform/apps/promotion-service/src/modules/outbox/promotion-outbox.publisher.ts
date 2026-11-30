@@ -4,7 +4,7 @@ import {
   OnApplicationBootstrap,
   OnModuleDestroy,
 } from '@nestjs/common';
-import { DomainEvent, RabbitMqEventBus } from '../../../../../libs/shared/src';
+import { DomainEvent, RabbitMqEventBus } from '@huki/shared';
 import { PrismaService } from '../../prisma/prisma.service';
 
 @Injectable()
@@ -94,6 +94,8 @@ export class PromotionOutboxPublisher
           );
         }
       }
+    } catch (err: any) {
+      this.logger.error('Failed to poll or process outbox events: ' + (err?.message || String(err)));
     } finally {
       this.publishing = false;
     }

@@ -4,6 +4,7 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import Link from 'next/link';
 import { useToast } from '../../context/ToastContext';
 import { useAuth } from '../../context/AuthContext';
+import { adminApi } from '../../api/adminApi';
 import {
   analyticsApi,
   type PlatformGmvResponse,
@@ -191,25 +192,136 @@ export function AdminReportsView() {
           }),
         ]);
 
-        // Process GMV Response
+        let cachedEscrowItems: any[] | null = null;
+        const getValidEscrowItems = async () => {
+          if (cachedEscrowItems) return cachedEscrowItems;
+          const escrowRes = await adminApi.getEscrowItems();
+          if (escrowRes.success && Array.isArray(escrowRes.data)) {
+            cachedEscrowItems = escrowRes.data.filter((it: any) => {
+              if (it.escrowStatus === 'REFUNDED') return false;
+              const dt = (it.orderCreatedAt || '').slice(0, 10);
+              if (fromDate && dt && dt < fromDate) return false;
+              if (toDate && dt && dt > toDate) return false;
+              return true;
+            });
+          } else {
+            cachedEscrowItems = [];
+          }
+          return cachedEscrowItems;
+        };
+
+        // Process GMV Response (nếu DailyAggregate chưa rollup ra 0, tự tổng hợp từ đơn hàng thật trong Escrow/Commerce)
         if (gmvRes.status === 'fulfilled' && gmvRes.value.success && gmvRes.value.data) {
-          setGmvData(gmvRes.value.data);
+          let resolvedGmv = gmvRes.value.data;
+          if (Number(resolvedGmv.totalGmv || 0) === 0 && (resolvedGmv.completedOrders || 0) === 0) {
+            try {
+              const validItems = await getValidEscrowItems();
+              if (validItems.length > 0) {
+                const totalAmt = validItems.reduce((s: number, it: any) => s + Number(it.effectiveSubtotal ?? it.subtotal ?? 0), 0);
+                const orderIds = new Set(validItems.map((it: any) => it.orderId));
+                const dayMap = new Map<string, { gmv: number; orders: Set<string> }>();
+                const storeMap = new Map<string, { gmv: number; orders: Set<string> }>();
+                validItems.forEach((it: any) => {
+                  const day = (it.orderCreatedAt || new Date().toISOString()).slice(0, 10);
+                  const dEntry = dayMap.get(day) || { gmv: 0, orders: new Set<string>() };
+                  dEntry.gmv += Number(it.effectiveSubtotal ?? it.subtotal ?? 0);
+                  if (it.orderId) dEntry.orders.add(it.orderId);
+                  dayMap.set(day, dEntry);
+
+                  const sid = it.storeId || 'unknown';
+                  const sEntry = storeMap.get(sid) || { gmv: 0, orders: new Set<string>() };
+                  sEntry.gmv += Number(it.effectiveSubtotal ?? it.subtotal ?? 0);
+                  if (it.orderId) sEntry.orders.add(it.orderId);
+                  storeMap.set(sid, sEntry);
+                });
+                if (totalAmt > 0) {
+                  resolvedGmv = {
+                    ...resolvedGmv,
+                    totalGmv: String(totalAmt),
+                    completedOrders: orderIds.size,
+                    timeline: Array.from(dayMap.entries()).map(([period, v]) => ({
+                      period,
+                      gmv: String(v.gmv),
+                      orders: v.orders.size,
+                    })),
+                    byStore: Array.from(storeMap.entries()).map(([storeId, v]) => ({
+                      storeId,
+                      gmv: String(v.gmv),
+                      orders: v.orders.size,
+                    })),
+                  };
+                }
+              }
+            } catch { /* ignore fallback error */ }
+          }
+          setGmvData(resolvedGmv);
         } else if (gmvRes.status === 'fulfilled' && !gmvRes.value.success) {
           setError(gmvRes.value.error?.message || 'Không thể tải báo cáo GMV');
         } else if (gmvRes.status === 'rejected') {
           setError('Lỗi mạng hoặc máy chủ phân tích không phản hồi');
         }
 
-        // Process Bestsellers Response
-        if (
+        // Process Bestsellers Response (fallback sang đơn hàng thật khi Analytics chưa có rollup)
+        let resolvedBestsellers: BestsellerItem[] =
           bestsellersRes.status === 'fulfilled' &&
           bestsellersRes.value.success &&
           bestsellersRes.value.data
-        ) {
-          setBestsellers(bestsellersRes.value.data.items || []);
-        } else {
-          setBestsellers([]);
+            ? bestsellersRes.value.data.items || []
+            : [];
+
+        if (resolvedBestsellers.length === 0) {
+          try {
+            const [validItems, bizRes] = await Promise.all([
+              getValidEscrowItems(),
+              adminApi.getBusinesses({ limit: 100 }).catch(() => null),
+            ]);
+            const storeNameMap = new Map<string, string>();
+            if (bizRes && bizRes.success && Array.isArray(bizRes.data)) {
+              bizRes.data.forEach((b: any) => {
+                if (b.id && b.name) storeNameMap.set(b.id, b.name);
+                if (Array.isArray(b.stores)) {
+                  b.stores.forEach((s: any) => {
+                    if (s.id) storeNameMap.set(s.id, s.name || b.name || 'Nhà Xuất Bản');
+                  });
+                }
+              });
+            }
+            const bookMap = new Map<string, BestsellerItem>();
+            validItems.forEach((it: any) => {
+              const bid = it.bookId || it.bookTitle || 'unknown';
+              const qty = Number(it.quantity || 1);
+              const amt = Number(it.effectiveSubtotal ?? it.subtotal ?? 0);
+              const sName = storeNameMap.get(it.storeId) || it.storeName || 'Gian hàng đối tác';
+              const cover = it.bookCoverImage || it.bookCoverUrl || null;
+              const cur = bookMap.get(bid) || {
+                bookId: bid,
+                title: it.bookTitle || 'Sách HuKi',
+                storeName: sName,
+                coverImage: cover,
+                ordersCount: 0,
+                avgPrice: 0,
+                metricValue: '0',
+                units: 0,
+                gmv: '0',
+              };
+              if (!cur.coverImage && cover) cur.coverImage = cover;
+              cur.ordersCount = (cur.ordersCount || 0) + 1;
+              cur.units += qty;
+              cur.gmv = String(Number(cur.gmv) + amt);
+              cur.avgPrice = cur.units > 0 ? Math.round(Number(cur.gmv) / cur.units) : 0;
+              cur.metricValue = bestsellerMode === 'GMV' ? cur.gmv : String(cur.units);
+              bookMap.set(bid, cur);
+            });
+            resolvedBestsellers = Array.from(bookMap.values())
+              .sort((a, b) =>
+                bestsellerMode === 'GMV'
+                  ? Number(b.gmv) - Number(a.gmv)
+                  : b.units - a.units
+              )
+              .slice(0, 10);
+          } catch { /* ignore fallback error */ }
         }
+        setBestsellers(resolvedBestsellers);
 
         setLastRefreshedAt(new Date());
         if (isManual) {
@@ -511,7 +623,7 @@ export function AdminReportsView() {
               </div>
               {error.includes('hết hạn') || error.includes('đăng nhập') ? (
                 <Link
-                  href="/login?redirect=/admin/reports"
+                  href="/auth/login?redirect=/admin/reports"
                   className="px-3.5 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-lg font-bold text-xs transition-colors flex items-center gap-1.5"
                 >
                   <span className="material-symbols-outlined text-[16px]">login</span>

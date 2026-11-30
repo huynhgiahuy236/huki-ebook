@@ -5,13 +5,18 @@ import { randomUUID } from 'node:crypto';
 import { Request, Response, NextFunction } from 'express';
 import {
   classifyRoute,
+  isInternalRoute,
+  isPaymentWebhookRoute,
+  normalizePath,
   ADMIN_ROLES,
   SELLER_ROLES,
+  SHIPPER_ROLES,
 } from './route-classification';
 
 type ServiceName = 'identity' | 'business' | 'commerce' | 'shipping' | 'community' | 'promotion' | 'analytics';
 
 const ROUTES: Record<string, ServiceName> = {
+  'socket.io': 'community',
   auth: 'identity',
   users: 'identity',
   sessions: 'identity',
@@ -25,6 +30,8 @@ const ROUTES: Record<string, ServiceName> = {
   categories: 'commerce',
   authors: 'commerce',
   publishers: 'commerce',
+  'issuing-companies': 'commerce',
+  translators: 'commerce',
   catalog: 'commerce',
   cart: 'commerce',
   orders: 'commerce',
@@ -61,6 +68,29 @@ const ROUTES: Record<string, ServiceName> = {
 
 const RETRYABLE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 const RETRYABLE_STATUS_CODES = new Set([502, 503, 504]);
+const READ_ONLY_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+const MAINTENANCE_WRITE_EXEMPTIONS = new Set([
+  '/auth/login',
+  '/auth/logout',
+  '/auth/refresh',
+  '/auth/google',
+]);
+const MAINTENANCE_MANAGEMENT_PATHS = new Set([
+  '/system/maintenance',
+  '/system-maintenance',
+  '/maintenance',
+]);
+
+interface MaintenanceConfig {
+  isActive: boolean;
+  mode?: string;
+  drainStartedAt?: string | null;
+  drainDurationMinutes?: number;
+}
+
+interface MaintenanceResponse {
+  data?: MaintenanceConfig;
+}
 
 @Injectable()
 export class ServiceProxyMiddleware implements NestMiddleware {
@@ -69,17 +99,83 @@ export class ServiceProxyMiddleware implements NestMiddleware {
   private readonly maxRetries: number;
   private readonly retryDelayMs: number;
 
+  private readonly authAttempts = new Map<string, number[]>();
+  private maintenanceStatusCache?: { status: MaintenanceConfig | null; expiresAt: number };
+  private maintenanceStatusRequest?: Promise<MaintenanceConfig | null>;
+  private lastMaintenanceWarningAt = 0;
+  private maintenanceStatusVersion = 0;
+
+  private getClientIp(req: Request): string {
+    const forwarded = req.headers['x-forwarded-for'];
+    if (forwarded) {
+      return Array.isArray(forwarded) ? forwarded[0] : forwarded.split(',')[0].trim();
+    }
+    return req.socket?.remoteAddress || req.ip || 'unknown';
+  }
+
+  private isRateLimited(ip: string, limit: number, windowMs: number): boolean {
+    const now = Date.now();
+    const timestamps = (this.authAttempts.get(ip) || []).filter((t) => now - t < windowMs);
+    if (timestamps.length >= limit) {
+      this.authAttempts.set(ip, timestamps);
+      return true;
+    }
+    timestamps.push(now);
+    this.authAttempts.set(ip, timestamps);
+    return false;
+  }
+
   constructor(private readonly config: ConfigService) {
     this.timeoutMs = this.positiveNumber('PROXY_TIMEOUT_MS', 30_000);
     this.maxRetries = this.nonNegativeInteger('PROXY_MAX_RETRIES', 1);
     this.retryDelayMs = this.nonNegativeInteger('PROXY_RETRY_DELAY_MS', 100);
   }
 
-  use(req: Request, res: Response, next: NextFunction) {
+  async use(req: Request, res: Response, next: NextFunction) {
+    // 0. Ingress Hard Shielding: Block any attempt to access internal service-to-service endpoints
+    if (isInternalRoute(req.originalUrl)) {
+      return this.sendGatewayError(
+        res,
+        req,
+        404,
+        'SYSTEM_ERROR',
+        `Cannot ${req.method} ${req.originalUrl}`,
+      );
+    }
+
     // Nest strips the matched route from req.path for wildcard middleware.
     // originalUrl retains the client path, including the global /api/v1 prefix.
     const service = this.resolveService(req.originalUrl);
     if (!service) return next();
+
+    // Rate Limiting on Authentication Endpoints (BUG-MOD07-04)
+    if (req.method === 'POST' && req.originalUrl.includes('/auth/login')) {
+      const clientIp = this.getClientIp(req);
+      const isLoopback =
+        clientIp === '127.0.0.1' ||
+        clientIp === '::1' ||
+        clientIp === '::ffff:127.0.0.1' ||
+        clientIp === 'localhost' ||
+        clientIp === 'unknown';
+      const isDev = process.env.NODE_ENV !== 'production';
+
+      const bodyEmail = (req.body && typeof req.body.email === 'string')
+        ? req.body.email.trim().toLowerCase()
+        : '';
+      const rateLimitKey = bodyEmail ? `${clientIp}:${bodyEmail}` : clientIp;
+      const limit = isDev && isLoopback ? 100 : 10;
+
+      if (this.isRateLimited(rateLimitKey, limit, 60_000)) {
+        res.setHeader('Retry-After', '60');
+        return this.sendGatewayError(
+          res,
+          req,
+          429,
+          'RATE_LIMIT_EXCEEDED',
+          'Bạn đã thử đăng nhập tài khoản này quá nhiều lần. Vui lòng thử lại sau 60 giây.',
+        );
+      }
+    }
 
     // 1. Route tier classification & authorization enforcement
     const tier = classifyRoute(req.method, req.originalUrl);
@@ -106,6 +202,16 @@ export class ServiceProxyMiddleware implements NestMiddleware {
       if (!SELLER_ROLES.has(user.role)) {
         return this.sendForbidden(res, req, 'AUTHZ_ROLE_INSUFFICIENT', 'Access denied. Seller or administrator role required.');
       }
+    } else if (tier === 'SHIPPER') {
+      if (authError) {
+        return this.sendUnauthorized(res, req, authError.code, authError.message);
+      }
+      if (!user) {
+        return this.sendUnauthorized(res, req, 'AUTH_TOKEN_MISSING', 'Authentication token is required');
+      }
+      if (!SHIPPER_ROLES.has(user.role)) {
+        return this.sendForbidden(res, req, 'AUTHZ_ROLE_INSUFFICIENT', 'Access denied. Shipper or administrator role required.');
+      }
     } else if (tier === 'AUTHENTICATED') {
       if (authError) {
         return this.sendUnauthorized(res, req, authError.code, authError.message);
@@ -116,8 +222,42 @@ export class ServiceProxyMiddleware implements NestMiddleware {
     } else if (tier === 'PUBLIC') {
       // If the client explicitly sent an invalid/expired Bearer token to a public route,
       // return 401 so the client can trigger refresh instead of proceeding with an ambiguous session.
-      if (authError && req.headers.authorization) {
+      // EXEMPTION: Payment & logistics webhooks must NOT be blocked by token verification failures!
+      const isWebhook = isPaymentWebhookRoute(req.originalUrl);
+      if (!isWebhook && authError && req.headers.authorization) {
         return this.sendUnauthorized(res, req, authError.code, authError.message);
+      }
+    }
+
+    if (
+      !READ_ONLY_METHODS.has(req.method.toUpperCase()) &&
+      !this.isMaintenanceWriteExempt(req, user)
+    ) {
+      let maintenanceStatus: MaintenanceConfig | null;
+      let version: number;
+      do {
+        version = this.maintenanceStatusVersion;
+        maintenanceStatus = await this.getMaintenanceStatus();
+      } while (version !== this.maintenanceStatusVersion);
+
+      if (!maintenanceStatus) {
+        return this.sendGatewayError(
+          res,
+          req,
+          503,
+          'MAINTENANCE_STATUS_UNAVAILABLE',
+          'System maintenance status is temporarily unavailable; write requests are paused.',
+        );
+      }
+
+      if (this.shouldBlockMaintenanceWrite(maintenanceStatus)) {
+        return this.sendGatewayError(
+          res,
+          req,
+          503,
+          'SYSTEM_MAINTENANCE_ACTIVE',
+          'Write requests are temporarily unavailable during system maintenance.',
+        );
       }
     }
 
@@ -149,6 +289,15 @@ export class ServiceProxyMiddleware implements NestMiddleware {
         },
         (upstreamResponse) => {
           const statusCode = upstreamResponse.statusCode ?? 502;
+          if (
+            !READ_ONLY_METHODS.has(req.method.toUpperCase()) &&
+            statusCode >= 200 &&
+            statusCode < 400 &&
+            MAINTENANCE_MANAGEMENT_PATHS.has(normalizePath(req.originalUrl).toLowerCase())
+          ) {
+            this.maintenanceStatusVersion += 1;
+            this.maintenanceStatusCache = undefined;
+          }
           if (
             canRetry &&
             attempt < attempts &&
@@ -186,16 +335,15 @@ export class ServiceProxyMiddleware implements NestMiddleware {
         this.logger.warn(
           `Proxy ${req.method} ${req.originalUrl} to ${service} failed after ${attempt} attempt(s): ${error.message}`,
         );
-        res.status(statusCode).json({
-          status: 'error',
+        return this.sendGatewayError(
+          res,
+          req,
           statusCode,
-          code: 'SYSTEM_UNAVAILABLE',
-          message: timedOut
+          'SYSTEM_UNAVAILABLE',
+          timedOut
             ? `Service ${service} timed out`
             : `Service ${service} is unavailable`,
-          timestamp: new Date().toISOString(),
-          path: req.originalUrl,
-        });
+        );
       });
 
       if (body) {
@@ -212,26 +360,144 @@ export class ServiceProxyMiddleware implements NestMiddleware {
     proxy(1);
   }
 
-  private sendUnauthorized(res: Response, req: Request, code: string, message: string) {
-    res.status(401).json({
+  private isMaintenanceWriteExempt(req: Request, user?: { role?: string }): boolean {
+    const path = normalizePath(req.originalUrl).toLowerCase();
+    if (isPaymentWebhookRoute(req.originalUrl)) return true;
+
+    if (
+      MAINTENANCE_MANAGEMENT_PATHS.has(path) &&
+      user?.role &&
+      ADMIN_ROLES.has(user.role)
+    ) {
+      return true;
+    }
+
+    return req.method.toUpperCase() === 'POST' && MAINTENANCE_WRITE_EXEMPTIONS.has(path);
+  }
+
+  private shouldBlockMaintenanceWrite(status: MaintenanceConfig): boolean {
+    if (!status.isActive) return false;
+
+    if (status.mode === 'GRACEFUL' && status.drainStartedAt) {
+      const start = Date.parse(status.drainStartedAt);
+      const durationMinutes =
+        typeof status.drainDurationMinutes === 'number' && status.drainDurationMinutes > 0
+          ? status.drainDurationMinutes
+          : 5;
+      if (Number.isFinite(start) && Date.now() < start + durationMinutes * 60_000) {
+        return false;
+      }
+    }
+
+    return true;
+  }
+
+  private async getMaintenanceStatus(): Promise<MaintenanceConfig | null> {
+    const now = Date.now();
+    if (this.maintenanceStatusCache && this.maintenanceStatusCache.expiresAt > now) {
+      return this.maintenanceStatusCache.status;
+    }
+    if (this.maintenanceStatusRequest) return this.maintenanceStatusRequest;
+
+    const version = this.maintenanceStatusVersion;
+    const request = this.fetchMaintenanceStatus();
+    this.maintenanceStatusRequest = request;
+    try {
+      const status = await request;
+      if (version === this.maintenanceStatusVersion) {
+        this.maintenanceStatusCache = { status, expiresAt: Date.now() + 5_000 };
+      }
+      return status;
+    } finally {
+      if (this.maintenanceStatusRequest === request) {
+        this.maintenanceStatusRequest = undefined;
+      }
+    }
+  }
+
+  private async fetchMaintenanceStatus(): Promise<MaintenanceConfig | null> {
+    const host = this.config.get<string>('services.identity.host');
+    const port = this.config.get<number>('services.identity.port');
+    if (!host || !port) {
+      this.logMaintenanceStatusFailure('Identity service target is not configured.');
+      return null;
+    }
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 1_500);
+    try {
+      const response = await fetch(
+        `http://${host}:${port}/api/v1/system/maintenance`,
+        { signal: controller.signal, cache: 'no-store' },
+      );
+      if (!response.ok) {
+        throw new Error(`Identity service returned ${response.status}.`);
+      }
+
+      const payload = await response.json() as MaintenanceResponse;
+      if (
+        !payload ||
+        !payload.data ||
+        typeof payload.data.isActive !== 'boolean'
+      ) {
+        throw new Error('Identity service returned an invalid maintenance status.');
+      }
+      return payload.data;
+    } catch (error) {
+      this.logMaintenanceStatusFailure(
+        error instanceof Error ? error.message : 'Unknown maintenance status error.',
+      );
+      return null;
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  private logMaintenanceStatusFailure(message: string): void {
+    const now = Date.now();
+    if (now - this.lastMaintenanceWarningAt < 30_000) return;
+    this.lastMaintenanceWarningAt = now;
+    this.logger.warn(`Maintenance write gate is failing closed: ${message}`);
+  }
+
+  private getOrCreateCorrelationId(req?: Request, res?: Response, headers?: IncomingHttpHeaders): string {
+    const reqHeaders = req?.headers || headers || {};
+    const correlationId =
+      (reqHeaders['x-correlation-id'] as string) ||
+      (reqHeaders['x-request-id'] as string) ||
+      (res && typeof res.getHeader === 'function' && !res.headersSent ? (res.getHeader('x-correlation-id') as string) : null) ||
+      randomUUID();
+    return correlationId;
+  }
+
+  private sendGatewayError(
+    res: Response,
+    req: Request,
+    statusCode: number,
+    code: string,
+    message: string,
+  ) {
+    const correlationId = this.getOrCreateCorrelationId(req, res);
+    if (!res.headersSent) {
+      res.setHeader('x-correlation-id', correlationId);
+    }
+    return res.status(statusCode).json({
       status: 'error',
-      statusCode: 401,
+      statusCode,
       code,
       message,
-      timestamp: new Date().toISOString(),
       path: req.originalUrl,
+      requestId: correlationId,
+      timestamp: new Date().toISOString(),
     });
   }
 
+  private sendUnauthorized(res: Response, req: Request, code: string, message: string) {
+    return this.sendGatewayError(res, req, 401, code, message);
+  }
+
   private sendForbidden(res: Response, req: Request, code: string, message: string) {
-    res.status(403).json({
-      status: 'error',
-      statusCode: 403,
-      code,
-      message,
-      timestamp: new Date().toISOString(),
-      path: req.originalUrl,
-    });
+    return this.sendGatewayError(res, req, 403, code, message);
   }
 
   private scheduleRetry(
@@ -243,12 +509,17 @@ export class ServiceProxyMiddleware implements NestMiddleware {
   ) {
     this.logger.warn(
       `Retrying proxy ${req.method} ${req.originalUrl} to ${service} ` +
-        `(attempt ${attempt + 1})${error ? ` after ${error.message}` : ''}`,
+      `(attempt ${attempt + 1})${error ? ` after ${error.message}` : ''}`,
     );
     setTimeout(() => proxy(attempt + 1), this.retryDelayMs);
   }
 
   private resolveService(path: string): ServiceName | undefined {
+    // Route /socket.io/* → community
+    if (path.startsWith('/socket.io')) {
+      return 'community';
+    }
+
     // Match first segment
     const match = path.match(/^\/(?:api\/v1\/)?([^/?]+)/);
     if (!match) return undefined;
@@ -259,14 +530,22 @@ export class ServiceProxyMiddleware implements NestMiddleware {
     const nestedMatch = path.match(/^\/(?:api\/v1\/)?[^/]+\/[^/?]+\/([^/?]+)/);
     const secondNestedSegment = nestedMatch ? nestedMatch[1] : null;
 
-    // Route /books/:id/reviews → community
-    if (secondNestedSegment === 'reviews') {
+    // Route /books/:id/reviews, /books/:id/report, /books/:id/appeal, or /books/:id/moderation-status → community
+    if (
+      secondNestedSegment === 'reviews' ||
+      secondNestedSegment === 'report' ||
+      secondNestedSegment === 'appeal' ||
+      secondNestedSegment === 'moderation-status'
+    ) {
       return 'community';
     }
 
     // Route /stores/:id/reviews → community
-    // Route /admin/finance/* or /admin/drm/* or /admin/affiliates/* → commerce
+    // Route /admin/* routing (BUG-03-014)
     if (firstSegment === 'admin') {
+      if (path.includes('/admin/broadcast-notifications')) {
+        return 'business';
+      }
       if (
         path.includes('/admin/finance') ||
         path.includes('/admin/drm') ||
@@ -280,12 +559,6 @@ export class ServiceProxyMiddleware implements NestMiddleware {
     // Route /reviews/* → community
     if (firstSegment === 'reviews') {
       return 'community';
-    }
-
-    // Route /seller/vouchers/* or /seller/discounts/* → promotion
-    // Route /admin/broadcast-notifications → business
-    if (firstSegment === 'admin' && path.includes('/admin/broadcast-notifications')) {
-      return 'business';
     }
 
     // Route /seller/feature-flags or /seller/features → business
@@ -327,14 +600,23 @@ export class ServiceProxyMiddleware implements NestMiddleware {
     delete forwarded['content-length'];
     delete forwarded.connection;
 
-    // 1. Strip all incoming identity headers from untrusted client
+    // Forward accurate client IP for downstream throttlers (BUG-MOD07-04)
+    if (req) {
+      const clientIp = req.headers['x-forwarded-for'] || req.socket?.remoteAddress || req.ip;
+      if (clientIp) {
+        forwarded['x-forwarded-for'] = Array.isArray(clientIp) ? clientIp.join(', ') : String(clientIp);
+      }
+    }
+
+    // 1. Strip all incoming identity & internal service headers from untrusted client
     for (const key of Object.keys(forwarded)) {
       const lower = key.toLowerCase();
       if (
         lower.startsWith('x-user-') ||
+        lower.startsWith('x-internal-') ||
+        lower === 'x-internal-service' ||
         lower === 'x-business-id' ||
         lower === 'x-store-id' ||
-        lower === 'x-internal-service' ||
         lower === 'x-roles'
       ) {
         delete forwarded[key];
@@ -342,10 +624,7 @@ export class ServiceProxyMiddleware implements NestMiddleware {
     }
 
     // 2. Propagate or generate correlation ID
-    const correlationId =
-      (headers['x-correlation-id'] as string) ||
-      (headers['x-request-id'] as string) ||
-      randomUUID();
+    const correlationId = this.getOrCreateCorrelationId(req, res, headers);
     forwarded['x-correlation-id'] = correlationId;
     if (res && !res.headersSent) {
       res.setHeader('x-correlation-id', correlationId);
@@ -358,6 +637,9 @@ export class ServiceProxyMiddleware implements NestMiddleware {
       if (user.role) forwarded['x-user-role'] = user.role;
       if (user.email) forwarded['x-user-email'] = user.email;
       if (user.businessId) forwarded['x-business-id'] = user.businessId;
+      if (!forwarded['authorization'] && (req as any).token) {
+        forwarded['authorization'] = `Bearer ${(req as any).token}`;
+      }
     }
 
     return forwarded;

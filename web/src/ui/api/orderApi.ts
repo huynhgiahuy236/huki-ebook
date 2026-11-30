@@ -12,8 +12,7 @@ export type SellerOrderStatus =
   | 'SHIPPED'
   | 'DELIVERED'
   | 'COMPLETED'
-  | 'CANCELLED'
-  | 'REFUNDED';
+  | 'CANCELLED';
 
 export interface OrderItem {
   id: string;
@@ -21,12 +20,16 @@ export interface OrderItem {
   sellerOrderId?: string;
   bookId: string;
   title: string;
+  bookTitle?: string;
   format: 'PHYSICAL' | 'DIGITAL' | 'BOTH';
   price: number;
+  unitPrice?: number;
   quantity: number;
   subtotal?: number;
-  coverImage?: string;
-  coverUrl?: string;
+  coverImage?: string | null;
+  coverUrl?: string | null;
+  bookCoverUrl?: string | null;
+  bookIsbn?: string | null;
 }
 
 export interface ShippingAddress {
@@ -120,7 +123,9 @@ export interface BuyerOrder {
   paymentStatus: string;
   itemSubtotal: number;
   shippingFee: number;
+  shippingTotal?: number;
   discountAmount?: number;
+  discountTotal?: number;
   grandTotal: number;
   shippingAddress?: ShippingAddress | null;
   items?: OrderItem[];
@@ -541,6 +546,15 @@ export const orderApi = {
     });
   },
 
+  /**
+   * Khách hàng đính kèm lời dặn dò đóng gói hoặc ghi chú vào đơn hàng (PostgreSQL)
+   */
+  addOrderNote: async (orderId: string, note: string): Promise<ApiResponse<BuyerOrder>> => {
+    return apiClient<BuyerOrder>(`/orders/${orderId}/notes`, {
+      method: 'PATCH',
+      body: JSON.stringify({ note }),
+    });
+  },
 
   /**
    * Lấy toàn bộ lịch sử trạng thái (Audit trail / Ledger timeline) của đơn hàng
@@ -604,10 +618,11 @@ export const orderApi = {
   /**
    * Khách hàng lấy danh sách tất cả yêu cầu đổi trả & hoàn tiền
    */
-  getBuyerReturnRequests: async (params?: { type?: string; status?: string }): Promise<ApiResponse<ReturnRequestData[]>> => {
+  getBuyerReturnRequests: async (params?: { type?: string; status?: string; orderId?: string }): Promise<ApiResponse<ReturnRequestData[]>> => {
     const query = new URLSearchParams();
     if (params?.type) query.append('type', params.type);
     if (params?.status) query.append('status', params.status);
+    if (params?.orderId) query.append('orderId', params.orderId);
     const qs = query.toString();
     return apiClient<ReturnRequestData[]>(`/orders/buyer/returns${qs ? `?${qs}` : ''}`, { method: 'GET' });
   },
@@ -636,9 +651,60 @@ export const orderApi = {
   sellerAcceptReturnRequest: async (id: string): Promise<ApiResponse<ReturnRequestData>> => {
     const res = await apiClient<ReturnRequestData>(`/orders/seller/returns/${id}/accept`, { method: 'POST' });
     if (res.success) {
-      realtimeSyncBus.publish('RETURN_SELLER_ACCEPTED', {
+      realtimeSyncBus.publish(
+        'RETURN_SELLER_ACCEPTED',
+        {
+          returnRequestId: id,
+          orderCode: (res.data as any)?.orderCode,
+          status: 'SELLER_ACCEPTED',
+        },
+        { roles: ['SHIPPER', 'BUYER', 'ALL'] }
+      );
+    }
+    return res;
+  },
+
+  /**
+   * Seller điều phối / nhắn bưu tá đến nhà khách lấy sách hoàn
+   */
+  sellerDispatchShipper: async (id: string, note?: string): Promise<ApiResponse<ReturnRequestData>> => {
+    const res = await apiClient<ReturnRequestData>(`/orders/seller/returns/${id}/dispatch-shipper`, {
+      method: 'POST',
+      body: JSON.stringify({ note }),
+    });
+    if (res.success) {
+      realtimeSyncBus.publish(
+        'RETURN_SELLER_ACCEPTED',
+        {
+          returnRequestId: id,
+          orderCode: (res.data as any)?.orderCode,
+          status: 'SELLER_ACCEPTED',
+          note,
+        },
+        { roles: ['SHIPPER', 'BUYER', 'ALL'] }
+      );
+      realtimeSyncBus.publish(
+        'SHIPPER_AVAILABLE_ORDER_BROADCAST',
+        {
+          orderId: id,
+          orderType: 'RETURN',
+          note,
+        },
+        { roles: ['SHIPPER'] }
+      );
+    }
+    return res;
+  },
+
+  /**
+   * Seller 1-click xác nhận đã nhận hàng hoàn về kho
+   */
+  sellerConfirmReturnReceipt: async (id: string): Promise<ApiResponse<ReturnRequestData>> => {
+    const res = await apiClient<ReturnRequestData>(`/orders/seller/returns/${id}/confirm-receipt`, { method: 'POST' });
+    if (res.success) {
+      realtimeSyncBus.publish('RETURN_RESOLVED', {
         returnRequestId: id,
-        status: 'SELLER_ACCEPTED',
+        status: (res.data as any)?.status || 'RESOLVED',
       });
     }
     return res;
@@ -662,11 +728,16 @@ export const orderApi = {
       body: JSON.stringify(payload),
     });
     if (res.success) {
-      realtimeSyncBus.publish('RETURN_SELLER_DISPUTED', {
-        returnRequestId: id,
-        reason: payload.reason,
-        status: 'SELLER_DISPUTED',
-      });
+      realtimeSyncBus.publish(
+        'RETURN_SELLER_DISPUTED',
+        {
+          disputeId: id,
+          returnRequestId: id,
+          reason: payload.reason,
+          status: 'SELLER_DISPUTED',
+        },
+        { roles: ['ADMIN', 'ADMIN_CON', 'ALL'] }
+      );
     }
     return res;
   },
@@ -737,7 +808,7 @@ export const orderApi = {
    */
   shipperDeliver: async (
     id: string,
-    payload?: { note?: string }
+    payload?: { note?: string; podImageUrl?: string; evidenceImageUrl?: string }
   ): Promise<ApiResponse<any>> => {
     return apiClient(`/orders/shipper/orders/${id}/deliver`, {
       method: 'PATCH',
@@ -781,6 +852,40 @@ export const orderApi = {
   getShipperRemittances: async (): Promise<ApiResponse<any[]>> => {
     return apiClient<any[]>('/orders/shipper/remittances', { method: 'GET' });
   },
+
+  /**
+   * Lấy thông tin hồ sơ bưu tá hiện tại
+   */
+  getDeliveryStaffProfile: async (): Promise<ApiResponse<any>> => {
+    return apiClient<any>('/delivery-staff/me', { method: 'GET' });
+  },
+
+  /**
+   * Cập nhật trạng thái trực ca Online/Offline của bưu tá
+   */
+  updateDeliveryStaffStatus: async (status: 'ACTIVE' | 'INACTIVE' | 'ON_LEAVE'): Promise<ApiResponse<any>> => {
+    return apiClient<any>('/delivery-staff/me/status', {
+      method: 'PATCH',
+      body: JSON.stringify({ status }),
+    });
+  },
+
+  /**
+   * Cập nhật thông tin hồ sơ bưu tá
+   */
+  updateShipperProfile: async (data: Partial<any>): Promise<ApiResponse<any>> => {
+    return apiClient<any>('/orders/shipper/profile', {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    });
+  },
+
+  /**
+   * Lấy thông tin hồ sơ bưu tá từ cổng vận chuyển
+   */
+  getShipperProfile: async (): Promise<ApiResponse<any>> => {
+    return apiClient<any>('/orders/shipper/profile', { method: 'GET' });
+  },
 };
 
 export interface ReturnRequestData {
@@ -802,12 +907,32 @@ export interface ReturnRequestData {
   sellerDisputeReason?: string | null;
   status:
     | 'WAITING_FORWARD'
+    | 'PENDING_REVIEW'
     | 'FORWARDED_TO_SELLER'
     | 'SELLER_ACCEPTED'
     | 'SELLER_DISPUTED'
     | 'ARBITRATED_BUYER_WINS'
     | 'ARBITRATED_SELLER_WINS'
+    | 'REFUNDED'
+    | 'REPLACED'
+    | 'REJECTED'
     | 'COMPLETED';
+  replacementStatus?: string | null;
+  bankAccount?: {
+    bankName?: string;
+    accountNumber?: string;
+    accountHolderName?: string;
+  } | null;
+  amount?: number;
+  quantity?: number;
+  bookTitle?: string;
+  bookCoverUrl?: string;
+  storeName?: string;
+  customerName?: string;
+  customerPhone?: string;
+  arbitrationRuling?: string | null;
+  arbitrationNotes?: string | null;
+  arbitratedBy?: string | null;
   forwardedToSellerAt?: string | null;
   sellerRespondedAt?: string | null;
   replacementTrackingCode?: string | null;

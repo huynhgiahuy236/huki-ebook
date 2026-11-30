@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable } from "@nestjs/common";
+import { BadRequestException, Injectable, Logger } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import {
   UploadApiErrorResponse,
@@ -11,6 +11,9 @@ import { AttachmentType } from "../../entities/message.schema";
 
 @Injectable()
 export class ChatAttachmentStorage {
+  private readonly logger = new Logger(ChatAttachmentStorage.name);
+  private readonly hasCloudinaryConfig: boolean;
+
   constructor(config: ConfigService) {
     const cloudName =
       config.get<string>("storage.cloudinary.cloudName") ||
@@ -25,12 +28,17 @@ export class ChatAttachmentStorage {
       config.get<string>("CLOUDINARY_API_SECRET") ||
       process.env.CLOUDINARY_API_SECRET;
 
-    cloudinary.config({
-      cloud_name: cloudName,
-      api_key: apiKey,
-      api_secret: apiSecret,
-      secure: true,
-    });
+    this.hasCloudinaryConfig = Boolean(cloudName && apiKey && apiSecret);
+    if (this.hasCloudinaryConfig) {
+      cloudinary.config({
+        cloud_name: cloudName,
+        api_key: apiKey,
+        api_secret: apiSecret,
+        secure: true,
+      });
+    } else {
+      this.logger.warn("Cloudinary credentials missing; using inline data URI fallback for chat images.");
+    }
   }
 
   async uploadMany(
@@ -38,6 +46,20 @@ export class ChatAttachmentStorage {
     files: Express.Multer.File[] = [],
   ): Promise<MessageAttachmentDto[]> {
     return Promise.all(files.map((file) => this.upload(conversationId, file)));
+  }
+
+  private buildDataUriFallback(
+    file: Express.Multer.File,
+    type: AttachmentType,
+  ): MessageAttachmentDto {
+    const dataUri = `data:${file.mimetype || "image/png"};base64,${file.buffer.toString("base64")}`;
+    return {
+      type,
+      url: dataUri,
+      name: file.originalname,
+      size: file.size,
+      ...(type === "IMAGE" ? { thumbnail: dataUri } : {}),
+    };
   }
 
   private upload(
@@ -49,6 +71,10 @@ export class ChatAttachmentStorage {
     const type: AttachmentType = isImage ? "IMAGE" : isVideo ? "VIDEO" : "FILE";
     if (!file.buffer?.length) {
       throw new BadRequestException("Attachment file is empty");
+    }
+
+    if (!this.hasCloudinaryConfig && isImage && file.size <= 3 * 1024 * 1024) {
+      return Promise.resolve(this.buildDataUriFallback(file, type));
     }
 
     return new Promise((resolve, reject) => {
@@ -64,6 +90,11 @@ export class ChatAttachmentStorage {
           result: UploadApiResponse | undefined,
         ) => {
           if (error || !result) {
+            if (isImage && file.size <= 3 * 1024 * 1024) {
+              this.logger.warn(`Cloudinary upload failed (${error?.message || 'unknown'}), falling back to inline data URI.`);
+              resolve(this.buildDataUriFallback(file, type));
+              return;
+            }
             reject(error ?? new Error("Attachment upload failed"));
             return;
           }

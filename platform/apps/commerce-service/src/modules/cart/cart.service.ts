@@ -98,21 +98,29 @@ export class CartService {
 
           // Calculate available stock
           let maxAvailable = 99;
-          if (guestItem.format === CartItemFormat.PHYSICAL) {
+          const isPhysicalNeeded =
+            guestItem.format === CartItemFormat.PHYSICAL ||
+            guestItem.format === CartItemFormat.BOTH;
+          const isDigitalNeeded =
+            guestItem.format === CartItemFormat.DIGITAL ||
+            guestItem.format === CartItemFormat.BOTH;
+          if (isPhysicalNeeded) {
             if (!book.physicalDetails?.physicalEnabled) continue;
             const available = (book.physicalDetails.stock ?? 0) - (book.physicalDetails.reserved ?? 0);
             if (available <= 0) continue;
             maxAvailable = available;
-          } else {
+          }
+          if (isDigitalNeeded) {
             if (!book.digitalDetails?.digitalEnabled) continue;
-            maxAvailable = 1;
+            if (!isPhysicalNeeded) maxAvailable = 1;
           }
 
           const existing = await tx.cartItem.findFirst({
-            where: { cartId: cart.id, bookId: guestItem.bookId, format: guestItem.format },
+            where: { cartId: cart.id, bookId: guestItem.bookId },
           });
 
-          const currentPrice = await this.resolveBookPrice(book.id, Number(book.price));
+          const basePrice = this.resolveFormatBasePrice(book, guestItem.format);
+          const currentPrice = await this.resolveBookPrice(book.id, basePrice, guestItem.format);
 
           if (existing) {
             const targetQty = guestItem.format === CartItemFormat.DIGITAL
@@ -121,7 +129,7 @@ export class CartService {
 
             await tx.cartItem.update({
               where: { id: existing.id },
-              data: { quantity: targetQty, unitPrice: currentPrice },
+              data: { format: guestItem.format, quantity: targetQty, unitPrice: currentPrice },
             });
           } else {
             const targetQty = Math.min(guestItem.quantity, maxAvailable);
@@ -164,34 +172,51 @@ export class CartService {
         include: { physicalDetails: true, digitalDetails: true },
       });
 
-      if (!book || book.status !== BookStatus.PUBLISHED) {
+      if (!book) {
         throwNotFound(ErrorCode.BOOK_NOT_FOUND);
+      }
+      if (book.status === BookStatus.SUSPENDED) {
+        throwBadRequest(
+          ErrorCode.BOOK_SUSPENDED,
+          `Tác phẩm "${book.title}" đang tạm khóa lưu hành để kiểm duyệt.`,
+        );
+      }
+      if (book.status !== BookStatus.PUBLISHED) {
+        throwNotFound(ErrorCode.BOOK_NOT_FOUND);
+      }
+
+      // Shopee Anti-Fraud: Chặn người bán tự thêm sản phẩm của gian hàng mình vào giỏ hàng
+      if (book.ownerUserId && book.ownerUserId === userId) {
+        throwBadRequest(ErrorCode.SELF_PURCHASE_FORBIDDEN, 'Bạn không thể thêm sản phẩm từ gian hàng của chính mình vào giỏ hàng');
       }
 
       this.validateAvailability(book, dto.format, dto.quantity);
 
-      // Check existing item
+      // Check existing item (unique per cartId + bookId)
       const existing = await tx.cartItem.findFirst({
-        where: { cartId: cart!.id, bookId: dto.bookId, format: dto.format },
+        where: { cartId: cart!.id, bookId: dto.bookId },
       });
 
-      if (existing?.format === CartItemFormat.DIGITAL) {
+      if (existing?.format === CartItemFormat.DIGITAL && dto.format === CartItemFormat.DIGITAL) {
         throwConflict(ErrorCode.CART_DIGITAL_ALREADY_OWNED);
       }
 
       const quantity =
         dto.format === CartItemFormat.DIGITAL
           ? 1
-          : (existing?.quantity ?? 0) + dto.quantity;
+          : existing?.format === dto.format
+            ? (existing?.quantity ?? 0) + dto.quantity
+            : dto.quantity;
 
       this.validateAvailability(book!, dto.format, quantity);
 
-      const unitPrice = await this.resolveBookPrice(book!.id, Number(book!.price));
+      const basePrice = this.resolveFormatBasePrice(book!, dto.format);
+      const unitPrice = await this.resolveBookPrice(book!.id, basePrice, dto.format);
 
       if (existing) {
         await tx.cartItem.update({
           where: { id: existing.id },
-          data: { quantity, unitPrice },
+          data: { format: dto.format, quantity, unitPrice },
         });
       } else {
         await tx.cartItem.create({
@@ -298,7 +323,10 @@ export class CartService {
     format: string,
     quantity: number,
   ) {
-    if (format === CartItemFormat.PHYSICAL) {
+    const needsPhysical = format === CartItemFormat.PHYSICAL || format === CartItemFormat.BOTH;
+    const needsDigital = format === CartItemFormat.DIGITAL || format === CartItemFormat.BOTH;
+
+    if (needsPhysical) {
       if (
         ![BookFormat.PHYSICAL, BookFormat.BOTH].includes(book.format) ||
         !book.physicalDetails?.physicalEnabled
@@ -310,7 +338,8 @@ export class CartService {
       if (available < quantity) {
         throwConflict(ErrorCode.INVENTORY_INSUFFICIENT);
       }
-    } else {
+    }
+    if (needsDigital) {
       if (
         ![BookFormat.DIGITAL, BookFormat.BOTH].includes(book.format) ||
         !book.digitalDetails?.digitalEnabled
@@ -320,29 +349,138 @@ export class CartService {
     }
   }
 
-  private readonly storeNameCache = new Map<string, { name: string; expiry: number }>();
+  private readonly storeNameCache = new Map<string, { name: string; canonicalId: string; expiry: number }>();
+  private businessDirectoryCache: {
+    expiresAt: number;
+    aliasMap: Map<string, { canonicalStoreId: string; storeName: string }>;
+    singleStoreFallback: { canonicalStoreId: string; storeName: string } | null;
+  } | null = null;
 
-  private async resolveStoreName(storeId: string): Promise<string> {
-    if (!storeId || storeId === 'huki-official' || storeId === 'default-store') {
-      return 'Gian Hàng HUKI';
+  private async getBusinessDirectory(): Promise<{
+    aliasMap: Map<string, { canonicalStoreId: string; storeName: string }>;
+    singleStoreFallback: { canonicalStoreId: string; storeName: string } | null;
+  }> {
+    if (this.businessDirectoryCache && this.businessDirectoryCache.expiresAt > Date.now()) {
+      return {
+        aliasMap: this.businessDirectoryCache.aliasMap,
+        singleStoreFallback: this.businessDirectoryCache.singleStoreFallback,
+      };
     }
 
-    const cached = this.storeNameCache.get(storeId);
+    const aliasMap = new Map<string, { canonicalStoreId: string; storeName: string }>();
+    let singleStoreFallback: { canonicalStoreId: string; storeName: string } | null = null;
+
+    const businessPort = process.env.BUSINESS_SERVICE_PORT || 3002;
+    const businessBaseUrl = process.env.BUSINESS_SERVICE_URL || `http://localhost:${businessPort}`;
+
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 3000);
+      const res = await fetch(`${businessBaseUrl}/api/v1/businesses?limit=100`, {
+        signal: controller.signal,
+      }).finally(() => clearTimeout(timer));
+
+      if (res.ok) {
+        const json = (await res.json()) as any;
+        const businesses = Array.isArray(json?.data)
+          ? json.data
+          : Array.isArray(json?.data?.items)
+            ? json.data.items
+            : Array.isArray(json?.items)
+              ? json.items
+              : [];
+
+        for (const biz of businesses) {
+          if (!biz?.id) continue;
+          const canonicalStoreId = String(biz.id);
+          const storeName = String(
+            biz.stores?.[0]?.name || biz.displayName || biz.name || 'Nhà Sách HuKi Official',
+          ).trim();
+          const entry = { canonicalStoreId, storeName };
+
+          aliasMap.set(canonicalStoreId.toLowerCase(), entry);
+          if (biz.slug) aliasMap.set(String(biz.slug).toLowerCase(), entry);
+          if (Array.isArray(biz.stores)) {
+            for (const st of biz.stores) {
+              if (st?.id) aliasMap.set(String(st.id).toLowerCase(), entry);
+              if (st?.slug) aliasMap.set(String(st.slug).toLowerCase(), entry);
+            }
+          }
+        }
+
+        if (businesses.length === 1 && businesses[0]?.id) {
+          const onlyBiz = businesses[0];
+          singleStoreFallback = {
+            canonicalStoreId: String(onlyBiz.id),
+            storeName: String(
+              onlyBiz.stores?.[0]?.name || onlyBiz.displayName || onlyBiz.name || 'Nhà Sách HuKi Official',
+            ).trim(),
+          };
+        }
+      // Only cache non-empty directory responses so transient errors never poison lookups for 60s
+      if (businesses.length > 0) {
+        this.businessDirectoryCache = {
+          expiresAt: Date.now() + 60000,
+          aliasMap,
+          singleStoreFallback,
+        };
+      }
+      }
+    } catch {
+      // Tolerate unreachable business-service (e.g. unit tests)
+    }
+
+    return { aliasMap, singleStoreFallback };
+  }
+
+  public async resolveCanonicalStore(
+    rawStoreId?: string | null,
+  ): Promise<{ canonicalStoreId: string; storeName: string }> {
+    const raw = String(rawStoreId || '').trim();
+    const lower = raw.toLowerCase();
+    const { aliasMap, singleStoreFallback } = await this.getBusinessDirectory();
+
+    const OFFICIAL_SEEDS = new Set([
+      '',
+      'huki-official',
+      'default-store',
+      'nha-sach-huki-official',
+      '77777777-0000-4000-8000-000000000001',
+      '88888888-0000-4000-8000-000000000001',
+      '99999999-0000-4000-8000-000000000001',
+    ]);
+
+    if (lower && aliasMap.has(lower)) {
+      return aliasMap.get(lower)!;
+    }
+
+    if (OFFICIAL_SEEDS.has(lower)) {
+      if (singleStoreFallback) {
+        return singleStoreFallback;
+      }
+      return {
+        canonicalStoreId: '77777777-0000-4000-8000-000000000001',
+        storeName: 'Nhà Sách HuKi Official',
+      };
+    }
+
+    const cached = this.storeNameCache.get(raw);
     if (cached && cached.expiry > Date.now()) {
-      return cached.name;
+      return { canonicalStoreId: cached.canonicalId, storeName: cached.name };
     }
 
     const businessPort = process.env.BUSINESS_SERVICE_PORT || 3002;
+    const businessBaseUrl = process.env.BUSINESS_SERVICE_URL || `http://localhost:${businessPort}`;
 
     try {
-      // 1. Try store by ID
-      const resStore = await fetch(`http://localhost:${businessPort}/api/v1/stores/${storeId}`);
+      const resStore = await fetch(`${businessBaseUrl}/api/v1/stores/${encodeURIComponent(raw)}`);
       if (resStore.ok) {
-        const json = await resStore.json() as any;
+        const json = (await resStore.json()) as any;
         const data = json.data || json;
         if (data?.name) {
-          this.storeNameCache.set(storeId, { name: data.name, expiry: Date.now() + 60000 });
-          return data.name;
+          const canonicalId = String(data.businessId || data.id || raw);
+          this.storeNameCache.set(raw, { name: data.name, canonicalId, expiry: Date.now() + 60000 });
+          return { canonicalStoreId: canonicalId, storeName: data.name };
         }
       }
     } catch {
@@ -350,34 +488,97 @@ export class CartService {
     }
 
     try {
-      // 2. Try business by ID
-      const resBiz = await fetch(`http://localhost:${businessPort}/api/v1/businesses/${storeId}`);
-      if (resBiz.ok) {
-        const json = await resBiz.json() as any;
+      const resSlug = await fetch(`${businessBaseUrl}/api/v1/stores/slug/${encodeURIComponent(raw)}`);
+      if (resSlug.ok) {
+        const json = (await resSlug.json()) as any;
         const data = json.data || json;
-        if (data?.stores && data.stores.length > 0 && data.stores[0]?.name) {
-          const storeName = data.stores[0].name;
-          this.storeNameCache.set(storeId, { name: storeName, expiry: Date.now() + 60000 });
-          return storeName;
-        }
         if (data?.name) {
-          this.storeNameCache.set(storeId, { name: data.name, expiry: Date.now() + 60000 });
-          return data.name;
+          const canonicalId = String(data.businessId || data.id || raw);
+          this.storeNameCache.set(raw, { name: data.name, canonicalId, expiry: Date.now() + 60000 });
+          return { canonicalStoreId: canonicalId, storeName: data.name };
         }
       }
     } catch {
       // Ignore
     }
 
-    return 'Gian Hàng HUKI';
+    try {
+      const resBiz = await fetch(`${businessBaseUrl}/api/v1/businesses/${encodeURIComponent(raw)}`);
+      if (resBiz.ok) {
+        const json = (await resBiz.json()) as any;
+        const data = json.data || json;
+        const storeName = data?.stores?.[0]?.name || data?.displayName || data?.name;
+        if (storeName) {
+          const canonicalId = String(data.id || raw);
+          this.storeNameCache.set(raw, { name: storeName, canonicalId, expiry: Date.now() + 60000 });
+          return { canonicalStoreId: canonicalId, storeName };
+        }
+      }
+    } catch {
+      // Ignore
+    }
+
+    if (singleStoreFallback) {
+      return singleStoreFallback;
+    }
+
+    return { canonicalStoreId: raw || 'huki-official', storeName: 'Gian Hàng HUKI' };
   }
 
-  private async resolveBookPrice(bookId: string, basePrice: number): Promise<number> {
+  public async resolveStoreName(storeId: string): Promise<string> {
+    const resolved = await this.resolveCanonicalStore(storeId);
+    return resolved.storeName;
+  }
+
+  private resolveFormatBasePrice(book: any, format?: string | null): number {
+    const comboPrice = Number(book?.priceCombo ?? book?.price ?? 0);
+    const bookFormat = String(book?.format || 'PHYSICAL').toUpperCase();
+    let pricePaper = Number(book?.pricePaper ?? book?.physicalPrice ?? 0);
+    let priceEbook = Number(book?.priceEbook ?? book?.ebookPrice ?? 0);
+
+    if (book?.physicalDetails?.dimensions) {
+      try {
+        const dim =
+          typeof book.physicalDetails.dimensions === 'string'
+            ? JSON.parse(book.physicalDetails.dimensions)
+            : book.physicalDetails.dimensions;
+        if (dim && typeof dim === 'object') {
+          if (!pricePaper && dim.pricePaper !== undefined) pricePaper = Number(dim.pricePaper);
+          if (!priceEbook && dim.priceEbook !== undefined) priceEbook = Number(dim.priceEbook);
+        }
+      } catch {}
+    }
+
+    const fmt = String(format || bookFormat).toUpperCase();
+    if (fmt === CartItemFormat.PHYSICAL) {
+      return pricePaper > 0
+        ? pricePaper
+        : bookFormat === 'BOTH' && comboPrice > 0
+          ? Math.round(comboPrice * 0.75)
+          : comboPrice;
+    }
+    if (fmt === CartItemFormat.DIGITAL) {
+      return priceEbook > 0
+        ? priceEbook
+        : bookFormat === 'BOTH' && comboPrice > 0
+          ? Math.round(comboPrice * 0.45)
+          : comboPrice;
+    }
+    return comboPrice;
+  }
+
+  private async resolveBookPrice(
+    bookId: string,
+    basePrice: number,
+    format?: string,
+  ): Promise<number> {
     const promotionPort = process.env.PROMOTION_SERVICE_PORT || 3007;
+    const promotionBaseUrl = process.env.PROMOTION_SERVICE_URL || `http://localhost:${promotionPort}`;
 
     try {
-      // 1. Check active flash sale
-      const res = await fetch(`http://localhost:${promotionPort}/api/v1/flash-sales/price/${bookId}`);
+      // 1. Check active flash sale matching purchased format
+      const formatQuery = format ? `?format=${encodeURIComponent(format)}` : '';
+      const res = await fetch(`${promotionBaseUrl}/api/v1/flash-sales/price/${bookId}${formatQuery}`);
       if (res.ok) {
         const json = await res.json() as any;
         const data = json.data || json;
@@ -390,12 +591,18 @@ export class CartService {
     }
 
     try {
-      // 2. Check active seller book discount
-      const resDiscount = await fetch(`http://localhost:${promotionPort}/api/v1/discounts/active/${bookId}`);
+      // 2. Check active seller book discount matching purchased format
+      const resDiscount = await fetch(`${promotionBaseUrl}/api/v1/discounts/active/${bookId}`);
       if (resDiscount.ok) {
         const json = await resDiscount.json() as any;
         const discount = json.data || json;
-        if (discount && discount.value > 0) {
+        const normTarget = String(discount?.targetFormat || 'PAPER').toUpperCase() === 'PAPER'
+          ? 'PHYSICAL'
+          : String(discount?.targetFormat || 'PAPER').toUpperCase();
+        const normPurchased = String(format || 'PHYSICAL').toUpperCase() === 'PAPER'
+          ? 'PHYSICAL'
+          : String(format || 'PHYSICAL').toUpperCase();
+        if (discount && discount.value > 0 && normTarget === normPurchased) {
           if (discount.type === 'PERCENTAGE') {
             const calculated = Math.max(0, Math.round(basePrice * (1 - Number(discount.value) / 100)));
             return calculated;
@@ -418,7 +625,7 @@ export class CartService {
 
     for (const item of cart.items) {
       const book = item.book;
-      const isPhysical = item.format === CartItemFormat.PHYSICAL;
+      const isPhysical = item.format === CartItemFormat.PHYSICAL || item.format === CartItemFormat.BOTH;
       const isPublished = book.status === BookStatus.PUBLISHED;
 
       let isAvailable = true;
@@ -468,9 +675,10 @@ export class CartService {
       }
 
       // Price Mutation Detection
+      const formatBasePrice = this.resolveFormatBasePrice(book, item.format);
       const currentLivePrice = isAvailable
-        ? await this.resolveBookPrice(book.id, Number(book.price))
-        : Number(book.price);
+        ? await this.resolveBookPrice(book.id, formatBasePrice, item.format)
+        : formatBasePrice;
 
       const addedPrice = Number(item.unitPrice);
       let priceChange: 'INCREASED' | 'DECREASED' | null = null;
@@ -501,11 +709,14 @@ export class CartService {
       const unitPrice = isAvailable ? currentLivePrice : addedPrice;
       const subtotal = unitPrice * item.quantity;
 
-      const storeId = book.storeId || book.businessId || 'huki-official';
-      const storeName =
+      const rawStoreId = book.storeId || book.businessId || 'huki-official';
+      const publisherName =
         (book.publisher && typeof book.publisher === 'object' && book.publisher.name) ||
         (typeof book.publisher === 'string' && book.publisher) ||
-        await this.resolveStoreName(storeId);
+        'Đang cập nhật';
+      const resolvedStore = await this.resolveCanonicalStore(rawStoreId);
+      const storeId = resolvedStore.canonicalStoreId;
+      const storeName = resolvedStore.storeName;
 
       const authorName =
         (book.author && typeof book.author === 'object' && book.author.name) ||
@@ -518,8 +729,8 @@ export class CartService {
         quantity: item.quantity,
         unitPrice,
         addedPrice,
-        originalPrice: Number(book.price),
-        discountAmount: Math.max(0, Number(book.price) - unitPrice),
+        originalPrice: formatBasePrice,
+        discountAmount: Math.max(0, formatBasePrice - unitPrice),
         currentPrice: currentLivePrice,
         subtotal,
         isAvailable,
@@ -532,12 +743,13 @@ export class CartService {
           id: book.id,
           storeId,
           businessId: storeId,
+          storeName,
           title: book.title,
           slug: book.slug,
           coverUrl: book.coverUrl,
           status: book.status,
           author: authorName,
-          publisher: storeName,
+          publisher: publisherName,
         },
       });
     }
@@ -558,7 +770,7 @@ export class CartService {
     for (const item of availableItems) {
       const storeId = item.book.storeId || 'huki-official';
       if (!storeMap.has(storeId)) {
-        const storeName = item.book.publisher || 'Gian Hàng HUKI';
+        const storeName = item.book.storeName || 'Gian Hàng HUKI';
         storeMap.set(storeId, {
           id: storeId,
           name: storeName,

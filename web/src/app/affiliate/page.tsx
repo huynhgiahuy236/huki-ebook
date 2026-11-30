@@ -3,9 +3,11 @@
 import React from 'react';
 import Link from 'next/link';
 import { useAffiliateGuard } from '@/lib/affiliate/useAffiliateGuard';
+import { ESCROW_CONFIG } from '@/ui/constants/escrowConfig';
 
 export default function AffiliateLandingPage() {
   const { step, isLoggedIn } = useAffiliateGuard() as any;
+  const isShortUatHold = ESCROW_CONFIG.HOLD_DURATION_SECONDS < 86400;
   const benefits = [
     {
       icon: 'percent',
@@ -15,7 +17,9 @@ export default function AffiliateLandingPage() {
     {
       icon: 'schedule',
       title: 'Đối soát minh bạch, nhanh chóng',
-      desc: 'Thời gian tạm giữ chuẩn xác: Sách in 7 ngày sau khi giao thành công; Sách số (Ebook/Audio) chỉ 24 giờ.',
+      desc: isShortUatHold
+        ? `Thời gian tạm giữ đối soát hiện hành: ${ESCROW_CONFIG.DURATION_LABEL} sau khi giao thành công (sách in) hoặc thanh toán (Ebook/Audio).`
+        : 'Thời gian tạm giữ chuẩn xác: Sách in 7 ngày sau khi giao thành công; Sách số (Ebook/Audio) chỉ 24 giờ.',
     },
     {
       icon: 'link',
@@ -54,7 +58,9 @@ export default function AffiliateLandingPage() {
     },
     {
       q: 'Thời gian đối soát và tạm giữ hoa hồng được tính như thế nào?',
-      a: 'Với sách in/vật lý: Thời gian tạm giữ là 7 ngày tính từ lúc đơn hàng chuyển trạng thái DELIVERED. Với Ebook và Sách nói: Tạm giữ 24 giờ sau khi thanh toán thành công. Trường hợp phát sinh khiếu nại/đổi trả, hoa hồng được đóng băng cho đến khi giải quyết xong.',
+      a: isShortUatHold
+        ? `Trên môi trường hiện tại, thời gian tạm giữ đối soát được cấu hình đồng bộ là ${ESCROW_CONFIG.DURATION_LABEL} tính từ lúc đơn hàng giao thành công (sách in) hoặc thanh toán thành công (Ebook/Audio). Trường hợp phát sinh khiếu nại/đổi trả, hoa hồng được đóng băng cho đến khi giải quyết xong.`
+        : 'Với sách in/vật lý: Thời gian tạm giữ là 7 ngày tính từ lúc đơn hàng chuyển trạng thái DELIVERED. Với Ebook và Sách nói: Tạm giữ 24 giờ sau khi thanh toán thành công. Trường hợp phát sinh khiếu nại/đổi trả, hoa hồng được đóng băng cho đến khi giải quyết xong.',
     },
     {
       q: 'Mã đối tác (Affiliate Code) khác gì với Mã link rút gọn (Short Code)?',
@@ -220,22 +226,19 @@ export default function AffiliateLandingPage() {
       <section className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="p-8 sm:p-10 rounded-3xl bg-gradient-to-r from-emerald-800 to-teal-900 text-white text-center space-y-4 shadow-xl relative overflow-hidden">
           <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
-            Tìm Hiểu Chương Trình Đối Tác Tiếp Thị HuKi
+            Sẵn Sàng Lan Tỏa Văn Hóa Đọc Cùng HuKi Partner?
           </h2>
           <p className="text-xs sm:text-sm text-emerald-100 max-w-xl mx-auto">
-            Xem trước quy trình 4 bước chuẩn bị hồ sơ và các yêu cầu kết nối kênh phân phối trước khi cổng đăng ký mở chính thức.
+            Đăng ký hồ sơ trực tuyến hoàn toàn miễn phí, nhận mã đối tác và bắt đầu tạo link tiếp thị sách bản quyền ngay hôm nay.
           </p>
           <div className="pt-2 flex flex-col items-center gap-1.5">
             <Link
               href="/account/affiliate/register"
               className="inline-flex items-center gap-2 px-8 py-3.5 rounded-xl bg-white text-emerald-900 font-extrabold text-sm shadow-md hover:bg-emerald-50 transition-all cursor-pointer"
             >
-              <span className="material-symbols-outlined text-[18px]">visibility</span>
-              Xem trước mẫu đăng ký
+              <span className="material-symbols-outlined text-[18px]">how_to_reg</span>
+              Đăng Ký Tham Gia Ngay
             </Link>
-            <span className="text-[11px] text-emerald-200">
-              (Cổng đăng ký chưa mở tiếp nhận chính thức)
-            </span>
           </div>
         </div>
       </section>

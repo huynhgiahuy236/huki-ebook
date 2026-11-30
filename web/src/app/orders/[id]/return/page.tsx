@@ -27,7 +27,7 @@ export default function OrderReturnPage() {
     { id: 1, name: 'anh_gay_sach_rach_1.jpg', size: '2.4 MB' },
     { id: 2, name: 'video_unbox_kiem_tra.mp4', size: '14.8 MB' }
   ]);
-  const [agreeReturnPolicy, setAgreeReturnPolicy] = useState(true);
+  const [agreeReturnPolicy, setAgreeReturnPolicy] = useState(false);
   const [showSuccessModal, setShowSuccessModal] = useState(false);
 
   const toggleItem = (itemId: string) => {
@@ -336,12 +336,6 @@ export default function OrderReturnPage() {
                 title: 'Đổi Cuốn Sách Mới 100%',
                 desc: 'Bưu tá giao sách mới tận nhà và thu hồi cuốn cũ đồng thời 0đ phí.',
                 badge: 'Khuyên dùng'
-              },
-              {
-                id: 'refund-wallet',
-                title: 'Hoàn Tiền Vào Ví Xu Huki',
-                desc: 'Nhận xu ngay sau 5 phút + Tặng thêm Voucher giảm 10% đơn kế tiếp.',
-                badge: 'Nhanh nhất'
               },
               {
                 id: 'refund-bank',

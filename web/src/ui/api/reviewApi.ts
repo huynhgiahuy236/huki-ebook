@@ -35,6 +35,10 @@ export interface ReviewItemData {
   images: Array<{ url: string; thumbnail?: string }>;
   replies: ReviewReplyItem[];
   status: 'PENDING_REVIEW' | 'PUBLISHED' | 'HIDDEN' | 'DELETED' | 'FLAGGED';
+  isReported?: boolean;
+  reportCount?: number;
+  reportReason?: string;
+  moderationNote?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -87,17 +91,22 @@ export const reviewApi = {
 
     const qs = params.toString() ? `?${params.toString()}` : '';
     try {
-      const res = await apiClient<any>(`/books/${encodeURIComponent(bookId)}/reviews${qs}`, {
+      const res = await apiClient<
+        ReviewListResponse | ReviewItemData[] | { data?: ReviewItemData[]; pagination?: ReviewListResponse['pagination']; summary?: ReviewSummaryData }
+      >(`/books/${encodeURIComponent(bookId)}/reviews${qs}`, {
         skipAuth: false,
       });
 
-      const items: ReviewItemData[] = Array.isArray(res?.data)
-        ? res.data
-        : Array.isArray((res?.data as any)?.data)
-        ? (res?.data as any).data
+      const rawData = res?.data;
+      const items: ReviewItemData[] = Array.isArray(rawData)
+        ? rawData
+        : Array.isArray((rawData as { data?: ReviewItemData[] })?.data)
+        ? (rawData as { data?: ReviewItemData[] }).data || []
         : [];
 
-      const rawPagination = (res as any)?.pagination || (res?.data as any)?.pagination;
+      const rawPagination =
+        (res as { pagination?: ReviewListResponse['pagination'] })?.pagination ||
+        (rawData as { pagination?: ReviewListResponse['pagination'] })?.pagination;
       const pagination = rawPagination || {
         page: query.page || 1,
         limit: query.limit || 10,
@@ -105,7 +114,9 @@ export const reviewApi = {
         totalPages: 1,
       };
 
-      const rawSummary = (res as any)?.summary || (res?.data as any)?.summary;
+      const rawSummary =
+        (res as { summary?: ReviewSummaryData })?.summary ||
+        (rawData as { summary?: ReviewSummaryData })?.summary;
       const summary: ReviewSummaryData = rawSummary || (() => {
         const total = pagination.total || items.length;
         const dist: Record<string, number> = { '1': 0, '2': 0, '3': 0, '4': 0, '5': 0 };
@@ -162,17 +173,22 @@ export const reviewApi = {
 
     const qs = params.toString() ? `?${params.toString()}` : '';
     try {
-      const res = await apiClient<any>(`/stores/${encodeURIComponent(storeId)}/reviews${qs}`, {
+      const res = await apiClient<
+        ReviewListResponse | ReviewItemData[] | { data?: ReviewItemData[]; pagination?: ReviewListResponse['pagination']; summary?: ReviewSummaryData }
+      >(`/stores/${encodeURIComponent(storeId)}/reviews${qs}`, {
         skipAuth: false,
       });
 
-      const items: ReviewItemData[] = Array.isArray(res?.data)
-        ? res.data
-        : Array.isArray((res?.data as any)?.data)
-        ? (res?.data as any).data
+      const rawData = res?.data;
+      const items: ReviewItemData[] = Array.isArray(rawData)
+        ? rawData
+        : Array.isArray((rawData as { data?: ReviewItemData[] })?.data)
+        ? (rawData as { data?: ReviewItemData[] }).data || []
         : [];
 
-      const rawPagination = (res as any)?.pagination || (res?.data as any)?.pagination;
+      const rawPagination =
+        (res as { pagination?: ReviewListResponse['pagination'] })?.pagination ||
+        (rawData as { pagination?: ReviewListResponse['pagination'] })?.pagination;
       const pagination = rawPagination || {
         page: query.page || 1,
         limit: query.limit || 10,
@@ -180,7 +196,9 @@ export const reviewApi = {
         totalPages: 1,
       };
 
-      const rawSummary = (res as any)?.summary || (res?.data as any)?.summary;
+      const rawSummary =
+        (res as { summary?: ReviewSummaryData })?.summary ||
+        (rawData as { summary?: ReviewSummaryData })?.summary;
       const summary: ReviewSummaryData = rawSummary || {
         totalReviews: pagination.total || items.length,
         averageRating: 5.0,
@@ -200,6 +218,79 @@ export const reviewApi = {
       return {
         success: false,
         error: { code: 'FETCH_FAILED', message: 'Không thể tải đánh giá' },
+        data: {
+          data: [],
+          pagination: { page: 1, limit: 10, total: 0, totalPages: 0 },
+          summary: {
+            averageRating: 5.0,
+            totalReviews: 0,
+            ratingDistribution: { '1': 0, '2': 0, '3': 0, '4': 0, '5': 0 },
+          },
+        },
+      };
+    }
+  },
+
+  /**
+   * List all reviews across the authenticated seller's books and stores
+   */
+  async getSellerReviews(
+    query: { page?: number; limit?: number; rating?: number; targetType?: string; search?: string } = {}
+  ): Promise<ApiResponse<ReviewListResponse>> {
+    const params = new URLSearchParams();
+    if (query.page) params.set('page', String(query.page));
+    if (query.limit) params.set('limit', String(query.limit));
+    if (query.rating) params.set('rating', String(query.rating));
+    if (query.targetType) params.set('targetType', query.targetType);
+    if (query.search) params.set('search', query.search);
+
+    const qs = params.toString() ? `?${params.toString()}` : '';
+    try {
+      const res = await apiClient<
+        ReviewListResponse | ReviewItemData[] | { data?: ReviewItemData[]; pagination?: ReviewListResponse['pagination']; summary?: ReviewSummaryData }
+      >(`/reviews/seller${qs}`, {
+        skipAuth: false,
+      });
+
+      const rawData = res?.data;
+      const items: ReviewItemData[] = Array.isArray(rawData)
+        ? rawData
+        : Array.isArray((rawData as { data?: ReviewItemData[] })?.data)
+        ? (rawData as { data?: ReviewItemData[] }).data || []
+        : [];
+
+      const rawPagination =
+        (res as { pagination?: ReviewListResponse['pagination'] })?.pagination ||
+        (rawData as { pagination?: ReviewListResponse['pagination'] })?.pagination;
+      const pagination = rawPagination || {
+        page: query.page || 1,
+        limit: query.limit || 10,
+        total: items.length,
+        totalPages: 1,
+      };
+
+      const rawSummary =
+        (res as { summary?: ReviewSummaryData })?.summary ||
+        (rawData as { summary?: ReviewSummaryData })?.summary;
+      const summary: ReviewSummaryData = rawSummary || {
+        totalReviews: pagination.total || items.length,
+        averageRating: 5.0,
+        ratingDistribution: { '1': 0, '2': 0, '3': 0, '4': 0, '5': 0 },
+      };
+
+      return {
+        ...res,
+        success: Boolean(res?.success),
+        data: {
+          data: items,
+          pagination,
+          summary,
+        },
+      };
+    } catch {
+      return {
+        success: false,
+        error: { code: 'FETCH_FAILED', message: 'Không thể tải danh sách đánh giá gian hàng' },
         data: {
           data: [],
           pagination: { page: 1, limit: 10, total: 0, totalPages: 0 },
@@ -357,14 +448,15 @@ export const reviewApi = {
 
     const qs = params.toString() ? `?${params.toString()}` : '';
     try {
-      const res = await apiClient<any>(`/reviews/me${qs}`, {
+      const res = await apiClient<ReviewItemData[] | { data?: ReviewItemData[] }>(`/reviews/me${qs}`, {
         skipAuth: false,
       });
 
-      const items: ReviewItemData[] = Array.isArray(res?.data)
-        ? res.data
-        : Array.isArray((res?.data as any)?.data)
-        ? (res?.data as any).data
+      const rawData = res?.data;
+      const items: ReviewItemData[] = Array.isArray(rawData)
+        ? rawData
+        : Array.isArray((rawData as { data?: ReviewItemData[] })?.data)
+        ? (rawData as { data?: ReviewItemData[] }).data || []
         : [];
 
       return {
@@ -376,6 +468,65 @@ export const reviewApi = {
       return {
         success: false,
         error: { code: 'FETCH_FAILED', message: 'Không thể tải đánh giá' },
+        data: [],
+      };
+    }
+  },
+
+  /**
+   * Report a review for community guidelines violation (BUG-MOD06-13)
+   */
+  async reportReview(
+    reviewId: string,
+    payload: { reason: 'SPAM' | 'HARASSMENT' | 'OFFENSIVE' | 'MISINFORMATION' | 'COPYRIGHT' | 'OTHER'; description?: string }
+  ): Promise<ApiResponse<{ id: string; status: string }>> {
+    return apiClient<{ id: string; status: string }>(
+      `/reviews/${encodeURIComponent(reviewId)}/report`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    );
+  },
+
+  /**
+   * Curated clean featured book reviews for Homepage (sorted by likes+comments, 70% 5-star priority)
+   */
+  async getFeaturedBookReviews(
+    limit = 6
+  ): Promise<
+    ApiResponse<
+      Array<
+        ReviewItemData & {
+          bookId?: string;
+          bookSlug?: string;
+          bookTitle?: string;
+          bookCover?: string;
+          likesCount?: number;
+          commentsCount?: number;
+          engagementScore?: number;
+        }
+      >
+    >
+  > {
+    try {
+      const res = await apiClient<any>(`/reviews/featured?limit=${Math.max(1, limit)}`, {
+        skipAuth: true,
+      });
+      const items = Array.isArray(res?.data)
+        ? res.data
+        : Array.isArray(res?.data?.data)
+        ? res.data.data
+        : [];
+      return {
+        ...res,
+        success: Boolean(res?.success),
+        data: items,
+      };
+    } catch {
+      return {
+        success: false,
+        error: { code: 'FETCH_FAILED', message: 'Không thể tải đánh giá nổi bật' },
         data: [],
       };
     }

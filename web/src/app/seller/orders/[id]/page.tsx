@@ -8,6 +8,7 @@ import { useAuth } from '@/ui/context/AuthContext';
 import { useToast } from '@/ui/context/ToastContext';
 import { realtimeSyncBus } from '@/ui/services/realtimeSyncBus';
 import { can, PERMISSIONS } from '@/ui/utils/permissions';
+import { ESCROW_CONFIG } from '@/ui/constants/escrowConfig';
 import {
   SellerStatusBadge,
   SellerActionButton,
@@ -181,7 +182,10 @@ export default function SellerOrderDetailPage() {
       if (
         msg.type === 'ORDER_STATUS_CHANGED' ||
         msg.type === 'ORDER_PAYMENT_SUCCEEDED' ||
-        msg.type === 'ORDER_CANCELLED'
+        msg.type === 'ORDER_CANCELLED' ||
+        msg.type === 'SHIPPER_ORDER_CLAIMED' ||
+        msg.type === 'SHIPPER_PICKED_UP' ||
+        msg.type === 'SHIPPER_DELIVERED'
       ) {
         fetchOrderDetail();
       }
@@ -199,6 +203,7 @@ export default function SellerOrderDetailPage() {
       const res = await orderApi.confirmOrder(order.id);
       if (res.success) {
         showToast?.({ title: 'Thành công', message: 'Đã xác nhận đơn hàng thành công!', type: 'success' });
+        realtimeSyncBus.publish('ORDER_STATUS_CHANGED', { orderId: order.id, orderCode: order.code, status: 'CONFIRMED' });
         await fetchOrderDetail();
       } else {
         showToast?.({ title: 'Lỗi', message: res.error?.message || 'Không thể xác nhận đơn hàng.', type: 'error' });
@@ -217,6 +222,8 @@ export default function SellerOrderDetailPage() {
       const res = await orderApi.prepareOrder(order.id);
       if (res.success) {
         showToast?.({ title: 'Thành công', message: 'Đã chuyển đơn hàng sang trạng thái Chuẩn Bị Đóng Gói!', type: 'success' });
+        realtimeSyncBus.publish('SHIPPER_AVAILABLE_ORDER_BROADCAST', { orderId: order.id, orderCode: order.code, status: 'PREPARING' });
+        realtimeSyncBus.publish('ORDER_STATUS_CHANGED', { orderId: order.id, orderCode: order.code, status: 'PREPARING' });
         await fetchOrderDetail();
       } else {
         showToast?.({ title: 'Lỗi', message: res.error?.message || 'Không thể cập nhật đóng gói.', type: 'error' });
@@ -243,6 +250,8 @@ export default function SellerOrderDetailPage() {
       });
       if (res.success) {
         showToast?.({ title: 'Thành công', message: 'Đã bàn giao vận chuyển thành công!', type: 'success' });
+        realtimeSyncBus.publish('SHIPPER_PICKED_UP', { orderId: order.id, carrier, trackingCode: trackingCode.trim() });
+        realtimeSyncBus.publish('ORDER_STATUS_CHANGED', { orderId: order.id, status: 'SHIPPED' });
         setActiveActionBox(null);
         setTrackingCode('');
         await fetchOrderDetail();
@@ -499,14 +508,14 @@ export default function SellerOrderDetailPage() {
               {(() => {
                 const rawTime = (order as any).deliveredAt || order.completedAt || (order as any).updatedAt;
                 const elapsed = rawTime ? (Date.now() - new Date(rawTime).getTime()) / 1000 : 999;
-                if (elapsed < 120) {
+                if (elapsed < ESCROW_CONFIG.HOLD_DURATION_SECONDS) {
                   return (
                     <span
                       className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-black bg-amber-100 text-amber-900 border border-amber-300 shadow-2xs animate-pulse"
-                      title="Đang trong thời hạn đổi trả 2 phút demo (Ký quỹ Escrow bảo vệ)"
+                      title={`Đang trong thời hạn đổi trả ${ESCROW_CONFIG.DURATION_LABEL} (Ký quỹ Escrow bảo vệ)`}
                     >
                       <span className="material-symbols-outlined text-[15px] text-amber-700 font-black">priority_high</span>
-                      <span>Hạn Đổi Trả (2 phút demo)</span>
+                      <span>Hạn Đổi Trả ({ESCROW_CONFIG.DURATION_LABEL})</span>
                     </span>
                   );
                 }

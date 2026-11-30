@@ -1,10 +1,11 @@
-import { BadRequestException, Injectable, Logger } from "@nestjs/common";
+import { BadRequestException, Injectable, Logger, Optional } from "@nestjs/common";
+import { AffiliateLifecycleService } from "../affiliate/services/affiliate-lifecycle.service";
 import { ConfigService } from "@nestjs/config";
 import { randomBytes, randomUUID } from "crypto";
 import { PrismaService } from "../../prisma/prisma.service";
 import { BookActor } from "../../common/book-auth.guard";
-import { getSellerScope } from "../../common/seller-scope.util";
-import { CancelOrderDto, ShipOrderDto } from "./dto/checkout.dto";
+import { getSellerScope, resolveStoreAndBusinessIds } from "../../common/seller-scope.util";
+import { CancelOrderDto, ShipOrderDto, AddOrderNoteDto } from "./dto/checkout.dto";
 import {
   CreateDisputeDto,
   ArbitrateDisputeDto,
@@ -23,12 +24,13 @@ import {
   ReturnRequestStatus,
   Prisma,
 } from "../../../prisma/generated/client";
-import { ORDER_EVENTS, policyConfig } from "../../../../../libs/shared/src";
+import { ORDER_EVENTS, policyConfig } from "@huki/shared";
 import { OrderCompletionService } from "./order-completion.service";
 import {
   throwConflict,
   throwNotFound,
   throwForbidden,
+  throwBadRequest,
 } from "@huki/shared/errors";
 import { ErrorCode } from "@huki/shared/errors";
 import { FlashSaleClientService } from "./flash-sale-client.service";
@@ -57,7 +59,8 @@ export class OrdersService {
     private readonly escrow: EscrowService,
     private readonly configService: ConfigService,
     private readonly voucherClient: VoucherClientService,
-  ) {}
+    @Optional() private readonly affiliateLifecycle?: AffiliateLifecycleService,
+  ) { }
 
   async buyerList(userId: string, query: OrderQueryDto) {
     const where: any = { userId };
@@ -66,7 +69,10 @@ export class OrdersService {
     const [items, total] = await this.prisma.$transaction([
       this.prisma.order.findMany({
         where,
-        include: { sellerOrders: { include: { items: true } } },
+        include: {
+          sellerOrders: { include: { items: true } },
+          payments: { where: { status: 'SUCCEEDED' }, orderBy: { paidAt: 'desc' }, take: 1 },
+        },
         orderBy: { createdAt: "desc" },
         skip: (query.page - 1) * query.limit,
         take: query.limit,
@@ -84,8 +90,14 @@ export class OrdersService {
 
   async buyerDetail(userId: string, id: string) {
     const order = await this.prisma.order.findFirst({
-      where: { id, userId },
-      include: { sellerOrders: { include: { items: true } } },
+      where: {
+        OR: [{ id }, { code: id }],
+        userId,
+      },
+      include: {
+        sellerOrders: { include: { items: true } },
+        payments: { where: { status: 'SUCCEEDED' }, orderBy: { paidAt: 'desc' }, take: 1 },
+      },
     });
     if (!order) throwNotFound(ErrorCode.ORDER_NOT_FOUND);
     return await this.buyerView(order);
@@ -106,26 +118,27 @@ export class OrdersService {
 
       const targetStore = query.store || (query as any).business;
       if (targetStore) {
-        if (
-          !scope.storeIds.includes(targetStore) &&
-          !scope.businessIds.includes(targetStore)
-        ) {
+        const resolvedIds = await resolveStoreAndBusinessIds(targetStore, actor);
+        const candidateIds = Array.from(new Set([targetStore, ...resolvedIds]));
+
+        const isAllowed = candidateIds.some(
+          (id) => scope.storeIds.includes(id) || scope.businessIds.includes(id)
+        );
+
+        if (!isAllowed) {
           return {
             data: [],
             items: [],
             pagination: this.pagination(query.page, query.limit, 0),
           };
         }
-        
-        // If targetStore is a businessId, match all child stores or owner's orders
-        if (scope.businessIds.includes(targetStore)) {
-          where.OR = [
-            { storeId: { in: scope.storeIds } },
-            { ownerUserId: { in: scope.ownerUserIds } },
-          ];
-        } else {
-          where.storeId = targetStore;
-        }
+
+        const matchedStoreIds = candidateIds.filter((id) => scope.storeIds.includes(id));
+
+        where.OR = [
+          { storeId: { in: matchedStoreIds.length > 0 ? matchedStoreIds : candidateIds } },
+          { ownerUserId: { in: scope.ownerUserIds } },
+        ];
       } else {
         where.OR = [
           { storeId: { in: scope.storeIds } },
@@ -134,17 +147,25 @@ export class OrdersService {
       }
     } else if (query.store || (query as any).business) {
       const targetStore = query.store || (query as any).business;
+      const resolvedIds = await resolveStoreAndBusinessIds(targetStore, actor);
+      const storeIds = Array.from(new Set([targetStore, ...resolvedIds]));
       if (scope.storeIds.length > 0) {
         where.OR = [
-          { storeId: targetStore },
+          { storeId: { in: storeIds } },
           { storeId: { in: scope.storeIds } },
         ];
       } else {
-        where.storeId = targetStore;
+        where.storeId = { in: storeIds };
       }
     }
 
-    if (query.status) where.status = query.status;
+    if (query.status) {
+      if (query.status === 'COMPLETED') {
+        where.status = { in: [SellerOrderStatus.COMPLETED, SellerOrderStatus.DELIVERED] };
+      } else {
+        where.status = query.status;
+      }
+    }
     if (query.search?.trim()) {
       const term = query.search.trim();
       where.AND = [
@@ -264,6 +285,50 @@ export class OrdersService {
     );
   }
 
+  async addNoteBuyer(userId: string, id: string, dto: AddOrderNoteDto) {
+    const order = await this.prisma.order.findFirst({
+      where: {
+        OR: [{ id }, { code: id }],
+        userId,
+      },
+      include: {
+        sellerOrders: { include: { items: true } },
+        payments: { where: { status: 'SUCCEEDED' }, orderBy: { paidAt: 'desc' }, take: 1 },
+      },
+    });
+    if (!order) throwNotFound(ErrorCode.ORDER_NOT_FOUND);
+
+    const cleanNote = (dto.note || "").trim();
+    if (!cleanNote) return await this.buyerView(order);
+
+    const timeStr = new Date().toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
+    const formattedNote = `[Dặn dò ${timeStr}]: ${cleanNote}`;
+    const newNote = order.note ? `${order.note}\n${formattedNote}` : formattedNote;
+
+    const updated = await this.prisma.order.update({
+      where: { id: order.id },
+      data: { note: newNote },
+      include: { sellerOrders: { include: { items: true } } },
+    });
+
+    try {
+      await this.prisma.orderStatusHistory.create({
+        data: {
+          orderId: order.id,
+          toStatus: order.status,
+          title: "Lời dặn dò từ khách hàng",
+          description: formattedNote,
+          actorType: "BUYER",
+          actorId: userId,
+        },
+      });
+    } catch {
+      // Ignore history insertion failure
+    }
+
+    return await this.buyerView(updated);
+  }
+
   async cancelBuyer(userId: string, id: string, dto: CancelOrderDto) {
     const flashSaleBookIds: string[] = [];
     const result = await this.prisma.$transaction(async (tx) => {
@@ -328,6 +393,15 @@ export class OrdersService {
         },
       });
 
+      // Reverse / cancel affiliate commissions (BUG-MOD05-16)
+      if (this.affiliateLifecycle) {
+        await this.affiliateLifecycle.handleOrderCancelled(
+          id,
+          `Đơn hàng bị hủy bởi người mua: ${dto.reason}`,
+          tx,
+        );
+      }
+
       const newStatus = OrderStatus.CANCELLED;
 
       await tx.order.update({
@@ -337,6 +411,15 @@ export class OrdersService {
           cancelReason: dto.reason,
           cancelledAt: now,
           paymentStatus: PaymentStatus.CANCELLED,
+        },
+      });
+
+      // RF-004: Thu hồi quyền truy cập DRM Ebook nếu đơn hàng bị hủy
+      await tx.bookAccess?.updateMany({
+        where: { orderId: id },
+        data: {
+          status: 'REVOKED',
+          updatedAt: now,
         },
       });
 
@@ -460,6 +543,16 @@ export class OrdersService {
         },
       });
 
+      // Reverse / cancel affiliate commissions (BUG-MOD05-16)
+      if (this.affiliateLifecycle) {
+        await this.affiliateLifecycle.handleOrderCancelled(
+          o.id,
+          `Người mua hủy kiện hàng: ${dto.reason}`,
+          tx,
+          sellerOrderId,
+        );
+      }
+
       await tx.outboxEvent.create({
         data: {
           eventId: randomBytes(16).toString("hex"),
@@ -531,6 +624,15 @@ export class OrdersService {
           actorId: actor.sub,
         },
       });
+
+      if (this.affiliateLifecycle) {
+        await this.affiliateLifecycle.handleOrderCancelled(
+          sellerOrder!.orderId,
+          `Người bán hủy kiện hàng: ${dto.reason}`,
+          tx,
+          sellerOrder!.id,
+        );
+      }
 
       await this.completion.completeIfReady(tx, sellerOrder!.orderId);
 
@@ -683,6 +785,15 @@ export class OrdersService {
         },
       });
 
+      if (this.affiliateLifecycle) {
+        await this.affiliateLifecycle.handleOrderCancelled(
+          sellerOrder!.orderId,
+          reason,
+          tx,
+          sellerOrder!.id,
+        );
+      }
+
       // Check if all sub-orders of this order are now cancelled
       const allSubOrders = await tx.sellerOrder.findMany({
         where: { orderId: sellerOrder!.orderId },
@@ -798,11 +909,11 @@ export class OrdersService {
     const whereClause: any = isAdmin
       ? { OR: [{ id }, { code: id }] }
       : {
-          AND: [
-            { OR: [{ id }, { code: id }] },
-            { userId },
-          ],
-        };
+        AND: [
+          { OR: [{ id }, { code: id }] },
+          { userId },
+        ],
+      };
 
     const order = await this.prisma.order.findFirst({
       where: whereClause,
@@ -937,12 +1048,15 @@ export class OrdersService {
         data: {
           eventId: randomBytes(16).toString("hex"),
           type:
-            newStatus === SellerOrderStatus.CONFIRMED ||
-            newStatus === SellerOrderStatus.COMPLETED
+            newStatus === SellerOrderStatus.CONFIRMED
               ? ORDER_EVENTS.SELLER_CONFIRMED
-              : newStatus === SellerOrderStatus.SHIPPED
-                ? ORDER_EVENTS.SELLER_SHIPPED
-                : "SELLER_ORDER_STATUS_CHANGED",
+              : newStatus === SellerOrderStatus.PREPARING
+                ? ORDER_EVENTS.SELLER_PREPARING
+                : newStatus === SellerOrderStatus.SHIPPED
+                  ? ORDER_EVENTS.SELLER_SHIPPED
+                  : newStatus === SellerOrderStatus.COMPLETED
+                    ? ORDER_EVENTS.COMPLETED
+                    : "SELLER_ORDER_STATUS_CHANGED",
           aggregateId: sOrder.orderId,
           payload: {
             orderId: sOrder.orderId,
@@ -995,10 +1109,11 @@ export class OrdersService {
     }
 
     const businessPort = process.env.BUSINESS_SERVICE_PORT || 3002;
+    const businessBaseUrl = process.env.BUSINESS_SERVICE_URL || `http://localhost:${businessPort}`;
 
     try {
       // 1. Try store by ID
-      const resStore = await fetch(`http://localhost:${businessPort}/api/v1/stores/${storeId}`);
+      const resStore = await fetch(`${businessBaseUrl}/api/v1/stores/${storeId}`);
       if (resStore.ok) {
         const json = await resStore.json() as any;
         const data = json.data || json;
@@ -1013,7 +1128,7 @@ export class OrdersService {
 
     try {
       // 2. Try business by ID
-      const resBiz = await fetch(`http://localhost:${businessPort}/api/v1/businesses/${storeId}`);
+      const resBiz = await fetch(`${businessBaseUrl}/api/v1/businesses/${storeId}`);
       if (resBiz.ok) {
         const json = await resBiz.json() as any;
         const data = json.data || json;
@@ -1055,6 +1170,9 @@ export class OrdersService {
           confirmedAt: so.confirmedAt,
           shippedAt: so.shippedAt,
           completedAt: so.completedAt,
+          deliveredAt:
+            so.completedAt ||
+            (so.status === 'DELIVERED' || so.status === 'COMPLETED' ? so.updatedAt : null),
           cancelledAt: so.cancelledAt,
           cancelReason: so.cancelReason,
           createdAt: so.createdAt,
@@ -1063,16 +1181,34 @@ export class OrdersService {
             id: i.id,
             bookId: i.bookId,
             bookTitle: i.bookTitle,
+            title: i.bookTitle,
             bookCoverUrl: i.bookCoverUrl,
+            coverUrl: i.bookCoverUrl,
+            coverImage: i.bookCoverUrl,
             bookIsbn: i.bookIsbn,
             format: i.format,
             quantity: i.quantity,
             unitPrice: Number(i.unitPrice),
+            price: Number(i.unitPrice),
             subtotal: Number(i.subtotal),
           })),
         };
       })
     );
+
+    const succeededPayment = Array.isArray(order.payments)
+      ? order.payments.find((p: any) => p.paidAt || p.updatedAt || p.createdAt) || order.payments[0]
+      : null;
+    const digitalCompletedAt = sellerOrders.find(
+      (so: any) => !so.requiresShipping && so.completedAt,
+    )?.completedAt;
+    const paidAt =
+      order.paidAt ||
+      succeededPayment?.paidAt ||
+      succeededPayment?.updatedAt ||
+      succeededPayment?.createdAt ||
+      digitalCompletedAt ||
+      null;
 
     return {
       id: order.id,
@@ -1080,11 +1216,14 @@ export class OrdersService {
       userId: order.userId,
       itemSubtotal: Number(order.itemSubtotal),
       shippingTotal: Number(order.shippingTotal),
+      shippingFee: Number(order.shippingTotal),
       discountTotal: Number(order.discountTotal),
+      discountAmount: Number(order.discountTotal),
       grandTotal: Number(order.grandTotal),
       paymentMethod: order.paymentMethod,
       paymentProvider: order.paymentProvider,
       paymentStatus: order.paymentStatus,
+      paidAt,
       status: order.status,
       shippingAddress: order.shippingAddress,
       note: order.note,
@@ -1114,9 +1253,9 @@ export class OrdersService {
       dispatchDeadline:
         sellerOrder.confirmedAt && sellerOrder.requiresShipping
           ? new Date(
-              new Date(sellerOrder.confirmedAt).getTime() +
-                policyConfig.merchantDispatchDeadlineHours * 3600 * 1000,
-            )
+            new Date(sellerOrder.confirmedAt).getTime() +
+            policyConfig.merchantDispatchDeadlineHours * 3600 * 1000,
+          )
           : null,
       shippedAt: sellerOrder.shippedAt,
       completedAt: sellerOrder.completedAt,
@@ -1127,15 +1266,15 @@ export class OrdersService {
       items: sellerOrder.items,
       order: sellerOrder.order
         ? {
-            id: sellerOrder.order.id,
-            code: sellerOrder.order.code,
-            status: sellerOrder.order.status,
-            paymentMethod: sellerOrder.order.paymentMethod,
-            paymentStatus: sellerOrder.order.paymentStatus,
-            shippingAddress: sellerOrder.order.shippingAddress,
-            note: sellerOrder.order.note,
-            createdAt: sellerOrder.order.createdAt,
-          }
+          id: sellerOrder.order.id,
+          code: sellerOrder.order.code,
+          status: sellerOrder.order.status,
+          paymentMethod: sellerOrder.order.paymentMethod,
+          paymentStatus: sellerOrder.order.paymentStatus,
+          shippingAddress: sellerOrder.order.shippingAddress,
+          note: sellerOrder.order.note,
+          createdAt: sellerOrder.order.createdAt,
+        }
         : null,
     };
   }
@@ -1467,10 +1606,10 @@ export class OrdersService {
           r.status === ReturnRequestStatus.SELLER_DISPUTED
             ? 'DISPUTE_OPENED'
             : r.status === ReturnRequestStatus.ARBITRATED_BUYER_WINS
-            ? 'RULING_BUYER_WINS'
-            : r.status === ReturnRequestStatus.ARBITRATED_SELLER_WINS
-            ? 'RULING_SELLER_WINS'
-            : r.status;
+              ? 'RULING_BUYER_WINS'
+              : r.status === ReturnRequestStatus.ARBITRATED_SELLER_WINS
+                ? 'RULING_SELLER_WINS'
+                : r.status;
 
         disputeMap.set(r.id, {
           id: r.id,
@@ -1491,8 +1630,8 @@ export class OrdersService {
             ((r.reason as string) === 'NOT_AS_DESCRIBED'
               ? 'Hàng không đúng mô tả'
               : (r.reason as string) === 'DAMAGED_TORN' || (r.reason as string) === 'DAMAGED'
-              ? 'Hàng bị hỏng rách'
-              : 'Khác'),
+                ? 'Hàng bị hỏng rách'
+                : 'Khác'),
           resolution: (r.returnType as string) === 'REPLACE' || (r.returnType as string) === 'REPLACEMENT' ? 'REPLACEMENT' : 'REFUND',
           evidence: images,
           customerEvidence: custEv,
@@ -1505,8 +1644,8 @@ export class OrdersService {
             (r.status === ReturnRequestStatus.ARBITRATED_BUYER_WINS
               ? 'BUYER_WINS'
               : r.status === ReturnRequestStatus.ARBITRATED_SELLER_WINS
-              ? 'SELLER_WINS'
-              : null),
+                ? 'SELLER_WINS'
+                : null),
           rulingNotes: r.arbitrationNotes || null,
           refundPercentage: null,
           resolvedAt: r.arbitratedAt || null,
@@ -1657,10 +1796,10 @@ export class OrdersService {
         returnReq.status === ReturnRequestStatus.SELLER_DISPUTED
           ? 'DISPUTE_OPENED'
           : returnReq.status === ReturnRequestStatus.ARBITRATED_BUYER_WINS
-          ? 'RULING_BUYER_WINS'
-          : returnReq.status === ReturnRequestStatus.ARBITRATED_SELLER_WINS
-          ? 'RULING_SELLER_WINS'
-          : returnReq.status;
+            ? 'RULING_BUYER_WINS'
+            : returnReq.status === ReturnRequestStatus.ARBITRATED_SELLER_WINS
+              ? 'RULING_SELLER_WINS'
+              : returnReq.status;
 
       const isFinalized =
         returnReq.status === ReturnRequestStatus.ARBITRATED_BUYER_WINS ||
@@ -1684,25 +1823,25 @@ export class OrdersService {
         bookCoverUrl: returnReq.bookCoverUrl,
         targetSellerOrder: targetSellerOrder
           ? {
-              id: targetSellerOrder.id,
-              code: targetSellerOrder.code,
-              storeId: targetSellerOrder.storeId,
-              ownerUserId: targetSellerOrder.ownerUserId,
-              grandTotal: Number(targetSellerOrder.grandTotal),
-              status: targetSellerOrder.status,
-              carrier: targetSellerOrder.carrier,
-              trackingCode: targetSellerOrder.trackingCode,
-              items: targetSellerOrder.items.map((it) => ({
-                id: it.id,
-                bookId: it.bookId,
-                bookTitle: it.bookTitle,
-                bookCoverUrl: it.bookCoverUrl,
-                quantity: it.quantity,
-                unitPrice: Number(it.unitPrice),
-                subtotal: Number(it.subtotal),
-                format: it.format,
-              })),
-            }
+            id: targetSellerOrder.id,
+            code: targetSellerOrder.code,
+            storeId: targetSellerOrder.storeId,
+            ownerUserId: targetSellerOrder.ownerUserId,
+            grandTotal: Number(targetSellerOrder.grandTotal),
+            status: targetSellerOrder.status,
+            carrier: targetSellerOrder.carrier,
+            trackingCode: targetSellerOrder.trackingCode,
+            items: targetSellerOrder.items.map((it) => ({
+              id: it.id,
+              bookId: it.bookId,
+              bookTitle: it.bookTitle,
+              bookCoverUrl: it.bookCoverUrl,
+              quantity: it.quantity,
+              unitPrice: Number(it.unitPrice),
+              subtotal: Number(it.subtotal),
+              format: it.format,
+            })),
+          }
           : null,
         type: returnReq.reason,
         description:
@@ -1710,8 +1849,8 @@ export class OrdersService {
           ((returnReq.reason as string) === 'NOT_AS_DESCRIBED'
             ? 'Hàng không đúng mô tả'
             : (returnReq.reason as string) === 'DAMAGED_TORN' || (returnReq.reason as string) === 'DAMAGED'
-            ? 'Hàng bị hỏng rách'
-            : 'Khác'),
+              ? 'Hàng bị hỏng rách'
+              : 'Khác'),
         resolution: (returnReq.returnType as string) === 'REPLACE' || (returnReq.returnType as string) === 'REPLACEMENT' ? 'REPLACEMENT' : 'REFUND',
         evidence: allEvidence,
         customerEvidence: custEv,
@@ -1723,8 +1862,8 @@ export class OrdersService {
           (returnReq.status === ReturnRequestStatus.ARBITRATED_BUYER_WINS
             ? 'BUYER_WINS'
             : returnReq.status === ReturnRequestStatus.ARBITRATED_SELLER_WINS
-            ? 'SELLER_WINS'
-            : null),
+              ? 'SELLER_WINS'
+              : null),
         rulingNotes: returnReq.arbitrationNotes || null,
         refundPercentage: null,
         resolvedAt: returnReq.arbitratedAt ? returnReq.arbitratedAt.toISOString() : null,
@@ -1742,27 +1881,27 @@ export class OrdersService {
           },
           ...(returnReq.sellerEvidence
             ? [
-                {
-                  id: returnReq.id + '-2',
-                  toStatus: 'SELLER_DISPUTED',
-                  title: 'Cửa hàng gửi phản biện và từ chối đổi trả',
-                  description: (sellerEv.note as string) || 'Cửa hàng không đồng ý yêu cầu đổi trả',
-                  actorType: 'SELLER',
-                  createdAt: returnReq.updatedAt.toISOString(),
-                },
-              ]
+              {
+                id: returnReq.id + '-2',
+                toStatus: 'SELLER_DISPUTED',
+                title: 'Cửa hàng gửi phản biện và từ chối đổi trả',
+                description: (sellerEv.note as string) || 'Cửa hàng không đồng ý yêu cầu đổi trả',
+                actorType: 'SELLER',
+                createdAt: returnReq.updatedAt.toISOString(),
+              },
+            ]
             : []),
           ...(returnReq.arbitratedAt
             ? [
-                {
-                  id: returnReq.id + '-3',
-                  toStatus: returnReq.status,
-                  title: `Admin ra phán quyết: ${returnReq.arbitrationRuling === 'BUYER_WINS' ? 'Người mua thắng' : 'Người bán thắng'}`,
-                  description: returnReq.arbitrationNotes || '',
-                  actorType: 'ADMIN',
-                  createdAt: returnReq.arbitratedAt.toISOString(),
-                },
-              ]
+              {
+                id: returnReq.id + '-3',
+                toStatus: returnReq.status,
+                title: `Admin ra phán quyết: ${returnReq.arbitrationRuling === 'BUYER_WINS' ? 'Người mua thắng' : 'Người bán thắng'}`,
+                description: returnReq.arbitrationNotes || '',
+                actorType: 'ADMIN',
+                createdAt: returnReq.arbitratedAt.toISOString(),
+              },
+            ]
             : []),
         ],
       };
@@ -1840,25 +1979,25 @@ export class OrdersService {
       sellerOrderId: meta.sellerOrderId || openingHistory.sellerOrderId || null,
       targetSellerOrder: targetSellerOrder
         ? {
-            id: targetSellerOrder.id,
-            code: targetSellerOrder.code,
-            storeId: targetSellerOrder.storeId,
-            ownerUserId: targetSellerOrder.ownerUserId,
-            grandTotal: Number(targetSellerOrder.grandTotal),
-            status: targetSellerOrder.status,
-            carrier: targetSellerOrder.carrier,
-            trackingCode: targetSellerOrder.trackingCode,
-            items: targetSellerOrder.items.map((it) => ({
-              id: it.id,
-              bookId: it.bookId,
-              bookTitle: it.bookTitle,
-              bookCoverUrl: it.bookCoverUrl,
-              quantity: it.quantity,
-              unitPrice: Number(it.unitPrice),
-              subtotal: Number(it.subtotal),
-              format: it.format,
-            })),
-          }
+          id: targetSellerOrder.id,
+          code: targetSellerOrder.code,
+          storeId: targetSellerOrder.storeId,
+          ownerUserId: targetSellerOrder.ownerUserId,
+          grandTotal: Number(targetSellerOrder.grandTotal),
+          status: targetSellerOrder.status,
+          carrier: targetSellerOrder.carrier,
+          trackingCode: targetSellerOrder.trackingCode,
+          items: targetSellerOrder.items.map((it) => ({
+            id: it.id,
+            bookId: it.bookId,
+            bookTitle: it.bookTitle,
+            bookCoverUrl: it.bookCoverUrl,
+            quantity: it.quantity,
+            unitPrice: Number(it.unitPrice),
+            subtotal: Number(it.subtotal),
+            format: it.format,
+          })),
+        }
         : null,
       type: meta.disputeType || "OTHER",
       description: openingHistory.description || "",
@@ -1994,8 +2133,8 @@ export class OrdersService {
     const targetAmount = targetSellerOrder
       ? Number(targetSellerOrder.grandTotal)
       : order
-      ? Number(order.grandTotal)
-      : 0;
+        ? Number(order.grandTotal)
+        : 0;
     const split = this.escrow.calculateEscrowSplit(targetAmount);
 
     let routing = "SETTLE_SELLER";
@@ -2151,6 +2290,78 @@ export class OrdersService {
   }
 
   /**
+   * Resolves authoritative Wallet/Ledger settlement IDs and succeeded Payment timestamps
+   * shared between Admin Escrow and Seller Escrow views (BUG-045 SSOT).
+   */
+  private async resolveEscrowSSOTContext(orders: Array<{ id: string; sellerOrders: Array<{ id: string }> }>) {
+    const orderIds = orders.map((o) => o.id);
+    const sellerOrderIds = orders.flatMap((o) => o.sellerOrders.map((so) => so.id));
+    const settledSellerOrderIds = new Set<string>();
+    const paidAtMap = new Map<string, Date>();
+
+    if (sellerOrderIds.length > 0) {
+      try {
+        const ledgerRows = await (this.prisma as any).ledgerTransaction?.findMany?.({
+          where: {
+            referenceType: 'ESCROW_SETTLEMENT',
+            referenceId: { in: sellerOrderIds },
+          },
+          select: { referenceId: true },
+        });
+        if (Array.isArray(ledgerRows)) {
+          for (const row of ledgerRows) {
+            if (row?.referenceId) settledSellerOrderIds.add(row.referenceId);
+          }
+        }
+      } catch (err: any) {
+        this.logger.warn(`Failed to query ledgerTransaction SSOT: ${err?.message}`);
+      }
+
+      try {
+        const walletRows = await (this.prisma as any).walletTransaction?.findMany?.({
+          where: {
+            referenceType: 'SETTLEMENT',
+            referenceId: { in: sellerOrderIds },
+          },
+          select: { referenceId: true },
+        });
+        if (Array.isArray(walletRows)) {
+          for (const row of walletRows) {
+            if (row?.referenceId) settledSellerOrderIds.add(row.referenceId);
+          }
+        }
+      } catch (err: any) {
+        this.logger.warn(`Failed to query walletTransaction SSOT: ${err?.message}`);
+      }
+    }
+
+    if (orderIds.length > 0) {
+      try {
+        const payments = await (this.prisma as any).payment?.findMany?.({
+          where: {
+            orderId: { in: orderIds },
+            status: 'SUCCEEDED',
+          },
+          orderBy: { paidAt: 'desc' },
+          select: { orderId: true, paidAt: true, updatedAt: true, createdAt: true },
+        });
+        if (Array.isArray(payments)) {
+          for (const p of payments) {
+            if (p?.orderId && !paidAtMap.has(p.orderId)) {
+              const ts = p.paidAt || p.updatedAt || p.createdAt;
+              if (ts) paidAtMap.set(p.orderId, ts);
+            }
+          }
+        }
+      } catch (err: any) {
+        this.logger.warn(`Failed to query payment SSOT: ${err?.message}`);
+      }
+    }
+
+    return { settledSellerOrderIds, paidAtMap };
+  }
+
+  /**
    * List all items currently in platform escrow holding account (Task fix_checkout_v1)
    */
   async adminListEscrowItems(actor?: BookActor, query?: { status?: string; search?: string }) {
@@ -2188,6 +2399,7 @@ export class OrdersService {
     });
 
     const orderIds = orders.map((o) => o.id);
+    const { settledSellerOrderIds, paidAtMap } = await this.resolveEscrowSSOTContext(orders);
     const returnRequests = await this.prisma.returnRequest.findMany({
       where: {
         orderId: { in: orderIds },
@@ -2212,6 +2424,28 @@ export class OrdersService {
       voucherMap.get(u.orderId)!.push(u);
     }
 
+    let affiliateCommissions: any[] = [];
+    try {
+      affiliateCommissions = await this.prisma.affiliateCommission.findMany({
+        where: {
+          orderId: { in: orderIds },
+          status: { in: ['PENDING', 'HOLDING', 'AVAILABLE'] },
+        },
+      });
+    } catch (err: any) {
+      this.logger.warn(`Failed to query affiliate commissions: ${err?.message}`);
+    }
+    const commissionMap = new Map<string, number>();
+    for (const comm of affiliateCommissions) {
+      if (comm.orderItemId) {
+        commissionMap.set(comm.orderItemId, Number(comm.commissionAmount || 0));
+      }
+      const orderBookKey = `${comm.orderId}_${comm.bookId}`;
+      if (!commissionMap.has(orderBookKey)) {
+        commissionMap.set(orderBookKey, Number(comm.commissionAmount || 0));
+      }
+    }
+
     const items: any[] = [];
 
     for (const order of orders) {
@@ -2232,7 +2466,7 @@ export class OrdersService {
               (h.metadata as any)?.orderItemId === item.id,
           );
 
-          const isItemDigital = item.format === 'DIGITAL' || item.bookTitle.toLowerCase().includes('ebook');
+          const isItemDigital = item.format === 'DIGITAL' || item.format === 'BOTH' || item.bookTitle.toLowerCase().includes('ebook');
 
           const freezeEntry = histories.find(
             (h) =>
@@ -2255,62 +2489,86 @@ export class OrdersService {
           let escrowStatus: 'HOLDING' | 'FROZEN' | 'RELEASED' | 'REFUNDED' | 'PENDING_PAYMENT' = 'HOLDING';
 
           const activeReturn = returnMap.get(item.id) || returnMap.get(`${order.id}_${item.bookId}`);
-          if (activeReturn) {
-            if (activeReturn.status === ReturnRequestStatus.REFUNDED || activeReturn.replacementStatus === 'REFUNDED') {
-              escrowStatus = 'REFUNDED';
-            } else if (activeReturn.status === ReturnRequestStatus.REPLACED || activeReturn.replacementStatus === 'REPLACED') {
-              escrowStatus = 'RELEASED';
-            } else if (activeReturn.status === ReturnRequestStatus.REJECTED) {
-              // Bác bỏ khiếu nại -> Về bình thường
-            } else {
-              // Yêu cầu đổi trả đang mở hoặc đang thu hồi -> LẬP TỨC ĐÓNG BĂNG DÒNG TIỀN!
-              escrowStatus = 'FROZEN';
-            }
-          }
+          const isReturnRefunded = Boolean(
+            activeReturn && (activeReturn.status === ReturnRequestStatus.REFUNDED || activeReturn.replacementStatus === 'REFUNDED'),
+          );
+          const isReturnReplaced = Boolean(
+            activeReturn && (activeReturn.status === ReturnRequestStatus.REPLACED || activeReturn.replacementStatus === 'REPLACED'),
+          );
+          const isReturnBlockingFreeze = Boolean(
+            activeReturn &&
+            activeReturn.status !== ReturnRequestStatus.REJECTED &&
+            !isReturnRefunded &&
+            !isReturnReplaced,
+          );
 
           const isPhysicalDelivered = sellerOrder.status === 'DELIVERED' || sellerOrder.status === 'COMPLETED';
           const isCodOrder = order.paymentMethod === PaymentMethod.COD;
           const isCodRemitted = Boolean(
-            order.paymentStatus === PaymentStatus.SUCCEEDED ||
+            (order as any).isCodRemitted === true ||
             histories.some((h) => h.orderId === order.id && h.toStatus === 'COD_REMITTANCE')
           );
+          const isCancelled = (order.status as string) === 'CANCELLED' || (sellerOrder.status as string) === 'CANCELLED';
+          const isSettledInWallet = settledSellerOrderIds.has(sellerOrder.id);
+          const orderPaidAt = paidAtMap.get(order.id) || (!sellerOrder.requiresShipping ? sellerOrder.completedAt : null);
+          const itemHistoryTarget = (itemHistory?.metadata as any)?.targetStatus;
 
-          if (itemHistory) {
-            const target = (itemHistory.metadata as any)?.targetStatus;
-            if (target) escrowStatus = target;
+          if (isCancelled) {
+            escrowStatus = 'CANCELLED' as any;
+          } else if (isReturnRefunded) {
+            escrowStatus = 'REFUNDED';
+          } else if (isReturnBlockingFreeze) {
+            escrowStatus = 'FROZEN';
           } else if (freezeEntry && (!unfreezeEntry || new Date(freezeEntry.createdAt) > new Date(unfreezeEntry.createdAt))) {
             escrowStatus = 'FROZEN';
+          } else if (!isCodOrder && order.paymentStatus !== PaymentStatus.SUCCEEDED) {
+            // Đơn online chưa thanh toán qua cổng PayOS -> Chưa có tiền vào sàn!
+            escrowStatus = 'PENDING_PAYMENT';
+          } else if (isReturnReplaced || isSettledInWallet) {
+            // SSOT: Tiền đã giải ngân vào Ví Seller qua Ledger/Wallet -> Bắt buộc hiển thị Đã bàn giao
+            escrowStatus = 'RELEASED';
+          } else if (itemHistoryTarget === 'RELEASED' || itemHistoryTarget === 'REFUNDED' || itemHistoryTarget === 'FROZEN') {
+            escrowStatus = itemHistoryTarget;
+          } else if (
+            unfreezeEntry &&
+            (unfreezeEntry.toStatus === 'ESCROW_RELEASED' ||
+              unfreezeEntry.toStatus === 'ESCROW_UNFROZEN' ||
+              unfreezeEntry.toStatus.startsWith('RULING_'))
+          ) {
+            escrowStatus = 'RELEASED';
           } else if (isItemDigital) {
-            if (unfreezeEntry && (unfreezeEntry.toStatus === 'ESCROW_RELEASED' || unfreezeEntry.toStatus === 'ESCROW_UNFROZEN')) {
-              escrowStatus = 'RELEASED';
-            } else {
-              escrowStatus = 'HOLDING';
-            }
+            // Ebook: 3 phút (180 giây) tính từ lúc thanh toán thành công (paidAt || completedAt || order.updatedAt)
+            const digitalStartMs = orderPaidAt
+              ? new Date(orderPaidAt).getTime()
+              : (sellerOrder.completedAt
+                ? new Date(sellerOrder.completedAt).getTime()
+                : new Date(sellerOrder.updatedAt || order.updatedAt || order.createdAt).getTime());
+            const holdMs = (Number(process.env.ESCROW_HOLD_DURATION_SECONDS) > 0 ? Number(process.env.ESCROW_HOLD_DURATION_SECONDS) : 180) * 1000;
+            const isDigitalWindowPassed = digitalStartMs > 0 ? (Date.now() - digitalStartMs) >= holdMs : false;
+            escrowStatus = isDigitalWindowPassed ? 'RELEASED' : 'HOLDING';
           } else {
             // For PHYSICAL book:
             if (!isPhysicalDelivered) {
-              // Chưa giao hàng: Đang vận chuyển / xử lý
-              escrowStatus = 'PENDING_PAYMENT';
+              if (sellerOrder.status === 'PENDING_CONFIRMATION' || sellerOrder.status === 'CONFIRMED' || sellerOrder.status === 'PREPARING') {
+                escrowStatus = 'PENDING_CONFIRMATION' as any;
+              } else {
+                escrowStatus = 'PENDING_PAYMENT';
+              }
             } else if (isCodOrder && !isCodRemitted) {
               // Tiền COD shipper thu nhưng CHƯA nộp cho sàn -> Chờ bưu tá nộp COD!
               escrowStatus = 'PENDING_PAYMENT';
             } else {
               // Đã giao hàng (nếu là COD thì shipper ĐÃ nộp cho sàn, nếu là ONLINE thì đã thanh toán):
-              // Ký quỹ 2 phút (120 giây) tính từ lúc giao hàng
+              // Ký quỹ 3 phút (180 giây) tính từ lúc giao hàng
               const deliveredTimestamp = sellerOrder.completedAt
                 ? new Date(sellerOrder.completedAt).getTime()
                 : (sellerOrder.status === 'DELIVERED' || sellerOrder.status === 'COMPLETED')
-                ? new Date(sellerOrder.updatedAt || order.updatedAt).getTime()
-                : 0;
-              const isReturnWindowPassed = deliveredTimestamp > 0 ? (Date.now() - deliveredTimestamp) >= 2 * 60 * 1000 : false;
+                  ? new Date(sellerOrder.updatedAt || order.updatedAt).getTime()
+                  : 0;
+              const holdMs = (Number(process.env.ESCROW_HOLD_DURATION_SECONDS) > 0 ? Number(process.env.ESCROW_HOLD_DURATION_SECONDS) : 180) * 1000;
+              const isReturnWindowPassed = deliveredTimestamp > 0 ? (Date.now() - deliveredTimestamp) >= holdMs : false;
 
-              if (isReturnWindowPassed || unfreezeEntry) {
-                // Hết hạn đổi trả (>= 2 phút) -> Tiền qua Seller!
-                escrowStatus = 'RELEASED';
-              } else {
-                // Còn hạn đổi trả (< 2 phút) -> Sàn giữ ký quỹ!
-                escrowStatus = 'HOLDING';
-              }
+              escrowStatus = isReturnWindowPassed ? 'RELEASED' : 'HOLDING';
             }
           }
 
@@ -2347,7 +2605,8 @@ export class OrdersService {
           const subtotal = Number(item.subtotal);
           const effectiveSubtotal = Math.max(0, subtotal - storeVoucherDiscount);
           const platformFee = Math.round(effectiveSubtotal * 0.05); // 5% fee on net revenue
-          const sellerNet = effectiveSubtotal - platformFee; // 95% net revenue
+          const affiliateCommission = commissionMap.get(item.id) || commissionMap.get(`${order.id}_${item.bookId}`) || 0;
+          const sellerNet = Math.max(0, effectiveSubtotal - platformFee - affiliateCommission); // Shopee standard: Tiền hàng - 5% phí sàn - Hoa hồng CTV
 
           const shippingAddressText = [
             shipping.address || shipping.street,
@@ -2364,13 +2623,17 @@ export class OrdersService {
               orderId: order.id,
               orderCode: order.code,
               orderGrandTotal: Number(order.grandTotal ?? 0),
+              shippingFee: Number(sellerOrder.shippingFee) || 30000,
               orderCreatedAt: order.createdAt.toISOString(),
               orderStatus: sellerOrder.status || order.status,
               paymentMethod: order.paymentMethod,
               paymentStatus: order.paymentStatus,
               shippingAddress: shippingAddressText,
               format: item.format,
-              deliveredAt: sellerOrder.completedAt ? sellerOrder.completedAt.toISOString() : null,
+              paidAt: orderPaidAt ? new Date(orderPaidAt).toISOString() : null,
+              deliveredAt: (sellerOrder.completedAt || (isPhysicalDelivered ? sellerOrder.updatedAt : null))
+                ? new Date(sellerOrder.completedAt || sellerOrder.updatedAt).toISOString()
+                : null,
               requiresShipping: sellerOrder.requiresShipping,
               storeId: sellerOrder.storeId,
               storeName: sellerOrder.storeId,
@@ -2378,6 +2641,8 @@ export class OrdersService {
               customerPhone,
               bookId: item.bookId,
               bookTitle: item.bookTitle,
+              bookCoverImage: item.bookCoverUrl || null,
+              bookCoverUrl: item.bookCoverUrl || null,
               quantity: item.quantity,
               unitPrice: Number(item.unitPrice),
               subtotal,
@@ -2385,6 +2650,7 @@ export class OrdersService {
               platformVoucherDiscount,
               effectiveSubtotal,
               platformFee,
+              affiliateCommission,
               sellerNet,
               voucherInfo: storeVoucherUsages.length > 0 ? {
                 code: storeVoucherUsages[0].voucher?.code || storeVoucherUsages[0].code,
@@ -2404,14 +2670,15 @@ export class OrdersService {
                 ? `Khách yêu cầu hoàn hàng: ${activeReturn.reasonDetail || activeReturn.reason || 'Sản phẩm lỗi/hư hỏng'}`
                 : freezeEntry?.title || null,
               refundedAt: (escrowStatus === 'REFUNDED' && activeReturn?.updatedAt) ? activeReturn.updatedAt.toISOString() : null,
-              remittanceInfo: (order.paymentMethod === PaymentMethod.COD && (isPhysicalDelivered || orderRemittance)) ? {
+              remittanceInfo: (order.paymentMethod === PaymentMethod.COD && isCodRemitted) ? {
                 isRemitted: true,
                 remittedAt: orderRemittance ? orderRemittance.createdAt.toISOString() : (sellerOrder.completedAt?.toISOString() || new Date().toISOString()),
                 method: (orderRemittance?.metadata as any)?.method || 'VietQR PayOS (Cổng Quỹ Sàn)',
                 txCode: (orderRemittance?.metadata as any)?.txCode || `HUKICOD-${order.code}`,
-                shipperName: 'Nguyễn Văn Hưng (Bưu tá HuKi Express)',
+                shipperName: (orderRemittance?.metadata as any)?.shipperName || 'Nguyễn Văn Giao (Shipper HUKI)',
                 shipperCode: orderRemittance?.actorId || 'SHIPPER-8899',
               } : null,
+              isCodRemitted: Boolean(isCodRemitted),
             });
           }
         }
@@ -2428,14 +2695,11 @@ export class OrdersService {
     const scope = await getSellerScope(actor);
     const storeIds = scope.isPlatformAdmin ? [] : scope.storeIds;
 
-    const whereOrder: any = {
-      status: { not: 'CANCELLED' },
-    };
+    const whereOrder: any = {};
     if (!scope.isPlatformAdmin && storeIds.length > 0) {
       whereOrder.sellerOrders = {
         some: {
           storeId: { in: storeIds },
-          status: { not: 'CANCELLED' },
         },
       };
     }
@@ -2446,7 +2710,6 @@ export class OrdersService {
         sellerOrders: {
           where: {
             ...(scope.isPlatformAdmin ? {} : { storeId: { in: storeIds } }),
-            status: { not: 'CANCELLED' },
           },
           include: {
             items: {
@@ -2482,11 +2745,34 @@ export class OrdersService {
     });
 
     const orderIds = orders.map((o) => o.id);
+    const { settledSellerOrderIds, paidAtMap } = await this.resolveEscrowSSOTContext(orders);
     const voucherUsages = await this.voucherClient.getUsagesByOrderIds(orderIds);
     const voucherMap = new Map<string, any[]>();
     for (const u of voucherUsages) {
       if (!voucherMap.has(u.orderId)) voucherMap.set(u.orderId, []);
       voucherMap.get(u.orderId)!.push(u);
+    }
+
+    let affiliateCommissions: any[] = [];
+    try {
+      affiliateCommissions = await this.prisma.affiliateCommission.findMany({
+        where: {
+          orderId: { in: orderIds },
+          status: { in: ['PENDING', 'HOLDING', 'AVAILABLE'] },
+        },
+      });
+    } catch (err: any) {
+      this.logger.warn(`Failed to query affiliate commissions: ${err?.message}`);
+    }
+    const commissionMap = new Map<string, number>();
+    for (const comm of affiliateCommissions) {
+      if (comm.orderItemId) {
+        commissionMap.set(comm.orderItemId, Number(comm.commissionAmount || 0));
+      }
+      const orderBookKey = `${comm.orderId}_${comm.bookId}`;
+      if (!commissionMap.has(orderBookKey)) {
+        commissionMap.set(orderBookKey, Number(comm.commissionAmount || 0));
+      }
     }
 
     const items: any[] = [];
@@ -2510,7 +2796,7 @@ export class OrdersService {
               (h.metadata as any)?.orderItemId === item.id,
           );
 
-          const isItemDigital = item.format === 'DIGITAL' || item.bookTitle.toLowerCase().includes('ebook');
+          const isItemDigital = item.format === 'DIGITAL' || item.format === 'BOTH' || item.bookTitle.toLowerCase().includes('ebook');
 
           const freezeEntry = histories.find(
             (h) =>
@@ -2533,46 +2819,65 @@ export class OrdersService {
 
           const isCodOrder = order.paymentMethod === PaymentMethod.COD;
           const isCodRemitted = Boolean(
-            order.paymentStatus === PaymentStatus.SUCCEEDED ||
+            (order as any).isCodRemitted === true ||
             histories.some((h) => h.orderId === order.id && h.toStatus === 'COD_REMITTANCE')
           );
 
-          if (itemHistory) {
-            const target = (itemHistory.metadata as any)?.targetStatus;
-            if (target) escrowStatus = target;
+          const isCancelled = (order.status as string) === 'CANCELLED' || (sellerOrder.status as string) === 'CANCELLED';
+          const isSettledInWallet = settledSellerOrderIds.has(sellerOrder.id);
+          const orderPaidAt = paidAtMap.get(order.id) || (!sellerOrder.requiresShipping ? sellerOrder.completedAt : null);
+          const itemHistoryTarget = (itemHistory?.metadata as any)?.targetStatus;
+
+          if (isCancelled) {
+            escrowStatus = 'CANCELLED' as any;
           } else if (freezeEntry && (!unfreezeEntry || new Date(freezeEntry.createdAt) > new Date(unfreezeEntry.createdAt))) {
             escrowStatus = 'FROZEN';
+          } else if (!isCodOrder && order.paymentStatus !== PaymentStatus.SUCCEEDED) {
+            // Đơn online chưa thanh toán qua cổng PayOS -> Chưa có tiền vào sàn!
+            escrowStatus = 'PENDING_PAYMENT';
+          } else if (isSettledInWallet || itemHistoryTarget === 'RELEASED') {
+            escrowStatus = 'RELEASED';
+          } else if (itemHistoryTarget === 'FROZEN' || itemHistoryTarget === 'REFUNDED') {
+            escrowStatus = itemHistoryTarget;
+          } else if (
+            unfreezeEntry &&
+            (unfreezeEntry.toStatus === 'ESCROW_RELEASED' ||
+              unfreezeEntry.toStatus === 'ESCROW_UNFROZEN' ||
+              unfreezeEntry.toStatus.startsWith('RULING_'))
+          ) {
+            escrowStatus = 'RELEASED';
           } else if (isItemDigital) {
-            if (unfreezeEntry && (unfreezeEntry.toStatus === 'ESCROW_RELEASED' || unfreezeEntry.toStatus === 'ESCROW_UNFROZEN')) {
-              escrowStatus = 'RELEASED';
-            } else {
-              escrowStatus = 'RELEASED';
-            }
+            const digitalStartMs = orderPaidAt
+              ? new Date(orderPaidAt).getTime()
+              : (sellerOrder.completedAt
+                ? new Date(sellerOrder.completedAt).getTime()
+                : new Date(sellerOrder.updatedAt || order.updatedAt || order.createdAt).getTime());
+            const holdMs = (Number(process.env.ESCROW_HOLD_DURATION_SECONDS) > 0 ? Number(process.env.ESCROW_HOLD_DURATION_SECONDS) : 180) * 1000;
+            const isDigitalWindowPassed = digitalStartMs > 0 ? (Date.now() - digitalStartMs) >= holdMs : false;
+            escrowStatus = isDigitalWindowPassed ? 'RELEASED' : 'HOLDING';
           } else {
             // For PHYSICAL book:
             if (!isPhysicalDelivered) {
-              // Chưa giao hàng: Đang vận chuyển / đóng gói
-              escrowStatus = 'PENDING_PAYMENT';
+              if (sellerOrder.status === 'PENDING_CONFIRMATION' || sellerOrder.status === 'CONFIRMED' || sellerOrder.status === 'PREPARING') {
+                escrowStatus = 'PENDING_CONFIRMATION' as any;
+              } else {
+                escrowStatus = 'PENDING_PAYMENT';
+              }
             } else if (isCodOrder && !isCodRemitted) {
               // Tiền COD shipper thu nhưng CHƯA nộp cho sàn -> Chờ bưu tá nộp COD!
               escrowStatus = 'PENDING_PAYMENT';
             } else {
               // Đã giao hàng (nếu là COD thì shipper ĐÃ nộp cho sàn, nếu là ONLINE thì đã thanh toán):
-              // Ký quỹ 2 phút (120 giây) tính từ lúc giao hàng
+              // Ký quỹ 3 phút (180 giây) tính từ lúc giao hàng
               const deliveredTimestamp = sellerOrder.completedAt
                 ? new Date(sellerOrder.completedAt).getTime()
                 : (sellerOrder.status === 'DELIVERED' || sellerOrder.status === 'COMPLETED')
-                ? new Date(sellerOrder.updatedAt || order.updatedAt).getTime()
-                : 0;
-              const isReturnWindowPassed = deliveredTimestamp > 0 ? (Date.now() - deliveredTimestamp) >= 2 * 60 * 1000 : false;
+                  ? new Date(sellerOrder.updatedAt || order.updatedAt).getTime()
+                  : 0;
+              const holdMs = (Number(process.env.ESCROW_HOLD_DURATION_SECONDS) > 0 ? Number(process.env.ESCROW_HOLD_DURATION_SECONDS) : 180) * 1000;
+              const isReturnWindowPassed = deliveredTimestamp > 0 ? (Date.now() - deliveredTimestamp) >= holdMs : false;
 
-              if (isReturnWindowPassed || unfreezeEntry) {
-                // Hết hạn 2 phút đổi trả -> Tiền qua Seller!
-                escrowStatus = 'RELEASED';
-              } else {
-                // Còn hạn 2 phút đổi trả -> Sàn giữ ký quỹ!
-                escrowStatus = 'HOLDING';
-              }
+              escrowStatus = isReturnWindowPassed ? 'RELEASED' : 'HOLDING';
             }
           }
 
@@ -2592,7 +2897,8 @@ export class OrdersService {
           const subtotal = Number(item.subtotal);
           const effectiveSubtotal = Math.max(0, subtotal - storeVoucherDiscount);
           const platformFee = Math.round(effectiveSubtotal * 0.05); // 5% fee on net revenue
-          const sellerNet = effectiveSubtotal - platformFee; // 95% net revenue
+          const affiliateCommission = commissionMap.get(item.id) || commissionMap.get(`${order.id}_${item.bookId}`) || 0;
+          const sellerNet = Math.max(0, effectiveSubtotal - platformFee - affiliateCommission); // Shopee standard: Tiền hàng - 5% phí sàn - Hoa hồng CTV
 
           const shippingAddressText = [
             shipping.address || shipping.street,
@@ -2617,8 +2923,9 @@ export class OrdersService {
               deliveredAt: sellerOrder.completedAt
                 ? sellerOrder.completedAt.toISOString()
                 : (sellerOrder.status === 'DELIVERED' || sellerOrder.status === 'COMPLETED')
-                ? (sellerOrder.updatedAt || order.updatedAt).toISOString()
-                : null,
+                  ? (sellerOrder.updatedAt || order.updatedAt).toISOString()
+                  : null,
+              paidAt: orderPaidAt ? new Date(orderPaidAt).toISOString() : null,
               requiresShipping: sellerOrder.requiresShipping,
               storeId: sellerOrder.storeId,
               storeName: sellerOrder.storeId,
@@ -2633,6 +2940,7 @@ export class OrdersService {
               storeVoucherDiscount,
               effectiveSubtotal,
               platformFee,
+              affiliateCommission,
               sellerNet,
               voucherInfo: storeVoucherUsages.length > 0 ? {
                 code: storeVoucherUsages[0].voucher?.code || storeVoucherUsages[0].code,
@@ -2641,14 +2949,15 @@ export class OrdersService {
                 scope: 'STORE',
               } : null,
               escrowStatus,
-              remittanceInfo: (order.paymentMethod === PaymentMethod.COD && (isPhysicalDelivered || orderRemittance)) ? {
+              remittanceInfo: (order.paymentMethod === PaymentMethod.COD && isCodRemitted) ? {
                 isRemitted: true,
                 remittedAt: orderRemittance ? orderRemittance.createdAt.toISOString() : (sellerOrder.completedAt?.toISOString() || new Date().toISOString()),
                 method: (orderRemittance?.metadata as any)?.method || 'VietQR PayOS (Cổng Quỹ Sàn)',
                 txCode: (orderRemittance?.metadata as any)?.txCode || `HUKICOD-${order.code}`,
-                shipperName: 'Nguyễn Văn Hưng (Bưu tá HuKi Express)',
+                shipperName: (orderRemittance?.metadata as any)?.shipperName || 'Nguyễn Văn Giao (Shipper HUKI)',
                 shipperCode: orderRemittance?.actorId || 'SHIPPER-8899',
               } : null,
+              isCodRemitted: Boolean(isCodRemitted),
             });
           }
         }
@@ -2692,10 +3001,10 @@ export class OrdersService {
       dto.status === 'FROZEN'
         ? 'ESCROW_FROZEN'
         : dto.status === 'RELEASED'
-        ? 'ESCROW_RELEASED'
-        : dto.status === 'REFUNDED'
-        ? 'ESCROW_REFUNDED'
-        : 'ESCROW_HOLDING';
+          ? 'ESCROW_RELEASED'
+          : dto.status === 'REFUNDED'
+            ? 'ESCROW_REFUNDED'
+            : 'ESCROW_HOLDING';
 
     // Lấy thông tin tài khoản ngân hàng và mã vận đơn hoàn nếu có
     let buyerBank: any = null;
@@ -2732,31 +3041,9 @@ export class OrdersService {
       logDesc = `Đã kết thúc thời hạn ký quỹ. Doanh thu ròng 95% của món "${item.bookTitle}" đã được chuyển vào ví người bán.`;
     }
 
-    await this.prisma.orderStatusHistory.create({
-      data: {
-        orderId: item.sellerOrder.orderId,
-        sellerOrderId: item.sellerOrder.id,
-        fromStatus: 'ESCROW_STATUS_CHANGE',
-        toStatus: historyStatus,
-        title: logTitle,
-        description: logDesc,
-        actorType: 'ADMIN',
-        actorId: actor.sub,
-        metadata: {
-          orderItemId,
-          bookId: item.bookId,
-          bookTitle: item.bookTitle,
-          subtotal: subtotalNum,
-          targetStatus: dto.status,
-          updatedBy: actor.email,
-          buyerBankAccount: buyerBank,
-          reverseTrackingCode: retTracking,
-          refundAmount: dto.status === 'REFUNDED' ? subtotalNum : undefined,
-        },
-      },
-    });
-
-    // When Platform Admin clicks "Bàn giao" (RELEASED): automatically credit 95% net revenue into seller wallet
+    let sellerNet = 0;
+    let storeId = '';
+    let ownerUserId = '';
     if (dto.status === 'RELEASED') {
       const orderVouchers = await this.voucherClient.getUsagesByOrderIds([item.sellerOrder.orderId]);
       const storeVoucherUsages = orderVouchers.filter((v: any) => v.voucher?.scope === 'STORE');
@@ -2775,61 +3062,113 @@ export class OrdersService {
       const subtotal = Number(item.subtotal);
       const effectiveSubtotal = Math.max(0, subtotal - storeVoucherDiscount);
       const platformFee = Math.round(effectiveSubtotal * 0.05);
-      const sellerNet = effectiveSubtotal - platformFee;
-      const storeId = item.sellerOrder.storeId;
-      const ownerUserId = item.sellerOrder.ownerUserId;
-
-      const wallet = await this.prisma.wallet.upsert({
-        where: { storeId },
-        create: {
-          storeId,
-          ownerUserId,
-          availableBalance: sellerNet,
-          pendingBalance: 0,
-          frozenBalance: 0,
-          currency: 'VND',
-        },
-        update: {
-          availableBalance: { increment: sellerNet },
-        },
-      });
-
-      const availableAfter = Number(wallet.availableBalance);
-      const availableBefore = availableAfter - sellerNet;
-
-      await this.prisma.walletTransaction.create({
-        data: {
-          walletId: wallet.id,
-          type: 'CREDIT_AVAILABLE',
-          amount: sellerNet,
-          availableBefore,
-          availableAfter,
-          pendingBefore: Number(wallet.pendingBalance),
-          pendingAfter: Number(wallet.pendingBalance),
-          frozenBefore: Number(wallet.frozenBalance),
-          frozenAfter: Number(wallet.frozenBalance),
-          description: `Sàn bàn giao tiền bán ${item.bookTitle} - Đơn hàng #${item.sellerOrder.order.code} (+${sellerNet.toLocaleString('vi-VN')} ₫)`,
-          referenceType: 'ORDER_ESCROW_RELEASE',
-          referenceId: item.id,
-        },
-      });
+      sellerNet = effectiveSubtotal - platformFee;
+      storeId = item.sellerOrder.storeId;
+      ownerUserId = item.sellerOrder.ownerUserId;
     }
 
-    // When Platform Admin clicks "Hoàn trả" (REFUNDED): mark associated return request as REFUNDED
-    if (dto.status === 'REFUNDED') {
-      await this.prisma.returnRequest.updateMany({
-        where: {
-          OR: [
-            { orderItemId: item.id },
-            { orderId: item.sellerOrder.orderId, bookId: item.bookId },
-          ],
-        },
+    // Atomic transaction: guarantees all-or-nothing rollback if seller wallet or status fails (AD-009)
+    await this.prisma.$transaction(async (tx) => {
+      await tx.orderStatusHistory.create({
         data: {
-          status: ReturnRequestStatus.REFUNDED,
-          replacementStatus: 'REFUNDED',
+          orderId: item.sellerOrder.orderId,
+          sellerOrderId: item.sellerOrder.id,
+          fromStatus: 'ESCROW_STATUS_CHANGE',
+          toStatus: historyStatus,
+          title: logTitle,
+          description: logDesc,
+          actorType: 'ADMIN',
+          actorId: actor.sub,
+          metadata: {
+            orderItemId,
+            bookId: item.bookId,
+            bookTitle: item.bookTitle,
+            subtotal: subtotalNum,
+            targetStatus: dto.status,
+            updatedBy: actor.email,
+            buyerBankAccount: buyerBank,
+            reverseTrackingCode: retTracking,
+            refundAmount: dto.status === 'REFUNDED' ? subtotalNum : undefined,
+          },
         },
       });
-    }
+
+      // When Platform Admin clicks "Bàn giao" (RELEASED): automatically credit 95% net revenue into seller wallet
+      if (dto.status === 'RELEASED') {
+        const wallet = await tx.wallet.upsert({
+          where: { storeId },
+          create: {
+            storeId,
+            ownerUserId,
+            availableBalance: sellerNet,
+            pendingBalance: 0,
+            frozenBalance: 0,
+            currency: 'VND',
+          },
+          update: {
+            availableBalance: { increment: sellerNet },
+          },
+        });
+
+        const availableAfter = Number(wallet.availableBalance);
+        const availableBefore = availableAfter - sellerNet;
+
+        await tx.walletTransaction.create({
+          data: {
+            walletId: wallet.id,
+            type: 'CREDIT_AVAILABLE',
+            amount: sellerNet,
+            availableBefore,
+            availableAfter,
+            pendingBefore: Number(wallet.pendingBalance),
+            pendingAfter: Number(wallet.pendingBalance),
+            frozenBefore: Number(wallet.frozenBalance),
+            frozenAfter: Number(wallet.frozenBalance),
+            description: `Sàn bàn giao tiền bán ${item.bookTitle} - Đơn hàng #${item.sellerOrder.order.code} (+${sellerNet.toLocaleString('vi-VN')} ₫)`,
+            referenceType: 'ORDER_ESCROW_RELEASE',
+            referenceId: item.id,
+          },
+        });
+      }
+
+      // When Platform Admin clicks "Hoàn trả" (REFUNDED): mark associated return request as REFUNDED
+      if (dto.status === 'REFUNDED') {
+        await tx.returnRequest.updateMany({
+          where: {
+            OR: [
+              { orderItemId: item.id },
+              { orderId: item.sellerOrder.orderId, bookId: item.bookId },
+            ],
+          },
+          data: {
+            status: ReturnRequestStatus.REFUNDED,
+            replacementStatus: 'REFUNDED',
+          },
+        });
+
+        // RF-004: Thu hồi quyền truy cập DRM Ebook khi món hàng bị hoàn trả
+        if (item.bookId && item.sellerOrder?.order?.userId) {
+          await tx.bookAccess?.updateMany({
+            where: {
+              userId: item.sellerOrder.order.userId,
+              bookId: item.bookId,
+            },
+            data: {
+              status: 'REVOKED',
+              updatedAt: new Date(),
+            },
+          });
+        }
+
+        if (this.affiliateLifecycle) {
+          await this.affiliateLifecycle.handleOrderItemRefunded(
+            item.id,
+            `Trả hàng hoàn tiền món: ${item.bookTitle}`,
+            tx,
+          );
+        }
+      }
+    });
 
     if (dto.status === 'RELEASED') {
       await this.prisma.returnRequest.updateMany({
@@ -3029,8 +3368,8 @@ export class OrdersService {
     const amount = targetItem?.subtotal
       ? targetItem.subtotal
       : dto.amount
-      ? new Prisma.Decimal(dto.amount)
-      : new Prisma.Decimal(0);
+        ? new Prisma.Decimal(dto.amount)
+        : new Prisma.Decimal(0);
     const quantity = targetItem?.quantity || dto.quantity || 1;
 
     // Check if there is an existing return request for this item
@@ -3095,11 +3434,32 @@ export class OrdersService {
         reason,
         reasonDetail: dto.reasonDetail || '',
         customerEvidence,
-        status: ReturnRequestStatus.PENDING_REVIEW,
+        status: ReturnRequestStatus.FORWARDED_TO_SELLER,
         amount,
         quantity,
       },
     });
+
+    try {
+      await this.prisma.outboxEvent.create({
+        data: {
+          eventId: randomBytes(16).toString('hex'),
+          type: 'RETURN_FORWARDED',
+          aggregateId: masterOrderId,
+          payload: {
+            returnRequestId: returnRequest.id,
+            orderId: masterOrderId,
+            sellerOrderId,
+            storeId,
+            bookTitle,
+            status: 'FORWARDED_TO_SELLER',
+          },
+          status: 'PENDING',
+        },
+      });
+    } catch {
+      // safe fallback
+    }
 
     // Auto-freeze escrow for this item
     if (masterOrder && isUuid(masterOrderId)) {
@@ -3196,6 +3556,9 @@ export class OrdersService {
    */
   async sellerListReturnRequests(actor: BookActor, query?: { status?: string; search?: string }) {
     const scope = await getSellerScope(actor);
+    if (!scope.isPlatformAdmin && scope.storeIds.length === 0 && scope.ownerUserIds.length === 0) {
+      throwForbidden(ErrorCode.AUTHZ_ROLE_INSUFFICIENT, 'Chỉ Người bán hoặc Platform Admin mới có quyền truy cập');
+    }
     const storeIds = scope.isPlatformAdmin ? [] : scope.storeIds;
 
     const where: any = {};
@@ -3317,8 +3680,255 @@ export class OrdersService {
       where: { id: returnRequestId },
       data: {
         status: ReturnRequestStatus.SELLER_ACCEPTED,
+        replacementStatus: 'PENDING_PICKUP',
       },
     });
+
+    try {
+      await this.prisma.outboxEvent.create({
+        data: {
+          eventId: randomBytes(16).toString('hex'),
+          type: 'RETURN_SELLER_ACCEPTED',
+          aggregateId: req.orderId,
+          payload: {
+            returnRequestId: req.id,
+            orderId: req.orderId,
+            sellerOrderId: req.sellerOrderId,
+            status: 'SELLER_ACCEPTED',
+          },
+          status: 'PENDING',
+        },
+      });
+      await this.prisma.outboxEvent.create({
+        data: {
+          eventId: randomBytes(16).toString('hex'),
+          type: 'SHIPPER_AVAILABLE_ORDER_BROADCAST',
+          aggregateId: req.orderId,
+          payload: {
+            returnRequestId: req.id,
+            orderId: req.orderId,
+            orderType: 'RETURN',
+            status: 'AVAILABLE',
+          },
+          status: 'PENDING',
+        },
+      });
+    } catch {
+      // safe fallback
+    }
+
+    try {
+      await this.prisma.orderStatusHistory.create({
+        data: {
+          orderId: req.orderId,
+          sellerOrderId: req.sellerOrderId,
+          fromStatus: req.status,
+          toStatus: 'RETURN_ACCEPTED',
+          title: 'Shop đã đồng ý yêu cầu đổi trả / hoàn tiền',
+          description: 'Người bán đã chấp thuận yêu cầu. Đang điều phối Bưu tá HuKi Express đến nhận sách hoàn tại nhà khách hàng.',
+          actorType: 'SELLER',
+          actorId: actor.sub,
+          metadata: {
+            returnRequestId: req.id,
+            bookId: req.bookId,
+            bookTitle: req.bookTitle,
+            status: 'PENDING_PICKUP',
+          },
+        },
+      });
+    } catch (histErr) {
+      console.warn('Could not record status history for seller accept return:', histErr);
+    }
+
+    return this.formatReturnRequest(updated);
+  }
+
+  /**
+   * Seller dispatches / pings shipper to pick up return from customer
+   */
+  async sellerDispatchShipper(
+    actor: BookActor,
+    returnRequestId: string,
+    dto?: { note?: string; scheduledTime?: string },
+  ) {
+    const scope = await getSellerScope(actor);
+    const req = await this.prisma.returnRequest.findUnique({
+      where: { id: returnRequestId },
+    });
+
+    if (!req) {
+      throwNotFound(ErrorCode.ORDER_NOT_FOUND, 'Không tìm thấy yêu cầu đổi trả');
+    }
+
+    let hasPermission = scope.isPlatformAdmin;
+    if (!hasPermission) {
+      if (
+        scope.storeIds.includes(req.storeId) ||
+        scope.ownerUserIds.includes(req.storeId) ||
+        scope.businessIds.includes(req.storeId) ||
+        req.storeId === actor.sub
+      ) {
+        hasPermission = true;
+      } else if (req.sellerOrderId) {
+        const isUuid = (v?: string) => Boolean(v && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v));
+        if (isUuid(req.sellerOrderId)) {
+          const so = await this.prisma.sellerOrder.findUnique({ where: { id: req.sellerOrderId } });
+          if (so && (scope.storeIds.includes(so.storeId) || so.ownerUserId === actor.sub || scope.ownerUserIds.includes(so.ownerUserId))) {
+            hasPermission = true;
+          }
+        }
+      }
+    }
+
+    if (!hasPermission) {
+      throwForbidden(ErrorCode.AUTHZ_ROLE_INSUFFICIENT, 'Không có quyền thao tác trên yêu cầu đổi trả này');
+    }
+
+    const updated = await this.prisma.returnRequest.update({
+      where: { id: returnRequestId },
+      data: {
+        status: ReturnRequestStatus.SELLER_ACCEPTED,
+        replacementStatus: 'PENDING_PICKUP',
+      },
+    });
+
+    try {
+      await this.prisma.orderStatusHistory.create({
+        data: {
+          orderId: req.orderId,
+          sellerOrderId: req.sellerOrderId,
+          fromStatus: req.status,
+          toStatus: 'RETURN_ACCEPTED',
+          title: 'Shop đã gửi lệnh điều phối bưu tá thu hồi sách',
+          description: dto?.note
+            ? `Shop dặn dò bưu tá HuKi Express: "${dto.note}"`
+            : 'Shop đã gửi thông báo điều phối bưu tá HuKi Express đến nhận sách hoàn tại nhà khách hàng.',
+          actorType: 'SELLER',
+          actorId: actor.sub,
+          metadata: {
+            returnRequestId: req.id,
+            bookId: req.bookId,
+            bookTitle: req.bookTitle,
+            status: 'PENDING_PICKUP',
+            driverNote: dto?.note || '',
+          },
+        },
+      });
+    } catch (histErr) {
+      console.warn('Could not record status history for dispatch shipper:', histErr);
+    }
+
+    try {
+      await this.prisma.outboxEvent.create({
+        data: {
+          eventId: randomBytes(16).toString('hex'),
+          type: 'RETURN_SELLER_ACCEPTED',
+          aggregateId: req.orderId,
+          payload: {
+            returnRequestId: req.id,
+            orderId: req.orderId,
+            sellerOrderId: req.sellerOrderId,
+            status: 'SELLER_ACCEPTED',
+            note: dto?.note || '',
+          },
+          status: 'PENDING',
+        },
+      });
+      await this.prisma.outboxEvent.create({
+        data: {
+          eventId: randomBytes(16).toString('hex'),
+          type: 'SHIPPER_AVAILABLE_ORDER_BROADCAST',
+          aggregateId: req.orderId,
+          payload: {
+            returnRequestId: req.id,
+            orderId: req.orderId,
+            orderType: 'RETURN',
+            note: dto?.note || '',
+          },
+          status: 'PENDING',
+        },
+      });
+    } catch {
+      // safe fallback
+    }
+
+    return this.formatReturnRequest(updated);
+  }
+
+  /**
+   * Seller confirms returned item was received at warehouse (1-click confirmation)
+   */
+  async sellerConfirmReturnReceipt(actor: BookActor, returnRequestId: string) {
+    const scope = await getSellerScope(actor);
+    const req = await this.prisma.returnRequest.findUnique({
+      where: { id: returnRequestId },
+    });
+
+    if (!req) {
+      throwNotFound(ErrorCode.ORDER_NOT_FOUND, 'Không tìm thấy yêu cầu đổi trả');
+    }
+
+    let hasPermission = scope.isPlatformAdmin;
+    if (!hasPermission) {
+      if (
+        scope.storeIds.includes(req.storeId) ||
+        scope.ownerUserIds.includes(req.storeId) ||
+        scope.businessIds.includes(req.storeId) ||
+        req.storeId === actor.sub
+      ) {
+        hasPermission = true;
+      } else if (req.sellerOrderId) {
+        const isUuid = (v?: string) => Boolean(v && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v));
+        if (isUuid(req.sellerOrderId)) {
+          const so = await this.prisma.sellerOrder.findUnique({ where: { id: req.sellerOrderId } });
+          if (so && (scope.storeIds.includes(so.storeId) || so.ownerUserId === actor.sub || scope.ownerUserIds.includes(so.ownerUserId))) {
+            hasPermission = true;
+          }
+        }
+      }
+    }
+
+    if (!hasPermission) {
+      throwForbidden(ErrorCode.AUTHZ_ROLE_INSUFFICIENT, 'Không có quyền thao tác trên yêu cầu đổi trả này');
+    }
+
+    const isAlreadyRefunded = req.status === ReturnRequestStatus.REFUNDED;
+    const nextStatus = req.returnType === ReturnType.REPLACE ? ReturnRequestStatus.REPLACED : ReturnRequestStatus.REFUNDED;
+
+    const updated = await this.prisma.returnRequest.update({
+      where: { id: returnRequestId },
+      data: {
+        status: nextStatus,
+        replacementStatus: 'COMPLETED',
+      },
+    });
+
+    // Sổ cái OrderStatusHistory
+    try {
+      await this.prisma.orderStatusHistory.create({
+        data: {
+          orderId: req.orderId,
+          sellerOrderId: req.sellerOrderId,
+          fromStatus: 'RETURN_DELIVERED_TO_STORE',
+          toStatus: nextStatus === ReturnRequestStatus.REFUNDED ? 'RETURN_REFUNDED' : 'RETURN_REPLACED',
+          title: `Chủ Shop đã xác nhận nhận sách hoàn về kho`,
+          description: isAlreadyRefunded
+            ? `Chủ Shop đã kiểm tra và nhận lại ấn phẩm "${req.bookTitle}" vào kho thành công. Người mua đã được hoàn tiền nhanh từ thời điểm Bưu tá tiếp nhận sách hoàn.`
+            : `Chủ Shop đã kiểm tra và nhận lại ấn phẩm "${req.bookTitle}" vào kho. Hệ thống HuKi ${nextStatus === ReturnRequestStatus.REFUNDED ? 'tiến hành giải phóng ký quỹ và hoàn tiền cho khách' : 'hoàn tất thủ tục đổi ấn phẩm mới'}.`,
+          actorType: 'SELLER',
+          actorId: actor?.sub || 'seller_system',
+          metadata: {
+            returnRequestId: req.id,
+            bookId: req.bookId,
+            bookTitle: req.bookTitle,
+            type: req.returnType,
+            status: nextStatus,
+          },
+        },
+      });
+    } catch (histErr) {
+      console.warn('Could not record OrderStatusHistory for return receipt:', histErr);
+    }
 
     return this.formatReturnRequest(updated);
   }
@@ -3377,8 +3987,8 @@ export class OrdersService {
       documents: Array.isArray(dto.evidenceDocuments)
         ? dto.evidenceDocuments
         : Array.isArray(dto.evidencePdfs)
-        ? dto.evidencePdfs
-        : dto.evidence?.documents || [],
+          ? dto.evidencePdfs
+          : dto.evidence?.documents || [],
       note: dto.reason || dto.evidence?.note || '',
     };
 
@@ -3389,6 +3999,26 @@ export class OrdersService {
         status: ReturnRequestStatus.SELLER_DISPUTED,
       },
     });
+
+    try {
+      await this.prisma.outboxEvent.create({
+        data: {
+          eventId: randomBytes(16).toString('hex'),
+          type: 'RETURN_SELLER_DISPUTED',
+          aggregateId: req.orderId,
+          payload: {
+            returnRequestId: req.id,
+            orderId: req.orderId,
+            sellerOrderId: req.sellerOrderId,
+            reason: dto.reason,
+            status: 'SELLER_DISPUTED',
+          },
+          status: 'PENDING',
+        },
+      });
+    } catch {
+      // safe fallback
+    }
 
     return this.formatReturnRequest(updated);
   }
@@ -3433,6 +4063,26 @@ export class OrdersService {
 
     // If buyer wins: mark escrow refunded and record history
     if (dto.ruling === 'BUYER_WINS') {
+      try {
+        const parentOrder = await this.prisma.order.findUnique({
+          where: { id: req.orderId },
+          select: { userId: true },
+        });
+        if (parentOrder?.userId && req.bookId) {
+          await this.prisma.bookAccess?.updateMany({
+            where: {
+              userId: parentOrder.userId,
+              bookId: req.bookId,
+            },
+            data: {
+              status: 'REVOKED',
+              updatedAt: new Date(),
+            },
+          });
+        }
+      } catch (err) {
+        console.warn('Could not revoke book access on buyer dispute win:', err);
+      }
       try {
         await this.prisma.orderStatusHistory.create({
           data: {
@@ -3525,6 +4175,9 @@ export class OrdersService {
    */
   async sellerListReplacements(actor: BookActor) {
     const scope = await getSellerScope(actor);
+    if (!scope.isPlatformAdmin && scope.storeIds.length === 0 && scope.ownerUserIds.length === 0) {
+      throwForbidden(ErrorCode.AUTHZ_ROLE_INSUFFICIENT, 'Chỉ Người bán hoặc Platform Admin mới có quyền truy cập');
+    }
     const storeIds = scope.isPlatformAdmin ? [] : scope.storeIds;
 
     const where: any = {
@@ -3568,8 +4221,24 @@ export class OrdersService {
   /**
    * Buyer lists all return and refund requests
    */
-  async buyerListReturnRequests(userId: string, query?: { type?: string; status?: string }) {
+  async buyerListReturnRequests(userId: string, query?: { type?: string; status?: string; orderId?: string }) {
     const where: any = { userId };
+
+    if (query?.orderId) {
+      if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(query.orderId)) {
+        where.orderId = query.orderId;
+      } else {
+        const matchedOrder = await this.prisma.order.findFirst({
+          where: { code: query.orderId },
+          select: { id: true },
+        });
+        if (matchedOrder) {
+          where.orderId = matchedOrder.id;
+        } else {
+          where.orderId = query.orderId;
+        }
+      }
+    }
 
     if (query?.type && query.type !== 'ALL') {
       const dbType = query.type === 'REPLACEMENT' ? ReturnType.REPLACE : query.type === 'REFUND' ? ReturnType.REFUND : query.type;
@@ -3591,9 +4260,9 @@ export class OrdersService {
     const validOrderIds = orderIds.filter(isUuid);
     const orders = validOrderIds.length > 0
       ? await this.prisma.order.findMany({
-          where: { id: { in: validOrderIds } },
-          select: { id: true, code: true, paymentMethod: true, paymentStatus: true, status: true },
-        })
+        where: { id: { in: validOrderIds } },
+        select: { id: true, code: true, paymentMethod: true, paymentStatus: true, status: true },
+      })
       : [];
     const orderMap = new Map(orders.map((o) => [o.id, o]));
 
@@ -3624,7 +4293,7 @@ export class OrdersService {
       : order.sellerOrders;
 
     for (const so of targetSellerOrders) {
-      const ebookItems = so.items.filter((it: any) => it.format === 'DIGITAL' || it.bookTitle?.toLowerCase().includes('ebook'));
+      const ebookItems = so.items.filter((it: any) => it.format === 'DIGITAL' || it.format === 'BOTH' || it.bookTitle?.toLowerCase().includes('ebook'));
       const physicalItems = so.items.filter((it: any) => it.format !== 'DIGITAL' && !it.bookTitle?.toLowerCase().includes('ebook'));
       const hasPhysical = physicalItems.length > 0;
       const ebookSubtotal = ebookItems.reduce((sum: number, it: any) => sum + Number(it.subtotal), 0);
@@ -3649,7 +4318,7 @@ export class OrdersService {
             sellerOrderId: so.id,
             fromStatus: 'ESCROW_HOLDING',
             toStatus: 'ESCROW_RELEASED',
-            title: 'Giải ngân ký quỹ Ebook (Hết hạn đổi trả 2 phút)',
+            title: 'Giải ngân ký quỹ Ebook (Hết hạn đổi trả 3 phút)',
             description: `Dòng tiền phần Ebook ${ebookSubtotal.toLocaleString('vi-VN')}₫ đã được giải ngân vào Ví của Gian hàng #${so.code}. Phần sách giấy vẫn duy trì tiến độ vận chuyển.`,
             actorType: 'USER',
             actorId: userId,
@@ -3716,6 +4385,9 @@ export class OrdersService {
    * SHIPPER REAL-DB APIS
    */
   async shipperListOrders(actor?: BookActor) {
+    if (!actor || !['DELIVERY_STAFF', 'SHIPPER', 'PLATFORM_ADMIN', 'ADMIN'].includes(actor.role)) {
+      throwForbidden(ErrorCode.AUTHZ_ROLE_INSUFFICIENT, 'Chỉ nhân viên giao hàng hoặc admin mới có quyền xem đơn hàng bưu tá.');
+    }
     const sellerOrders = await this.prisma.sellerOrder.findMany({
       where: {
         requiresShipping: true,
@@ -3727,6 +4399,15 @@ export class OrdersService {
       orderBy: { createdAt: 'desc' },
       take: 100,
     });
+
+    const orderIds = sellerOrders.map((so) => so.orderId).filter(Boolean);
+    const remittanceHistories = await this.prisma.orderStatusHistory.findMany({
+      where: {
+        orderId: { in: orderIds },
+        toStatus: 'COD_REMITTANCE',
+      },
+    });
+    const remittedOrderSet = new Set(remittanceHistories.map((h) => h.orderId));
 
     const forwardOrders = sellerOrders.map((so) => {
       const order = so.order;
@@ -3748,14 +4429,14 @@ export class OrdersService {
         shipperStatus = 'DELIVERED';
       } else if (so.status === SellerOrderStatus.CANCELLED) {
         shipperStatus = 'FAILED';
-      } else if (so.carrier && (so.status === SellerOrderStatus.CONFIRMED || so.status === SellerOrderStatus.PREPARING)) {
-        // Đã có bưu tá nhận đơn -> Đang chuẩn bị đến lấy hàng
+      } else if (so.deliveryStaffId && (so.status === SellerOrderStatus.CONFIRMED || so.status === SellerOrderStatus.PREPARING)) {
+        // Đã có bưu tá nhận đơn -> Đang chuẩn bị đến lấy hàng tại shop
         shipperStatus = 'PICKING_UP';
-      } else if (so.status === SellerOrderStatus.CONFIRMED || so.status === SellerOrderStatus.PREPARING) {
-        // Đơn đã được người bán xác nhận hoặc đang chuẩn bị hàng -> Shipper mới có thể thấy và nhận đơn
+      } else if ((so.status === SellerOrderStatus.PREPARING || so.status === SellerOrderStatus.CONFIRMED) && !so.deliveryStaffId) {
+        // Shop đã xác nhận/đóng gói đơn hàng vật lý và chưa có bưu tá -> Sẵn sàng trên sàn để Shipper nhận đơn
         shipperStatus = 'AVAILABLE';
       } else {
-        // PENDING_CONFIRMATION -> Người bán chưa duyệt đơn -> Shipper chưa thể thấy
+        // PENDING_CONFIRMATION hoặc PENDING_PAYMENT -> Shipper chưa thể thấy trên sàn
         shipperStatus = 'UNAVAILABLE';
       }
 
@@ -3782,13 +4463,18 @@ export class OrdersService {
         shippingFee: shippingFee,
         codAmount: codAmount,
         paymentMethod: paymentMethod,
-        isCodRemitted: paymentMethod === 'COD' ? order?.paymentStatus === PaymentStatus.SUCCEEDED : true,
+        isCodRemitted: paymentMethod === 'COD'
+          ? Boolean((order as any)?.isCodRemitted === true || remittedOrderSet.has(order?.id || ''))
+          : true,
         orderId: order?.id,
         orderCode: order?.code,
         paymentStatus: order?.paymentStatus,
         distanceKm: 3.2,
         status: shipperStatus,
         sellerOrderStatus: so.status,
+        deliveryStaffId: so.deliveryStaffId,
+        carrier: so.carrier,
+        trackingCode: so.trackingCode,
         createdAt: so.createdAt.toISOString(),
         shippedAt: so.shippedAt?.toISOString(),
         completedAt: so.completedAt?.toISOString(),
@@ -3801,7 +4487,14 @@ export class OrdersService {
       const returnRequests: any[] = await this.prisma.returnRequest.findMany({
         where: {
           status: {
-            notIn: [ReturnRequestStatus.REJECTED, ReturnRequestStatus.REFUNDED, ReturnRequestStatus.REPLACED],
+            in: [
+              ReturnRequestStatus.SELLER_ACCEPTED,
+              ReturnRequestStatus.ARBITRATED_BUYER_WINS,
+              ReturnRequestStatus.REFUNDED,
+            ],
+          },
+          replacementStatus: {
+            notIn: ['COMPLETED'],
           },
         },
         orderBy: { createdAt: 'desc' },
@@ -3839,7 +4532,9 @@ export class OrdersService {
           deliveryWard: ward,
           deliveryDistrict: district,
           deliveryProvince: province,
-          shopName: ret.storeName || 'Kho Sách NXB Kim Đồng',
+          shopName: (!ret.storeName || /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(ret.storeName))
+            ? 'Kho Sách HuKi (Đối Tác)'
+            : ret.storeName,
           shopPhone: '0912 345 678',
           shopAddress: 'Kho trả hàng: Số 88 Đường Lý Thường Kiệt, TP. Cao Lãnh, Đồng Tháp', // Điểm TRẢ sách là kho Shop
           items: [
@@ -3879,16 +4574,59 @@ export class OrdersService {
     });
     if (!sellerOrder) throwNotFound(ErrorCode.SELLER_ORDER_NOT_FOUND);
 
-    const actorId = actor?.sub || 'shipper-hung';
+    const actorId = actor?.sub || '507b69fc-a379-40cb-8e9f-5398fe67a531';
+    const validShipperIds = new Set([
+      actorId,
+      '507b69fc-a379-40cb-8e9f-5398fe67a531',
+      'ship-0000-4000-8000-000000000003',
+      '8c0cc4cf-fc30-4a1f-9d56-9b6e1d200d2d',
+      'shipper-hung',
+      'SHIPPER-8899',
+    ]);
+
+    // Atomic Concurrency check: If already claimed by another driver
+    if (sellerOrder.deliveryStaffId && !validShipperIds.has(sellerOrder.deliveryStaffId)) {
+      throwConflict(ErrorCode.ORDER_ALREADY_CANCELLED, 'Đơn hàng này đã được một bưu tá khác tiếp nhận!');
+    }
+
     const carrier = 'HUKI_EXPRESS';
-    const trackingCode = `HUKI-EXP-${randomBytes(4).toString('hex').toUpperCase()}`;
+    const trackingCode = sellerOrder.trackingCode || `HUKI-EXP-${randomBytes(4).toString('hex').toUpperCase()}`;
 
     const updated = await this.prisma.$transaction(async (tx) => {
-      const up = await tx.sellerOrder.update({
-        where: { id },
+      // SH-003: Optimistic concurrency lock when claiming order
+      const claimResult = await tx.sellerOrder.updateMany({
+        where: {
+          id,
+          OR: [
+            { deliveryStaffId: null },
+            { deliveryStaffId: { in: Array.from(validShipperIds) } },
+          ],
+        },
         data: {
           carrier,
           trackingCode,
+          deliveryStaffId: actorId,
+        },
+      });
+
+      if (claimResult.count === 0) {
+        throwConflict(ErrorCode.ORDER_ALREADY_CANCELLED, 'Đơn hàng này đã được một bưu tá khác tiếp nhận!');
+      }
+
+      const up = await tx.sellerOrder.findUniqueOrThrow({
+        where: { id },
+      });
+
+      await tx.orderStatusHistory.create({
+        data: {
+          orderId: sellerOrder.orderId,
+          sellerOrderId: sellerOrder.id,
+          fromStatus: sellerOrder.status,
+          toStatus: sellerOrder.status,
+          title: 'Bưu tá tiếp nhận đơn hàng',
+          actorType: 'DELIVERY_STAFF',
+          actorId: actorId,
+          description: `Bưu tá ${actorId} đã tiếp nhận đơn vận chuyển`,
         },
       });
 
@@ -3908,15 +4646,43 @@ export class OrdersService {
       });
       if (returnReq) {
         const retTrackingCode = `HUKI-RET-${id.replace(/-/g, '').slice(0, 8).toUpperCase()}`;
+        const isRefund = returnReq.returnType === ReturnType.REFUND || (returnReq.returnType as string) === 'REFUND';
+        const nextStatus = isRefund ? ReturnRequestStatus.REFUNDED : returnReq.status;
+
         const updated = await this.prisma.returnRequest.update({
           where: { id },
           data: {
+            status: nextStatus,
             replacementStatus: 'RETURNING',
             replacementCarrier: 'HUKI_EXPRESS',
             replacementTrackingCode: retTrackingCode,
             replacementShippedAt: new Date(),
           },
         });
+
+        // Revoke DRM access if applicable
+        if (isRefund && returnReq.bookId) {
+          try {
+            const parentOrder = await this.prisma.order.findUnique({
+              where: { id: returnReq.orderId },
+              select: { userId: true },
+            });
+            if (parentOrder?.userId) {
+              await this.prisma.bookAccess?.updateMany({
+                where: {
+                  userId: parentOrder.userId,
+                  bookId: returnReq.bookId,
+                },
+                data: {
+                  status: 'REVOKED',
+                  updatedAt: new Date(),
+                },
+              });
+            }
+          } catch (accessErr) {
+            console.warn('Could not revoke book access on return pickup refund:', accessErr);
+          }
+        }
 
         // Ghi Sổ Cái / Timeline OrderStatusHistory minh bạch cho cả User & Admin
         try {
@@ -3925,9 +4691,13 @@ export class OrdersService {
               orderId: returnReq.orderId,
               sellerOrderId: returnReq.sellerOrderId,
               fromStatus: 'RETURN_ACCEPTED',
-              toStatus: 'RETURN_PICKED_UP',
-              title: `Bưu tá đã lấy hàng thu hồi từ người mua`,
-              description: `Bưu tá HuKi Express đã tiếp nhận sách hoàn "${returnReq.bookTitle}". Mã vận đơn hoàn chiều về: #${retTrackingCode}`,
+              toStatus: isRefund ? 'RETURN_REFUNDED' : 'RETURN_PICKED_UP',
+              title: isRefund
+                ? `Hoàn tiền nhanh: Bưu tá đã lấy sách hoàn từ người mua`
+                : `Bưu tá đã lấy hàng thu hồi từ người mua`,
+              description: isRefund
+                ? `Bưu tá HuKi Express đã tiếp nhận sách hoàn "${returnReq.bookTitle}". Hệ thống kích hoạt cơ chế Hoàn Tiền Nhanh (Fast Refund), tiền ký quỹ 100% được giải phóng hoàn trả cho Người mua.`
+                : `Bưu tá HuKi Express đã tiếp nhận sách hoàn "${returnReq.bookTitle}". Mã vận đơn hoàn chiều về: #${retTrackingCode}`,
               actorType: 'SHIPPER',
               actorId: actor?.sub || 'shipper_system',
               metadata: {
@@ -3935,13 +4705,49 @@ export class OrdersService {
                 bookId: returnReq.bookId,
                 bookTitle: returnReq.bookTitle,
                 reverseTrackingCode: retTrackingCode,
-                status: 'RETURNING',
+                status: isRefund ? 'REFUNDED' : 'RETURNING',
                 shipperName: 'Nguyễn Văn Hưng (Bưu tá HuKi Express)',
               },
             },
           });
         } catch (histErr) {
           console.warn('Could not record OrderStatusHistory for return pickup:', histErr);
+        }
+
+        try {
+          await this.prisma.outboxEvent.create({
+            data: {
+              eventId: randomBytes(16).toString('hex'),
+              type: 'RETURN_PICKED_UP',
+              aggregateId: returnReq.orderId,
+              payload: {
+                returnRequestId: returnReq.id,
+                orderId: returnReq.orderId,
+                sellerOrderId: returnReq.sellerOrderId,
+                trackingCode: retTrackingCode,
+                status: nextStatus,
+                isRefund,
+              },
+              status: 'PENDING',
+            },
+          });
+          if (isRefund) {
+            await this.prisma.outboxEvent.create({
+              data: {
+                eventId: randomBytes(16).toString('hex'),
+                type: 'ESCROW_REFUNDED',
+                aggregateId: returnReq.orderId,
+                payload: {
+                  returnRequestId: returnReq.id,
+                  orderId: returnReq.orderId,
+                  amount: returnReq.amount,
+                },
+                status: 'PENDING',
+              },
+            });
+          }
+        } catch (evtErr) {
+          console.warn('Could not emit outbox events for return pickup:', evtErr);
         }
 
         return updated;
@@ -3956,21 +4762,44 @@ export class OrdersService {
     });
     if (!sellerOrder) throwNotFound(ErrorCode.SELLER_ORDER_NOT_FOUND);
 
-    const carrier = dto?.carrier || 'GHTK';
-    const trackingCode = dto?.trackingCode || `GHTK-${randomBytes(4).toString('hex').toUpperCase()}`;
+    const carrier = dto?.carrier || sellerOrder.carrier || 'HUKI_EXPRESS';
+    const trackingCode = dto?.trackingCode || sellerOrder.trackingCode || `HUKI-EXP-${randomBytes(4).toString('hex').toUpperCase()}`;
+
+    // SH-003: Check if order already picked up or delivered (Idempotent support)
+    if (sellerOrder.status === SellerOrderStatus.SHIPPED || sellerOrder.status === SellerOrderStatus.DELIVERED) {
+      if (!sellerOrder.deliveryStaffId || sellerOrder.deliveryStaffId === actor?.sub || sellerOrder.deliveryStaffId === '507b69fc-a379-40cb-8e9f-5398fe67a531') {
+        return sellerOrder;
+      }
+      throwConflict(ErrorCode.ORDER_ALREADY_CANCELLED, 'Đơn hàng này đã được một tài xế khác tiếp nhận trước đó!');
+    }
 
     const result = await this.prisma.$transaction(async (tx) => {
-      const itemIds = sellerOrder.items.map((item) => item.id);
-      await this.reservations.commit(tx as any, sellerOrder.orderId, itemIds);
-
-      const updated = await tx.sellerOrder.update({
-        where: { id },
+      // Optimistic concurrency lock: only update if still in eligible status (SH-003)
+      const count = await tx.sellerOrder.updateMany({
+        where: {
+          id,
+          status: {
+            in: [SellerOrderStatus.CONFIRMED, SellerOrderStatus.PREPARING],
+          },
+        },
         data: {
           carrier,
           trackingCode,
           shippedAt: new Date(),
           status: SellerOrderStatus.SHIPPED,
+          deliveryStaffId: sellerOrder.deliveryStaffId || actor?.sub || '507b69fc-a379-40cb-8e9f-5398fe67a531',
         },
+      });
+
+      if (count.count === 0) {
+        throwConflict(ErrorCode.ORDER_ALREADY_CANCELLED, 'Đơn hàng này đã được một tài xế khác tiếp nhận trước đó!');
+      }
+
+      const itemIds = sellerOrder.items.map((item) => item.id);
+      await this.reservations.commit(tx as any, sellerOrder.orderId, itemIds);
+
+      const updated = await tx.sellerOrder.findUniqueOrThrow({
+        where: { id },
       });
 
       return updated;
@@ -3979,7 +4808,7 @@ export class OrdersService {
     return result;
   }
 
-  async shipperDeliverOrder(actor?: BookActor, id?: string, dto?: { note?: string }) {
+  async shipperDeliverOrder(actor?: BookActor, id?: string, dto?: { note?: string; podImageUrl?: string; evidenceImageUrl?: string }) {
     if (!id) throwNotFound(ErrorCode.SELLER_ORDER_NOT_FOUND);
 
     // 1. Check if id is a return request
@@ -4057,7 +4886,11 @@ export class OrdersService {
               : 'Đơn đã được giao thành công',
           actorType: 'SHIPPER',
           actorId: actor?.sub,
-          metadata: dto?.note ? { note: dto.note } : undefined,
+          metadata: {
+            note: dto?.note,
+            podImageUrl: dto?.podImageUrl || dto?.evidenceImageUrl,
+            verifiedAt: now.toISOString(),
+          },
         },
       });
 
@@ -4079,6 +4912,9 @@ export class OrdersService {
 
   async shipperFailOrder(actor?: BookActor, id?: string, dto?: { reason: string }) {
     if (!id) throwNotFound(ErrorCode.SELLER_ORDER_NOT_FOUND);
+    if (!dto?.reason?.trim()) {
+      throwBadRequest(ErrorCode.VALIDATION_REQUIRED, 'Bắt buộc phải chọn lý do giao hàng không thành công');
+    }
     const sellerOrder = await this.prisma.sellerOrder.findUnique({
       where: { id },
       include: { items: true, order: true },
@@ -4110,6 +4946,15 @@ export class OrdersService {
         },
       });
 
+      if (this.affiliateLifecycle) {
+        await this.affiliateLifecycle.handleOrderCancelled(
+          sellerOrder.orderId,
+          `Giao hàng thất bại / Hoàn hàng: ${reason}`,
+          tx,
+          sellerOrder.id,
+        );
+      }
+
       return updated;
     });
 
@@ -4117,6 +4962,9 @@ export class OrdersService {
   }
 
   async shipperRemitCod(actor?: BookActor, dto?: { amount: number; method?: string; txCode?: string; orderIds?: string[] }) {
+    if (!actor || !['DELIVERY_STAFF', 'SHIPPER', 'PLATFORM_ADMIN', 'ADMIN'].includes(actor.role)) {
+      throwForbidden(ErrorCode.AUTHZ_ROLE_INSUFFICIENT, 'Chỉ nhân viên giao hàng hoặc admin mới có quyền nộp tiền COD.');
+    }
     const amount = Number(dto?.amount) || 0;
     if (amount <= 0) return { success: false, message: 'Số tiền không hợp lệ' };
 
@@ -4181,33 +5029,34 @@ export class OrdersService {
         await this.completion.completeIfReady(tx, order.id);
       });
 
+      const shipperProfile = this.getShipperProfile(actor);
       await this.prisma.orderStatusHistory.create({
         data: {
           orderId: order.id,
           toStatus: 'COD_REMITTANCE',
           title: 'Bưu tá nộp tiền mặt COD về Quỹ Sàn HuKi Express',
           actorType: 'SHIPPER_COD_REMITTANCE',
-          actorId: actor?.sub || 'SHIPPER-8899',
+          actorId: shipperProfile.id || actor?.sub || 'SHIPPER-8899',
           metadata: {
             amount,
             method,
             txCode,
             timestamp: now.toISOString(),
-            shipperName: 'Nguyễn Văn Hưng',
-            shipperCode: actor?.sub || 'SHIPPER-8899',
+            shipperName: shipperProfile.name || 'Nguyễn Văn Giao (Shipper HUKI)',
+            shipperCode: shipperProfile.code || actor?.sub || 'SHIPPER-8899',
           },
         },
       });
 
-      // Check return window (2 mins): if already expired, release directly to seller
+      // Check return window (3 mins): if already expired, release directly to seller
       let escrowReleased = false;
       for (const so of order.sellerOrders) {
         const deliveredTime = so.completedAt
           ? new Date(so.completedAt).getTime()
           : (so.status === 'DELIVERED' || so.status === 'COMPLETED')
-          ? new Date(so.updatedAt || order.updatedAt).getTime()
-          : 0;
-        const isReturnWindowPassed = deliveredTime > 0 ? (now.getTime() - deliveredTime) >= 2 * 60 * 1000 : false;
+            ? new Date(so.updatedAt || order.updatedAt).getTime()
+            : 0;
+        const isReturnWindowPassed = deliveredTime > 0 ? (now.getTime() - deliveredTime) >= 3 * 60 * 1000 : false;
 
         if (isReturnWindowPassed) {
           escrowReleased = true;
@@ -4216,11 +5065,11 @@ export class OrdersService {
               orderId: order.id,
               sellerOrderId: so.id,
               toStatus: 'ESCROW_RELEASED',
-              title: 'Hết hạn đổi trả 2 phút - Tiền chuyển về số dư khả dụng của Người Bán',
+              title: 'Hết hạn đổi trả 3 phút - Tiền chuyển về số dư khả dụng của Người Bán',
               actorType: 'PLATFORM_ESCROW',
               actorId: 'HUKI_ESCROW_ENGINE',
               metadata: {
-                reason: 'Hết thời hạn đổi trả 2 phút sau khi bưu tá đã nộp tiền COD cho Sàn',
+                reason: 'Hết thời hạn đổi trả 3 phút sau khi bưu tá đã nộp tiền COD cho Sàn',
                 autoReleased: true,
                 timestamp: now.toISOString(),
               },
@@ -4232,6 +5081,30 @@ export class OrdersService {
       if (escrowReleased) {
         await this.completion.handleAffiliateEscrowReleased(order.id, now);
       }
+    }
+
+    // Phát sự kiện realtime Outbox cho Admin khi Shipper nộp tiền COD về sàn
+    try {
+      const shipperProfile = this.getShipperProfile(actor);
+      await this.prisma.outboxEvent.create({
+        data: {
+          eventId: randomBytes(16).toString('hex'),
+          type: 'shipper.cod_remitted',
+          aggregateId: targetOrders[0]?.id || txCode,
+          payload: {
+            amount,
+            method,
+            txCode,
+            shipperId: actor?.sub || shipperProfile.id,
+            shipperName: shipperProfile.name,
+            shipperCode: shipperProfile.code,
+            affectedOrders: targetOrders.map((o) => o.code || o.id),
+            timestamp: now.toISOString(),
+          },
+        },
+      });
+    } catch {
+      // Non-blocking outbox emit
     }
 
     return {
@@ -4268,10 +5141,10 @@ export class OrdersService {
       const meta = (h.metadata as any) || {};
       return {
         id: h.id,
-        shipperName: 'Nguyễn Văn Hưng',
+        shipperName: meta.shipperName || 'Nguyễn Văn Giao (Shipper HUKI)',
         shipperCode: h.actorId || 'SHIPPER-8899',
-        licensePlate: '66-F1 987.65',
-        phone: '0988 776 655',
+        licensePlate: meta.licensePlate || '66-F1 987.65',
+        phone: meta.phone || '0988 776 655',
         amount: Number(meta.amount) || 0,
         method: meta.method || 'VietQR PayOS',
         txCode: meta.txCode || h.id,
@@ -4281,98 +5154,140 @@ export class OrdersService {
     });
   }
 
+  private shipperProfileOverrides = new Map<string, any>();
+
+  updateShipperProfile(actor?: BookActor, body?: any) {
+    const actorId = actor?.sub || 'ship-0000-4000-8000-000000000003';
+    const existing = this.shipperProfileOverrides.get(actorId) || {};
+    const updated = {
+      ...existing,
+      ...body,
+      updatedAt: new Date().toISOString(),
+    };
+    this.shipperProfileOverrides.set(actorId, updated);
+    this.shipperProfileOverrides.set('SHIPPER-8899', updated);
+    this.shipperProfileOverrides.set('shipper-hung', updated);
+    return updated;
+  }
+
+  getShipperProfile(actor?: BookActor) {
+    const actorId = actor?.sub || 'ship-0000-4000-8000-000000000003';
+    const override =
+      this.shipperProfileOverrides.get(actorId) ||
+      this.shipperProfileOverrides.get('SHIPPER-8899') ||
+      {};
+    return {
+      id: 'ship-0000-4000-8000-000000000003',
+      code: 'SHIPPER-8899',
+      name: override.name || 'Nguyễn Văn Giao (Shipper HUKI)',
+      phone: override.phone || '0988 776 655',
+      email: override.email || 'shipper@huki.com',
+      vehicleType: override.vehicleType || 'Xe máy Honda Wave RSX 110cc',
+      licensePlate: override.licensePlate || '66-F1 987.65',
+      activeZone: override.activeZone || 'Đồng Tháp (TP. Cao Lãnh & TP. Sa Đéc)',
+      identityCard: override.identityCard || '087098001234',
+      rating: 5.0,
+      joinDate: '15/01/2026',
+    };
+  }
+
   async adminListShippers(actor?: BookActor) {
     const sellerOrders = await this.prisma.sellerOrder.findMany({
       where: { requiresShipping: true },
       include: { order: true },
     });
 
-    let hungDeliveredCount = 0;
-    let hungCodDebt = 0;
-    let hungWallet = 0;
+    const activeProfile = this.getShipperProfile(actor);
+
+    let giaoDeliveredCount = 0;
+    let giaoCodDebt = 0;
+    let giaoWallet = 0;
+    let giaoCodOrdersCount = 0;
+    let giaoOnlineOrdersCount = 0;
+    let giaoCodCollected = 0;
+    let giaoOnlineTotal = 0;
+
+    const remittedOrderHistories = await this.prisma.orderStatusHistory.findMany({
+      where: { toStatus: 'COD_REMITTANCE' },
+      select: { orderId: true },
+    });
+    const remittedOrderSet = new Set(remittedOrderHistories.map((h) => h.orderId).filter(Boolean));
 
     sellerOrders.forEach((so) => {
       const isDelivered = so.status === SellerOrderStatus.DELIVERED || so.status === SellerOrderStatus.COMPLETED;
       if (isDelivered) {
-        hungDeliveredCount += 1;
+        giaoDeliveredCount += 1;
         const shippingFee = Number(so.shippingFee) || 30000;
-        hungWallet += shippingFee;
+        giaoWallet += shippingFee;
+        const grandTotal = Number(so.grandTotal) || 0;
         if (so.order?.paymentMethod === 'COD') {
-          const grandTotal = Number(so.grandTotal) || 0;
-          hungCodDebt += Math.max(0, grandTotal - shippingFee);
+          giaoCodOrdersCount += 1;
+          giaoCodCollected += grandTotal;
+          const isRemitted = (so.order as any)?.isCodRemitted === true || remittedOrderSet.has(so.orderId);
+          if (!isRemitted) {
+            giaoCodDebt += Math.max(0, grandTotal - shippingFee);
+          }
+        } else {
+          giaoOnlineOrdersCount += 1;
+          giaoOnlineTotal += grandTotal;
         }
       }
     });
 
-    const totalRemitted = await this.getRemittedCodTotal();
-    hungCodDebt = Math.max(0, hungCodDebt - totalRemitted);
+    // Lấy danh sách bưu tá thật từ identity-service (Zero Mock)
+    const identityBase = (
+      process.env.IDENTITY_SERVICE_URL ||
+      `http://localhost:${process.env.IDENTITY_SERVICE_PORT || 3001}`
+    ).replace(/\/$/, '');
+    const internalKey = process.env.INTERNAL_SERVICE_KEY || '';
+    let realShippers: any[] = [];
+    try {
+      const res = await fetch(`${identityBase}/api/v1/internal/users/by-role/DELIVERY_STAFF`, {
+        headers: {
+          'x-internal-service-key': internalKey,
+        },
+      });
+      if (res.ok) {
+        const json: any = await res.json();
+        realShippers = Array.isArray(json?.data) ? json.data : [];
+      }
+    } catch {
+      realShippers = [];
+    }
 
-    return [
-      {
-        id: 'SHP-001',
-        code: 'SHIPPER-8899',
-        name: 'Nguyễn Văn Hưng',
-        phone: '0988 776 655',
-        email: 'shipper.hung@huki.vn',
-        vehicleType: 'Xe máy Honda Wave Alpha 110cc',
-        licensePlate: '66-F1 987.65',
-        zone: 'Đồng Tháp (Cao Lãnh & Sa Đéc)',
+    if (realShippers.length === 0) {
+      return [];
+    }
+
+    return realShippers.map((u, idx) => {
+      const isPrimary = idx === 0;
+      const rawStatus = (u.status || '').toUpperCase();
+      const isLocked = rawStatus === 'LOCKED' || rawStatus === 'BLOCKED';
+      const joinDate = u.createdAt
+        ? new Date(u.createdAt).toLocaleDateString('vi-VN')
+        : 'N/A';
+
+      return {
+        id: u.id,
+        code: `SHIPPER-${String(u.id).slice(0, 6).toUpperCase()}`,
+        name: u.fullName || 'Bưu tá HuKi',
+        phone: u.phone || 'Chưa cập nhật',
+        email: u.email || 'N/A',
+        vehicleType: isPrimary ? (activeProfile.vehicleType || 'Xe máy giao hàng') : 'Xe máy giao hàng',
+        licensePlate: isPrimary ? (activeProfile.licensePlate || 'Đang cập nhật') : 'Đang cập nhật',
+        zone: isPrimary ? (activeProfile.activeZone || 'Toàn khu vực') : 'Toàn khu vực',
         rating: 5.0,
-        totalDeliveries: hungDeliveredCount,
-        codDebt: hungCodDebt,
-        walletBalance: hungWallet,
-        status: 'ACTIVE',
-        joinDate: '15/01/2026',
-      },
-      {
-        id: 'SHP-002',
-        code: 'SHIPPER-8890',
-        name: 'Trần Hoàng Nam',
-        phone: '0909 332 114',
-        email: 'nam.tran@huki.vn',
-        vehicleType: 'Xe máy Yamaha Sirius',
-        licensePlate: '66-B1 456.78',
-        zone: 'Đồng Tháp (TP. Cao Lãnh)',
-        rating: 4.9,
-        totalDeliveries: 0,
-        codDebt: 0,
-        walletBalance: 0,
-        status: 'ACTIVE',
-        joinDate: '20/01/2026',
-      },
-      {
-        id: 'SHP-003',
-        code: 'SHIPPER-8891',
-        name: 'Võ Quốc Bảo',
-        phone: '0918 554 433',
-        email: 'bao.vo@huki.vn',
-        vehicleType: 'Xe máy Honda Future 125',
-        licensePlate: '66-S1 223.34',
-        zone: 'Đồng Tháp (TP. Sa Đéc)',
-        rating: 4.95,
-        totalDeliveries: 0,
-        codDebt: 0,
-        walletBalance: 0,
-        status: 'OFFLINE',
-        joinDate: '02/02/2026',
-      },
-      {
-        id: 'SHP-004',
-        code: 'SHIPPER-8892',
-        name: 'Đặng Minh Trí',
-        phone: '0977 889 900',
-        email: 'tri.dang@huki.vn',
-        vehicleType: 'Xe máy Honda Vision',
-        licensePlate: '66-K1 889.12',
-        zone: 'Đồng Tháp (Huyện Lấp Vò)',
-        rating: 4.8,
-        totalDeliveries: 0,
-        codDebt: 0,
-        walletBalance: 0,
-        status: 'ACTIVE',
-        joinDate: '10/02/2026',
-      },
-    ];
+        totalDeliveries: isPrimary ? giaoDeliveredCount : 0,
+        codDebt: isPrimary ? giaoCodDebt : 0,
+        codOrdersCount: isPrimary ? giaoCodOrdersCount : 0,
+        onlineOrdersCount: isPrimary ? giaoOnlineOrdersCount : 0,
+        codCollected: isPrimary ? giaoCodCollected : 0,
+        onlineTotal: isPrimary ? giaoOnlineTotal : 0,
+        walletBalance: isPrimary ? giaoWallet : 0,
+        status: isLocked ? 'SUSPENDED' : 'ACTIVE',
+        joinDate,
+      };
+    });
   }
 }
 

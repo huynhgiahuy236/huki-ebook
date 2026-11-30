@@ -8,12 +8,14 @@ import { useToast } from "@/ui/context/ToastContext";
 import { useAuth } from "@/ui/context/AuthContext";
 import {
   flashSaleApi,
+  invalidateFlashSaleCache,
   type FlashSaleSlot,
   type FlashSaleItem,
   type ShopFlashSaleGroup,
 } from "@/ui/api/flashSaleApi";
 import { catalogApi, type BookData } from "@/ui/api/catalogApi";
 import { businessApi, type BusinessData } from "@/ui/api/businessApi";
+import { useFlashSaleRealtimeSync } from "@/ui/hooks/useFlashSaleRealtimeSync";
 
 interface DisplayFlashItem extends FlashSaleItem {
   title: string;
@@ -51,18 +53,22 @@ export default function FlashSalePage() {
   const [businesses, setBusinesses] = useState<BusinessData[]>([]);
   const [timeRemaining, setTimeRemaining] = useState<Record<string, TimerInfo>>({});
   const previousModes = useRef<Record<string, string>>({});
+  const lastSyncAtRef = useRef<number>(0);
 
   // Fetch slots and catalog fallback books
   useEffect(() => {
     fetchSlots();
   }, []);
 
-  useEffect(() => {
-    const poller = setInterval(() => fetchSlots(false), 10_000);
-    return () => clearInterval(poller);
-  }, []);
+  useFlashSaleRealtimeSync({
+    onUpdate: () => {
+      invalidateFlashSaleCache();
+      fetchSlots(false);
+    },
+  });
 
   const fetchSlots = async (showLoading = true) => {
+    lastSyncAtRef.current = Date.now();
     try {
       if (showLoading) setLoading(true);
 
@@ -87,12 +93,9 @@ export default function FlashSalePage() {
       if (platformRes.success && Array.isArray(platformRes.data)) {
         const activePlatformSlots = platformRes.data.filter((s) => {
           const end = new Date(s.endsAt).getTime();
-          const regEnd = s.registrationEndsAt
-            ? new Date(s.registrationEndsAt).getTime()
-            : new Date(s.startsAt).getTime();
+          const isEnded = s.status === 'ENDED' || now > end;
           const isCancelled = s.status === 'CANCELLED';
-          const isRegistrationStage = s.status !== 'ACTIVE' && now < regEnd;
-          return now <= end && !isCancelled && !isRegistrationStage && (s.items?.length ?? 0) > 0;
+          return !isEnded && !isCancelled;
         });
 
         setPlatformSlots(activePlatformSlots);
@@ -111,7 +114,9 @@ export default function FlashSalePage() {
             ...group,
             campaigns: group.campaigns.filter((c) => {
               const end = new Date(c.endsAt).getTime();
-              return now <= end && (c.items?.length ?? 0) > 0;
+              const isEnded = c.status === 'ENDED' || now > end;
+              const isCancelled = c.status === 'CANCELLED';
+              return !isEnded && !isCancelled;
             }),
           }))
           .filter((group) => group.campaigns.length > 0);
@@ -175,10 +180,23 @@ export default function FlashSalePage() {
         };
       });
 
+      let shouldRefetch = false;
+      allTimerSlots.forEach((slot) => {
+        const prevMode = previousModes.current[slot.id];
+        const currentMode = updated[slot.id]?.mode;
+        if (prevMode && prevMode !== currentMode) {
+          shouldRefetch = true;
+        }
+      });
+
       setTimeRemaining(updated);
       previousModes.current = Object.fromEntries(
         Object.entries(updated).map(([id, timer]) => [id, timer.mode]),
       );
+
+      if (shouldRefetch) {
+        fetchSlots(false);
+      }
     };
     tick();
     const timer = setInterval(tick, 1000);
@@ -225,7 +243,7 @@ export default function FlashSalePage() {
         (matchedBook as any)?.author ||
         (matchedBook as any)?.authorName ||
         "Tác giả HUKI",
-      format: (item as any).format || matchedBook?.format || "PHYSICAL",
+      format: (item as any).targetFormat || (item as any).format || matchedBook?.format || "PHYSICAL",
     };
   };
 
@@ -248,6 +266,7 @@ export default function FlashSalePage() {
           bookId: item.bookId,
           flashSaleId: item.flashSaleId,
           quantity: 1,
+          targetFormat: (item.format as any) || undefined,
         });
 
         if (quotaCheck.success && quotaCheck.data && !quotaCheck.data.allowed) {
@@ -270,10 +289,17 @@ export default function FlashSalePage() {
           originalPricePaper: item.originalPrice,
           cover: item.coverUrl,
           storeId: (item as any).storeId || (item as any).book?.storeId || "huki-official",
+          storeName:
+            (item as any).storeName ||
+            (item as any).book?.storeName ||
+            (item as any).book?.store?.name ||
+            (item as any).book?.business?.displayName ||
+            (item as any).book?.business?.name ||
+            "Nhà Sách HuKi Official",
           businessId: (item as any).businessId || (item as any).book?.businessId || (item as any).storeId || "huki-official",
           book: (item as any).book,
         },
-        item.format === "DIGITAL" ? "ebook" : "paper",
+        item.format === "DIGITAL" ? "ebook" : item.format === "BOTH" ? "hybrid" : "paper",
         1,
       );
       showToast(
@@ -302,6 +328,7 @@ export default function FlashSalePage() {
           bookId: item.bookId,
           flashSaleId: item.flashSaleId,
           quantity: 1,
+          targetFormat: (item.format as any) || undefined,
         });
 
         if (quotaCheck.success && quotaCheck.data && !quotaCheck.data.allowed) {
@@ -324,8 +351,15 @@ export default function FlashSalePage() {
         cover: item.coverUrl,
         quantity: 1,
         format: item.format || "PHYSICAL",
-        type: item.format === "DIGITAL" ? "ebook" : "physical",
+        type: item.format === "DIGITAL" ? "ebook" : item.format === "BOTH" ? "hybrid" : "physical",
         storeId: (item as any).storeId || (item as any).book?.storeId || "huki-official",
+        storeName:
+          (item as any).storeName ||
+          (item as any).book?.store?.name ||
+          (item as any).book?.business?.displayName ||
+          (item as any).book?.business?.name ||
+          "Gian Hàng HUKI",
+        publisher: (item as any).book?.publisher || undefined,
         flashSaleId: item.flashSaleId,
         isFlashSale: true,
       };
@@ -366,8 +400,7 @@ export default function FlashSalePage() {
       >
         {/* Ambient Lighting & Particles */}
         <div className="absolute inset-0 opacity-10 bg-[radial-gradient(#fff_1px,transparent_1px)] [background-size:16px_16px]"></div>
-        <div className="absolute -top-24 -right-24 w-96 h-96 bg-yellow-400/20 rounded-full blur-3xl pointer-events-none"></div>
-        <div className="absolute -bottom-24 -left-24 w-96 h-96 bg-red-900/40 rounded-full blur-3xl pointer-events-none"></div>
+        {/* BUG-016: Removed blur-3xl decorative orbs */}
 
         <div className="max-w-[1440px] mx-auto relative z-10 flex flex-col md:flex-row items-center justify-between gap-6">
           <div className="space-y-3 text-center md:text-left">
@@ -525,7 +558,7 @@ export default function FlashSalePage() {
                       >
                         <div className="flex items-center gap-1.5 font-black text-sm">
                           {isActive && (
-                            <span className="material-symbols-outlined text-yellow-300 text-base animate-pulse">
+                            <span className="material-symbols-outlined text-yellow-300 text-base">
                               bolt
                             </span>
                           )}
@@ -573,7 +606,7 @@ export default function FlashSalePage() {
                     <h2 className="text-lg sm:text-xl font-bold text-white flex items-center gap-2 flex-wrap">
                       <span>{currentPlatformSlot.name}</span>
                       {timeRemaining[currentPlatformSlot.id]?.mode === "active" && (
-                        <span className="px-2 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-black tracking-wider animate-pulse">
+                        <span className="px-2 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-black tracking-wider">
                           SÀN HUKI TRỢ GIÁ
                         </span>
                       )}
@@ -589,7 +622,7 @@ export default function FlashSalePage() {
                 <div
                   className={`flex items-center gap-3 px-4 py-2.5 rounded-xl border shrink-0 ${
                     isPlatformCountdownUrgent
-                      ? "bg-red-950/80 border-red-500 animate-pulse"
+                      ? "bg-red-950/80 border-rose-600 shadow-sm"
                       : "bg-slate-800/80 border-slate-700"
                   }`}
                 >
@@ -646,45 +679,84 @@ export default function FlashSalePage() {
                   Các chương trình Flash Sale của sàn sẽ tự động xuất hiện ngay khi mở bán. Bạn cũng có thể xem các đợt sale từ các Cửa hàng tại tab <strong>Shops Flash Sale</strong>.
                 </p>
               </div>
-            ) : timeRemaining[currentPlatformSlot?.id || ""]?.mode === "upcoming" ? (
-              <div className="bg-gradient-to-r from-amber-500 via-orange-500 to-rose-600 rounded-3xl p-6 sm:p-8 text-white shadow-xl flex flex-col md:flex-row items-center justify-between gap-6 border-2 border-amber-300 relative overflow-hidden my-4">
-                <div className="absolute inset-0 opacity-10 bg-[radial-gradient(#fff_1px,transparent_1px)] [background-size:16px_16px]"></div>
-                <div className="flex items-center gap-4 relative z-10">
-                  <div className="w-16 h-16 rounded-2xl bg-white/20 backdrop-blur-md border border-white/30 flex items-center justify-center text-white shrink-0 shadow-inner">
-                    <span className="material-symbols-outlined text-3xl animate-bounce">
-                      schedule
-                    </span>
-                  </div>
-                  <div>
-                    <div className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full bg-yellow-300 text-slate-900 text-[11px] font-black tracking-wider uppercase mb-1.5">
-                      <span className="w-2 h-2 rounded-full bg-red-600 animate-ping"></span>
-                      <span>SẮP MỞ BÁN - CÔNG BỐ TRƯỚC</span>
-                    </div>
-                    <h3 className="text-xl sm:text-2xl font-black tracking-tight drop-shadow-xs">
-                      {currentPlatformSlot?.name}
-                    </h3>
-                    <p className="text-xs sm:text-sm text-amber-100 mt-1 max-w-xl">
-                      {currentPlatformSlot?.description || "Toàn bộ danh sách sách giảm giá sốc sẽ chính thức xuất hiện khi đồng hồ đếm ngược kết thúc!"}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex flex-col items-center sm:items-end gap-2 shrink-0 relative z-10">
-                  <div className="text-xs font-bold text-yellow-200 uppercase tracking-widest">
-                    Mở bán chính thức sau:
-                  </div>
-                  <div className="flex items-center gap-2 font-mono text-xl sm:text-2xl font-black bg-slate-950/60 backdrop-blur-md px-5 py-2.5 rounded-2xl border border-white/20 shadow-inner">
-                    <span className="text-yellow-300">{timeRemaining[currentPlatformSlot?.id || ""]?.m || "00"}</span>
-                    <span className="text-white/60 animate-pulse">:</span>
-                    <span className="text-yellow-300">{timeRemaining[currentPlatformSlot?.id || ""]?.s || "00"}</span>
-                  </div>
-                  <div className="text-[11px] font-extrabold text-white bg-white/20 px-3 py-1 rounded-full border border-white/20">
-                    Giảm giá lên đến {Math.max(...platformDisplayItems.map((i) => i.discountPercent || 30), 30)}%
-                  </div>
-                </div>
-              </div>
             ) : (
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4 sm:gap-6">
+              <>
+                {timeRemaining[currentPlatformSlot?.id || ""]?.mode === "upcoming" && (
+                  <div className="bg-gradient-to-r from-amber-500 via-orange-500 to-rose-600 rounded-3xl p-6 sm:p-8 text-white shadow-md flex flex-col md:flex-row items-center justify-between gap-6 border border-amber-300 relative overflow-hidden mb-5">
+                    <div className="flex items-center gap-4 relative z-10">
+                      <div className="w-14 h-14 rounded-2xl bg-white/20 backdrop-blur-md border border-white/30 flex items-center justify-center text-white shrink-0">
+                        <span className="material-symbols-outlined text-3xl">schedule</span>
+                      </div>
+                      <div>
+                        <div className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full bg-yellow-300 text-slate-900 text-[11px] font-black tracking-wider uppercase mb-1.5">
+                          <span>SẮP MỞ BÁN - CÔNG BỐ TRƯỚC</span>
+                        </div>
+                        <h3 className="text-xl sm:text-2xl font-black tracking-tight">
+                          {currentPlatformSlot?.name}
+                        </h3>
+                        <p className="text-xs sm:text-sm text-amber-100 mt-1 max-w-xl">
+                          {currentPlatformSlot?.description || "Xem trước danh sách ấn phẩm ưu đãi và thêm sẵn vào giỏ hàng trước giờ mở bán."}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-col items-center sm:items-end gap-2 shrink-0 relative z-10">
+                      <div className="text-xs font-bold text-yellow-200 uppercase tracking-widest">
+                        Mở bán chính thức sau:
+                      </div>
+                      <div className="flex items-center gap-1.5 font-mono text-xl sm:text-2xl font-black bg-slate-950/60 backdrop-blur-md px-5 py-2.5 rounded-2xl border border-white/20">
+                        <span className="text-yellow-300">{timeRemaining[currentPlatformSlot?.id || ""]?.h || "00"}</span>
+                        <span className="text-white/60">:</span>
+                        <span className="text-yellow-300">{timeRemaining[currentPlatformSlot?.id || ""]?.m || "00"}</span>
+                        <span className="text-white/60">:</span>
+                        <span className="text-yellow-300">{timeRemaining[currentPlatformSlot?.id || ""]?.s || "00"}</span>
+                      </div>
+                      <div className="text-[11px] font-extrabold text-white bg-white/20 px-3 py-1 rounded-full border border-white/20">
+                        Giảm giá lên đến {Math.max(...platformDisplayItems.map((i) => i.discountPercent || 30), 30)}%
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {timeRemaining[currentPlatformSlot?.id || ""]?.mode === "active" &&
+                  (timeRemaining[currentPlatformSlot?.id || ""]?.diff ?? 9999) <= 300 && (
+                    <div className="mb-5 bg-gradient-to-r from-red-600 via-rose-600 to-amber-600 text-white rounded-2xl p-4 sm:p-5 shadow-lg flex flex-col sm:flex-row items-center justify-between gap-4 border-2 border-amber-300">
+                      <div className="flex items-center gap-3">
+                        <div className="w-11 h-11 rounded-xl bg-white/20 backdrop-blur-md flex items-center justify-center shrink-0 border border-white/30">
+                          <span className="material-symbols-outlined text-2xl text-yellow-300">
+                            alarm_on
+                          </span>
+                        </div>
+                        <div>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-black text-sm uppercase tracking-wider text-yellow-200">
+                              Đợt Flash Sale đang bước vào 5 phút đếm ngược cuối cùng!
+                            </span>
+                            <span className="bg-red-800 text-yellow-200 text-[10px] font-black px-2 py-0.5 rounded-full border border-yellow-300/40">
+                              KẾT THÚC SỚM
+                            </span>
+                          </div>
+                          <p className="text-xs text-red-100 mt-1">
+                            Hệ thống sẽ đóng cổng thanh toán trợ giá khi hết giờ. Hãy hoàn tất giỏ hàng và tiến hành đặt mua ngay để không bỏ lỡ deal hời!
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 bg-slate-950/70 backdrop-blur-md px-4 py-2 rounded-xl border border-white/25 shrink-0 font-mono">
+                        <span className="text-xs text-slate-300 font-bold uppercase tracking-wider mr-1">
+                          Còn lại:
+                        </span>
+                        <span className="text-lg font-black text-yellow-300">
+                          {timeRemaining[currentPlatformSlot?.id || ""]?.m || "00"}
+                        </span>
+                        <span className="text-white/60 font-bold">:</span>
+                        <span className="text-lg font-black text-yellow-300">
+                          {timeRemaining[currentPlatformSlot?.id || ""]?.s || "00"}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3 sm:gap-3.5">
                 {platformDisplayItems.map((item) => {
                   const isSlotActive =
                     timeRemaining[currentPlatformSlot?.id || ""]?.mode === "active";
@@ -695,10 +767,13 @@ export default function FlashSalePage() {
                   return (
                     <div
                       key={item.id}
-                      className="group bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs hover:shadow-xl transition-all duration-300 flex flex-col justify-between"
+                      className="group bg-white rounded-xl border border-slate-200/90 overflow-hidden shadow-2xs hover:shadow-md transition-all duration-300 flex flex-col justify-between"
                     >
-                      {/* Top Image + Badges */}
-                      <div className="relative aspect-[3/4] bg-slate-100 overflow-hidden">
+                      {/* Top Image + Badges (Click to open book detail) */}
+                      <Link
+                        href={`/book/${item.slug || item.bookId}`}
+                        className="relative aspect-[3/4] bg-slate-100 overflow-hidden block"
+                      >
                         <img
                           src={item.coverUrl}
                           alt={item.title}
@@ -706,75 +781,86 @@ export default function FlashSalePage() {
                         />
 
                         {/* Discount Badge */}
-                        <div className="absolute top-2.5 left-2.5 bg-rose-600 text-white font-black text-xs px-2 py-0.5 rounded-lg shadow-md flex items-center gap-0.5">
+                        <div className="absolute top-1.5 left-1.5 bg-rose-600 text-white font-bold text-[10px] px-1.5 py-0.5 rounded shadow-xs flex items-center gap-0.5">
                           <span>-{item.discountPercent}%</span>
                         </div>
 
                         {/* Quota Badge */}
-                        <div className="absolute top-2.5 right-2.5 bg-slate-900/80 backdrop-blur-sm text-yellow-300 font-bold text-[10px] px-2 py-0.5 rounded-md border border-yellow-300/30">
-                          Tối đa {item.maxPerUser || 1} cuốn
+                        <div className="absolute top-1.5 right-1.5 bg-slate-900/75 backdrop-blur-xs text-white font-semibold text-[9.5px] px-1.5 py-0.5 rounded">
+                          Tối đa {item.maxPerUser || 1}
                         </div>
 
                         {/* Sold Out Overlay */}
                         {isSoldOut && (
-                          <div className="absolute inset-0 bg-slate-900/70 backdrop-blur-xs flex flex-col items-center justify-center text-white">
-                            <span className="material-symbols-outlined text-3xl text-red-400">
+                          <div className="absolute inset-0 bg-slate-900/70 backdrop-blur-xs flex flex-col items-center justify-center text-white p-2 text-center">
+                            <span className="material-symbols-outlined text-2xl text-red-400">
                               sentiment_dissatisfied
                             </span>
-                            <span className="text-xs font-black uppercase tracking-wider mt-1">
-                              ĐÃ HẾT SUẤT SALE
+                            <span className="text-[10px] font-black uppercase tracking-wider mt-1">
+                              ĐÃ HẾT SUẤT
                             </span>
                           </div>
                         )}
-                      </div>
+                      </Link>
 
                       {/* Info Section */}
-                      <div className="p-4 flex flex-col flex-1 justify-between gap-3">
+                      <div className="p-2.5 sm:p-3 flex flex-col flex-1 justify-between gap-2">
                         <div>
-                          <div className="text-[11px] text-slate-400 font-medium line-clamp-1">
+                          <div className="text-[10px] text-slate-400 font-medium line-clamp-1">
                             {item.author}
                           </div>
                           <Link
                             href={`/book/${item.slug}`}
-                            className="font-bold text-slate-800 text-sm line-clamp-2 hover:text-rose-600 transition-colors leading-snug mt-0.5"
+                            className="font-bold text-slate-800 text-xs sm:text-[12.5px] line-clamp-2 hover:text-rose-600 transition-colors leading-snug mt-0.5 min-h-[32px]"
                           >
                             {item.title}
                           </Link>
                         </div>
 
-                        <div className="space-y-2 pt-1 border-t border-slate-100">
+                        <div className="space-y-1.5 pt-1.5 border-t border-slate-100">
                           {/* Price Row */}
-                          <div className="flex items-baseline gap-2">
-                            <span className="text-lg font-black text-rose-600">
-                              {item.salePrice.toLocaleString("vi-VN")}₫
-                            </span>
-                            <span className="text-xs text-slate-400 line-through">
-                              {item.originalPrice.toLocaleString("vi-VN")}₫
-                            </span>
-                          </div>
+                          {isSlotUpcoming ? (
+                            <div className="flex items-center justify-between gap-1.5 flex-wrap">
+                              <span className="text-[13px] sm:text-[14px] font-bold text-slate-800 font-mono">
+                                {item.originalPrice.toLocaleString("vi-VN")}₫
+                              </span>
+                              <span className="text-[10px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded">
+                                Sắp mở bán
+                              </span>
+                            </div>
+                          ) : (
+                            <div className="flex items-baseline gap-1.5">
+                              <span className="text-[13px] sm:text-[14px] font-black text-rose-600 font-mono">
+                                {item.salePrice.toLocaleString("vi-VN")}₫
+                              </span>
+                              <span className="text-[10px] text-slate-400 line-through font-mono">
+                                {item.originalPrice.toLocaleString("vi-VN")}₫
+                              </span>
+                            </div>
+                          )}
 
                           {/* Stock Progress Bar */}
                           <div className="space-y-1">
-                            <div className="flex items-center justify-between text-[11px] font-bold">
-                              <span className="text-rose-600 flex items-center gap-0.5">
-                                <span className="material-symbols-outlined text-[13px]">
+                            <div className="flex items-center justify-between text-[10px] font-bold">
+                              <span className="text-rose-600 flex items-center gap-0.5 truncate">
+                                <span className="material-symbols-outlined text-[12px] shrink-0">
                                   local_fire_department
                                 </span>
-                                <span>
+                                <span className="truncate">
                                   {isSoldOut
-                                    ? "ĐÃ BÁN HẾT 100%"
+                                    ? "Hết 100%"
                                     : item.soldPercent >= 90
-                                      ? `Sắp hết hàng - Còn ${item.stock} cuốn`
+                                      ? `Còn ${item.stock} c.`
                                       : item.soldPercent >= 50
-                                        ? `Đang bán rất chạy (${item.soldPercent}%)`
-                                        : `Đã bán ${item.sold} cuốn`}
+                                        ? `Bán chạy ${item.soldPercent}%`
+                                        : `Đã bán ${item.sold}`}
                                 </span>
                               </span>
-                              <span className="text-slate-400 text-[10px]">
+                              <span className="text-slate-400 text-[9.5px] shrink-0">
                                 Còn {item.stock}
                               </span>
                             </div>
-                            <div className="w-full bg-slate-100 rounded-full h-2 overflow-hidden">
+                            <div className="w-full bg-slate-100 rounded-full h-1.5 overflow-hidden">
                               <div
                                 className={`h-full rounded-full transition-all duration-500 ${
                                   isSoldOut
@@ -792,57 +878,58 @@ export default function FlashSalePage() {
                           {isSoldOut ? (
                             <button
                               disabled
-                              className="w-full py-2.5 rounded-xl bg-slate-200 text-slate-400 font-bold text-xs cursor-not-allowed uppercase"
+                              className="w-full h-8 rounded-lg bg-slate-200 text-slate-400 font-bold text-[11px] cursor-not-allowed uppercase"
                             >
-                              Hết Suất Ưu Đãi
+                              Hết Suất
                             </button>
                           ) : isSlotActive ? (
-                            <div className="flex items-center gap-1.5">
+                            <div className="flex items-center gap-1">
                               <button
                                 type="button"
                                 onClick={(e) => handleBuyNow(item, e)}
-                                className="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-rose-600 to-red-600 hover:from-rose-700 hover:to-red-700 text-white font-extrabold text-xs transition-all shadow-sm hover:shadow-md flex items-center justify-center gap-1.5 cursor-pointer uppercase tracking-wider"
+                                className="flex-1 h-8 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold text-[11px] transition-colors shadow-2xs flex items-center justify-center gap-1 cursor-pointer uppercase tracking-wider active:scale-95"
                               >
-                                <span className="material-symbols-outlined text-sm">
+                                <span className="material-symbols-outlined text-[14px]">
                                   shopping_bag
                                 </span>
-                                <span>Mua Ngay</span>
+                                <span>Mua</span>
                               </button>
                               <button
                                 type="button"
                                 onClick={(e) => handleAddToCart(item, e)}
                                 title="Thêm vào giỏ hàng"
-                                className="p-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 transition-all flex items-center justify-center cursor-pointer shrink-0 shadow-2xs hover:scale-105 active:scale-95"
+                                className="w-8 h-8 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 transition-all flex items-center justify-center cursor-pointer shrink-0 shadow-2xs active:scale-95"
                               >
-                                <span className="material-symbols-outlined text-base">
+                                <span className="material-symbols-outlined text-[15px]">
                                   add_shopping_cart
                                 </span>
                               </button>
                             </div>
                           ) : isSlotUpcoming ? (
-                            <div className="flex items-center gap-1.5">
+                            <div className="flex items-center gap-1">
                               <button
                                 type="button"
-                                onClick={() =>
+                                onClick={() => {
+                                  const t = timeRemaining[currentPlatformSlot?.id || ""];
                                   showToast(
-                                    `⏳ Đợt Flash Sale sẽ chính thức mở bán sau ${timeRemaining[currentPlatformSlot?.id || ""]?.m || "00"}:${timeRemaining[currentPlatformSlot?.id || ""]?.s || "00"}!`,
+                                    `Đợt Flash Sale sẽ chính thức mở bán sau ${t?.h || "00"}:${t?.m || "00"}:${t?.s || "00"}!`,
                                     "info",
-                                  )
-                                }
-                                className="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white font-extrabold text-xs transition-all shadow-sm flex items-center justify-center gap-1.5 cursor-pointer uppercase tracking-wider"
+                                  );
+                                }}
+                                className="flex-1 h-8 rounded-lg bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white font-extrabold text-[10.5px] transition-all shadow-2xs flex items-center justify-center gap-1 cursor-pointer uppercase tracking-wider"
                               >
-                                <span className="material-symbols-outlined text-sm animate-pulse">
+                                <span className="material-symbols-outlined text-[14px]">
                                   timer
                                 </span>
-                                <span>Sắp Mở Bán ({timeRemaining[currentPlatformSlot?.id || ""]?.m || "00"}:{timeRemaining[currentPlatformSlot?.id || ""]?.s || "00"})</span>
+                                <span>Chờ mở</span>
                               </button>
                               <button
                                 type="button"
                                 onClick={(e) => handleAddToCart(item, e)}
                                 title="Thêm vào giỏ hàng trước"
-                                className="p-2.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 transition-all flex items-center justify-center cursor-pointer shrink-0 shadow-2xs hover:scale-105 active:scale-95"
+                                className="w-8 h-8 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 transition-all flex items-center justify-center cursor-pointer shrink-0 shadow-2xs active:scale-95"
                               >
-                                <span className="material-symbols-outlined text-base">
+                                <span className="material-symbols-outlined text-[15px]">
                                   add_shopping_cart
                                 </span>
                               </button>
@@ -850,9 +937,9 @@ export default function FlashSalePage() {
                           ) : (
                             <button
                               disabled
-                              className="w-full py-2.5 rounded-xl bg-slate-100 text-slate-400 font-bold text-xs cursor-not-allowed"
+                              className="w-full h-8 rounded-lg bg-slate-100 text-slate-400 font-bold text-[11px] cursor-not-allowed"
                             >
-                              Khung Giờ Đã Kết Thúc
+                              Đã Kết Thúc
                             </button>
                           )}
                         </div>
@@ -861,7 +948,8 @@ export default function FlashSalePage() {
                   );
                 })}
               </div>
-            )}
+            </>
+          )}
           </div>
         )}
 
@@ -913,35 +1001,29 @@ export default function FlashSalePage() {
 
                 const resolvedStoreName =
                   matchedStore?.name ||
+                  matchedBiz?.displayName ||
                   matchedBiz?.name ||
-                  (matchedBiz as any)?.displayName ||
+                  (matchBook as any)?.store?.name ||
                   (matchBook as any)?.business?.displayName ||
                   (matchBook as any)?.business?.name ||
-                  (matchBook?.publisher as any)?.displayName ||
-                  (matchBook?.publisher as any)?.name ||
-                  (typeof matchBook?.publisher === "string" ? matchBook.publisher : null) ||
                   (matchBook as any)?.businessName ||
                   (matchBook as any)?.storeName ||
                   (group.storeName && group.storeName !== "Cửa hàng HUKI" ? group.storeName : null) ||
-                  "Cửa Hàng Đối Tác";
+                  "Gian Hàng Đối Tác";
 
                 const fallbackSlug =
-                  resolvedStoreName && resolvedStoreName !== "Cửa Hàng Đối Tác"
-                    ? resolvedStoreName
-                        .toLowerCase()
-                        .normalize("NFD")
-                        .replace(/[\u0300-\u036f]/g, "")
-                        .replace(/[đĐ]/g, "d")
-                        .replace(/[^a-z0-9]+/g, "-")
-                        .replace(/(^-|-$)+/g, "")
-                    : group.storeId;
-
-                const resolvedStoreSlug =
                   matchedStore?.slug ||
                   matchedBiz?.slug ||
-                  (matchBook as any)?.store?.slug ||
-                  (matchBook as any)?.business?.slug ||
-                  fallbackSlug;
+                  (group as any).storeSlug ||
+                  matchedBiz?.id ||
+                  group.storeId;
+
+                const resolvedStoreSlug = fallbackSlug;
+
+                const shopHref =
+                  matchedStore || matchedBiz || (group.storeId && group.storeId !== "unknown-store")
+                    ? `/shop/${resolvedStoreSlug}`
+                    : "/stores";
 
                 const rawAvatar =
                   matchedStore?.logo ||
@@ -1007,7 +1089,7 @@ export default function FlashSalePage() {
 
                       <div className="flex items-center gap-2.5 shrink-0">
                         <Link
-                          href={`/shop/${resolvedStoreSlug}`}
+                          href={shopHref}
                           className="px-4 py-2 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-xs font-bold text-slate-700 flex items-center gap-1 transition-all hover:border-[#003B2B] hover:text-[#003B2B]"
                         >
                           <span>Xem Gian Hàng</span>
@@ -1036,25 +1118,21 @@ export default function FlashSalePage() {
                       return (
                         <div key={campaign.id} className="space-y-4">
                           {isCampaignUpcoming ? (
-                            /* TEASER CARD: Hiển thị 1 thẻ dài chứa tên, đếm ngược và % giảm giá */
-                            <div className="bg-gradient-to-r from-amber-500 via-orange-500 to-rose-600 rounded-3xl p-6 sm:p-7 text-white shadow-xl flex flex-col md:flex-row items-center justify-between gap-6 border-2 border-amber-300 relative overflow-hidden my-2">
-                              <div className="absolute inset-0 opacity-10 bg-[radial-gradient(#fff_1px,transparent_1px)] [background-size:16px_16px]"></div>
+                            /* TEASER CARD: Hiển thị banner đếm ngược + toàn bộ grid sách ở chế độ chờ mở */
+                            <div className="bg-gradient-to-r from-amber-500 via-orange-500 to-rose-600 rounded-3xl p-6 sm:p-7 text-white shadow-md flex flex-col md:flex-row items-center justify-between gap-6 border border-amber-300 relative overflow-hidden my-2">
                               <div className="flex items-center gap-4 relative z-10 min-w-0">
-                                <div className="w-14 h-14 rounded-2xl bg-white/20 backdrop-blur-md border border-white/30 flex items-center justify-center text-white shrink-0 shadow-inner">
-                                  <span className="material-symbols-outlined text-3xl animate-bounce">
-                                    schedule
-                                  </span>
+                                <div className="w-14 h-14 rounded-2xl bg-white/20 backdrop-blur-md border border-white/30 flex items-center justify-center text-white shrink-0">
+                                  <span className="material-symbols-outlined text-3xl">schedule</span>
                                 </div>
                                 <div>
                                   <div className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full bg-yellow-300 text-slate-900 text-[11px] font-black tracking-wider uppercase mb-1.5">
-                                    <span className="w-2 h-2 rounded-full bg-red-600 animate-ping"></span>
                                     <span>SẮP MỞ BÁN - CÔNG BỐ TRƯỚC</span>
                                   </div>
-                                  <h3 className="text-lg sm:text-xl font-black tracking-tight drop-shadow-xs">
+                                  <h3 className="text-lg sm:text-xl font-black tracking-tight">
                                     {campaign.name}
                                   </h3>
                                   <p className="text-xs sm:text-sm text-amber-100 mt-0.5 max-w-xl">
-                                    {campaign.description || "Toàn bộ danh sách sách giảm giá sẽ chính thức mở bán khi đồng hồ đếm ngược kết thúc!"}
+                                    {campaign.description || "Xem trước danh sách ấn phẩm ưu đãi và thêm sẵn vào giỏ hàng trước giờ mở bán."}
                                   </p>
                                 </div>
                               </div>
@@ -1063,9 +1141,11 @@ export default function FlashSalePage() {
                                 <div className="text-xs font-bold text-yellow-200 uppercase tracking-widest">
                                   Mở bán chính thức sau:
                                 </div>
-                                <div className="flex items-center gap-2 font-mono text-xl sm:text-2xl font-black bg-slate-950/60 backdrop-blur-md px-5 py-2.5 rounded-2xl border border-white/20 shadow-inner">
+                                <div className="flex items-center gap-1.5 font-mono text-xl sm:text-2xl font-black bg-slate-950/60 backdrop-blur-md px-5 py-2.5 rounded-2xl border border-white/20">
+                                  <span className="text-yellow-300">{timer.h}</span>
+                                  <span className="text-white/60">:</span>
                                   <span className="text-yellow-300">{timer.m}</span>
-                                  <span className="text-white/60 animate-pulse">:</span>
+                                  <span className="text-white/60">:</span>
                                   <span className="text-yellow-300">{timer.s}</span>
                                 </div>
                                 <div className="text-[11px] font-extrabold text-white bg-white/20 px-3 py-1 rounded-full border border-white/20">
@@ -1074,76 +1154,89 @@ export default function FlashSalePage() {
                               </div>
                             </div>
                           ) : (
-                            <>
-                              {/* Campaign Title & Countdown Bar */}
-                              <div className="bg-[#FAF3EE] rounded-2xl p-3.5 sm:p-4 border border-[#EADBCE] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                                <div className="flex items-center gap-2.5 min-w-0">
-                                  <div className="bg-[#003b2b] text-white px-3 py-1 rounded-xl text-xs font-bold flex items-center gap-1 shadow-2xs shrink-0">
-                                    <span className="material-symbols-outlined text-[15px]">
-                                      local_fire_department
-                                    </span>
-                                    <span>{campaign.name}</span>
-                                  </div>
-                                  {campaign.description && (
-                                    <span className="text-xs text-slate-600 line-clamp-1 truncate">
-                                      {campaign.description}
-                                    </span>
-                                  )}
+                            /* Campaign Title & Countdown Bar */
+                            <div className="bg-[#FAF3EE] rounded-2xl p-3.5 sm:p-4 border border-[#EADBCE] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <div className="bg-[#003b2b] text-white px-3 py-1 rounded-xl text-xs font-bold flex items-center gap-1 shadow-2xs shrink-0">
+                                  <span className="material-symbols-outlined text-[15px]">
+                                    local_fire_department
+                                  </span>
+                                  <span>{campaign.name}</span>
                                 </div>
-
-                                <div className="flex items-center gap-2 text-xs font-bold text-[#59413C] shrink-0">
-                                  <span>Kết thúc sau:</span>
-                                  <div className="flex items-center gap-1 font-mono text-xs">
-                                    <span className="bg-[#17201F] text-white px-2 py-1 rounded-md font-bold">
-                                      {timer.h}
-                                    </span>
-                                    <span>:</span>
-                                    <span className="bg-[#17201F] text-white px-2 py-1 rounded-md font-bold">
-                                      {timer.m}
-                                    </span>
-                                    <span>:</span>
-                                    <span className="bg-[#17201F] text-white px-2 py-1 rounded-md font-bold">
-                                      {timer.s}
-                                    </span>
-                                  </div>
-                                </div>
+                                {campaign.description && (
+                                  <span className="text-xs text-slate-600 line-clamp-1 truncate">
+                                    {campaign.description}
+                                  </span>
+                                )}
                               </div>
 
-                              {/* Items Grid for this Shop Campaign */}
-                              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3 sm:gap-4">
-                                {items.map((item) => {
-                                  const isSoldOut = item.isSoldOut || item.stock <= 0;
+                              <div className="flex items-center gap-2 text-xs font-bold text-[#59413C] shrink-0">
+                                <span>Kết thúc sau:</span>
+                                <div className="flex items-center gap-1 font-mono text-xs">
+                                  <span className="bg-[#17201F] text-white px-2 py-1 rounded-md font-bold">
+                                    {timer.h}
+                                  </span>
+                                  <span>:</span>
+                                  <span className="bg-[#17201F] text-white px-2 py-1 rounded-md font-bold">
+                                    {timer.m}
+                                  </span>
+                                  <span>:</span>
+                                  <span className="bg-[#17201F] text-white px-2 py-1 rounded-md font-bold">
+                                    {timer.s}
+                                  </span>
+                                </div>
+                              </div>
+                            </div>
+                          )}
 
-                                  return (
-                                    <div
-                                      key={item.id}
-                                      className="group bg-white rounded-xl border border-slate-200/90 p-3 flex flex-col justify-between hover:shadow-md hover:border-[#003b2b]/40 transition-all relative"
+                          {/* Items Grid for this Shop Campaign (rendered in both live and upcoming teaser modes) */}
+                          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3 sm:gap-4">
+                            {items.map((item) => {
+                              const isSoldOut = item.isSoldOut || item.stock <= 0;
+
+                              return (
+                                <div
+                                  key={item.id}
+                                  className="group bg-white rounded-xl border border-slate-200/90 p-3 flex flex-col justify-between hover:shadow-md hover:border-[#003b2b]/40 transition-all relative"
+                                >
+                                  <div>
+                                    {/* Cover (Click to open book detail) */}
+                                    <Link
+                                      href={`/book/${item.slug || item.bookId}`}
+                                      className="relative aspect-[3/4] w-full rounded-lg overflow-hidden bg-slate-50 mb-2 flex items-center justify-center block"
                                     >
-                                      <div>
-                                        {/* Cover */}
-                                        <div className="relative aspect-[3/4] w-full rounded-lg overflow-hidden bg-slate-50 mb-2 flex items-center justify-center">
-                                          <img
-                                            src={item.coverUrl}
-                                            alt={item.title}
-                                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                                          />
-                                          <div className="absolute top-1.5 left-1.5 z-20 bg-gradient-to-r from-[#003b2b] to-[#006953] text-white font-black text-[9px] px-1.5 py-0.5 rounded-md shadow-xs flex items-center gap-0.5">
-                                            <span className="material-symbols-outlined text-[11px]">
-                                              bolt
-                                            </span>
-                                            <span>FLASH SALE</span>
-                                          </div>
-                                        </div>
+                                      <img
+                                        src={item.coverUrl}
+                                        alt={item.title}
+                                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                                      />
+                                    </Link>
 
-                                        {/* Title */}
-                                        <h3
-                                          className="text-xs font-semibold text-slate-800 line-clamp-2 leading-tight h-[30px] group-hover:text-[#003b2b] transition-colors mb-1.5"
-                                          title={item.title}
-                                        >
-                                          {item.title}
-                                        </h3>
+                                    {/* Title (Click to open book detail) */}
+                                    <Link
+                                      href={`/book/${item.slug || item.bookId}`}
+                                      className="block"
+                                    >
+                                      <h3
+                                        className="text-xs font-semibold text-slate-800 line-clamp-2 leading-tight h-[30px] group-hover:text-[#003b2b] transition-colors mb-1.5"
+                                        title={item.title}
+                                      >
+                                        {item.title}
+                                      </h3>
+                                    </Link>
 
-                                        {/* Price Row */}
+                                    {/* Price Row */}
+                                    {isCampaignUpcoming ? (
+                                      <div className="flex items-center justify-between gap-1.5 flex-wrap">
+                                        <span className="text-sm font-bold text-slate-800">
+                                          {item.originalPrice.toLocaleString("vi-VN")}₫
+                                        </span>
+                                        <span className="text-[10px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded">
+                                          Sắp mở bán
+                                        </span>
+                                      </div>
+                                    ) : (
+                                      <>
                                         <div className="flex items-center gap-1.5 flex-wrap">
                                           <span className="text-sm font-extrabold text-[#003b2b]">
                                             {item.salePrice.toLocaleString("vi-VN")}₫
@@ -1155,47 +1248,63 @@ export default function FlashSalePage() {
                                         <div className="text-[10.5px] text-slate-400 line-through mt-0.5">
                                           {item.originalPrice.toLocaleString("vi-VN")}₫
                                         </div>
+                                      </>
+                                    )}
 
-                                        {/* Stock info */}
-                                        <div className="text-[10px] text-slate-500 mt-1.5 flex items-center justify-between">
-                                          <span>Đã bán {item.sold}</span>
-                                          <span className="text-rose-600 font-bold">
-                                            Còn {item.stock}
-                                          </span>
-                                        </div>
-                                      </div>
-
-                                      {/* Action Buttons */}
-                                      <div className="mt-3 pt-1.5 border-t border-slate-100 flex items-center gap-1.5">
-                                        <button
-                                          type="button"
-                                          onClick={(e) => handleBuyNow(item, e)}
-                                          disabled={isSoldOut}
-                                          className="flex-1 py-1.5 rounded-lg bg-gradient-to-r from-rose-600 to-red-600 hover:from-rose-700 hover:to-red-700 text-white font-extrabold text-[11px] transition-all shadow-2xs flex items-center justify-center gap-1 cursor-pointer uppercase tracking-wider disabled:bg-slate-200 disabled:cursor-not-allowed"
-                                        >
-                                          <span className="material-symbols-outlined text-[13px]">
-                                            bolt
-                                          </span>
-                                          <span>Mua Ngay</span>
-                                        </button>
-                                        <button
-                                          type="button"
-                                          onClick={(e) => handleAddToCart(item, e)}
-                                          disabled={isSoldOut}
-                                          title="Thêm vào giỏ hàng"
-                                          className="p-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 transition-all flex items-center justify-center cursor-pointer shrink-0 shadow-2xs disabled:opacity-50 disabled:cursor-not-allowed"
-                                        >
-                                          <span className="material-symbols-outlined text-[15px]">
-                                            add_shopping_cart
-                                          </span>
-                                        </button>
-                                      </div>
+                                    {/* Stock info */}
+                                    <div className="text-[10px] text-slate-500 mt-1.5 flex items-center justify-between">
+                                      <span>Đã bán {item.sold}</span>
+                                      <span className="text-rose-600 font-bold">
+                                        Còn {item.stock}
+                                      </span>
                                     </div>
-                                  );
-                                })}
-                              </div>
-                            </>
-                          )}
+                                  </div>
+
+                                  {/* Action Buttons */}
+                                  <div className="mt-3 pt-1.5 border-t border-slate-100 flex items-center gap-1.5">
+                                    {isCampaignUpcoming ? (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          showToast(
+                                            `Đợt Flash Sale của Shop sẽ mở bán sau ${timer.h}:${timer.m}:${timer.s}!`,
+                                            "info",
+                                          )
+                                        }
+                                        className="flex-1 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white font-bold text-[11px] transition-colors flex items-center justify-center gap-1 cursor-pointer uppercase tracking-wider"
+                                      >
+                                        <span className="material-symbols-outlined text-[13px]">timer</span>
+                                        <span>Chờ mở</span>
+                                      </button>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        onClick={(e) => handleBuyNow(item, e)}
+                                        disabled={isSoldOut}
+                                        className="flex-1 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold text-[11px] transition-colors shadow-2xs flex items-center justify-center gap-1 cursor-pointer uppercase tracking-wider disabled:bg-slate-200 disabled:cursor-not-allowed"
+                                      >
+                                        <span className="material-symbols-outlined text-[13px]">
+                                          bolt
+                                        </span>
+                                        <span>Mua Ngay</span>
+                                      </button>
+                                    )}
+                                    <button
+                                      type="button"
+                                      onClick={(e) => handleAddToCart(item, e)}
+                                      disabled={isSoldOut && !isCampaignUpcoming}
+                                      title={isCampaignUpcoming ? "Thêm vào giỏ hàng trước" : "Thêm vào giỏ hàng"}
+                                      className="p-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 transition-all flex items-center justify-center cursor-pointer shrink-0 shadow-2xs disabled:opacity-50 disabled:cursor-not-allowed"
+                                    >
+                                      <span className="material-symbols-outlined text-[15px]">
+                                        add_shopping_cart
+                                      </span>
+                                    </button>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
                         </div>
                       );
                     })}

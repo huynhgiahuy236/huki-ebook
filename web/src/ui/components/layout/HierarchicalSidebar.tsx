@@ -37,7 +37,7 @@ export default function HierarchicalSidebar({
 }: HierarchicalSidebarProps) {
   const pathname = usePathname() || '';
   const { totalItemsCount } = useCart();
-  const { user, isLoggedIn, hasRole } = useAuth();
+  const { user, isLoggedIn, isLoading, hasRole } = useAuth();
 
   const isAdmin = Boolean(
     user?.role === 'PLATFORM_ADMIN' ||
@@ -48,11 +48,24 @@ export default function HierarchicalSidebar({
     hasRole('admin')
   );
 
-  const isSeller = !isAdmin && Boolean(
-    user?.role === 'BUSINESS' ||
-    user?.hasApprovedBusiness ||
-    user?.business ||
-    (Array.isArray(user?.memberships) && user.memberships.length > 0)
+  const isSeller = Boolean(
+    isLoggedIn &&
+    !isAdmin && (
+      user?.role === 'BUSINESS' ||
+      user?.hasApprovedBusiness ||
+      user?.business ||
+      (Array.isArray(user?.memberships) && user.memberships.length > 0)
+    )
+  );
+
+  const isShipper = Boolean(
+    isLoggedIn &&
+    !isAdmin && (
+      user?.role === 'SHIPPER' ||
+      user?.role === 'DELIVERY_STAFF' ||
+      hasRole('SHIPPER') ||
+      hasRole('DELIVERY_STAFF')
+    )
   );
 
   const [isSetupCompleted, setIsSetupCompleted] = useState(false);
@@ -67,14 +80,14 @@ export default function HierarchicalSidebar({
   const sellerTargetUrl = user?.business?.status === 'PENDING_APPROVAL'
     ? '/seller/pending'
     : !isSetupCompleted
-    ? '/seller/stores/setup'
-    : '/seller/dashboard';
+      ? '/seller/stores/setup'
+      : '/seller/dashboard';
 
   const sellerTargetTitle = user?.business?.status === 'PENDING_APPROVAL'
     ? 'Hồ Sơ Chờ Duyệt'
     : !isSetupCompleted
-    ? 'Cài Đặt Ngân Hàng'
-    : 'Kênh Người Bán';
+      ? 'Cài Đặt Ngân Hàng'
+      : 'Kênh Người Bán';
 
   // Close mobile drawer automatically on route change
   useEffect(() => {
@@ -83,8 +96,37 @@ export default function HierarchicalSidebar({
     }
   }, [pathname]);
 
-  // Clean, focused, single-level Navigation Schema
+  // Clean, focused, segregated single-level Navigation Schema
   const allNavGroups: NavGroup[] = [
+    ...(isAdmin ? [{
+      id: 'admin',
+      title: 'HỆ THỐNG QUẢN TRỊ',
+      items: [{
+        id: 'admin-portal',
+        title: 'Bảng Điều Hành Admin',
+        to: '/admin',
+        icon: 'admin_panel_settings',
+        badge: 'ADMIN',
+        badgeColor: 'bg-amber-400 text-zinc-950 font-black',
+      }],
+    }] : isSeller ? [{
+      id: 'business',
+      title: 'DOANH NGHIỆP',
+      items: [{
+        id: 'seller-portal',
+        title: sellerTargetTitle,
+        to: sellerTargetUrl,
+        icon: !isSetupCompleted ? 'account_balance' : 'storefront',
+        badge: 'SELLER',
+        badgeColor: 'bg-emerald-500 text-white font-bold',
+      }, {
+        id: 'seller-chat',
+        title: 'Chat Kênh Bán',
+        to: '/seller/chat',
+        icon: 'forum',
+        targetBlank: true,
+      }],
+    }] : []),
     {
       id: 'shopping',
       title: 'MUA SẮM',
@@ -111,15 +153,9 @@ export default function HierarchicalSidebar({
         },
         {
           id: 'stores',
-          title: 'NXB & Tác Giả',
+          title: 'Gian Hàng & Tác Giả',
           to: '/stores',
           icon: 'apartment',
-        },
-        {
-          id: 'following',
-          title: 'Đang Theo Dõi',
-          to: '/following',
-          icon: 'favorite_border',
         },
       ],
     },
@@ -134,11 +170,22 @@ export default function HierarchicalSidebar({
           icon: 'auto_stories',
         },
         {
-          id: 'web-reader',
-          title: 'Trình Đọc Ebook',
-          to: '/reader',
-          icon: 'chrome_reader_mode',
-          targetBlank: true,
+          id: 'library-reading',
+          title: 'Đang Đọc Dở',
+          to: '/library?tab=reading',
+          icon: 'schedule',
+        },
+        {
+          id: 'library-favorite',
+          title: 'Sách Yêu Thích',
+          to: '/library?tab=favorite',
+          icon: 'favorite_border',
+        },
+        {
+          id: 'library-completed',
+          title: 'Đã Hoàn Thành',
+          to: '/library?tab=completed',
+          icon: 'task_alt',
         },
       ],
     },
@@ -146,21 +193,27 @@ export default function HierarchicalSidebar({
       id: 'personal',
       title: 'TIỆN ÍCH',
       items: [
+        ...(isLoggedIn && !isAdmin && !isSeller && !isShipper ? [{
+          id: 'user-profile',
+          title: 'Hồ Sơ Của Tôi',
+          to: '/profile',
+          icon: 'person',
+        }] : []),
         {
           id: 'messages',
-          title: isSeller ? 'Chat Kênh Bán' : 'Tin Nhắn & Chat',
-          to: isSeller ? '/seller/chat' : '/account/messages',
+          title: 'Tin Nhắn & Chat',
+          to: '/account/messages',
           icon: 'chat',
           targetBlank: true,
         },
-        {
+        ...(!isAdmin && !isSeller ? [{
           id: 'cart',
           title: 'Giỏ Hàng',
           to: '/cart',
           icon: 'shopping_cart',
           badge: totalItemsCount > 0 ? totalItemsCount : null,
           badgeColor: 'bg-[#003b2b] text-white',
-        },
+        }] : []),
         {
           id: 'orders',
           title: 'Đơn Hàng',
@@ -169,38 +222,23 @@ export default function HierarchicalSidebar({
         },
       ],
     },
-    ...(isAdmin
+    ...(isShipper
       ? [
-          {
-            id: 'admin',
-            title: 'HỆ THỐNG QUẢN TRỊ',
-            items: [
-              {
-                id: 'admin-portal',
-                title: 'Bảng Điều Hành Admin',
-                to: '/admin',
-                icon: 'admin_panel_settings',
-                badge: 'ADMIN',
-                badgeColor: 'bg-amber-400 text-zinc-950 font-black',
-              },
-            ],
-          },
-        ]
-      : isSeller
-      ? [
-          {
-            id: 'business',
-            title: 'DOANH NGHIỆP',
-            items: [
-              {
-                id: 'seller-portal',
-                title: sellerTargetTitle,
-                to: sellerTargetUrl,
-                icon: !isSetupCompleted ? 'account_balance' : 'storefront',
-              },
-            ],
-          },
-        ]
+        {
+          id: 'shipper',
+          title: 'GIAO HÀNG',
+          items: [
+            {
+              id: 'shipper-portal',
+              title: 'Cổng Bưu Tá HuKi',
+              to: '/shipper',
+              icon: 'local_shipping',
+              badge: 'SHIPPER',
+              badgeColor: 'bg-blue-600 text-white font-bold',
+            },
+          ],
+        },
+      ]
       : []),
   ];
 
@@ -211,6 +249,9 @@ export default function HierarchicalSidebar({
     }
     if (g.id === 'business') {
       return isLoggedIn && isSeller;
+    }
+    if (g.id === 'shipper') {
+      return isLoggedIn && isShipper;
     }
     return true;
   });
@@ -240,12 +281,11 @@ export default function HierarchicalSidebar({
           fixed bottom-0 left-0
           bg-[var(--theme-header-top,#003b2b)] border-r border-white/15
           flex flex-col text-white
-          transition-all duration-300 ease-in-out shadow-2xl
-          ${
-            isMobileOpen
-              ? 'top-0 z-50 w-[270px] sm:w-[280px] translate-x-0'
-              : '-translate-x-full lg:translate-x-0 lg:top-[78px] lg:z-30 ' +
-                (isCollapsed ? 'lg:w-[60px]' : 'lg:w-[220px]')
+          transition-[width,transform] duration-300 ease-in-out shadow-2xl
+          ${isMobileOpen
+            ? 'top-0 z-50 w-[270px] sm:w-[280px] translate-x-0'
+            : '-translate-x-full lg:translate-x-0 lg:top-[78px] lg:z-30 ' +
+            (isCollapsed ? 'lg:w-[68px]' : 'lg:w-[230px]')
           }
         `}
       >
@@ -273,12 +313,12 @@ export default function HierarchicalSidebar({
         )}
 
         {/* Scrollable Nav Area */}
-        <div className="flex-1 overflow-y-auto overflow-x-hidden py-3 px-2 space-y-3 select-none scrollbar-thin">
+        <div className="flex-1 overflow-y-auto overflow-x-hidden py-3 px-2 space-y-3.5 select-none scrollbar-thin">
           {navGroups.map((group) => (
             <div key={group.id} className="space-y-1">
               {/* Group Header - Always show when not collapsed (including on mobile!) */}
               {!showCollapsed && (
-                <div className="px-2.5 py-0.5 text-[9.5px] font-extrabold text-white/50 uppercase tracking-wider">
+                <div className="px-2.5 py-1 text-[9.5px] font-extrabold text-white/50 uppercase tracking-wider animate-in fade-in-0 duration-200">
                   {group.title}
                 </div>
               )}
@@ -286,8 +326,18 @@ export default function HierarchicalSidebar({
               {/* Navigation Items */}
               <div className="space-y-1">
                 {group.items.map((item) => {
+                  const [itemPath, itemQuery] = item.to.split('?');
+                  const currentSearch = typeof window !== 'undefined' ? window.location.search : '';
+                  const currentTab = new URLSearchParams(currentSearch).get('tab');
+                  const itemTab = itemQuery ? new URLSearchParams(itemQuery).get('tab') : null;
                   const isActive =
-                    item.to === '/' ? pathname === '/' : pathname.startsWith(item.to);
+                    itemPath === '/'
+                      ? pathname === '/'
+                      : itemTab
+                        ? pathname === itemPath && currentTab === itemTab
+                        : itemPath === '/library'
+                          ? pathname === '/library' && (!currentTab || currentTab === 'all')
+                          : pathname.startsWith(itemPath);
 
                   return (
                     <div key={item.id} className="relative group">
@@ -296,60 +346,56 @@ export default function HierarchicalSidebar({
                         <div className="flex items-center justify-center py-0.5">
                           <Link
                             href={item.to}
+                            prefetch={false}
                             target={item.targetBlank || item.id === 'web-reader' ? '_blank' : undefined}
                             rel={item.targetBlank || item.id === 'web-reader' ? 'noopener noreferrer' : undefined}
                             onClick={closeMobile}
-                            className={`flex items-center justify-center w-9 h-9 rounded-xl transition-colors duration-150 relative shrink-0 ${
-                              isActive
-                                ? 'bg-white text-[var(--theme-primary,#003b2b)] shadow-sm font-bold border border-white/40'
-                                : 'text-white/80 hover:bg-white/15 hover:text-white border border-transparent'
-                            }`}
+                            className={`flex items-center justify-center w-10 h-10 rounded-xl transition-all duration-200 relative shrink-0 active:scale-95 ${isActive
+                              ? 'bg-white text-[var(--theme-primary,#003b2b)] shadow-sm font-bold border border-white/40'
+                              : 'text-white/80 hover:bg-white/15 hover:text-white border border-transparent'
+                              }`}
                           >
-                            <span className="material-symbols-outlined text-[19px] shrink-0">{item.icon}</span>
+                            <span className="material-symbols-outlined text-[20px] shrink-0">{item.icon}</span>
                             {item.badge && (
-                              <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-rose-400" />
+                              <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-rose-400 ring-2 ring-[var(--theme-header-top,#003b2b)]" />
                             )}
                           </Link>
 
                           {/* Floating Tooltip */}
-                          <div className="opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto transition-opacity duration-150 absolute left-full ml-2 px-2.5 py-1 bg-slate-900 text-white text-[11px] font-bold rounded-lg shadow-xl whitespace-nowrap z-50">
+                          <div className="opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto transition-opacity duration-150 absolute left-full ml-3 px-2.5 py-1.5 bg-slate-900 text-white text-[11px] font-bold rounded-xl shadow-xl whitespace-nowrap z-50">
                             {item.title}
                           </div>
                         </div>
                       ) : (
-                        /* Expanded Clean Item View (Both on expanded desktop AND full mobile drawer!) */
+                        /* Expanded Clean Item View */
                         <Link
                           href={item.to}
+                          prefetch={false}
                           target={item.targetBlank || item.id === 'web-reader' ? '_blank' : undefined}
                           rel={item.targetBlank || item.id === 'web-reader' ? 'noopener noreferrer' : undefined}
                           onClick={closeMobile}
-                          className={`flex items-center justify-between gap-2 px-2.5 h-9 rounded-xl text-[12.5px] transition-colors duration-150 shrink-0 ${
-                            isActive
-                              ? 'bg-white text-[var(--theme-primary,#003b2b)] font-bold shadow-sm border border-white/40'
-                              : 'text-white/85 font-medium hover:bg-white/15 hover:text-white border border-transparent'
-                          }`}
+                          className={`flex items-center justify-between gap-2 px-3 h-10 rounded-xl text-[12.5px] transition-all duration-200 shrink-0 ${isActive
+                            ? 'bg-white text-[var(--theme-primary,#003b2b)] font-bold shadow-sm border border-white/40'
+                            : 'text-white/85 font-medium hover:bg-white/15 hover:text-white border border-transparent'
+                            }`}
                           title={item.title}
                         >
                           <div className="flex items-center gap-2.5 min-w-0 flex-1">
                             <span
-                              className={`material-symbols-outlined text-[18px] shrink-0 transition-colors ${
-                                isActive
-                                  ? 'text-[var(--theme-primary,#003b2b)] font-bold'
-                                  : 'text-white/75 group-hover:text-white'
-                              }`}
+                              className={`material-symbols-outlined text-[19px] shrink-0 transition-colors ${isActive
+                                ? 'text-[var(--theme-primary,#003b2b)] font-bold'
+                                : 'text-white/75 group-hover:text-white'
+                                }`}
                             >
                               {item.icon}
                             </span>
-                            <span className="truncate leading-none min-w-0">{item.title}</span>
+                            <span className="truncate leading-none min-w-0 animate-in fade-in-0 duration-200">{item.title}</span>
                           </div>
 
                           {item.badge && (
                             <span
-                              className={`text-[9px] px-1.5 py-0.5 rounded-full font-bold shrink-0 whitespace-nowrap leading-none ${
-                                isActive
-                                  ? 'bg-[#006953] text-white'
-                                  : 'bg-white/20 text-white'
-                              }`}
+                              className={`text-[9px] px-1.5 py-0.5 rounded-full font-bold shrink-0 whitespace-nowrap leading-none ${item.badgeColor || (isActive ? 'bg-[#006953] text-white' : 'bg-white/20 text-white')
+                                }`}
                             >
                               {item.badge}
                             </span>
@@ -387,6 +433,8 @@ export default function HierarchicalSidebar({
                   <span className="material-symbols-outlined text-[18px]">manage_accounts</span>
                 </Link>
               </div>
+            ) : isLoading ? (
+              <div className="h-10 bg-white/10 animate-pulse rounded-lg" />
             ) : (
               <div className="flex items-center gap-2">
                 <Link

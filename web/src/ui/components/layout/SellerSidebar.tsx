@@ -37,9 +37,9 @@ interface MenuGroup {
   items: MenuItem[];
 }
 
-export default function SellerSidebar({ isCollapsed, toggleSidebar, isMobile, onClose }: SellerSidebarProps) {
+export default function SellerSidebar({ isCollapsed, toggleSidebar: _toggleSidebar, isMobile, onClose }: SellerSidebarProps) {
   const pathname = usePathname() || '';
-  const { user, activeBusinessId, setActiveBusinessId } = useAuth();
+  const { user, activeBusinessId, setActiveBusinessId, logout } = useAuth();
   const [unreadAdminNotifs, setUnreadAdminNotifs] = useState(0);
   const [, setFeatureVersion] = useState(0);
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
@@ -170,7 +170,17 @@ export default function SellerSidebar({ isCollapsed, toggleSidebar, isMobile, on
         fetchBadges();
       }
       if (eventType === 'CHAT_MESSAGE_RECEIVED' || eventType === 'CHAT_UNREAD_COUNT_CHANGED') {
-        fetchBadges();
+        const bizId = user?.business?.id || activeBusinessId;
+        if (bizId) {
+          chatService.listConversations(bizId)
+            .then((convRes) => {
+              if (!cancelled && convRes.success && Array.isArray(convRes.data)) {
+                const unreadChat = convRes.data.reduce((sum: number, c: any) => sum + (c.unreadCount || 0), 0);
+                setBadges((prev) => (prev.unreadChat === unreadChat ? prev : { ...prev, unreadChat }));
+              }
+            })
+            .catch(() => {});
+        }
       }
     });
 
@@ -178,7 +188,7 @@ export default function SellerSidebar({ isCollapsed, toggleSidebar, isMobile, on
       if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
         fetchBadges();
       }
-    }, 4000);
+    }, 30000);
 
     return () => {
       cancelled = true;
@@ -214,7 +224,7 @@ export default function SellerSidebar({ isCollapsed, toggleSidebar, isMobile, on
           badgeColor: 'bg-rose-500',
         },
         { 
-          to: `/shop/${user?.business?.slug || user?.business?.id || activeBusinessId || 'alpha-books'}`, 
+          to: `/shop/${user?.business?.slug || (user?.business as any)?.stores?.[0]?.slug || user?.business?.id || activeBusinessId || ''}`, 
           icon: 'storefront', 
           label: 'Xem Gian Hàng', 
           permission: PERMISSIONS.STORE_VIEW,
@@ -596,6 +606,7 @@ export default function SellerSidebar({ isCollapsed, toggleSidebar, isMobile, on
                       <div className="flex items-center justify-center py-0.5">
                         <Link
                           href={item.to}
+                          prefetch={false}
                           target={item.targetBlank ? '_blank' : undefined}
                           rel={item.targetBlank ? 'noopener noreferrer' : undefined}
                           className={`flex items-center justify-center w-10 h-10 rounded-xl transition-all duration-150 relative shrink-0 active:scale-95 ${
@@ -624,6 +635,7 @@ export default function SellerSidebar({ isCollapsed, toggleSidebar, isMobile, on
                       /* Expanded View */
                       <Link
                         href={item.to}
+                        prefetch={false}
                         target={item.targetBlank ? '_blank' : undefined}
                         rel={item.targetBlank ? 'noopener noreferrer' : undefined}
                         onClick={isMobile ? onClose : undefined}
@@ -662,24 +674,30 @@ export default function SellerSidebar({ isCollapsed, toggleSidebar, isMobile, on
   </div>
 
       {/* Sidebar Bottom Controls */}
-      <div className="p-2.5 border-t border-[#00875A]/15 bg-slate-50/70 flex flex-col gap-1 shrink-0 -mx-3 -mb-3 mt-auto">
-        {!isMobile && (
-          <button
-            type="button"
-            onClick={toggleSidebar}
-            className={`w-full flex items-center rounded-xl text-xs font-semibold text-slate-600 hover:text-[#00875A] hover:bg-[#00875A]/10 transition-all cursor-pointer ${
-              isCollapsed ? 'justify-center p-2' : 'justify-between px-3 py-2'
-            }`}
-            title={isCollapsed ? "Mở rộng thanh bên" : "Thu gọn thanh bên"}
-          >
-            <div className="flex items-center gap-2">
-              <span className="material-symbols-outlined text-[18px]">
-                {isCollapsed ? 'last_page' : 'first_page'}
-              </span>
-              {!isCollapsed && <span className="text-[12px]">Thu gọn thanh bên</span>}
-            </div>
-          </button>
-        )}
+      <div className="p-2.5 border-t border-[#00875A]/15 bg-slate-50/70 flex flex-col gap-1 shrink-0 -mx-2.5 -mb-2.5 mt-auto">
+        <Link
+          href="/"
+          target="_blank"
+          rel="noopener noreferrer"
+          className={`w-full flex items-center rounded-xl text-xs font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-200/60 transition-colors ${
+            isCollapsed ? 'justify-center p-2' : 'gap-2.5 px-3 py-2'
+          }`}
+          title="Mở trang chủ Sàn HuKi trong tab mới"
+        >
+          <span className="material-symbols-outlined text-[18px] text-slate-500 shrink-0">storefront</span>
+          {!isCollapsed && <span>Xem Sàn</span>}
+        </Link>
+        <button
+          type="button"
+          onClick={() => logout()}
+          className={`w-full flex items-center rounded-xl text-xs font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-200/60 transition-colors cursor-pointer ${
+            isCollapsed ? 'justify-center p-2' : 'gap-2.5 px-3 py-2'
+          }`}
+          title="Đăng xuất khỏi Kênh Người Bán"
+        >
+          <span className="material-symbols-outlined text-[18px] text-slate-500 shrink-0">logout</span>
+          {!isCollapsed && <span>Đăng xuất</span>}
+        </button>
       </div>
     </aside>
   );

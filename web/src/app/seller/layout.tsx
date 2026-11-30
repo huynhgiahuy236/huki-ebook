@@ -5,6 +5,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import SellerLayout from '@/ui/components/layout/SellerLayout';
 import SellerPortalLayout from '@/ui/components/layout/SellerPortalLayout';
 import { useAuth } from '@/ui/context/AuthContext';
+import { HukiLogo } from '@/components/brand/HukiLogo';
 
 function SellerRouteLayoutContent({ children }: { children: React.ReactNode }) {
   const pathname = usePathname() || '';
@@ -36,23 +37,33 @@ function SellerRouteLayoutContent({ children }: { children: React.ReactNode }) {
 
     // 1. Nếu chưa đăng nhập: Ngoại trừ trang /seller giới thiệu, các trang khác cần đăng nhập
     if (!isLoggedIn) {
-      if (pathname !== '/seller') {
+      if (pathname !== '/seller' && !pathname.startsWith('/auth')) {
+        const loopGuard = typeof window !== 'undefined' ? sessionStorage.getItem('huki_seller_auth_guard') : null;
+        if (loopGuard && Date.now() - Number(loopGuard) < 2000) {
+          return;
+        }
+        if (typeof window !== 'undefined') {
+          sessionStorage.setItem('huki_seller_auth_guard', String(Date.now()));
+        }
         router.replace(`/auth/login?redirect=${encodeURIComponent(pathname)}`);
       }
       return;
     }
-
     const bizStatus = user?.business?.status;
     const isApprovedSeller = user?.role === 'BUSINESS' || Boolean(user?.hasApprovedBusiness) || bizStatus === 'APPROVED';
 
-    // Kiểm tra seller đã hoàn tất bước ngân hàng & thiết lập gian hàng chưa
+    // Kiểm tra seller đã hoàn tất bước ngân hàng & thiết lập gian hàng chưa (BUG-02-013)
     const isSetupCompleted = Boolean(
-      (typeof window !== 'undefined' && user?.business?.id && localStorage.getItem(`huki_store_setup_completed_`) === 'true') ||
-      (user?.business?.bankAccountNumber && user?.business?.bankName)
+      (user?.business as any)?.isSetupCompleted ||
+      ((user?.business as any)?.stores && (user?.business as any).stores.length > 0) ||
+      (user?.business?.bankAccountNumber && user?.business?.bankName) ||
+      (typeof window !== 'undefined' && (
+        (user?.business?.id && localStorage.getItem(`huki_store_setup_completed_${user.business.id}`) === 'true') ||
+        localStorage.getItem('huki_store_setup_completed_') === 'true'
+      ))
     );
 
-    // THỨ TỰ BẮT BUỘC: 1. Regis -> 2. Pending -> 3. Ngân Hàng (Setup) -> 4. Seller Dashboard
-
+    // THỨ TỰ: 1. Regis -> 2. Pending -> 3. Seller Dashboard
     // 1. CHƯA ĐĂNG KÝ HỒ SƠ:
     if (!isApprovedSeller && !user?.business && user?.role !== 'PLATFORM_ADMIN') {
       if (pathname !== '/seller' && !pathname.startsWith('/seller/register')) {
@@ -69,19 +80,10 @@ function SellerRouteLayoutContent({ children }: { children: React.ReactNode }) {
       }
     }
 
-    // 3. ĐÃ ĐƯỢC DUYỆT (APPROVED), NHƯNG CHƯA HOÀN TẤT THIẾT LẬP NGÂN HÀNG & GIAN HÀNG:
-    // Bắt buộc phải qua step ngân hàng (/seller/stores/setup), không được nhảy cóc vào dashboard
-    if (isApprovedSeller && !isSetupCompleted) {
-      if (pathname !== '/seller' && !pathname.startsWith('/seller/stores/setup')) {
-        router.replace('/seller/stores/setup');
-        return;
-      }
-    }
-
-    // 4. ĐÃ DUYỆT VÀ ĐÃ HOÀN TẤT NGÂN HÀNG (SELLER CHÍNH THỨC):
-    // Không cho quay lại các step trước (register, pending) -> về dashboard
-    if (isApprovedSeller && isSetupCompleted) {
-      if (pathname.startsWith('/seller/register') || pathname.startsWith('/seller/pending')) {
+    // 3. ĐÃ ĐƯỢC DUYỆT (APPROVED):
+    // Cho phép truy cập Seller Dashboard bình thường (Shopee/Lazada standard)
+    if (isApprovedSeller) {
+      if (pathname === '/seller' || pathname.startsWith('/seller/register') || pathname.startsWith('/seller/pending')) {
         router.replace('/seller/dashboard');
         return;
       }
@@ -95,7 +97,7 @@ function SellerRouteLayoutContent({ children }: { children: React.ReactNode }) {
           <span className="material-symbols-outlined text-[36px] text-amber-300 animate-pulse">admin_panel_settings</span>
         </div>
         <div className="flex items-center gap-2 mb-2">
-          <span className="font-editorial text-xl font-black tracking-tight text-white">HUKI EBOOK</span>
+          <HukiLogo variant="mint" className="h-6 w-auto" />
           <span className="bg-amber-400 text-zinc-950 text-[9px] font-black uppercase px-2 py-0.5 rounded-full tracking-wider font-sans">
             SUPER ADMIN
           </span>

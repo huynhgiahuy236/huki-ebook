@@ -5,6 +5,7 @@ import { reviewApi, ReviewItemData } from '@/ui/api/reviewApi';
 import { orderApi } from '@/ui/api/orderApi';
 import { useToast } from '@/ui/context/ToastContext';
 import { useAuth } from '@/ui/context/AuthContext';
+import { realtimeSyncBus } from '@/ui/services/realtimeSyncBus';
 
 export interface ReviewFormModalProps {
   isOpen: boolean;
@@ -27,6 +28,7 @@ export default function ReviewFormModal({
   onClose,
   onSuccess,
   bookId,
+  bookTitle,
   defaultFormat = 'PHYSICAL',
   orderId,
   initialReview,
@@ -82,22 +84,43 @@ export default function ReviewFormModal({
         continue;
       }
 
-      if (orderId) {
-        try {
-          const res = await orderApi.uploadDisputeEvidence(orderId, file);
-          if (res?.success && res.data?.url) {
-            uploadedUrls.push(res.data.url);
-            continue;
-          }
-        } catch { /* ignore */ }
+      let uploadedUrl: string | null = null;
+      try {
+        uploadedUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => {
+            const img = new Image();
+            img.onload = () => {
+              const maxDim = 800;
+              let { width, height } = img;
+              if (width > maxDim || height > maxDim) {
+                if (width > height) {
+                  height = Math.round((height * maxDim) / width);
+                  width = maxDim;
+                } else {
+                  width = Math.round((width * maxDim) / height);
+                  height = maxDim;
+                }
+              }
+              const canvas = document.createElement('canvas');
+              canvas.width = width;
+              canvas.height = height;
+              const ctx = canvas.getContext('2d');
+              ctx?.drawImage(img, 0, 0, width, height);
+              resolve(canvas.toDataURL('image/jpeg', 0.72));
+            };
+            img.onerror = () => resolve(String(reader.result || ''));
+            img.src = String(reader.result || '');
+          };
+          reader.onerror = () => reject(new Error('Failed to read image'));
+          reader.readAsDataURL(file);
+        });
+      } catch {
+        showToast(`Không thể đọc tệp ảnh ${file.name}.`, 'error');
       }
-
-      const url = await new Promise<string>((resolve) => {
-        const reader = new FileReader();
-        reader.onload = (ev) => resolve(ev.target?.result as string);
-        reader.readAsDataURL(file);
-      });
-      uploadedUrls.push(url);
+      if (uploadedUrl) {
+        uploadedUrls.push(uploadedUrl);
+      }
     }
 
     setImages((prev) => [...prev, ...uploadedUrls].slice(0, 5));
@@ -138,6 +161,23 @@ export default function ReviewFormModal({
 
         if (res?.success) {
           showToast('Đã cập nhật đánh giá thành công!', 'success');
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('huki_review_created', { detail: { bookId } }));
+            localStorage.setItem('huki_review_sync', String(Date.now()));
+          }
+          realtimeSyncBus.publish(
+            'BOOK_REVIEWED',
+            {
+              bookId,
+              bookTitle,
+              rating,
+              content: content.trim(),
+              reviewerName: user?.fullName || user?.name || user?.email || 'Độc giả',
+              timestamp: new Date().toISOString(),
+              action: 'UPDATE',
+            },
+            { roles: ['ADMIN', 'SELLER', 'ALL'] }
+          );
           onSuccess?.();
           onClose();
         } else if (res?.error?.statusCode === 401) {
@@ -157,6 +197,23 @@ export default function ReviewFormModal({
 
         if (res?.success) {
           showToast('Đã gửi đánh giá thành công! Đánh giá đã được lưu vào hệ thống.', 'success');
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('huki_review_created', { detail: { bookId } }));
+            localStorage.setItem('huki_review_sync', String(Date.now()));
+          }
+          realtimeSyncBus.publish(
+            'BOOK_REVIEWED',
+            {
+              bookId,
+              bookTitle,
+              rating,
+              content: content.trim(),
+              reviewerName: user?.fullName || user?.name || user?.email || 'Độc giả',
+              timestamp: new Date().toISOString(),
+              action: 'CREATE',
+            },
+            { roles: ['ADMIN', 'SELLER', 'ALL'] }
+          );
           onSuccess?.();
           onClose();
         } else if (res?.error?.code === 'REVIEW_ALREADY_EXISTS') {

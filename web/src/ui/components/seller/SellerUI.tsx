@@ -63,6 +63,8 @@ const statusToVariantMap: Record<string, SellerStatusVariant> = {
   // Thành công / Hoàn tất
   APPROVED: 'success',
   ACTIVE: 'success',
+  PUBLISHED: 'success',
+  HIDDEN: 'neutral',
   COMPLETED: 'success',
   DELIVERED: 'success',
   PAID: 'success',
@@ -98,11 +100,18 @@ const statusToVariantMap: Record<string, SellerStatusVariant> = {
   INFO: 'info',
   RETURN_REQUESTED: 'info',
   EXCHANGED: 'info',
+  FORWARDED_TO_SELLER: 'warning',
+  SELLER_ACCEPTED: 'info',
+  SELLER_DISPUTED: 'danger',
+  RETURNED_TO_STORE: 'purple',
+  REPLACED: 'success',
 };
 
 const statusLabels: Record<string, string> = {
   APPROVED: 'Đã Duyệt',
   ACTIVE: 'Đang Bán',
+  PUBLISHED: 'Đang Bán',
+  HIDDEN: 'Đang Ẩn',
   COMPLETED: 'Hoàn Tất',
   DELIVERED: 'Đã Giao Hàng',
   PAID: 'Đã Thanh Toán',
@@ -135,6 +144,11 @@ const statusLabels: Record<string, string> = {
   DRAFT: 'Bản Nháp',
   RETURN_REQUESTED: 'Yêu Cầu Đổi Trả',
   EXCHANGED: 'Đã Đổi Mới',
+  FORWARDED_TO_SELLER: 'Cần Shop Xử Lý',
+  SELLER_ACCEPTED: 'Shop Đã Đồng Ý',
+  SELLER_DISPUTED: 'Shop Khiếu Nại',
+  RETURNED_TO_STORE: 'Sách Đã Về Kho (Chờ Shop Nhận)',
+  REPLACED: 'Đã Đổi Sách Mới',
 };
 
 export function SellerStatusBadge({
@@ -302,7 +316,7 @@ export function SellerPagination({
           }`}
         >
           <span className="material-symbols-outlined text-[15px]">chevron_left</span>
-          <span>Trang trước</span>
+          <span className="hidden sm:inline whitespace-nowrap">Trang trước</span>
         </button>
 
         {/* Danh sách các trang */}
@@ -345,7 +359,7 @@ export function SellerPagination({
               : 'border-slate-200 text-slate-700 hover:bg-slate-100 hover:text-slate-900 cursor-pointer bg-white shadow-2xs active:scale-95'
           }`}
         >
-          <span>Trang sau</span>
+          <span className="hidden sm:inline whitespace-nowrap">Trang sau</span>
           <span className="material-symbols-outlined text-[15px]">chevron_right</span>
         </button>
       </div>

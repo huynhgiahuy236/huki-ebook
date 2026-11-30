@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { orderApi, BuyerOrder } from '@/ui/api/orderApi';
@@ -8,6 +8,7 @@ import { paymentApi, PaymentView } from '@/ui/api/paymentApi';
 import { useToast } from '@/ui/context/ToastContext';
 import { useAuth } from '@/ui/context/AuthContext';
 import { realtimeSyncBus } from '@/ui/services/realtimeSyncBus';
+import CountdownConfirmModal from '@/ui/components/common/CountdownConfirmModal';
 
 export default function PayOSPaymentPage() {
   const params = useParams();
@@ -18,6 +19,7 @@ export default function PayOSPaymentPage() {
 
   const [order, setOrder] = useState<BuyerOrder | null>(null);
   const [paymentData, setPaymentData] = useState<any>(null);
+  const [showCancelConfirm, setShowCancelConfirm] = useState(false);
   const [isLoadingOrder, setIsLoadingOrder] = useState(true);
   const [isSimulating, setIsSimulating] = useState(false);
   const [isCancelling, setIsCancelling] = useState(false);
@@ -33,6 +35,15 @@ export default function PayOSPaymentPage() {
       if (orderRes.success && orderRes.data) {
         const orderData = orderRes.data;
         setOrder(orderData);
+
+        // If already cancelled, do NOT allow payment or render QR
+        if (orderData.status === 'CANCELLED' || orderData.paymentStatus === 'CANCELLED') {
+          showToast(
+            (orderData as any).cancelReason || 'Đơn hàng này đã bị hủy, không thể thanh toán.',
+            'error'
+          );
+          return;
+        }
 
         // If already paid or completed, redirect to success page
         if (
@@ -56,6 +67,14 @@ export default function PayOSPaymentPage() {
           if (initRes.success && initRes.data) {
             setPaymentData(initRes.data);
           } else {
+            const errCode = (initRes as any)?.error?.code;
+            const errMsg = (initRes as any)?.error?.message;
+            if (errCode === 'BOOK_SUSPENDED' || errCode === 'ORDER_CANNOT_CANCEL') {
+              const refreshed = await orderApi.getBuyerOrderDetail(orderId).catch(() => null);
+              if (refreshed?.success && refreshed.data) setOrder(refreshed.data);
+              showToast(errMsg || 'Đơn hàng đã tự động hủy do tác phẩm tạm khóa lưu hành.', 'error');
+              return;
+            }
             // Check status directly
             const statusRes = await paymentApi.getOrderPayment(orderId);
             if (statusRes.success && statusRes.data?.payments?.[0]) {
@@ -144,18 +163,73 @@ export default function PayOSPaymentPage() {
     }
   };
 
-  // 3. Realtime listener & Auto-poll status
+  // 3. Navigation Guard & Single Toast Redirect
+  const isNavigatingRef = useRef(false);
+
+  const navigateToSuccess = useCallback(
+    (targetCode?: string, customToastMsg?: string) => {
+      if (isNavigatingRef.current) return;
+      isNavigatingRef.current = true;
+      const code = targetCode || order?.code || '';
+      showToast(customToastMsg || 'Thanh toán thành công! Đang chuyển hướng...', 'success');
+      setTimeout(() => {
+        window.location.href = `/order-success?orderId=${order?.id || orderId}&code=${encodeURIComponent(code)}&paymentMethod=ONLINE_PAYMENT`;
+      }, 350);
+    },
+    [order?.code, order?.id, orderId, showToast]
+  );
+
+  // 4. Realtime listener & Auto-poll status
   useEffect(() => {
     if (!orderId || !order) return;
 
     // Realtime bus listener (triggers in <50ms without waiting for 4-sec poll)
-    const unsubscribe = realtimeSyncBus.subscribe((msg) => {
+    const unsubscribe = realtimeSyncBus.subscribe(async (msg) => {
       if (
         msg.type === 'ORDER_PAYMENT_SUCCEEDED' &&
         (msg.payload as any)?.orderId === orderId
       ) {
-        showToast('Thanh toán PayOS thành công! Đang chuyển hướng...', 'success');
-        window.location.href = `/order-success?orderId=${order?.id || orderId}&code=${encodeURIComponent(order?.code || '')}&paymentMethod=ONLINE_PAYMENT`;
+        navigateToSuccess((msg.payload as any)?.orderCode);
+      }
+      if (msg.type === 'BOOK_MODERATED' && (msg.payload as any)?.action === 'BLOCK') {
+        const blockedBookId = String((msg.payload as any)?.bookId || '');
+        const containsBlockedBook =
+          blockedBookId &&
+          ((order as any)?.sellerOrders?.some((so: any) =>
+            so.items?.some((it: any) => String(it.bookId || it.book?.id) === blockedBookId)
+          ) ||
+            (order as any)?.items?.some((it: any) => String(it.bookId || it.book?.id) === blockedBookId));
+
+        try {
+          const refreshed = await orderApi.getBuyerOrderDetail(orderId);
+          if (refreshed.success && refreshed.data) {
+            if (refreshed.data.status === 'CANCELLED' || refreshed.data.paymentStatus === 'CANCELLED') {
+              setOrder(refreshed.data);
+              clearInterval(pollInterval);
+              showToast(
+                (refreshed.data as any).cancelReason ||
+                  'Đơn hàng đã tự động hủy do tác phẩm vừa bị tạm khóa lưu hành.',
+                'error'
+              );
+              return;
+            }
+          }
+        } catch {}
+
+        if (containsBlockedBook) {
+          setOrder((prev: any) =>
+            prev
+              ? {
+                  ...prev,
+                  status: 'CANCELLED',
+                  paymentStatus: 'CANCELLED',
+                  cancelReason: 'Tác phẩm trong đơn hàng vừa bị Ban Quản Trị tạm khóa lưu hành.',
+                }
+              : prev
+          );
+          clearInterval(pollInterval);
+          showToast('Đơn hàng đã tự động hủy do tác phẩm vừa bị tạm khóa lưu hành.', 'error');
+        }
       }
     });
 
@@ -163,6 +237,16 @@ export default function PayOSPaymentPage() {
       try {
         const res = await paymentApi.getOrderPayment(orderId);
         if (res.success && res.data) {
+          if (res.data.paymentStatus === 'CANCELLED') {
+            const refreshed = await orderApi.getBuyerOrderDetail(orderId).catch(() => null);
+            if (refreshed?.success && refreshed.data) {
+              setOrder(refreshed.data);
+            } else {
+              setOrder((prev: any) => (prev ? { ...prev, status: 'CANCELLED', paymentStatus: 'CANCELLED' } : prev));
+            }
+            clearInterval(pollInterval);
+            return;
+          }
           const isPaid =
             res.data.paymentStatus === 'SUCCEEDED' ||
             res.data.paymentStatus === 'PAID' ||
@@ -176,10 +260,7 @@ export default function PayOSPaymentPage() {
               sellerOrders: order?.sellerOrders,
             });
             broadcastInventoryStatus('COMMITTED');
-            showToast('Thanh toán thành công! Đang chuyển hướng...', 'success');
-            setTimeout(() => {
-              window.location.href = `/order-success?orderId=${order?.id || orderId}&code=${encodeURIComponent(order?.code || res.data?.orderCode || '')}&paymentMethod=ONLINE_PAYMENT`;
-            }, 350);
+            navigateToSuccess(order?.code || res.data?.orderCode);
           }
         }
       } catch {
@@ -191,9 +272,9 @@ export default function PayOSPaymentPage() {
       unsubscribe();
       clearInterval(pollInterval);
     };
-  }, [orderId, order, router, showToast]);
+  }, [orderId, order, navigateToSuccess]);
 
-  // 4. Copy to clipboard helper
+  // 5. Copy to clipboard helper
   const handleCopy = (text: string, fieldName: string) => {
     if (typeof navigator !== 'undefined' && navigator.clipboard) {
       navigator.clipboard.writeText(text);
@@ -203,7 +284,7 @@ export default function PayOSPaymentPage() {
     }
   };
 
-  // 5. Action 1: Simulate Payment Success (Fast flow & Escrow test)
+  // 6. Action 1: Simulate Payment Success (Fast flow & Escrow test)
   const handleSimulateSuccess = async () => {
     if (!orderId) return;
     setIsSimulating(true);
@@ -211,8 +292,6 @@ export default function PayOSPaymentPage() {
       const res = await paymentApi.simulateSuccess(orderId);
       if (res.success) {
         const targetCode = order?.code || (res.data as any)?.orderCode || '';
-        const targetUrl = `/order-success?orderId=${orderId}&code=${encodeURIComponent(targetCode)}&paymentMethod=ONLINE_PAYMENT`;
-
         realtimeSyncBus.publish('ORDER_PAYMENT_SUCCEEDED', {
           orderId,
           orderCode: targetCode,
@@ -220,12 +299,7 @@ export default function PayOSPaymentPage() {
           sellerOrders: order?.sellerOrders,
         });
         broadcastInventoryStatus('COMMITTED');
-        showToast('Xác nhận thanh toán thành công! Dòng tiền đã được ghi nhận.', 'success');
-        
-        // Guaranteed navigation after bus broadcast
-        setTimeout(() => {
-          window.location.href = targetUrl;
-        }, 350);
+        navigateToSuccess(targetCode, 'Xác nhận thanh toán thành công! Dòng tiền đã được ghi nhận.');
       } else {
         showToast(res.error?.message || 'Không thể mô phỏng thanh toán.', 'error');
         setIsSimulating(false);
@@ -238,12 +312,14 @@ export default function PayOSPaymentPage() {
   };
 
   // 6. Action 2: Cancel Payment & Cancel Order cleanly (Prevents clutter on Seller dashboard)
-  const handleCancelPayment = async () => {
+  const handleCancelPayment = () => {
     if (!orderId || !order) return;
-    const confirmed = window.confirm(
-      'Bạn có chắc chắn muốn hủy thanh toán và hủy đơn hàng này không?\nĐơn hàng sẽ được hủy để giải phóng sản phẩm trong kho.'
-    );
-    if (!confirmed) return;
+    setShowCancelConfirm(true);
+  };
+
+  const executeCancelPayment = async () => {
+    if (!orderId || !order) return;
+    setShowCancelConfirm(false);
 
     setIsCancelling(true);
     try {
@@ -282,37 +358,61 @@ export default function PayOSPaymentPage() {
     return null;
   }
 
+  if (order.status === 'CANCELLED' || order.paymentStatus === 'CANCELLED') {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
+        <div className="max-w-md w-full bg-white rounded-3xl border border-rose-200 shadow-xl p-6 sm:p-8 text-center space-y-4">
+          <div className="w-16 h-16 rounded-2xl bg-rose-50 text-rose-600 border border-rose-200 flex items-center justify-center mx-auto">
+            <span className="material-symbols-outlined text-4xl">cancel</span>
+          </div>
+          <h1 className="text-lg font-black text-slate-900">Đơn Hàng Đã Bị Hủy — Giao Dịch Đã Đóng</h1>
+          <p className="text-xs text-rose-800 bg-rose-50 border border-rose-100 rounded-xl p-3 leading-relaxed">
+            {(order as any).cancelReason ||
+              'Đơn hàng đã tự động hủy do tác phẩm trong đơn bị Ban Quản Trị tạm khóa lưu hành hoặc giao dịch đã hết hạn.'}
+          </p>
+          <p className="text-xs text-slate-500">
+            Mã QR thanh toán đã bị vô hiệu hóa để bảo vệ quyền lợi người mua. Vui lòng không chuyển khoản cho đơn hàng này.
+          </p>
+          <div className="flex items-center justify-center gap-2.5 pt-2">
+            <button
+              type="button"
+              onClick={() => router.push(`/orders/${order.id}`)}
+              className="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold cursor-pointer transition-colors"
+            >
+              Xem chi tiết đơn hủy
+            </button>
+            <button
+              type="button"
+              onClick={() => router.push('/cart')}
+              className="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer transition-colors"
+            >
+              Quay lại giỏ hàng
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   const grandTotal = Number(order.grandTotal) || 0;
   const transferContent = order.code || `HUKI-${order.id.slice(0, 8).toUpperCase()}`;
   const bankName = paymentData?.accountName ? 'Ngân Hàng MB Bank' : 'Cổng Thanh Toán PayOS (VietQR)';
   const accountNumber = paymentData?.accountNumber || '0372212378';
   const accountHolder = paymentData?.accountName || 'CÔNG TY CỔ PHẦN PHÁT HÀNH SÁCH HUKI';
 
-  // Build VietQR image URL
+  // Build VietQR image URL (handles both direct image URL and raw EMVCo VietQR string)
+  const rawQr = paymentData?.qrCode;
   const qrCodeUrl =
-    paymentData?.qrCode ||
-    `https://api.qrserver.com/v1/create-qr-code/?size=320x320&data=https://payos.vn/web/qr?orderCode=${encodeURIComponent(
-      order.code
-    )}&amount=${grandTotal}&desc=${encodeURIComponent(transferContent)}`;
+    rawQr && (rawQr.startsWith('http://') || rawQr.startsWith('https://') || rawQr.startsWith('data:image/'))
+      ? rawQr
+      : rawQr
+      ? `https://api.qrserver.com/v1/create-qr-code/?size=320x320&data=${encodeURIComponent(rawQr)}`
+      : `https://api.qrserver.com/v1/create-qr-code/?size=320x320&data=https://payos.vn/web/qr?orderCode=${encodeURIComponent(
+          order.code
+        )}&amount=${grandTotal}&desc=${encodeURIComponent(transferContent)}`;
 
   return (
     <div className="min-h-screen bg-gradient-to-b from-slate-50 to-slate-100/60 pb-16">
-      {/* Header */}
-      <header className="bg-white border-b border-slate-200 sticky top-0 z-30 shadow-2xs">
-        <div className="max-w-6xl mx-auto px-4 h-16 flex items-center justify-between">
-          <Link href="/" className="flex items-center gap-2">
-            <span className="font-editorial text-2xl font-bold text-[#00875A] tracking-tight">HUKI</span>
-            <span className="text-xs px-2 py-0.5 rounded-md bg-emerald-50 text-[#00875A] font-bold border border-emerald-200/60">
-              Cổng Thanh Toán PayOS
-            </span>
-          </Link>
-
-          <div className="flex items-center gap-2 text-xs text-slate-500">
-            <span className="material-symbols-outlined text-emerald-600 text-sm">lock</span>
-            <span className="font-medium hidden sm:inline">Mã hóa kết nối SSL 256-bit an toàn</span>
-          </div>
-        </div>
-      </header>
 
       {/* Stepper progress */}
       <div className="max-w-4xl mx-auto px-4 pt-6 pb-4">
@@ -462,26 +562,36 @@ export default function PayOSPaymentPage() {
 
               {/* Order Items Preview */}
               <div className="space-y-2.5 max-h-56 overflow-y-auto custom-scrollbar pr-1">
-                {order.sellerOrders?.flatMap((so) => so.items || []).map((item, idx) => (
-                  <div key={item.id || idx} className="flex items-center gap-3 text-xs py-1.5 border-b border-slate-100 last:border-0">
-                    <div className="w-10 h-13 rounded bg-slate-100 border border-slate-200 overflow-hidden shrink-0 flex items-center justify-center text-slate-400">
-                      {item.coverUrl || item.coverImage ? (
-                        <img src={item.coverUrl || item.coverImage} alt={item.title} className="w-full h-full object-cover" />
-                      ) : (
-                        <span className="material-symbols-outlined text-sm">menu_book</span>
-                      )}
+                {(order.sellerOrders?.flatMap((so) => so.items || []) || order.items || []).map((item, idx) => {
+                  const displayTitle = item.bookTitle || item.title || 'Sách HUKI';
+                  const coverSrc = item.bookCoverUrl || item.coverUrl || item.coverImage;
+                  const unitPrice = Number(item.unitPrice ?? item.price ?? 0);
+                  const qty = Number(item.quantity || 1);
+                  const lineTotal =
+                    item.subtotal !== undefined && item.subtotal !== null
+                      ? Number(item.subtotal)
+                      : unitPrice * qty;
+                  return (
+                    <div key={item.id || idx} className="flex items-center gap-3 text-xs py-1.5 border-b border-slate-100 last:border-0">
+                      <div className="w-10 h-13 rounded bg-slate-100 border border-slate-200 overflow-hidden shrink-0 flex items-center justify-center text-slate-400">
+                        {coverSrc ? (
+                          <img src={coverSrc} alt={displayTitle} className="w-full h-full object-cover" />
+                        ) : (
+                          <span className="material-symbols-outlined text-sm">menu_book</span>
+                        )}
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <p className="font-semibold text-slate-800 truncate">{displayTitle}</p>
+                        <p className="text-[11px] text-slate-500">
+                          {item.format === 'DIGITAL' ? 'Ebook' : 'Sách In'} • SL: {qty}
+                        </p>
+                      </div>
+                      <span className="font-medium text-slate-700 shrink-0">
+                        {lineTotal.toLocaleString('vi-VN')} đ
+                      </span>
                     </div>
-                    <div className="flex-1 min-w-0">
-                      <p className="font-semibold text-slate-800 truncate">{item.title}</p>
-                      <p className="text-[11px] text-slate-500">
-                        {item.format === 'DIGITAL' ? 'Ebook' : 'Sách In'} • SL: {item.quantity}
-                      </p>
-                    </div>
-                    <span className="font-medium text-slate-700 shrink-0">
-                      {(Number(item.price || 0) * (item.quantity || 1)).toLocaleString('vi-VN')} đ
-                    </span>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
 
               {/* Cost summary */}
@@ -492,12 +602,12 @@ export default function PayOSPaymentPage() {
                 </div>
                 <div className="flex justify-between">
                   <span>Phí vận chuyển:</span>
-                  <span>{Number(order.shippingFee || 0).toLocaleString('vi-VN')} đ</span>
+                  <span>{Number(order.shippingTotal ?? order.shippingFee ?? 0).toLocaleString('vi-VN')} đ</span>
                 </div>
-                {Number(order.discountAmount || 0) > 0 && (
+                {Number(order.discountTotal ?? order.discountAmount ?? 0) > 0 && (
                   <div className="flex justify-between text-emerald-600">
                     <span>Giảm giá:</span>
-                    <span>-{Number(order.discountAmount).toLocaleString('vi-VN')} đ</span>
+                    <span>-{Number(order.discountTotal ?? order.discountAmount ?? 0).toLocaleString('vi-VN')} đ</span>
                   </div>
                 )}
                 <div className="flex justify-between pt-2 border-t border-slate-200 text-sm font-bold text-slate-900">
@@ -573,6 +683,16 @@ export default function PayOSPaymentPage() {
           </div>
         </div>
       </main>
+      <CountdownConfirmModal
+        isOpen={showCancelConfirm}
+        title="Xác nhận hủy thanh toán & đơn hàng"
+        description="Bạn có chắc chắn muốn hủy thanh toán và hủy đơn hàng này không? Đơn hàng sẽ được hủy để giải phóng sản phẩm trong kho."
+        countdownSeconds={5}
+        confirmLabel="Xác nhận hủy đơn"
+        loading={isCancelling}
+        onCancel={() => setShowCancelConfirm(false)}
+        onConfirm={executeCancelPayment}
+      />
     </div>
   );
 }

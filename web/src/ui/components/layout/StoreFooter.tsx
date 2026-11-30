@@ -2,22 +2,20 @@
 
 import React from 'react';
 import Link from 'next/link';
+import { HukiLogo } from '@/components/brand/HukiLogo';
 
 export default function StoreFooter() {
   return (
     <footer className="bg-[var(--theme-header-top,#003b2b)] text-[var(--theme-header-top-text,#ffffff)] pt-10 pb-8 border-t border-[var(--theme-primary-hover,#005140)] mt-auto select-none transition-colors duration-200">
-      <div className="max-w-7xl mx-auto px-4 md:px-8">
+      <div className="max-w-[1240px] mx-auto px-2.5 sm:px-4">
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-8 pb-8 border-b border-white/15 text-xs">
           {/* Brand Info */}
           <div className="lg:col-span-2 space-y-3.5">
-            <Link href="/" className="flex items-center gap-2.5">
-              <div className="w-9 h-9 rounded-xl bg-white text-[var(--theme-primary,#003b2b)] flex items-center justify-center font-bold shadow-sm">
-                <span className="material-symbols-outlined text-xl">menu_book</span>
-              </div>
-              <div className="flex flex-col">
-                <span className="font-editorial text-2xl font-bold tracking-tight leading-none text-white">HUKI EBOOK</span>
-                <span className="text-[10px] uppercase tracking-widest text-[var(--theme-header-top-accent,#94f5d6)] font-semibold mt-0.5">Sàn TMĐT Sách &amp; Bản Quyền Số</span>
-              </div>
+            <Link href="/" className="inline-flex flex-col items-start gap-1.5">
+              <HukiLogo variant="mint" className="h-7 w-auto" />
+              <span className="text-[10px] uppercase tracking-widest text-[var(--theme-header-top-accent,#94f5d6)] font-semibold">
+                Sàn TMĐT Sách &amp; Bản Quyền Số
+              </span>
             </Link>
             <p className="text-[var(--theme-header-top-accent,#94f5d6)] text-xs leading-relaxed max-w-sm">
               Hệ sinh thái đọc toàn diện kết hợp Sàn Thương Mại Sách chính hãng và Nền tảng Đọc Ebook bản quyền cao cấp. Nâng tầm tri thức và văn hóa đọc của người Việt.
@@ -54,8 +52,8 @@ export default function StoreFooter() {
           <div className="space-y-3">
             <h4 className="font-bold text-xs text-[var(--theme-header-top-accent,#94f5d6)] uppercase tracking-wider">Kênh Người Bán &amp; NXB</h4>
             <ul className="space-y-2 text-white/80">
-              <li><Link href="/seller/dashboard" className="hover:text-white transition-colors">Bảng điều khiển Seller</Link></li>
-              <li><Link href="/seller/register" className="hover:text-white transition-colors">Đăng ký Mở Gian Hàng</Link></li>
+              <li><Link href="/seller/dashboard" prefetch={false} className="hover:text-white transition-colors">Bảng điều khiển Seller</Link></li>
+              <li><Link href="/seller/register" prefetch={false} className="hover:text-white transition-colors">Đăng ký Mở Gian Hàng</Link></li>
               <li><Link href="/policy/seller-rules" className="hover:text-white transition-colors">Quy chế Nhà bán hàng</Link></li>
               <li><Link href="/policy/payment-escrow" className="hover:text-white transition-colors">Thanh toán &amp; Rút tiền Escrow</Link></li>
               <li><Link href="/policy/disputes" className="hover:text-white transition-colors">Giải quyết Tranh chấp</Link></li>
@@ -82,7 +80,12 @@ export default function StoreFooter() {
 
         {/* Bottom Bar */}
         <div className="pt-5 flex flex-col sm:flex-row items-center justify-between text-[11px] text-[var(--theme-header-top-accent,#94f5d6)]/70 gap-2">
-          <p>© 2026 HUKI EBOOK. Bản quyền thuộc về Công ty TNHH Sách Điện Tử Huki.</p>
+          <div className="flex flex-col gap-0.5">
+            <p>© 2026 HUKI EBOOK. Bản quyền thuộc về Công ty TNHH Sách Điện Tử Huki.</p>
+            <p className="text-xs font-bold text-[var(--theme-header-top-accent,#94f5d6)]">
+              Website thiết kế cho mục đích học tập không có mục đích thương mại
+            </p>
+          </div>
           <div className="flex flex-wrap items-center gap-3">
             <Link href="/policy" className="hover:underline text-white">Chính Sách Sàn</Link>
             <span>•</span>
@@ -90,7 +93,7 @@ export default function StoreFooter() {
             <span>•</span>
             <Link href="/policy/privacy" className="hover:underline text-white">Bảo Mật Dữ Liệu</Link>
             <span>•</span>
-            <span>Hotline: 1900 8866</span>
+            <span>Hotline:037 2212 378</span>
           </div>
         </div>
       </div>

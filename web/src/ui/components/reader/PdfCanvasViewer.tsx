@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
+import Link from 'next/link';
 import { useReader } from '../../context/ReaderContext';
 import { loadPdfDocument } from '../../utils/pdfLoader';
 import WatermarkOverlay from './WatermarkOverlay';
@@ -33,6 +34,8 @@ export default function PdfCanvasViewer({
   const [pdfDoc, setPdfDoc] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [errorIsRetryable, setErrorIsRetryable] = useState(false);
+  const [retryNonce, setRetryNonce] = useState(0);
 
   const canvasRef1 = useRef<HTMLCanvasElement>(null);
   const canvasRef2 = useRef<HTMLCanvasElement>(null);
@@ -50,27 +53,67 @@ export default function PdfCanvasViewer({
     let isMounted = true;
     setLoading(true);
     setError(null);
+    setErrorIsRetryable(false);
 
-    const targetUrl = pdfUrl || '/books/Con_duong_phia_truoc__Bill_Gates.pdf';
+    if (pdfUrl === undefined) {
+      return;
+    }
 
-    loadPdfDocument(targetUrl)
+    if (!pdfUrl) {
+      setError('Tác phẩm này hiện chưa có bản đọc số điện tử.');
+      setLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    loadPdfDocument(pdfUrl)
       .then((doc) => {
-        if (!isMounted) return;
+        if (!isMounted || cancelled) return;
         setPdfDoc(doc);
         setTotalPages(doc.numPages);
         setLoading(false);
       })
-      .catch((err) => {
-        if (!isMounted) return;
+      .catch(async (err) => {
+        if (!isMounted || cancelled) return;
         console.error('Lỗi khi tải PDF:', err);
-        setError('Không thể nạp tệp PDF. Vui lòng kiểm tra lại kết nối.');
-        setLoading(false);
+        let msg = 'Tác phẩm này hiện chưa có bản đọc số điện tử.';
+        let retryable = false;
+        try {
+          const checkRes = await fetch(pdfUrl, { method: 'GET' });
+          let errJson: any = null;
+          try {
+            errJson = await checkRes.clone().json();
+          } catch {
+            // non-json error response
+          }
+          if (checkRes.status >= 500) {
+            retryable = true;
+            msg =
+              errJson?.message ||
+              'Không thể kết nối kho lưu trữ Ebook. Vui lòng thử lại sau giây lát.';
+          } else if (checkRes.status !== 404 && !checkRes.ok) {
+            retryable = true;
+            msg =
+              errJson?.message ||
+              'Không thể truy cập tệp PDF của tác phẩm này. Vui lòng thử lại.';
+          } else if (errJson?.message) {
+            msg = errJson.message;
+          }
+        } catch {
+          retryable = true;
+        }
+        if (isMounted && !cancelled) {
+          setError(msg);
+          setErrorIsRetryable(retryable);
+          setLoading(false);
+        }
       });
 
     return () => {
       isMounted = false;
+      cancelled = true;
     };
-  }, [pdfUrl, setTotalPages]);
+  }, [pdfUrl, setTotalPages, retryNonce]);
 
   // Vẽ lại các nét highlight của trang lên overlay canvas
   const redrawHighlights = useCallback((pageNum: number, overlayCanvas: HTMLCanvasElement | null, dpr: number) => {
@@ -370,9 +413,39 @@ export default function PdfCanvasViewer({
 
       {/* Error state */}
       {error && (
-        <div className="my-auto p-6 bg-red-950/60 border border-red-800 rounded-2xl text-white max-w-md text-center shadow-2xl">
-          <span className="material-symbols-outlined text-4xl text-red-400 mb-2">error</span>
-          <p className="font-bold text-sm mb-1">{error}</p>
+        <div className="my-auto p-8 bg-[#1a1a1e] border border-white/10 rounded-3xl text-white max-w-md text-center shadow-2xl flex flex-col items-center animate-fade-in">
+          <div className="w-14 h-14 rounded-2xl bg-amber-500/15 text-amber-400 flex items-center justify-center mb-3">
+            <span className="material-symbols-outlined text-3xl">menu_book</span>
+          </div>
+          <p className="font-editorial text-xl font-bold mb-1.5">
+            {errorIsRetryable ? 'Không Thể Tải Tệp Ebook' : 'Chưa Có Bản Đọc Số'}
+          </p>
+          <p className="text-xs text-zinc-400 mb-6 leading-relaxed">
+            {error || 'Tác phẩm này hiện chưa có bản đọc số điện tử. Bạn có thể đón đọc các ấn bản khác tại gian hàng.'}
+          </p>
+          <div className="flex flex-wrap items-center justify-center gap-3">
+            {errorIsRetryable && (
+              <button
+                type="button"
+                onClick={() => setRetryNonce((n) => n + 1)}
+                className="px-4 py-2.5 bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold rounded-xl transition-colors flex items-center gap-1.5 shadow-md cursor-pointer"
+              >
+                <span className="material-symbols-outlined text-[16px]">refresh</span>Thử tải lại PDF
+              </button>
+            )}
+            <Link
+              href="/library"
+              className="px-4 py-2.5 bg-[#006953] hover:bg-[#00523c] text-white text-xs font-semibold rounded-xl transition-colors flex items-center gap-1.5 shadow-md"
+            >
+              <span className="material-symbols-outlined text-[16px]">auto_stories</span>Về Tủ Sách
+            </Link>
+            <Link
+              href="/books"
+              className="px-4 py-2.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-medium rounded-xl transition-colors flex items-center gap-1.5"
+            >
+              <span className="material-symbols-outlined text-[16px]">storefront</span>Cửa Hàng Sách
+            </Link>
+          </div>
         </div>
       )}
 

@@ -110,10 +110,38 @@ function renderTypeBadge(type: string): React.ReactNode {
       label = 'Điều Chỉnh';
       style = 'bg-indigo-50 text-indigo-700 border-indigo-200/80';
       break;
+    case 'MOVE_PENDING_TO_AVAILABLE':
+      label = 'Chuyển Sang Khả Dụng';
+      style = 'bg-emerald-50 text-emerald-700 border-emerald-200/80';
+      break;
+    case 'CREDIT_PENDING':
+      label = 'Chờ Đối Soát';
+      style = 'bg-amber-50 text-amber-700 border-amber-200/80';
+      break;
+    case 'CREDIT_AVAILABLE':
+      label = 'Cộng Số Dư Khả Dụng';
+      style = 'bg-emerald-50 text-emerald-700 border-emerald-200/80';
+      break;
+    case 'FREEZE_FOR_PAYOUT':
+    case 'FREEZE_AVAILABLE':
+      label = 'Đóng Băng Chờ Rút';
+      style = 'bg-blue-50 text-blue-700 border-blue-200/80';
+      break;
+    case 'UNFREEZE_PAYOUT':
+    case 'UNFREEZE_TO_AVAILABLE':
+      label = 'Hoàn Số Dư Khả Dụng';
+      style = 'bg-sky-50 text-sky-700 border-sky-200/80';
+      break;
+    case 'DEBIT_FROZEN_FOR_PAYOUT':
+    case 'DEBIT_FROZEN':
+    case 'DEBIT_AVAILABLE':
+      label = 'Giải Ngân Rút Tiền';
+      style = 'bg-rose-50 text-rose-700 border-rose-200/80';
+      break;
   }
 
   return (
-    <span className={`inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-bold border ${style}`}>
+    <span className={`inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold border whitespace-nowrap ${style}`}>
       {label}
     </span>
   );
@@ -125,46 +153,46 @@ function renderTypeBadge(type: string): React.ReactNode {
 function renderStatusBadge(status: string): React.ReactNode {
   const upper = status ? status.toUpperCase() : 'UNKNOWN';
   let label = status;
-  let style = 'bg-gray-100 text-gray-700 border-gray-200';
-  let icon = 'help';
+  let style = 'bg-slate-100 text-slate-700';
+  let dot = 'bg-slate-400';
 
   switch (upper) {
     case 'COMPLETED':
     case 'SUCCESS':
-      label = 'Thành Công';
-      style = 'bg-emerald-100 text-emerald-800 border-emerald-200';
-      icon = 'check_circle';
+      label = 'Thành công';
+      style = 'bg-emerald-50 text-emerald-700';
+      dot = 'bg-emerald-500';
       break;
     case 'PENDING':
-      label = 'Chờ Xử Lý';
-      style = 'bg-amber-100 text-amber-800 border-amber-200';
-      icon = 'schedule';
+      label = 'Chờ xử lý';
+      style = 'bg-amber-50 text-amber-700';
+      dot = 'bg-amber-500';
       break;
     case 'PROCESSING':
-      label = 'Đang Xử Lý';
-      style = 'bg-sky-100 text-sky-800 border-sky-200';
-      icon = 'autorenew';
+      label = 'Đang xử lý';
+      style = 'bg-sky-50 text-sky-700';
+      dot = 'bg-sky-500';
       break;
     case 'FAILED':
-      label = 'Thất Bại';
-      style = 'bg-rose-100 text-rose-800 border-rose-200';
-      icon = 'error';
+      label = 'Thất bại';
+      style = 'bg-rose-50 text-rose-700';
+      dot = 'bg-rose-500';
       break;
     case 'CANCELLED':
-      label = 'Đã Hủy';
-      style = 'bg-gray-100 text-gray-700 border-gray-200';
-      icon = 'cancel';
+      label = 'Đã hủy';
+      style = 'bg-slate-100 text-slate-600';
+      dot = 'bg-slate-400';
       break;
     case 'REJECTED':
-      label = 'Từ Chối';
-      style = 'bg-rose-100 text-rose-800 border-rose-200';
-      icon = 'block';
+      label = 'Từ chối';
+      style = 'bg-rose-50 text-rose-700';
+      dot = 'bg-rose-500';
       break;
   }
 
   return (
-    <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] font-bold border ${style}`}>
-      <span className="material-symbols-outlined text-[12px]">{icon}</span>
+    <span className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[11px] font-semibold whitespace-nowrap ${style}`}>
+      <span className={`w-1.5 h-1.5 rounded-full ${dot}`} />
       <span>{label}</span>
     </span>
   );
@@ -192,14 +220,34 @@ export default function FinancialTransactionTable({
     () => [
       {
         key: 'id',
-        title: 'Mã Giao Dịch',
+        title: 'Mã Tham Chiếu',
         width: 150,
         sortable: true,
-        render: (_val, row) => (
-          <div className="font-mono font-semibold text-theme-text text-[11px] truncate max-w-[140px]" title={row.referenceCode || row.id}>
-            {row.referenceCode || row.id}
-          </div>
-        ),
+        render: (_val, row) => {
+          const fullCode = row.orderCode || row.referenceId || row.referenceCode || row.id;
+          const shortCode = fullCode.length > 14 && !fullCode.startsWith('ORD-')
+            ? `#${fullCode.slice(0, 8)}`
+            : fullCode;
+          return (
+            <div className="flex items-center gap-1.5 whitespace-nowrap">
+              <span className="font-mono font-semibold text-theme-text text-[11px]" title={fullCode}>
+                {shortCode}
+              </span>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  navigator.clipboard?.writeText(fullCode);
+                }}
+                className="text-slate-400 hover:text-[#006953] p-0.5 rounded transition-colors cursor-pointer"
+                title={`Sao chép mã đầy đủ: ${fullCode}`}
+                aria-label="Sao chép mã"
+              >
+                <span className="material-symbols-outlined text-[13px] block">content_copy</span>
+              </button>
+            </div>
+          );
+        },
       },
       {
         key: 'timestamp',
@@ -266,34 +314,6 @@ export default function FinancialTransactionTable({
         width: 130,
         align: 'center',
         render: (val) => renderStatusBadge(val),
-      },
-      {
-        key: 'actorId',
-        title: 'Người Thực Hiện',
-        width: 140,
-        render: (_val, row) => (
-          <div className="text-[11px] truncate max-w-[130px]" title={row.actorId || '-'}>
-            <span className="font-mono text-theme-text block truncate">{row.actorId || '-'}</span>
-            {row.actorRole && (
-              <span className="text-[10px] text-theme-text-muted block font-medium">
-                {row.actorRole}
-              </span>
-            )}
-          </div>
-        ),
-      },
-      {
-        key: 'referenceId',
-        title: 'Mã Tham Chiếu / Đơn',
-        width: 140,
-        render: (_val, row) => {
-          const ref = row.referenceId || row.orderCode;
-          return (
-            <span className="font-mono text-[11px] text-theme-text-muted truncate block max-w-[130px]" title={ref || '-'}>
-              {ref || '-'}
-            </span>
-          );
-        },
       },
       {
         key: 'reason',

@@ -149,7 +149,14 @@ export const businessApi = {
     if (params?.limit) query.set('limit', String(params.limit));
 
     const url = `/businesses/admin/all${query.toString() ? `?${query.toString()}` : ''}`;
-    return apiClient<BusinessData[]>(url, { method: 'GET' });
+    const res = await apiClient<any>(url, { method: 'GET' });
+    if (res.success && res.data) {
+      if (Array.isArray(res.data)) return res;
+      if (Array.isArray(res.data.data)) {
+        return { ...res, data: res.data.data, meta: res.data.pagination || res.meta };
+      }
+    }
+    return res;
   },
 
   async getPublicBusinesses(params?: { search?: string; page?: number; limit?: number }): Promise<ApiResponse<BusinessData[]>> {
@@ -158,10 +165,17 @@ export const businessApi = {
     if (params?.page) query.set('page', String(params.page));
     if (params?.limit) query.set('limit', String(params.limit));
     const suffix = query.toString();
-    return apiClient<BusinessData[]>(`/businesses${suffix ? `?${suffix}` : ''}`, {
+    const res = await apiClient<any>(`/businesses${suffix ? `?${suffix}` : ''}`, {
       method: 'GET',
       skipAuth: true,
     });
+    if (res.success && res.data) {
+      if (Array.isArray(res.data)) return res;
+      if (Array.isArray(res.data.data)) {
+        return { ...res, data: res.data.data, meta: res.data.pagination || res.meta };
+      }
+    }
+    return res;
   },
 
   async getBusinessById(id: string): Promise<ApiResponse<BusinessData>> {
@@ -287,7 +301,14 @@ export const businessApi = {
     if (params?.limit) query.set('limit', String(params.limit));
 
     const url = `/stores/admin/all${query.toString() ? `?${query.toString()}` : ''}`;
-    return apiClient<StoreData[]>(url, { method: 'GET' });
+    const res = await apiClient<any>(url, { method: 'GET' });
+    if (res.success && res.data) {
+      if (Array.isArray(res.data)) return res;
+      if (Array.isArray(res.data.data)) {
+        return { ...res, data: res.data.data, meta: res.data.pagination || res.meta };
+      }
+    }
+    return res;
   },
 
   async getPublicStores(params?: { search?: string; page?: number; limit?: number }): Promise<ApiResponse<StoreData[]>> {
@@ -296,7 +317,14 @@ export const businessApi = {
     if (params?.page) query.set('page', String(params.page));
     if (params?.limit) query.set('limit', String(params.limit));
     const url = `/stores${query.toString() ? `?${query.toString()}` : ''}`;
-    return apiClient<StoreData[]>(url, { method: 'GET', skipAuth: true });
+    const res = await apiClient<any>(url, { method: 'GET', skipAuth: true });
+    if (res.success && res.data) {
+      if (Array.isArray(res.data)) return res;
+      if (Array.isArray(res.data.data)) {
+        return { ...res, data: res.data.data, meta: res.data.pagination || res.meta };
+      }
+    }
+    return res;
   },
 
   /**
@@ -399,6 +427,22 @@ export const businessApi = {
   },
 
   /**
+   * Gửi mã OTP 6 chữ số qua Email để xác thực yêu cầu cập nhật hồ sơ (Seller)
+   */
+  async sendUpdateRequestOtp(): Promise<
+    ApiResponse<{
+      otpToken: string;
+      maskedEmail: string;
+      expiresInSeconds: number;
+      resendCooldownSeconds: number;
+    }>
+  > {
+    return apiClient<any>('/businesses/my/update-request/send-otp', {
+      method: 'POST',
+    });
+  },
+
+  /**
    * Gửi yêu cầu cập nhật hồ sơ doanh nghiệp & cửa hàng (Seller)
    */
   async submitUpdateRequest(payload: any): Promise<ApiResponse<any>> {
@@ -415,6 +459,38 @@ export const businessApi = {
     return apiClient<{ data: any[]; latest: any; cooldownRemaining: number }>('/businesses/my/update-requests', {
       method: 'GET',
     });
+  },
+
+  /**
+   * Lấy nhật ký hoạt động & kiểm toán hồ sơ doanh nghiệp (Seller)
+   */
+  async getMyAuditLogs(params?: { page?: number; limit?: number; action?: string; resource?: string }): Promise<
+    ApiResponse<{
+      items: Array<{
+        id: string;
+        actorId?: string;
+        actorRole?: string;
+        action: string;
+        resource: string;
+        resourceId?: string;
+        beforeState?: any;
+        afterState?: any;
+        changedFields?: string[];
+        metadata?: any;
+        createdAt: string;
+      }>;
+      total: number;
+      page: number;
+      limit: number;
+    }>
+  > {
+    const query = new URLSearchParams();
+    if (params?.page) query.set('page', String(params.page));
+    if (params?.limit) query.set('limit', String(params.limit));
+    if (params?.action) query.set('action', params.action);
+    if (params?.resource) query.set('resource', params.resource);
+    const url = `/businesses/my/audit-logs${query.toString() ? `?${query.toString()}` : ''}`;
+    return apiClient<any>(url, { method: 'GET' });
   },
 
   /**

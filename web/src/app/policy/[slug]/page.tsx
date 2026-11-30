@@ -54,7 +54,7 @@ export default async function PolicyDetailPage({ params }: PageProps) {
             </div>
           </div>
 
-          <h1 className="font-serif text-3xl sm:text-4xl lg:text-[42px] font-bold text-stone-900 dark:text-stone-100 tracking-tight leading-[1.25]">
+          <h1 className="font-serif text-xl sm:text-2xl font-bold text-stone-900 dark:text-stone-100 tracking-tight leading-snug">
             {policy.title}
           </h1>
 
@@ -69,13 +69,21 @@ export default async function PolicyDetailPage({ params }: PageProps) {
             </div>
           </div>
 
+          {/* Educational Disclaimer */}
+          <div className="flex items-center gap-2.5 py-2.5 px-4 rounded-xl bg-emerald-50/80 dark:bg-emerald-950/40 text-[#003B2B] dark:text-emerald-300 border border-emerald-200/60 dark:border-emerald-800/40">
+            <span className="material-symbols-outlined text-lg text-[#003B2B] dark:text-emerald-400">school</span>
+            <span className="text-xs sm:text-sm font-semibold tracking-wide">
+              Website thiết kế cho mục đích học tập không có mục đích thương mại
+            </span>
+          </div>
+
           {/* Quick Summary Box */}
           <div className="p-5 sm:p-6 rounded-2xl bg-stone-50/90 dark:bg-stone-800/50 border-l-4 border-emerald-700 space-y-2 shadow-2xs">
             <div className="flex items-center gap-2 text-xs sm:text-sm font-bold uppercase tracking-wider text-emerald-800 dark:text-emerald-400">
               <span className="material-symbols-outlined text-lg">summarize</span>
               <span>Tóm Lược Cốt Lõi</span>
             </div>
-            <p className="text-sm sm:text-base text-stone-700 dark:text-stone-300 leading-relaxed font-normal">
+            <p className="text-xs sm:text-sm text-stone-700 dark:text-stone-300 leading-relaxed font-normal">
               {policy.summary}
             </p>
           </div>
@@ -89,12 +97,12 @@ export default async function PolicyDetailPage({ params }: PageProps) {
               id={section.id}
               className="scroll-mt-24 space-y-4 pt-2 border-b border-stone-100 dark:border-stone-800 pb-10 last:border-b-0"
             >
-              <h2 className="font-serif font-bold text-2xl sm:text-3xl text-stone-900 dark:text-stone-100 flex items-center gap-2.5">
-                <span className="text-emerald-800 dark:text-emerald-400 font-mono text-xl sm:text-2xl">#</span>
+              <h2 className="font-serif font-bold text-base sm:text-lg text-stone-900 dark:text-stone-100 flex items-center gap-2">
+                <span className="text-emerald-800 dark:text-emerald-400 font-mono text-sm sm:text-base">#</span>
                 <span>{section.title}</span>
               </h2>
 
-              <div className="space-y-3.5 text-stone-700 dark:text-stone-300 text-[15px] sm:text-[16px] leading-relaxed">
+              <div className="space-y-3 text-stone-700 dark:text-stone-300 text-xs sm:text-sm leading-relaxed">
                 {section.content.map((paragraph, pIdx) => (
                   <p key={pIdx} className="leading-relaxed">{paragraph}</p>
                 ))}

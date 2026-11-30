@@ -2,6 +2,7 @@
 import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import { useToast } from '../../context/ToastContext';
 import { adminApi } from '../../api/adminApi';
+import { authApi } from '../../api/authApi';
 import { useSmartFormCollapse } from '../../utils/formHooks';
 import { AdminStatusBadge, AdminPagination, AdminTableContainer, AdminActionButton } from './AdminUI';
 import GroupedDataTable, { Column } from '../common/GroupedDataTable';
@@ -14,6 +15,36 @@ export function AdminAccountsView() {
 
   const [users, setUsers] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [sendingResetEmail, setSendingResetEmail] = useState(false);
+
+  const handleSendResetPasswordLink = async (targetEmail: string) => {
+    if (!targetEmail) return;
+    setSendingResetEmail(true);
+    try {
+      const res = await authApi.forgotPassword(targetEmail);
+      if (res.success) {
+        showToast?.({
+          title: 'Đã gửi liên kết',
+          message: 'Đã gửi liên kết đặt lại mật khẩu an toàn tới email: ' + targetEmail,
+          type: 'success',
+        });
+      } else {
+        showToast?.({
+          title: 'Không thể gửi email',
+          message: res.error?.message || 'Có lỗi khi gửi liên kết đặt lại mật khẩu',
+          type: 'error',
+        });
+      }
+    } catch (err: any) {
+      showToast?.({
+        title: 'Lỗi',
+        message: err?.message || 'Không thể gửi liên kết đặt lại mật khẩu',
+        type: 'error',
+      });
+    } finally {
+      setSendingResetEmail(false);
+    }
+  };
 
   // Pagination
   const [currentPage, setCurrentPage] = useState(1);
@@ -23,7 +54,6 @@ export function AdminAccountsView() {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedRole, setSelectedRole] = useState('ALL');
   const [selectedStatus, setSelectedStatus] = useState('ALL');
-  const [visiblePasswords, setVisiblePasswords] = useState<Record<string, any>>({});
   const [selectedUserIds, setSelectedUserIds] = useState<string[]>([]);
   const [dateFilter, setDateFilter] = useState<DateFilterValue>({
     tier1: 'ALL',
@@ -36,6 +66,7 @@ export function AdminAccountsView() {
   const [editingUser, setEditingUser] = useState<any>(null);
   const [lockingUser, setLockingUser] = useState<any>(null);
   const [deletingUser, setDeletingUser] = useState<any>(null);
+  const [auditReason, setAuditReason] = useState<string>('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Form state for Add Customer
@@ -162,25 +193,6 @@ export function AdminAccountsView() {
     };
   }, [loadUsers]);
 
-  // Toggle Password visibility for a specific row
-  const togglePasswordVisibility = (userId: any) => {
-    setVisiblePasswords((prev: any) => ({
-      ...prev,
-      [userId]: !prev[userId],
-    }));
-  };
-
-  // Copy password to clipboard
-  const handleCopyPassword = (password: any, name: any) => {
-    if (!password) return;
-    navigator.clipboard.writeText(password);
-    showToast?.({
-      title: 'Đã sao chép mật khẩu',
-      message: `Mật khẩu của "${name}" đã được lưu vào bộ nhớ tạm.`,
-      type: 'success',
-    });
-  };
-
   // Filtered users calculation
   const filteredUsers = useMemo(() => {
     return users.filter((u: any) => {
@@ -302,8 +314,9 @@ export function AdminAccountsView() {
     const customers = users.filter((u: any) => u.role === 'CUSTOMER').length;
     const sellers = users.filter((u: any) => u.role === 'SELLER_ADMIN').length;
     const staff = users.filter((u: any) => u.role === 'SELLER_STAFF').length;
+    const shippers = users.filter((u: any) => u.role === 'DELIVERY_STAFF' || u.role === 'SHIPPER').length;
     const locked = users.filter((u: any) => u.status === 'LOCKED' || u.status === 'BLOCKED').length;
-    return { total, customers, sellers, staff, locked };
+    return { total, customers, sellers, staff, shippers, locked };
   }, [users]);
 
   const validateNewCustomer = () => {
@@ -363,7 +376,7 @@ export function AdminAccountsView() {
         setUsers((prev: any) => [res.data, ...prev]);
         showToast?.({
           title: 'Thêm khách hàng thành công',
-          message: `Đã lưu tài khoản khách hàng "${res.data.fullName}" vào cơ sở dữ liệu.`,
+          message: `Đã tạo tài khoản khách hàng "${res.data.fullName}" thành công.`,
           type: 'success',
         });
       } else {
@@ -402,7 +415,7 @@ export function AdminAccountsView() {
       console.error(err);
       showToast?.({
         title: 'Lỗi',
-        message: 'Không thể tạo khách hàng vào cơ sở dữ liệu.',
+        message: 'Không thể tạo khách hàng. Vui lòng thử lại sau.',
         type: 'error',
       });
     } finally {
@@ -478,8 +491,7 @@ export function AdminAccountsView() {
         fullName: editForm.fullName.trim(),
         email: editForm.email.trim(),
         phone: editForm.phone.trim(),
-        password: editForm.password.trim() || undefined,
-        role: editForm.role,
+                role: editForm.role,
         status: editForm.status,
         storeName: editForm.storeName.trim(),
       });
@@ -491,6 +503,7 @@ export function AdminAccountsView() {
             if (editForm.role === 'PLATFORM_ADMIN') updatedRoleLabel = 'Admin Sàn';
             else if (editForm.role === 'SELLER_ADMIN') updatedRoleLabel = 'Admin Seller';
             else if (editForm.role === 'SELLER_STAFF') updatedRoleLabel = 'Nhân viên';
+            else if (editForm.role === 'DELIVERY_STAFF' || editForm.role === 'SHIPPER') updatedRoleLabel = 'Bưu tá (Shipper)';
 
             return {
               ...u,
@@ -511,14 +524,14 @@ export function AdminAccountsView() {
       setEditingUser(null);
       showToast?.({
         title: 'Cập nhật thành công',
-        message: `Đã lưu thay đổi cho tài khoản "${editForm.fullName}" vào cơ sở dữ liệu.`,
+        message: `Đã cập nhật thông tin tài khoản "${editForm.fullName}" thành công.`,
         type: 'success',
       });
     } catch (err) {
       console.error(err);
       showToast?.({
         title: 'Cập nhật thất bại',
-        message: 'Có lỗi xảy ra khi cập nhật vào cơ sở dữ liệu.',
+        message: 'Có lỗi xảy ra khi cập nhật thông tin. Vui lòng thử lại.',
         type: 'error',
       });
     } finally {
@@ -529,6 +542,14 @@ export function AdminAccountsView() {
   // Toggle Lock Confirm
   const handleConfirmLock = async () => {
     if (!lockingUser) return;
+    if (auditReason.trim().length < 10) {
+      showToast?.({
+        title: 'Thiếu lý do kiểm toán',
+        message: 'Vui lòng nhập tối thiểu 10 ký tự lý do giải trình để ghi vào Sổ Cái Kiểm Toán.',
+        type: 'warning',
+      });
+      return;
+    }
     if (lockingUser.role === 'PLATFORM_ADMIN') {
       showToast?.({
         title: 'Thao tác bị chặn',
@@ -549,14 +570,14 @@ export function AdminAccountsView() {
       const actionText = nextStatus === 'LOCKED' ? 'Đã khóa tài khoản' : 'Đã mở khóa tài khoản';
       showToast?.({
         title: actionText,
-        message: `${actionText} "${lockingUser.fullName}" trong database thành công.`,
+        message: `${actionText} "${lockingUser.fullName}" thành công.`,
         type: nextStatus === 'LOCKED' ? 'warning' : 'success',
       });
     } catch (err) {
       console.error(err);
       showToast?.({
         title: 'Lỗi',
-        message: 'Không thể cập nhật trạng thái khóa vào database.',
+        message: 'Không thể cập nhật trạng thái tài khoản. Vui lòng thử lại.',
         type: 'error',
       });
     } finally {
@@ -567,6 +588,14 @@ export function AdminAccountsView() {
   // Delete User Confirm
   const handleConfirmDelete = async () => {
     if (!deletingUser) return;
+    if (auditReason.trim().length < 10) {
+      showToast?.({
+        title: 'Thiếu lý do kiểm toán',
+        message: 'Vui lòng nhập tối thiểu 10 ký tự lý do giải trình để ghi vào Sổ Cái Kiểm Toán.',
+        type: 'warning',
+      });
+      return;
+    }
     if (deletingUser.role === 'PLATFORM_ADMIN') {
       showToast?.({
         title: 'Thao tác bị chặn',
@@ -582,14 +611,14 @@ export function AdminAccountsView() {
       setUsers((prev: any) => prev.filter((u: any) => u.id !== deletingUser.id));
       showToast?.({
         title: 'Đã xóa tài khoản',
-        message: `Đã xóa tài khoản "${deletingUser.fullName}" khỏi cơ sở dữ liệu.`,
+        message: `Đã xóa tài khoản "${deletingUser.fullName}" thành công.`,
         type: 'success',
       });
     } catch (err) {
       console.error(err);
       showToast?.({
         title: 'Lỗi',
-        message: 'Không thể xóa người dùng khỏi database.',
+        message: 'Không thể xóa người dùng. Vui lòng thử lại sau.',
         type: 'error',
       });
     } finally {
@@ -630,6 +659,17 @@ export function AdminAccountsView() {
           {store && (
             <span className="material-symbols-outlined text-[12px] text-blue-500">info</span>
           )}
+        </span>
+      );
+    }
+    if (role === 'DELIVERY_STAFF' || role === 'SHIPPER') {
+      return (
+        <span
+          title="Đội ngũ bưu tá vận chuyển HuKi Express"
+          className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-50 text-amber-800 border border-amber-200 cursor-help transition-all hover:bg-amber-100"
+        >
+          <span className="material-symbols-outlined text-[13px] text-amber-600">two_wheeler</span>
+          <span>Bưu tá (Shipper)</span>
         </span>
       );
     }
@@ -725,18 +765,19 @@ export function AdminAccountsView() {
         key: 'actions',
         title: 'Thao tác',
         align: 'right',
+        width: 240,
         render: (_val, u) => {
           const isPlatformAdmin = u.role === 'PLATFORM_ADMIN';
           const isLocked = u.status === 'LOCKED' || u.status === 'BLOCKED';
           return (
-            <div className="flex items-center justify-end gap-1 py-0.5">
+            <div className="flex items-center justify-end gap-1.5 flex-nowrap whitespace-nowrap py-0.5">
               <button
                 type="button"
                 onClick={() => {
                   setInspectingUser(u);
                   setInspectingTab('info');
                 }}
-                className="px-2 py-0.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-700 font-semibold text-xs transition-colors flex items-center gap-1 cursor-pointer"
+                className="px-2 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-semibold text-xs transition-colors inline-flex items-center gap-1 cursor-pointer"
                 title="Xem chi tiết & lịch sử"
               >
                 <span className="material-symbols-outlined text-[13px] text-slate-500">visibility</span>
@@ -745,23 +786,25 @@ export function AdminAccountsView() {
               <button
                 type="button"
                 onClick={() => handleOpenEdit(u)}
-                className="p-1 rounded-lg border border-amber-200 bg-amber-50/60 hover:bg-amber-100 text-amber-700 transition-colors cursor-pointer"
+                className="px-2 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-semibold text-xs transition-colors inline-flex items-center gap-1 cursor-pointer"
                 title="Chỉnh sửa tài khoản"
               >
-                <span className="material-symbols-outlined text-[13px]">edit</span>
+                <span className="material-symbols-outlined text-[13px] text-slate-500">edit</span>
+                <span>Sửa</span>
               </button>
               {!isPlatformAdmin && (
                 <button
                   type="button"
-                  onClick={() => setLockingUser(u)}
-                  className={`p-1 rounded-lg border transition-colors cursor-pointer ${
+                  onClick={() => { setAuditReason(''); setLockingUser(u); }}
+                  className={`px-2 py-1 rounded-lg border bg-white font-semibold text-xs transition-colors inline-flex items-center gap-1 cursor-pointer ${
                     isLocked
-                      ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
-                      : 'border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100'
+                      ? 'border-emerald-200 text-emerald-700 hover:bg-emerald-50'
+                      : 'border-rose-200 text-rose-700 hover:bg-rose-50'
                   }`}
                   title={isLocked ? 'Mở khóa tài khoản' : 'Khóa tài khoản'}
                 >
                   <span className="material-symbols-outlined text-[13px]">{isLocked ? 'lock_open' : 'lock'}</span>
+                  <span>{isLocked ? 'Mở' : 'Khóa'}</span>
                 </button>
               )}
             </div>
@@ -861,6 +904,7 @@ export function AdminAccountsView() {
           filterTabs={[
             { key: 'ALL', label: 'Tất Cả', count: stats.total },
             { key: 'CUSTOMER', label: 'Khách Hàng', count: stats.customers },
+            { key: 'DELIVERY_STAFF', label: 'Bưu Tá (Shipper)', count: stats.shippers },
             { key: 'SELLER_ADMIN', label: 'Admin Seller', count: stats.sellers },
             { key: 'SELLER_STAFF', label: 'Nhân Viên', count: stats.staff },
             { key: 'PLATFORM_ADMIN', label: 'Admin Sàn', count: users.filter(u => u.role === 'PLATFORM_ADMIN').length },
@@ -934,7 +978,7 @@ export function AdminAccountsView() {
                   <span className="text-gray-400">Vai trò:</span>
                   {renderRoleBadge(u)}
                 </div>
-                <div><span className="text-gray-400">Gian hàng liên kết:</span> <strong className="text-gray-800">{u.businessName || u.storeName || 'Không có (Khách mua lẻ)'}</strong></div>
+                <div><span className="text-gray-400">Gian hàng liên kết:</span> <strong className="text-gray-800">{u.role === 'DELIVERY_STAFF' || u.role === 'SHIPPER' ? 'Đội ngũ bưu tá HuKi Express' : (u.businessName || u.storeName || 'Không có (Khách mua lẻ)')}</strong></div>
                 <div><span className="text-gray-400">Trạng thái:</span> <span className={`font-semibold ${u.status === 'ACTIVE' ? 'text-emerald-700' : 'text-rose-700'}`}>{u.status === 'ACTIVE' ? 'Đang hoạt động bình thường' : 'Đang bị khóa truy cập'}</span></div>
                 <div><span className="text-gray-400">Ngày tạo:</span> <span>{u.createdAt ? new Date(u.createdAt).toLocaleString('vi-VN') : 'Mới tạo'}</span></div>
               </div>
@@ -1350,31 +1394,29 @@ export function AdminAccountsView() {
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-gray-700 mb-1">
-                Mật khẩu mới (Nếu cần đặt lại)
+              <label className="block text-xs font-bold text-gray-700 mb-1 flex items-center justify-between">
+                <span>Bảo mật &amp; Đặt lại mật khẩu</span>
+                <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">Chuẩn an toàn OWASP</span>
               </label>
-              <div className="relative flex items-center">
-                <input
-                  type={showEditPassword ? 'text' : 'password'}
-                  value={editForm.password}
-                  onChange={(e: any) => {
-                    setEditForm({ ...editForm, password: e.target.value });
-                    if (editErrors.password) setEditErrors((prev) => ({ ...prev, password: "" }));
-                  }}
-                  placeholder="Để trống nếu giữ nguyên mật khẩu..."
-                  className={`w-full pl-3.5 pr-10 py-2 bg-gray-50 border rounded-xl text-xs text-gray-900 font-mono focus:outline-none transition-all ${
-                    editErrors.password ? "border-rose-400 focus:border-rose-500 bg-rose-50/30" : "border-gray-200 focus:border-[#00875A] focus:bg-white"
-                  }`}
-                />
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 bg-slate-50 rounded-xl border border-slate-200">
+                <div className="space-y-0.5">
+                  <div className="flex items-center gap-1 text-slate-800 text-xs font-semibold">
+                    <span className="material-symbols-outlined text-[15px] text-[#00875A]">lock</span>
+                    <span>Mật khẩu được mã hóa một chiều (Bcrypt)</span>
+                  </div>
+                  <p className="text-[11px] text-slate-500">
+                    Theo tiêu chuẩn OWASP, Quản trị viên không được phép can thiệp mật khẩu trực tiếp. Vui lòng gửi email liên kết để người dùng tự xác thực và thiết lập mật khẩu mới.
+                  </p>
+                </div>
                 <button
                   type="button"
-                  onClick={() => setShowEditPassword(!showEditPassword)}
-                  className="absolute right-2.5 text-gray-400 hover:text-gray-700 p-1 cursor-pointer"
-                  title={showEditPassword ? 'Ẩn' : 'Hiện'}
+                  disabled={sendingResetEmail}
+                  onClick={() => handleSendResetPasswordLink(editingUser?.email || editForm.email)}
+                  className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shrink-0 flex items-center gap-1.5 transition-colors shadow-2xs disabled:opacity-50 cursor-pointer self-start sm:self-auto"
+                  title="Gửi email hướng dẫn đổi mật khẩu an toàn cho người dùng"
                 >
-                  <span className="material-symbols-outlined text-base">
-                    {showEditPassword ? 'visibility_off' : 'visibility'}
-                  </span>
+                  <span className="material-symbols-outlined text-sm">mark_email_read</span>
+                  <span>{sendingResetEmail ? 'Đang gửi...' : 'Gửi link đổi mật khẩu'}</span>
                 </button>
               </div>
             </div>
@@ -1389,6 +1431,7 @@ export function AdminAccountsView() {
                   className="w-full px-3.5 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs text-gray-900 focus:outline-none focus:border-[#00875A] focus:bg-white cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
                 >
                   <option value="CUSTOMER">Khách hàng (CUSTOMER)</option>
+                  <option value="DELIVERY_STAFF">Bưu tá / Shipper (DELIVERY_STAFF)</option>
                   <option value="SELLER_ADMIN">Admin Seller (Chủ shop)</option>
                   <option value="SELLER_STAFF">Nhân viên gian hàng (SELLER_STAFF)</option>
                   {editingUser.role === 'PLATFORM_ADMIN' && <option value="PLATFORM_ADMIN">Admin Sàn</option>}
@@ -1484,10 +1527,28 @@ export function AdminAccountsView() {
               : 'Khi bị khóa, tài khoản này sẽ bị thu hồi phiên đăng nhập ngay lập tức và không thể thực hiện các giao dịch trên sàn.'}
           </p>
 
+          <div className="space-y-1.5 pt-1">
+            <label className="block text-xs font-bold text-gray-700">
+              Lý do giải trình kiểm toán (Bắt buộc, tối thiểu 10 ký tự):
+            </label>
+            <textarea
+              value={auditReason}
+              onChange={(e) => setAuditReason(e.target.value)}
+              placeholder="Nhập lý do thực hiện thao tác kiểm toán bảo mật (VD: Phát hiện vi phạm quy chế sàn hoặc yêu cầu pháp lý)..."
+              rows={2}
+              className="w-full text-xs p-2.5 rounded-xl border border-amber-300 focus:outline-none focus:border-amber-500 bg-white"
+            />
+            {auditReason.trim().length < 10 && (
+              <p className="text-[11px] text-amber-800 font-medium">
+                * Cần nhập tối thiểu 10 ký tự lý do giải trình ({auditReason.trim().length}/10 ký tự).
+              </p>
+            )}
+          </div>
+
           <div className="flex items-center justify-end gap-3 pt-2 border-t border-amber-200/60">
             <button
               type="button"
-              onClick={() => setLockingUser(null)}
+              onClick={() => { setLockingUser(null); setAuditReason(''); }}
               className="px-4 py-2 text-xs font-semibold bg-white border border-gray-200 rounded-xl hover:bg-gray-50 transition-colors cursor-pointer"
             >
               Hủy
@@ -1495,11 +1556,13 @@ export function AdminAccountsView() {
             <button
               type="button"
               onClick={handleConfirmLock}
-              className={`px-4 py-2 text-xs font-bold text-white rounded-xl transition-colors cursor-pointer shadow-xs ${
+              disabled={auditReason.trim().length < 10}
+              className={`px-4 py-2 text-xs font-bold text-white rounded-xl transition-colors shadow-xs ${
+                auditReason.trim().length < 10 ? 'opacity-50 cursor-not-allowed bg-gray-400' :
                 lockingUser.status === 'LOCKED' || lockingUser.status === 'BLOCKED' ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-amber-600 hover:bg-amber-700'
               }`}
             >
-              {lockingUser.status === 'LOCKED' || lockingUser.status === 'BLOCKED' ? 'Xác nhận Mở khóa' : 'Xác nhận Khóa'}
+              {lockingUser.status === 'LOCKED' || lockingUser.status === 'BLOCKED' ? 'Xác nhận Mở khóa' : 'Xác nhận Khóa (Ghi Sổ Cái)'}
             </button>
           </div>
         </div>
@@ -1522,10 +1585,28 @@ export function AdminAccountsView() {
             Bạn có chắc chắn muốn xóa tài khoản này khỏi database không? Hành động này sẽ vô hiệu hóa hoàn toàn thông tin người dùng khỏi hệ thống.
           </p>
 
+          <div className="space-y-1.5 pt-1">
+            <label className="block text-xs font-bold text-gray-700">
+              Lý do xóa tài khoản / thu hồi quyền (Bắt buộc, tối thiểu 10 ký tự):
+            </label>
+            <textarea
+              value={auditReason}
+              onChange={(e) => setAuditReason(e.target.value)}
+              placeholder="Nhập lý do thực hiện thao tác xóa tài khoản hoặc thu hồi quyền truy cập..."
+              rows={2}
+              className="w-full text-xs p-2.5 rounded-xl border border-rose-300 focus:outline-none focus:border-rose-500 bg-white"
+            />
+            {auditReason.trim().length < 10 && (
+              <p className="text-[11px] text-rose-800 font-medium">
+                * Cần nhập tối thiểu 10 ký tự lý do giải trình ({auditReason.trim().length}/10 ký tự).
+              </p>
+            )}
+          </div>
+
           <div className="flex items-center justify-end gap-3 pt-2 border-t border-rose-200/60">
             <button
               type="button"
-              onClick={() => setDeletingUser(null)}
+              onClick={() => { setDeletingUser(null); setAuditReason(''); }}
               className="px-4 py-2 text-xs font-semibold bg-white border border-gray-200 rounded-xl hover:bg-gray-50 transition-colors cursor-pointer"
             >
               Hủy
@@ -1533,9 +1614,14 @@ export function AdminAccountsView() {
             <button
               type="button"
               onClick={handleConfirmDelete}
-              className="px-4 py-2 text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white rounded-xl transition-colors cursor-pointer shadow-xs"
+              disabled={auditReason.trim().length < 10}
+              className={`px-4 py-2 text-xs font-bold text-white rounded-xl transition-colors shadow-xs ${
+                auditReason.trim().length < 10
+                  ? 'opacity-50 cursor-not-allowed bg-gray-400'
+                  : 'bg-rose-600 hover:bg-rose-700 cursor-pointer'
+              }`}
             >
-              Xác nhận Xóa
+              Xác nhận Xóa (Ghi Sổ Cái)
             </button>
           </div>
         </div>
