@@ -87,6 +87,7 @@ services:
   # BACKEND MICROSERVICES
   # ============================================
   api-gateway:
+    image: ${DOCKERHUB_USERNAME:-huynhgiahuy1506}/huki-platform:prod
     build:
       context: ./platform
       dockerfile: Dockerfile
@@ -136,6 +137,7 @@ services:
       - huki-network
 
   identity-service:
+    image: ${DOCKERHUB_USERNAME:-huynhgiahuy1506}/huki-platform:prod
     build:
       context: ./platform
       dockerfile: Dockerfile
@@ -182,6 +184,7 @@ services:
       - huki-network
 
   business-service:
+    image: ${DOCKERHUB_USERNAME:-huynhgiahuy1506}/huki-platform:prod
     build:
       context: ./platform
       dockerfile: Dockerfile
@@ -221,6 +224,7 @@ services:
       - huki-network
 
   commerce-service:
+    image: ${DOCKERHUB_USERNAME:-huynhgiahuy1506}/huki-platform:prod
     build:
       context: ./platform
       dockerfile: Dockerfile
@@ -298,6 +302,7 @@ services:
       - huki-network
 
   shipping-service:
+    image: ${DOCKERHUB_USERNAME:-huynhgiahuy1506}/huki-platform:prod
     build:
       context: ./platform
       dockerfile: Dockerfile
@@ -332,6 +337,7 @@ services:
       - huki-network
 
   community-service:
+    image: ${DOCKERHUB_USERNAME:-huynhgiahuy1506}/huki-platform:prod
     build:
       context: ./platform
       dockerfile: Dockerfile
@@ -368,6 +374,7 @@ services:
       - huki-network
 
   promotion-service:
+    image: ${DOCKERHUB_USERNAME:-huynhgiahuy1506}/huki-platform:prod
     build:
       context: ./platform
       dockerfile: Dockerfile
@@ -412,6 +419,7 @@ services:
       - huki-network
 
   analytics-service:
+    image: ${DOCKERHUB_USERNAME:-huynhgiahuy1506}/huki-platform:prod
     build:
       context: ./platform
       dockerfile: Dockerfile
@@ -447,6 +455,7 @@ services:
   # FRONTEND WEB APPLICATION
   # ============================================
   web:
+    image: ${DOCKERHUB_USERNAME:-huynhgiahuy1506}/huki-web:prod
     build:
       context: ./web
       dockerfile: Dockerfile
