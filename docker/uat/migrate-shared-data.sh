@@ -28,6 +28,17 @@ uat_app_containers=(
   huki-uat-web
   huki-uat-nginx
 )
+production_app_containers=(
+  huki-api-gateway
+  huki-identity-service
+  huki-business-service
+  huki-commerce-service
+  huki-shipping-service
+  huki-community-service
+  huki-promotion-service
+  huki-analytics-service
+  huki-web
+)
 stopped_containers=()
 migration_complete=0
 
@@ -72,8 +83,6 @@ if [ ! -f "$marker" ] && [ ! -f "$progress_marker" ]; then
   chmod 600 "$progress_marker"
 fi
 
-docker compose --env-file "$env_file" -f "$repo_root/docker-compose.uat.yml" up -d postgres mongo redis rabbitmq
-
 wait_healthy() {
   container=$1
   for attempt in $(seq 1 60); do
@@ -87,11 +96,33 @@ wait_healthy() {
   return 1
 }
 
-for container in huki-uat-postgres huki-uat-mongo huki-uat-redis huki-uat-rabbitmq; do
-  wait_healthy "$container"
-done
+stop_legacy_infrastructure_if_production_is_off() {
+  for container in "${production_app_containers[@]}"; do
+    state=$(docker inspect --format '{{.State.Status}}' "$container" 2>/dev/null || true)
+    if [ "$state" = "running" ]; then
+      echo "Production container $container is running; keeping legacy infrastructure online"
+      return 0
+    fi
+  done
+
+  for container in huki-postgres huki-mongo huki-redis huki-rabbitmq; do
+    state=$(docker inspect --format '{{.State.Status}}' "$container" 2>/dev/null || true)
+    if [ "$state" = "running" ]; then
+      if docker stop "$container" >/dev/null; then
+        echo "Stopped unused legacy infrastructure container $container; its data volume is preserved"
+      else
+        echo "WARNING: Could not stop unused legacy infrastructure container $container"
+      fi
+    fi
+  done
+}
 
 if [ -f "$marker" ]; then
+  docker compose --env-file "$env_file" -f "$repo_root/docker-compose.uat.yml" up -d postgres mongo redis rabbitmq
+  for container in huki-uat-postgres huki-uat-mongo huki-uat-redis huki-uat-rabbitmq; do
+    wait_healthy "$container"
+  done
+
   for database in "${database_names[@]}"; do
     exists=$(docker exec huki-uat-postgres psql -U postgres -tAc "SELECT 1 FROM pg_database WHERE datname = '$database'")
     if [ "$exists" != "1" ]; then
@@ -106,6 +137,7 @@ if [ -f "$marker" ]; then
   done
   echo "UAT data migration already completed; leaving existing UAT volumes unchanged"
   migration_complete=1
+  stop_legacy_infrastructure_if_production_is_off
   exit 0
 fi
 
@@ -129,7 +161,6 @@ done
 
 docker exec huki-mongo mongosh --quiet --eval 'db.adminCommand({ ping: 1 }).ok' | grep -qx '1'
 docker exec huki-mongo sh -c 'command -v mongodump >/dev/null'
-docker exec huki-uat-mongo sh -c 'command -v mongorestore >/dev/null'
 
 for database in "${database_names[@]}"; do
   exists=$(docker exec huki-postgres psql -U postgres -tAc "SELECT 1 FROM pg_database WHERE datname = '$database'")
@@ -162,6 +193,12 @@ for container in "${uat_app_containers[@]}"; do
     docker stop "$container" >/dev/null
   fi
 done
+
+docker compose --env-file "$env_file" -f "$repo_root/docker-compose.uat.yml" up -d postgres mongo redis rabbitmq
+for container in huki-uat-postgres huki-uat-mongo huki-uat-redis huki-uat-rabbitmq; do
+  wait_healthy "$container"
+done
+docker exec huki-uat-mongo sh -c 'command -v mongorestore >/dev/null'
 
 backup_dir="$backup_root/$(date -u +%Y%m%dT%H%M%SZ)"
 backup_dir=$(mktemp -d "${backup_dir}-XXXXXX")
@@ -211,4 +248,5 @@ rm -f "$progress_marker"
 
 migration_complete=1
 stopped_containers=()
+stop_legacy_infrastructure_if_production_is_off
 echo "UAT PostgreSQL and MongoDB data copied; Redis and RabbitMQ start with isolated state"

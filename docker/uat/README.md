@@ -31,7 +31,7 @@ On the first successful CI-gated UAT deployment, `migrate-shared-data.sh`:
 4. Copies the `huki_uat_*` PostgreSQL databases and `community_uat_db` MongoDB database into the isolated UAT volumes.
 5. Writes `/var/lib/huki-uat/shared-data-migrated` only after successful restore and validation.
 
-Production databases and production application containers are not modified. Redis cache and RabbitMQ queues are intentionally recreated empty. Original UAT databases remain untouched in the old shared containers as frozen pre-cutover copies; they are not automatically deleted and do not receive writes after cutover. Subsequent deployments skip the data copy and leave isolated UAT volumes untouched.
+Production databases and production application containers are not modified. Redis cache and RabbitMQ queues are intentionally recreated empty. Original UAT databases remain untouched in the old shared containers as frozen pre-cutover copies; they are not automatically deleted and do not receive writes after cutover. Once migration succeeds, the script stops those legacy shared infrastructure containers only when no production application container is running; their Docker volumes are preserved. Subsequent deployments skip the data copy and leave isolated UAT volumes untouched.
 
 If the transfer fails, deployment stops before replacing the UAT applications; the script attempts to restart any UAT application containers it stopped. Keep the backup directory until the new UAT stack is verified. UAT JWT keys are now separate, so existing UAT login sessions will need to sign in again.
 
