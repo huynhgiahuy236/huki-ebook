@@ -98,9 +98,10 @@ jobs:
             docker compose --env-file /root/huki/.env -f /root/huki-uat/docker-compose.uat.yml up -d --remove-orphans
 
             echo "=== Checking UAT health ==="
-            curl --fail --retry 5 --retry-delay 5 --retry-connrefused http://127.0.0.1:3010/api/v1/health/live >/dev/null
-            curl --fail --retry 5 --retry-delay 5 --retry-connrefused http://127.0.0.1:3110/api/health?probe=live >/dev/null
-            bypass_status=$(curl --fail --retry 5 --retry-delay 5 --retry-connrefused http://127.0.0.1:3110/api/system/maintenance/bypass)
+            sleep 10
+            curl --fail --retry 8 --retry-delay 5 --retry-all-errors http://127.0.0.1:3010/api/v1/health/live >/dev/null
+            curl --fail --retry 8 --retry-delay 5 --retry-all-errors http://127.0.0.1:3110/api/health?probe=live >/dev/null
+            bypass_status=$(curl --fail --retry 8 --retry-delay 5 --retry-all-errors http://127.0.0.1:3110/api/system/maintenance/bypass)
             printf '%s' "$bypass_status" | grep -Eq '"configured"[[:space:]]*:[[:space:]]*true'
 
             echo "=== UAT deployment complete ==="
