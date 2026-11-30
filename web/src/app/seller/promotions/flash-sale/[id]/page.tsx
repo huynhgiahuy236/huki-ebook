@@ -921,6 +921,8 @@ export default function SellerFlashSaleDetailPage() {
               </div>
             )}
 
+            {/* View‑only mode: hide action buttons */}
+            {/*
             <div className="flex items-center justify-end gap-2 pt-2">
               <SellerActionButton
                 variant="secondary"
@@ -936,6 +938,7 @@ export default function SellerFlashSaleDetailPage() {
                 onClick={handleSubmitAddBooks}
               />
             </div>
+            */}
           </section>
         )}
 
