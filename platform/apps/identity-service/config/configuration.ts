@@ -5,7 +5,7 @@ export default () => ({
     host: process.env.DATABASE_HOST || 'localhost',
     port: parseInt(process.env.DATABASE_PORT || '5432', 10),
     username: process.env.DATABASE_USER || 'postgres',
-    password: process.env.DATABASE_PASSWORD || 'postgres123',
+    password: process.env.DATABASE_PASSWORD || '',
     synchronize: process.env.DATABASE_SYNC === 'true',
     logging: process.env.DATABASE_LOGGING === 'true',
     identity: {
@@ -14,7 +14,7 @@ export default () => ({
   },
 
   jwt: {
-    secret: process.env.JWT_SECRET || 'your-super-secret-jwt-key',
+    secret: process.env.JWT_SECRET || '',
     accessTokenExpiresIn: process.env.JWT_ACCESS_EXPIRES_IN || '15m',
     refreshTokenExpiresIn: process.env.JWT_REFRESH_EXPIRES_IN || '7d',
   },

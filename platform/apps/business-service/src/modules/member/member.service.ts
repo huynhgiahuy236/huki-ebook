@@ -1,4 +1,5 @@
 import { Injectable } from "@nestjs/common";
+import { randomBytes } from "crypto";
 import { PrismaService } from "../../../prisma/prisma.service";
 import {
   InviteMemberDto,
@@ -44,7 +45,7 @@ export class MemberService {
 
     const email = dto.email.trim().toLowerCase();
     let targetUserId: string;
-    const initialPass = dto.initialPassword?.trim() || "Staff123!";
+    const initialPass = dto.initialPassword?.trim() || randomBytes(12).toString("base64url");
     const identityUser = await this.identity.lookupByEmail(email);
     if (identityUser) {
       targetUserId = identityUser.id;
@@ -432,7 +433,7 @@ export class MemberService {
       throwBadRequest(ErrorCode.MEMBER_ROLE_IMMUTABLE);
     }
 
-    const pass = newPassword?.trim() || "Staff123!";
+    const pass = newPassword?.trim() || randomBytes(12).toString("base64url");
     await this.identity.resetPassword(member.userId, pass);
 
     // Record Audit Log (Password is NEVER logged)

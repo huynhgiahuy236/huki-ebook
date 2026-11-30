@@ -293,7 +293,7 @@ export class UserService {
       throw new BadRequestException('Email đã tồn tại trong hệ thống');
     }
 
-    const pass = dto.password?.trim() || 'Customer123!@#';
+    const pass = dto.password?.trim() || randomUUID().replace(/-/g, '').slice(0, 16);
     const passwordHash = await bcrypt.hash(pass, 12);
     const newId = randomUUID();
 

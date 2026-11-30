@@ -4,13 +4,13 @@ export default () => ({
     host: process.env.DATABASE_HOST || 'localhost',
     port: parseInt(process.env.DATABASE_PORT || '5432', 10),
     username: process.env.DATABASE_USER || 'postgres',
-    password: process.env.DATABASE_PASSWORD || 'postgres123',
+    password: process.env.DATABASE_PASSWORD || '',
     name: process.env.COMMERCE_DB_NAME || 'commerce_db',
     synchronize: process.env.DATABASE_SYNC === 'true',
     logging: process.env.DATABASE_LOGGING === 'true',
   },
   jwt: {
-    secret: process.env.JWT_SECRET || 'your-super-secret-jwt-key',
+    secret: process.env.JWT_SECRET || '',
   },
   checkout: {
     sessionTtlMinutes: parseInt(process.env.CHECKOUT_SESSION_TTL_MINUTES || '15', 10),
