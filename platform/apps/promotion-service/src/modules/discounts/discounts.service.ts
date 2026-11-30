@@ -54,6 +54,7 @@ export class DiscountsService {
         data: {
           type: dto.type,
           value: dto.value,
+          targetFormat: dto.targetFormat ?? existing.targetFormat ?? 'PAPER',
           minQuantity: dto.minQuantity ?? existing.minQuantity,
           startsAt,
           expiresAt,
@@ -68,6 +69,7 @@ export class DiscountsService {
         bookId: dto.bookId,
         type: dto.type,
         value: dto.value,
+        targetFormat: dto.targetFormat ?? 'PAPER',
         minQuantity: dto.minQuantity,
         startsAt,
         expiresAt,
@@ -189,8 +191,11 @@ export class DiscountsService {
       bookId: discount.bookId,
       type: discount.type,
       value: discount.value,
+      targetFormat: discount.targetFormat ?? 'PAPER',
       startsAt: discount.startsAt,
       expiresAt: discount.expiresAt,
+      status: 'ACTIVE',
+      isCurrentlyActive: true,
     };
   }
 }

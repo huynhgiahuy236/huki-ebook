@@ -2,6 +2,8 @@ import React, { createContext, useContext, useEffect, useState, useMemo, useRef,
 import { useToast } from './ToastContext';
 import { useAuth } from './AuthContext';
 import { cartApi, type CartItemFormat } from '../api/cartApi';
+import { invalidateFlashSaleCache } from '../api/flashSaleApi';
+import { useFlashSaleRealtimeSync } from '../hooks/useFlashSaleRealtimeSync';
 
 const OFFICIAL_STORE_ID = '77777777-0000-4000-8000-000000000001';
 const OFFICIAL_STORE_SEED_ALIASES = new Set([
@@ -91,6 +93,7 @@ export interface CartContextType {
   addToCart: (itemOrBook: any, format?: string, quantity?: number) => Promise<void>;
   removeFromCart: (id: string) => Promise<void>;
   updateQuantity: (id: string, delta: number) => Promise<void>;
+  changeItemFormat: (id: string, newFormat: 'PHYSICAL' | 'DIGITAL' | 'BOTH') => Promise<void>;
   toggleCheckItem: (id: string) => void;
   toggleStoreCheck: (storeId: string, isChecked: boolean) => void;
   selectStoreExclusive: (storeId: string, targetItemId?: string) => void;
@@ -282,6 +285,20 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setIsLoading(false);
     }
   }, [isLoggedIn, user, mapServerItemToLocal, persistCart, showToast]);
+
+  const cartBookIds = useMemo(
+    () => cartItems.map((i) => String(i.bookId || i.id || '')).filter(Boolean),
+    [cartItems]
+  );
+
+  useFlashSaleRealtimeSync({
+    enabled: isLoggedIn && cartBookIds.length > 0,
+    bookIds: cartBookIds,
+    onUpdate: () => {
+      invalidateFlashSaleCache();
+      fetchServerCart();
+    },
+  });
 
   // Sync Guest Cart to Server on Login (One-shot merge)
   useEffect(() => {
@@ -587,8 +604,19 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
             );
             return;
           }
-        } catch {
-          // Fallback to local state update
+        } catch (err: any) {
+          const rawMsg = err?.response?.data?.message || err?.message;
+          const errMsg = Array.isArray(rawMsg)
+            ? rawMsg.join(', ')
+            : rawMsg || 'Không thể thêm sản phẩm vào giỏ hàng.';
+          showToast(
+            {
+              title: 'Không thể thêm vào giỏ hàng',
+              message: errMsg,
+            },
+            'error'
+          );
+          return;
         }
       }
 
@@ -713,6 +741,74 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
       });
     },
     [cartItems, isLoggedIn, user, persistCart]
+  );
+
+  // Switch item format (Sách giấy / Ebook / Combo) in-place with server price sync
+  const changeItemFormat = useCallback(
+    async (id: string, newFormat: 'PHYSICAL' | 'DIGITAL' | 'BOTH') => {
+      const targetItem = cartItems.find((i) => i.id === id);
+      if (!targetItem) return;
+
+      const formatLabel =
+        newFormat === 'DIGITAL' ? 'Ebook' : newFormat === 'BOTH' ? 'Combo Giấy + Ebook' : 'Sách giấy';
+      const newType: 'physical' | 'ebook' =
+        newFormat === 'DIGITAL' ? 'ebook' : 'physical';
+
+      if (isLoggedIn && targetItem.bookId) {
+        try {
+          if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
+            await cartApi.removeCartItem(id);
+          }
+          const res = await cartApi.addToCart({
+            bookId: targetItem.bookId,
+            format: newFormat,
+            quantity: targetItem.quantity,
+          });
+          if (res.success && res.data?.items) {
+            setCartItems((prev) => {
+              const oldIndex = prev.findIndex((i) => i.id === id);
+              const mapped = res.data!.items.map((srvItem: any) => mapServerItemToLocal(srvItem, prev));
+              if (oldIndex >= 0) {
+                const newItemIndex = mapped.findIndex(
+                  (m: any) => m.bookId === targetItem.bookId && m.id !== id
+                );
+                if (newItemIndex >= 0) {
+                  const [moved] = mapped.splice(newItemIndex, 1);
+                  moved.storeId = targetItem.storeId;
+                  moved.storeName = targetItem.storeName;
+                  moved.checked = targetItem.checked;
+                  mapped.splice(Math.min(oldIndex, mapped.length), 0, moved);
+                }
+              }
+              persistCart(mapped, user);
+              return mapped;
+            });
+            showToast({ title: 'Đã đổi định dạng', message: `Đã chuyển sang ${formatLabel}.` }, 'success');
+            return;
+          }
+        } catch (err: any) {
+          const rawMsg = err?.response?.data?.message || err?.message;
+          const errMsg = Array.isArray(rawMsg) ? rawMsg.join(', ') : rawMsg || 'Không thể đổi định dạng sách.';
+          showToast({ title: 'Không thể đổi định dạng', message: errMsg }, 'error');
+          await fetchServerCart();
+          return;
+        }
+      }
+
+      setCartItems((prev) => {
+        const nextState = prev.map((item) => {
+          if (item.id !== id) return item;
+          return {
+            ...item,
+            format: formatLabel,
+            type: newType,
+          };
+        });
+        persistCart(nextState, user);
+        return nextState;
+      });
+    },
+    [cartItems, isLoggedIn, user, persistCart, showToast, fetchServerCart]
   );
 
   // Toggle item selection (rejects unavailable items)
@@ -885,6 +981,7 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
     addToCart,
     removeFromCart,
     updateQuantity,
+    changeItemFormat,
     toggleCheckItem,
     toggleStoreCheck,
     selectStoreExclusive,

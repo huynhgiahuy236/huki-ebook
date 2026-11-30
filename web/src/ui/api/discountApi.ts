@@ -8,12 +8,14 @@ import type { ApiResponse } from './types';
 
 export type DiscountType = 'PERCENTAGE' | 'FIXED_AMOUNT';
 export type DiscountStatus = 'ACTIVE' | 'EXPIRED' | 'CANCELLED';
+export type DiscountTargetFormat = 'PAPER' | 'DIGITAL' | 'BOTH';
 
 export interface BookDiscount {
   id: string;
   bookId: string;
   type: DiscountType;
   value: number;
+  targetFormat?: DiscountTargetFormat;
   minQuantity?: number;
   startsAt: string;
   expiresAt: string;
@@ -27,6 +29,7 @@ export interface CreateBookDiscountPayload {
   bookId: string;
   type: DiscountType;
   value: number;
+  targetFormat?: DiscountTargetFormat;
   minQuantity?: number;
   startsAt: string;
   expiresAt: string;

@@ -7,7 +7,8 @@
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { catalogApi } from '@/ui/api/catalogApi';
-import { discountApi, BookDiscount, DiscountType } from '@/ui/api/discountApi';
+import { discountApi, BookDiscount, DiscountType, DiscountTargetFormat } from '@/ui/api/discountApi';
+import { getCachedFlashSale, preloadActiveFlashSales } from '@/ui/api/flashSaleApi';
 import { useAuth } from '@/ui/context/AuthContext';
 import { useToast } from '@/ui/context/ToastContext';
 import { realtimeSyncBus } from '@/ui/services/realtimeSyncBus';
@@ -31,6 +32,10 @@ const discountBulkActionGroups: BulkActionGroup[] = [
     groupLabel: 'QUẢN LÝ GIẢM GIÁ',
     actions: [
       {
+        value: 'APPLY_DISCOUNT',
+        label: 'Áp dụng giảm giá đồng loạt',
+      },
+      {
         value: 'CANCEL_DISCOUNT',
         label: 'Hủy giảm giá các sách đã chọn',
         isDanger: true,
@@ -50,8 +55,11 @@ interface BookItem {
   id: string;
   title: string;
   price?: number | string;
+  pricePaper?: number | string;
+  priceEbook?: number | string;
   coverUrl?: string | null;
   status?: string;
+  format?: string;
   author?: string | { name?: string; id?: string } | null;
   businessId?: string;
   storeId?: string;
@@ -67,15 +75,24 @@ export function SellerDiscountsView() {
   const [discountsMap, setDiscountsMap] = useState<Record<string, BookDiscount>>({});
   const [searchQuery, setSearchQuery] = useState('');
   const [filterTab, setFilterTab] = useState<'ALL' | 'DISCOUNTED' | 'NOT_DISCOUNTED'>('ALL');
+  const [formatFilter, setFormatFilter] = useState<'ALL' | 'PHYSICAL' | 'DIGITAL' | 'BOTH'>('ALL');
+  const [discountFormatFilter, setDiscountFormatFilter] = useState<'ALL' | 'PAPER' | 'DIGITAL' | 'BOTH'>('ALL');
   const [dateFilter, setDateFilter] = useState<DateFilterValue>({ mode: 'ALL_TIME' });
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [bulkLoading, setBulkLoading] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
+  const [flashSaleTick, setFlashSaleTick] = useState(0);
   const pageSize = 10;
+
+  useEffect(() => {
+    preloadActiveFlashSales().then(() => setFlashSaleTick((t) => t + 1));
+  }, []);
 
   // In-Page Configuration State (NO POPUP)
   const [selectedBook, setSelectedBook] = useState<BookItem | null>(null);
+  const [bulkDiscountOpen, setBulkDiscountOpen] = useState(false);
   const [discountType, setDiscountType] = useState<DiscountType>('PERCENTAGE');
+  const [targetFormat, setTargetFormat] = useState<DiscountTargetFormat>('PAPER');
   const [discountValue, setDiscountValue] = useState<string>('');
   const [startsAt, setStartsAt] = useState<string>('');
   const [expiresAt, setExpiresAt] = useState<string>('');
@@ -85,6 +102,22 @@ export function SellerDiscountsView() {
   const formatVND = (amount?: number | string | null) => {
     const num = Number(amount) || 0;
     return num.toLocaleString('vi-VN') + 'đ';
+  };
+
+  const getBasePriceByFormat = (book: BookItem, fmt?: string): number => {
+    const comboPrice = Number(book.price) || 0;
+    const bookFmt = String(book.format || 'BOTH').toUpperCase();
+    const target = String(fmt || 'PAPER').toUpperCase();
+    if (bookFmt === 'PHYSICAL' || bookFmt === 'DIGITAL') return comboPrice;
+    if (target === 'DIGITAL') {
+      const ebookP = Number(book.priceEbook) || 0;
+      return ebookP > 0 ? ebookP : Math.round(comboPrice * 0.45);
+    }
+    if (target === 'PAPER' || target === 'PHYSICAL') {
+      const paperP = Number(book.pricePaper) || 0;
+      return paperP > 0 ? paperP : Math.round(comboPrice * 0.75);
+    }
+    return comboPrice;
   };
 
   const getAuthorName = (book: BookItem): string => {
@@ -171,11 +204,13 @@ export function SellerDiscountsView() {
     const existing = discountsMap[book.id];
     if (existing) {
       setDiscountType(existing.type);
+      setTargetFormat(existing.targetFormat || 'PAPER');
       setDiscountValue(existing.value.toString());
       setStartsAt(toLocalDatetimeString(new Date(existing.startsAt)));
       setExpiresAt(toLocalDatetimeString(new Date(existing.expiresAt)));
     } else {
       setDiscountType('PERCENTAGE');
+      setTargetFormat('PAPER');
       setDiscountValue('10');
       const now = new Date();
       const nextWeek = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
@@ -206,7 +241,7 @@ export function SellerDiscountsView() {
         return { isValid: false, message: 'Phần trăm giảm phải từ 1% đến 100%.' };
       }
     } else if (discountType === 'FIXED_AMOUNT') {
-      if (numVal > basePrice) {
+      if (!bulkDiscountOpen && numVal > basePrice) {
         return {
           isValid: false,
           message: `Số tiền giảm (${formatVND(numVal)}) không được lớn hơn giá gốc (${formatVND(basePrice)}).`,
@@ -233,8 +268,8 @@ export function SellerDiscountsView() {
   }, [selectedBook, discountType, discountValue, startsAt, expiresAt]);
 
   const preview = useMemo(() => {
-    if (!selectedBook) return { discountAmt: 0, salePrice: 0 };
-    const basePrice = Number(selectedBook.price) || 0;
+    if (!selectedBook) return { basePrice: 0, discountAmt: 0, salePrice: 0 };
+    const basePrice = getBasePriceByFormat(selectedBook, targetFormat);
     const numVal = Number(discountValue) || 0;
 
     let discountAmt = 0;
@@ -244,18 +279,57 @@ export function SellerDiscountsView() {
       discountAmt = Math.min(basePrice, Math.max(0, numVal));
     }
     const salePrice = Math.max(0, basePrice - discountAmt);
-    return { discountAmt, salePrice };
-  }, [selectedBook, discountType, discountValue]);
+    return { basePrice, discountAmt, salePrice };
+  }, [selectedBook, discountType, discountValue, targetFormat]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedBook || !validation.isValid) return;
+    if ((!selectedBook && !bulkDiscountOpen) || !validation.isValid) return;
 
     setSubmitting(true);
     try {
+      if (bulkDiscountOpen) {
+        const targetIds = [...selectedIds];
+        const results = await Promise.all(
+          targetIds.map((bId) =>
+            discountApi.createOrUpdateDiscount({
+              bookId: bId,
+              type: discountType,
+              targetFormat,
+              value: Number(discountValue),
+              startsAt: new Date(startsAt).toISOString(),
+              expiresAt: new Date(expiresAt).toISOString(),
+            })
+          )
+        );
+        const nextUpdates: Record<string, BookDiscount> = {};
+        let successCount = 0;
+        results.forEach((r, idx) => {
+          if (r.success && r.data) {
+            nextUpdates[targetIds[idx]] = r.data;
+            successCount++;
+          }
+        });
+        if (successCount > 0) {
+          setDiscountsMap((prev) => ({ ...prev, ...nextUpdates }));
+          realtimeSyncBus.publish('FLASH_SALE_UPDATED', { bulk: true, bookIds: targetIds });
+          preloadActiveFlashSales().then(() => setFlashSaleTick((t) => t + 1));
+          showToast(
+            { title: 'Thành công', message: `Đã áp dụng giảm giá đồng loạt cho ${successCount} ấn phẩm.` },
+            'success'
+          );
+          setBulkDiscountOpen(false);
+          setSelectedIds([]);
+        } else {
+          showToast({ title: 'Lỗi', message: 'Không thể áp dụng giảm giá đồng loạt.' }, 'error');
+        }
+        return;
+      }
+
       const res = await discountApi.createOrUpdateDiscount({
-        bookId: selectedBook.id,
+        bookId: selectedBook!.id,
         type: discountType,
+        targetFormat,
         value: Number(discountValue),
         startsAt: new Date(startsAt).toISOString(),
         expiresAt: new Date(expiresAt).toISOString(),
@@ -265,18 +339,19 @@ export function SellerDiscountsView() {
         showToast(
           {
             title: 'Thành công',
-            message: `Đã thiết lập giảm giá cho sách "${selectedBook.title}".`,
+            message: `Đã thiết lập giảm giá cho sách "${selectedBook!.title}".`,
           },
           'success'
         );
         setDiscountsMap((prev) => ({
           ...prev,
-          [selectedBook.id]: res.data!,
+          [selectedBook!.id]: res.data!,
         }));
         realtimeSyncBus.publish('FLASH_SALE_UPDATED', {
-          bookId: selectedBook.id,
+          bookId: selectedBook!.id,
           discount: res.data,
         });
+        preloadActiveFlashSales().then(() => setFlashSaleTick((t) => t + 1));
         setSelectedBook(null);
       } else {
         showToast(
@@ -308,6 +383,7 @@ export function SellerDiscountsView() {
           delete next[bookId];
           return next;
         });
+        realtimeSyncBus.publish('FLASH_SALE_UPDATED', { bookId });
       } else {
         showToast({ title: 'Lỗi', message: res.error?.message || 'Không thể hủy giảm giá' }, 'error');
       }
@@ -334,9 +410,16 @@ export function SellerDiscountsView() {
       const dateToCheck = disc?.startsAt || disc?.createdAt || (b as any).createdAt;
       const matchesDate = matchesDateFilter(dateToCheck, dateFilter);
 
-      return matchesSearch && matchesTab && matchesDate;
+      const bookFmt = String(b.format || 'BOTH').toUpperCase();
+      const matchesFormat = formatFilter === 'ALL' || bookFmt === formatFilter;
+
+      const discFmt = String(disc?.targetFormat || 'PAPER').toUpperCase();
+      const matchesDiscountFormat =
+        discountFormatFilter === 'ALL' || (hasDisc && discFmt === discountFormatFilter);
+
+      return matchesSearch && matchesTab && matchesDate && matchesFormat && matchesDiscountFormat;
     });
-  }, [books, discountsMap, searchQuery, filterTab, dateFilter]);
+  }, [books, discountsMap, searchQuery, filterTab, dateFilter, formatFilter, discountFormatFilter]);
 
   const toggleSelectAll = () => {
     if (selectedIds.length === filteredBooks.length) {
@@ -354,6 +437,18 @@ export function SellerDiscountsView() {
 
   const handleExecuteBulkAction = async (actionId: string) => {
     if (selectedIds.length === 0) return;
+    if (actionId === 'APPLY_DISCOUNT') {
+      setSelectedBook(null);
+      setBulkDiscountOpen(true);
+      setDiscountType('PERCENTAGE');
+      setTargetFormat('PAPER');
+      setDiscountValue('10');
+      const now = new Date();
+      const nextWeek = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
+      setStartsAt(toLocalDatetimeString(now));
+      setExpiresAt(toLocalDatetimeString(nextWeek));
+      return;
+    }
     setBulkLoading(true);
     try {
       if (actionId === 'CANCEL_DISCOUNT') {
@@ -370,6 +465,7 @@ export function SellerDiscountsView() {
           selectedIds.forEach((id) => delete next[id]);
           return next;
         });
+        realtimeSyncBus.publish('FLASH_SALE_UPDATED', { bulk: true, bookIds: selectedIds });
         showToast({ title: 'Thành công', message: `Đã hủy giảm giá cho ${count} sách.` }, 'success');
         setSelectedIds([]);
       } else if (actionId === 'EXPORT_CSV') {
@@ -433,6 +529,7 @@ export function SellerDiscountsView() {
       {
         key: 'book',
         title: 'Sách & Tác Giả',
+        width: 280,
         minWidth: 260,
         render: (_val, book) => {
           const author = getAuthorName(book);
@@ -461,13 +558,69 @@ export function SellerDiscountsView() {
         },
       },
       {
+        key: 'format',
+        title: 'Định Dạng',
+        width: 145,
+        align: 'center',
+        render: (_val, book) => {
+          const discount = discountsMap[book.id];
+          // If book has an active discount, show the discount's target format
+          if (discount) {
+            const discFmt = String(discount.targetFormat || 'PAPER').toUpperCase();
+            if (discFmt === 'DIGITAL') {
+              return (
+                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10.5px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap">
+                  Ebook
+                </span>
+              );
+            }
+            if (discFmt === 'BOTH') {
+              return (
+                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10.5px] font-semibold bg-purple-50 text-purple-700 border border-purple-200 whitespace-nowrap">
+                  Giấy &amp; Ebook
+                </span>
+              );
+            }
+            // PAPER or default
+            return (
+              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10.5px] font-semibold bg-slate-100 text-slate-700 border border-slate-200 whitespace-nowrap">
+                Sách giấy
+              </span>
+            );
+          }
+          // No discount: show book's own format
+          const fmt = String(book.format || 'BOTH').toUpperCase();
+          if (fmt === 'DIGITAL') {
+            return (
+              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10.5px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap">
+                Ebook
+              </span>
+            );
+          }
+          if (fmt === 'PHYSICAL') {
+            return (
+              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10.5px] font-semibold bg-slate-100 text-slate-700 border border-slate-200 whitespace-nowrap">
+                Sách giấy
+              </span>
+            );
+          }
+          return (
+            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10.5px] font-semibold bg-purple-50 text-purple-700 border border-purple-200 whitespace-nowrap">
+              Giấy &amp; Ebook
+            </span>
+          );
+        },
+      },
+      {
         key: 'pricing',
         title: 'Giá Bán & Giảm Giá',
         width: 190,
         render: (_val, book) => {
           const discount = discountsMap[book.id];
           const hasDiscount = Boolean(discount);
-          const basePrice = Number(book.price) || 0;
+          const basePrice = hasDiscount
+            ? getBasePriceByFormat(book, discount?.targetFormat)
+            : Number(book.price) || 0;
           const discountedPrice = hasDiscount
             ? discount.type === 'PERCENTAGE'
               ? Math.max(0, basePrice * (1 - discount.value / 100))
@@ -478,10 +631,19 @@ export function SellerDiscountsView() {
             <div className="py-1 text-xs">
               {hasDiscount ? (
                 <div className="flex flex-col gap-0.5">
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1.5 flex-wrap">
                     <span className="font-bold text-[#00875A] font-mono">{formatVND(discountedPrice)}</span>
-                    <span className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-rose-50 text-rose-700 border border-rose-200">
+                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200">
                       {discount.type === 'PERCENTAGE' ? `-${discount.value}%` : `-${formatVND(discount.value)}`}
+                    </span>
+                    <span className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-full border ${
+                      discount.targetFormat === 'DIGITAL'
+                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                        : discount.targetFormat === 'BOTH'
+                        ? 'bg-purple-50 text-purple-700 border-purple-200'
+                        : 'bg-slate-100 text-slate-700 border-slate-200'
+                    }`}>
+                      {discount.targetFormat === 'DIGITAL' ? 'Ebook' : discount.targetFormat === 'BOTH' ? 'Combo' : 'Sách giấy'}
                     </span>
                   </div>
                   <span className="text-[11px] text-slate-400 line-through font-mono">
@@ -519,7 +681,18 @@ export function SellerDiscountsView() {
         width: 130,
         align: 'center',
         render: (_val, book) => {
-          const hasDiscount = Boolean(discountsMap[book.id]);
+          const discount = discountsMap[book.id];
+          const hasDiscount = Boolean(discount);
+          const fs = getCachedFlashSale(book.id);
+          const discTarget = String(discount?.targetFormat || 'PAPER').toUpperCase() === 'PAPER'
+            ? 'PHYSICAL'
+            : String(discount?.targetFormat || 'PAPER').toUpperCase();
+          const fsTargetRaw = String(fs?.targetFormat || fs?.format || book.format || 'PHYSICAL').toUpperCase();
+          const fsTarget = fsTargetRaw === 'PAPER' ? 'PHYSICAL' : fsTargetRaw;
+          const hasOverlappingFlashSale = Boolean(fs?.salePrice && discTarget === fsTarget);
+          if (hasDiscount && hasOverlappingFlashSale) {
+            return <SellerStatusBadge variant="warning" text="Tạm ngưng (Đang Flash Sale)" />;
+          }
           return hasDiscount ? (
             <SellerStatusBadge variant="success" dot text="Đang giảm giá" />
           ) : (
@@ -698,18 +871,23 @@ export function SellerDiscountsView() {
       </div>
 
       {/* In-Page Collapsible Discount Configuration Form (NO POPUP) */}
-      {selectedBook && (
+      {(selectedBook || bulkDiscountOpen) && (
         <div className="p-5 rounded-2xl bg-white border-2 border-rose-200 shadow-sm space-y-4 animate-in fade-in slide-in-from-top-3 duration-200">
           <div className="flex items-center justify-between border-b border-rose-100 pb-3">
             <div className="flex items-center gap-2 text-rose-700">
               <span className="material-symbols-outlined text-lg">sell</span>
               <h3 className="font-bold text-sm text-slate-900">
-                Thiết Lập Giảm Giá · {selectedBook.title}
+                {bulkDiscountOpen
+                  ? `Thiết Lập Giảm Giá Đồng Loạt · ${selectedIds.length} ấn phẩm đã chọn`
+                  : `Thiết Lập Giảm Giá · ${selectedBook?.title}`}
               </h3>
             </div>
             <button
               type="button"
-              onClick={() => setSelectedBook(null)}
+              onClick={() => {
+                setSelectedBook(null);
+                setBulkDiscountOpen(false);
+              }}
               className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
             >
               <span className="material-symbols-outlined text-base">close</span>
@@ -718,116 +896,147 @@ export function SellerDiscountsView() {
 
           <form onSubmit={handleSubmit} className="space-y-4 text-xs">
             {/* Selected Book Info */}
-            <div className="flex items-center gap-3 p-3 rounded-xl bg-slate-50 border border-slate-100">
-              <div className="w-10 h-14 rounded-md overflow-hidden bg-slate-200 border border-slate-200 shrink-0 flex items-center justify-center">
-                {selectedBook.coverUrl ? (
-                  <img src={selectedBook.coverUrl} alt={selectedBook.title} className="w-full h-full object-cover" />
-                ) : (
-                  <span className="material-symbols-outlined text-slate-400 text-sm">auto_stories</span>
-                )}
-              </div>
-              <div className="min-w-0 flex-1">
-                <p className="font-bold text-xs text-slate-900 truncate">{selectedBook.title}</p>
-                <p className="text-[11px] text-slate-500 mt-0.5">Tác giả: {getAuthorName(selectedBook)}</p>
-                <p className="text-xs font-bold text-slate-800 mt-0.5">Giá niêm yết: {formatVND(selectedBook.price)}</p>
-              </div>
-            </div>
-
-            {/* Discount Type */}
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                Hình thức giảm giá <span className="text-rose-500">*</span>
-              </label>
-              <div className="grid grid-cols-2 gap-3 max-w-md">
-                <button
-                  type="button"
-                  onClick={() => setDiscountType('PERCENTAGE')}
-                  className={`p-2.5 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
-                    discountType === 'PERCENTAGE'
-                      ? 'border-rose-500 bg-rose-50 text-rose-700 font-bold'
-                      : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                  }`}
-                >
-                  <span className="material-symbols-outlined text-sm">percent</span>
-                  Giảm theo phần trăm (%)
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setDiscountType('FIXED_AMOUNT')}
-                  className={`p-2.5 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
-                    discountType === 'FIXED_AMOUNT'
-                      ? 'border-rose-500 bg-rose-50 text-rose-700 font-bold'
-                      : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                  }`}
-                >
-                  <span className="material-symbols-outlined text-sm">attach_money</span>
-                  Giảm theo giá tiền (VNĐ)
-                </button>
-              </div>
-            </div>
-
-            {/* Discount Value */}
-            <div className="max-w-md">
-              <label className="block text-xs font-bold text-slate-700 mb-1">
-                {discountType === 'PERCENTAGE' ? 'Số Phần Trăm Giảm (%)' : 'Số Tiền Muốn Giảm (VNĐ)'}{' '}
-                <span className="text-rose-500">*</span>
-              </label>
-              <div className="relative">
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  placeholder={discountType === 'PERCENTAGE' ? 'Ví dụ: 5, 10, 20...' : 'Ví dụ: 10000, 20000...'}
-                  value={discountValue}
-                  onChange={handleValueChange}
-                  className="w-full px-3 py-2 text-xs rounded-xl bg-white border border-slate-200 text-slate-900 font-semibold focus:outline-none focus:border-rose-500"
-                />
-                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400">
-                  {discountType === 'PERCENTAGE' ? '%' : 'đ'}
-                </span>
-              </div>
-            </div>
-
-            {/* Live Preview Box */}
-            {discountValue && Number(discountValue) > 0 && (
-              <div className="p-3.5 rounded-xl bg-rose-50/50 border border-rose-200 text-xs space-y-1 max-w-md">
-                <div className="flex justify-between">
-                  <span className="text-slate-500">Mức giảm:</span>
-                  <span className="font-bold text-rose-600">-{formatVND(preview.discountAmt)}</span>
+            {selectedBook && (
+              <div className="flex items-center gap-3 p-3 rounded-xl bg-slate-50 border border-slate-100">
+                <div className="w-10 h-14 rounded-md overflow-hidden bg-slate-200 border border-slate-200 shrink-0 flex items-center justify-center">
+                  {selectedBook.coverUrl ? (
+                    <img src={selectedBook.coverUrl} alt={selectedBook.title} className="w-full h-full object-cover" />
+                  ) : (
+                    <span className="material-symbols-outlined text-slate-400 text-sm">auto_stories</span>
+                  )}
                 </div>
-                <div className="flex justify-between font-bold border-t border-rose-200/60 pt-1">
-                  <span className="text-slate-800">Giá bán sau khi giảm:</span>
-                  <span className="text-slate-900 text-sm font-extrabold">{formatVND(preview.salePrice)}</span>
+                <div className="min-w-0 flex-1">
+                  <p className="font-bold text-xs text-slate-900 truncate">{selectedBook.title}</p>
+                  <p className="text-[11px] text-slate-500 mt-0.5">Tác giả: {getAuthorName(selectedBook)}</p>
+                  <p className="text-xs font-bold text-slate-800 mt-0.5">Giá niêm yết: {formatVND(selectedBook.price)}</p>
                 </div>
               </div>
             )}
 
-            {/* Start / End Datetime */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-w-xl">
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
+            {/* Target Format Selector (like Flash Sale) */}
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                Loại sách áp dụng <span className="text-rose-500">*</span>
+              </label>
+              <div className="grid grid-cols-3 gap-2 max-w-lg">
+                {[
+                  { value: 'PAPER' as const, label: 'Sách giấy' },
+                  { value: 'DIGITAL' as const, label: 'Ebook' },
+                  { value: 'BOTH' as const, label: 'Combo Giấy + Ebook' },
+                ].map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => setTargetFormat(opt.value)}
+                    className={`py-2 px-3 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
+                      targetFormat === opt.value
+                        ? 'border-[#003B2B] bg-emerald-50 text-[#003B2B]'
+                        : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Horizontal Responsive Form Grid */}
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-12 gap-3.5 items-end">
+              {/* Discount Type */}
+              <div className="xl:col-span-4">
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  Hình thức giảm giá <span className="text-rose-500">*</span>
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setDiscountType('PERCENTAGE')}
+                    className={`h-9 px-2 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                      discountType === 'PERCENTAGE'
+                        ? 'border-rose-500 bg-rose-50 text-rose-700 font-bold'
+                        : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                    }`}
+                  >
+                    <span className="material-symbols-outlined !text-[15px]" style={{ fontSize: '15px' }}>percent</span>
+                    Phần trăm (%)
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setDiscountType('FIXED_AMOUNT')}
+                    className={`h-9 px-2 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                      discountType === 'FIXED_AMOUNT'
+                        ? 'border-rose-500 bg-rose-50 text-rose-700 font-bold'
+                        : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                    }`}
+                  >
+                    <span className="material-symbols-outlined !text-[15px]" style={{ fontSize: '15px' }}>attach_money</span>
+                    Giá tiền (VNĐ)
+                  </button>
+                </div>
+              </div>
+
+              {/* Discount Value */}
+              <div className="xl:col-span-3">
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  {discountType === 'PERCENTAGE' ? 'Số Phần Trăm Giảm (%)' : 'Số Tiền Muốn Giảm (VNĐ)'}{' '}
+                  <span className="text-rose-500">*</span>
+                </label>
+                <div className="relative">
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    placeholder={discountType === 'PERCENTAGE' ? 'VD: 5, 10, 20...' : 'VD: 10000...'}
+                    value={discountValue}
+                    onChange={handleValueChange}
+                    className="w-full h-9 px-3 text-xs rounded-xl bg-white border border-slate-200 text-slate-900 font-semibold focus:outline-none focus:border-rose-500"
+                  />
+                  <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400">
+                    {discountType === 'PERCENTAGE' ? '%' : 'đ'}
+                  </span>
+                </div>
+              </div>
+
+              {/* Start Datetime */}
+              <div className="xl:col-span-2">
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
                   Bắt đầu <span className="text-rose-500">*</span>
                 </label>
                 <input
                   type="datetime-local"
                   value={startsAt}
                   onChange={(e) => setStartsAt(e.target.value)}
-                  className="w-full px-3 py-2 text-xs rounded-xl bg-white border border-slate-200 text-slate-900 focus:outline-none focus:border-rose-500"
+                  className="w-full h-9 px-2.5 text-xs rounded-xl bg-white border border-slate-200 text-slate-900 focus:outline-none focus:border-rose-500"
                 />
               </div>
 
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
+              {/* End Datetime */}
+              <div className="xl:col-span-3">
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
                   Kết thúc <span className="text-rose-500">*</span>
                 </label>
                 <input
                   type="datetime-local"
                   value={expiresAt}
                   onChange={(e) => setExpiresAt(e.target.value)}
-                  className="w-full px-3 py-2 text-xs rounded-xl bg-white border border-slate-200 text-slate-900 focus:outline-none focus:border-rose-500"
+                  className="w-full h-9 px-2.5 text-xs rounded-xl bg-white border border-slate-200 text-slate-900 focus:outline-none focus:border-rose-500"
                 />
               </div>
             </div>
+
+            {/* Live Preview Box */}
+            {!bulkDiscountOpen && discountValue && Number(discountValue) > 0 && (
+              <div className="px-4 py-2.5 rounded-xl bg-rose-50/50 border border-rose-200 text-xs flex flex-wrap items-center justify-between gap-4">
+                <div className="flex items-center gap-2">
+                  <span className="text-slate-500">Mức giảm:</span>
+                  <span className="font-bold text-rose-600">-{formatVND(preview.discountAmt)}</span>
+                </div>
+                <div className="flex items-center gap-2 font-bold">
+                  <span className="text-slate-800">Giá bán sau khi giảm:</span>
+                  <span className="text-slate-900 text-sm font-extrabold">{formatVND(preview.salePrice)}</span>
+                </div>
+              </div>
+            )}
 
             {!validation.isValid && validation.message && (
               <div className="flex items-center gap-2 p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-700 text-xs max-w-xl">
@@ -841,7 +1050,10 @@ export function SellerDiscountsView() {
                 type="button"
                 variant="neutral"
                 size="sm"
-                onClick={() => setSelectedBook(null)}
+                onClick={() => {
+                  setSelectedBook(null);
+                  setBulkDiscountOpen(false);
+                }}
               >
                 Hủy
               </SellerActionButton>
@@ -860,7 +1072,7 @@ export function SellerDiscountsView() {
         </div>
       )}
 
-      {/* Filter Bar with Tabs, Search, Split Date Filter, and Integrated Bulk Actions */}
+      {/* Filter Bar with Tabs, Format Filter, Search, Split Date Filter, and Integrated Bulk Actions */}
       <DataTableFilterBar
         searchPlaceholder="Tìm theo tên sách hoặc mã ID..."
         searchQuery={searchQuery}
@@ -880,6 +1092,36 @@ export function SellerDiscountsView() {
           setDateFilter(v);
           setCurrentPage(1);
         }}
+        leftCustomActions={
+          <div className="flex items-center gap-2 shrink-0">
+            <select
+              value={formatFilter}
+              onChange={(e: any) => {
+                setFormatFilter(e.target.value);
+                setCurrentPage(1);
+              }}
+              className="px-3 py-2 rounded-xl bg-gray-50 border border-gray-200 text-xs font-semibold text-gray-700 focus:outline-none focus:border-[#00875A] cursor-pointer shrink-0"
+            >
+              <option value="ALL">Mọi Định Dạng</option>
+              <option value="PHYSICAL">Sách Giấy</option>
+              <option value="DIGITAL">Ebook Số</option>
+              <option value="BOTH">Combo Hybrid</option>
+            </select>
+            <select
+              value={discountFormatFilter}
+              onChange={(e: any) => {
+                setDiscountFormatFilter(e.target.value);
+                setCurrentPage(1);
+              }}
+              className="px-3 py-2 rounded-xl bg-gray-50 border border-gray-200 text-xs font-semibold text-gray-700 focus:outline-none focus:border-[#00875A] cursor-pointer shrink-0"
+            >
+              <option value="ALL">Giảm theo: Tất cả</option>
+              <option value="PAPER">Giảm Sách giấy</option>
+              <option value="DIGITAL">Giảm Ebook</option>
+              <option value="BOTH">Giảm Combo</option>
+            </select>
+          </div>
+        }
         bulkActionGroups={discountBulkActionGroups}
         selectedCount={selectedIds.length}
         totalCount={filteredBooks.length}

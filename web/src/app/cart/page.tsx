@@ -7,7 +7,10 @@ import { useCart } from '@/ui/context/CartContext';
 import { useAuth } from '@/ui/context/AuthContext';
 import { useToast } from '@/ui/context/ToastContext';
 import EmptyState from '@/ui/components/common/EmptyState';
+import BookCover from '@/ui/components/common/BookCover';
 import { voucherApi } from '@/ui/api/voucherApi';
+import { getCachedFlashSale, invalidateFlashSaleCache, preloadActiveFlashSales } from '@/ui/api/flashSaleApi';
+import { useFlashSaleRealtimeSync } from '@/ui/hooks/useFlashSaleRealtimeSync';
 import { tokenStorage } from '@/ui/api/tokenStorage';
 
 /**
@@ -28,9 +31,11 @@ export default function CartPage() {
     toggleStoreCheck,
     toggleAll,
     updateQuantity,
+    changeItemFormat,
     removeFromCart,
     addItem,
     clearUnavailableItems,
+    fetchServerCart,
     checkedSubtotal = 0,
     checkedItemsCount = 0,
     allChecked = false,
@@ -45,6 +50,60 @@ export default function CartPage() {
   const [selectedVoucher, setSelectedVoucher] = useState<any>(null);
   const [showVoucherAccordion, setShowVoucherAccordion] = useState(false);
   const [bannerDismissed, setBannerDismissed] = useState(false);
+  const [flashSaleTick, setFlashSaleTick] = useState(0);
+
+  useEffect(() => {
+    preloadActiveFlashSales().then(() => setFlashSaleTick((t) => t + 1));
+  }, []);
+
+  const cartBookIds = useMemo(
+    () => (cartItems || []).map((i: any) => String(i.bookId || i.id || '')).filter(Boolean),
+    [cartItems]
+  );
+
+  useFlashSaleRealtimeSync({
+    enabled: Boolean(isLoggedIn && cartBookIds.length > 0),
+    bookIds: cartBookIds,
+    onUpdate: () => {
+      invalidateFlashSaleCache();
+      preloadActiveFlashSales().then(() => setFlashSaleTick((t) => t + 1));
+      fetchServerCart?.();
+    },
+  });
+
+  useEffect(() => {
+    const syncOnFocus = () => {
+      if (document.visibilityState && document.visibilityState !== 'visible') return;
+      invalidateFlashSaleCache();
+      preloadActiveFlashSales().then(() => setFlashSaleTick((t) => t + 1));
+      if (isLoggedIn) {
+        fetchServerCart?.();
+      }
+    };
+    window.addEventListener('focus', syncOnFocus);
+    document.addEventListener('visibilitychange', syncOnFocus);
+    return () => {
+      window.removeEventListener('focus', syncOnFocus);
+      document.removeEventListener('visibilitychange', syncOnFocus);
+    };
+  }, [isLoggedIn, fetchServerCart]);
+
+  const isCartItemFlashSale = (item: any): boolean => {
+    void flashSaleTick;
+    if (item?.isFlashSale || String(item?.id || '').includes('flash-sale')) return true;
+    const fs = getCachedFlashSale(item?.bookId || item?.id);
+    if (!fs?.salePrice) return false;
+    const fsFmt = String(fs.targetFormat || 'BOTH').toUpperCase();
+    const itemFmt =
+      item?.type === 'ebook'
+        ? 'DIGITAL'
+        : String(item?.format || '').toLowerCase().includes('combo')
+          ? 'BOTH'
+          : 'PAPER';
+    if (fsFmt === 'BOTH') return itemFmt === 'BOTH';
+    if (fsFmt === 'DIGITAL') return itemFmt === 'DIGITAL';
+    return itemFmt === 'PAPER';
+  };
 
   useEffect(() => {
     const loadVouchers = async () => {
@@ -194,7 +253,7 @@ export default function CartPage() {
 
   return (
     <div className="w-full bg-[var(--theme-background,#F2FBF9)] text-[var(--theme-text,#1c1b1f)] min-h-screen pb-10 transition-colors duration-200">
-      <div className="max-w-7xl mx-auto px-3.5 sm:px-5 lg:px-6 pt-3.5 sm:pt-4">
+      <div className="max-w-[1360px] mx-auto px-3 sm:px-5 lg:px-8 pt-3.5 sm:pt-4">
         {/* Breadcrumb */}
         <nav className="flex items-center gap-1.5 text-xs text-[var(--theme-text-muted,#49454f)] mb-3">
           <Link href="/" className="hover:text-[var(--theme-primary,#003B2B)] transition-colors flex items-center gap-1 font-medium">
@@ -258,26 +317,33 @@ export default function CartPage() {
                   <input type="checkbox" checked={allChecked} onChange={(e) => toggleAll(e.target.checked)} className="w-4 h-4 rounded text-[var(--theme-primary,#003B2B)] focus:ring-[var(--theme-primary,#003B2B)] border-[var(--theme-border,#e8e5df)] cursor-pointer" />
                   <span>Chọn tất cả ({availableItems.length} ấn phẩm khả dụng)</span>
                 </label>
-                <div className="hidden sm:grid grid-cols-12 gap-3 flex-1 max-w-[360px] text-right text-[var(--theme-text-muted,#49454f)] pr-3 text-[11.5px]">
-                  <span className="col-span-4">Đơn giá</span>
-                  <span className="col-span-4 text-center">Số lượng</span>
-                  <span className="col-span-4">Thành tiền</span>
+                <div className="hidden sm:flex items-center justify-end gap-3.5 text-right text-[var(--theme-text-muted,#49454f)] text-[11.5px] shrink-0">
+                  <span className="min-w-[75px]">Đơn giá</span>
+                  <span className="w-[78px] text-center">Số lượng</span>
+                  <span className="min-w-[85px]">Thành tiền</span>
+                  <span className="w-7" />
                 </div>
               </div>
 
               {/* Store Groups */}
               {storeGroups.map((store: any) => (
                 <div key={store.id} className="bg-[var(--theme-surface,#ffffff)] rounded-xl border border-[var(--theme-border,#e8e5df)] shadow-2xs overflow-hidden">
-                  <div className="bg-[var(--theme-secondary-subtle,#f0fdf4)]/50 px-3.5 py-2.5 border-b border-[var(--theme-border,#e8e5df)] flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <input type="checkbox" checked={(store.items || []).every((i: any) => i.checked)} onChange={(e) => toggleStoreCheck(store.id, e.target.checked)} className="w-4 h-4 rounded text-[var(--theme-primary,#003B2B)] focus:ring-[var(--theme-primary,#003B2B)] border-[var(--theme-border,#e8e5df)] cursor-pointer" />
-                      <span className={`w-5 h-5 rounded ${store.tagBg} text-white text-[9px] font-bold flex items-center justify-center shadow-2xs`}>{store.tag}</span>
-                      <span className="font-bold text-xs sm:text-[13px] text-[var(--theme-text,#1c1b1f)] flex items-center gap-1">{store.name}<span className="material-symbols-outlined text-[14px] text-[var(--theme-primary,#003B2B)]" title="Gian hàng chính hãng">verified</span></span>
-                      <span className="bg-[var(--theme-primary,#003B2B)]/10 text-[var(--theme-primary,#003B2B)] text-[9.5px] px-1.5 py-0.2 rounded-full font-semibold hidden sm:inline">{store.badge}</span>
+                  <div className="bg-[var(--theme-secondary-subtle,#f0fdf4)]/50 px-3.5 py-2.5 border-b border-[var(--theme-border,#e8e5df)] flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2 min-w-0 flex-1">
+                      <input type="checkbox" checked={(store.items || []).every((i: any) => i.checked)} onChange={(e) => toggleStoreCheck(store.id, e.target.checked)} className="w-4 h-4 shrink-0 rounded text-[var(--theme-primary,#003B2B)] focus:ring-[var(--theme-primary,#003B2B)] border-[var(--theme-border,#e8e5df)] cursor-pointer" />
+                      <span className={`w-5 h-5 shrink-0 rounded ${store.tagBg} text-white text-[9px] font-bold flex items-center justify-center shadow-2xs`}>{store.tag}</span>
+                      <span className="font-bold text-xs sm:text-[13px] text-[var(--theme-text,#1c1b1f)] flex items-center gap-1 min-w-0 max-w-[210px] sm:max-w-[360px] lg:max-w-[440px]">
+                        <span className="truncate">{store.name}</span>
+                        <span className="material-symbols-outlined !text-[14px] text-[var(--theme-primary,#003B2B)] shrink-0" style={{ fontSize: '14px' }} title="Gian hàng chính hãng">verified</span>
+                      </span>
+                      <span className="bg-[var(--theme-primary,#003B2B)]/10 text-[var(--theme-primary,#003B2B)] text-[10px] px-2 py-0.5 rounded-full font-semibold hidden sm:inline-flex shrink-0 whitespace-nowrap">{store.badge}</span>
                     </div>
-                    <div className="flex items-center gap-2.5">
-                      <span className="text-[10.5px] text-[var(--theme-text-muted,#49454f)] font-medium">{(store.items || []).length} món</span>
-                      <Link href={`/shop/${store.id}`} className="group text-[10.5px] font-bold text-[var(--theme-primary,#003B2B)] flex items-center gap-0.5"><span className="group-hover:underline">Xem Shop</span><span className="material-symbols-outlined text-[13px]">chevron_right</span></Link>
+                    <div className="flex items-center gap-3 shrink-0 whitespace-nowrap">
+                      <span className="text-[11px] text-[var(--theme-text-muted,#49454f)] font-medium whitespace-nowrap">{(store.items || []).length} món</span>
+                      <Link href={`/shop/${store.id}`} className="group text-[11px] font-bold text-[var(--theme-primary,#003B2B)] flex items-center gap-0.5 whitespace-nowrap">
+                        <span className="group-hover:underline">Xem Shop</span>
+                        <span className="material-symbols-outlined !text-[13px]" style={{ fontSize: '13px' }}>chevron_right</span>
+                      </Link>
                     </div>
                   </div>
 
@@ -291,20 +357,21 @@ export default function CartPage() {
                           <div className="flex items-start gap-2.5 flex-1 min-w-0">
                             <input type="checkbox" checked={item.checked} onChange={() => toggleCheckItem(item.id)} className="w-4 h-4 rounded text-[var(--theme-primary,#003B2B)] focus:ring-[var(--theme-primary,#003B2B)] border-[var(--theme-border,#e8e5df)] mt-1 cursor-pointer" />
                             <Link href={bookPath} className="w-14 h-20 min-w-[56px] max-w-[56px] aspect-[2/3] rounded-md overflow-hidden shrink-0 bg-neutral-100 border border-[var(--theme-border,#e8e5df)] shadow-2xs group-hover:opacity-90 transition-opacity block">
-                              <img className="w-full h-full object-cover shrink-0" alt={item.title} src={item.cover} loading="lazy" />
+                              <BookCover className="w-full h-full object-cover shrink-0" title={item.title} src={item.cover} />
                             </Link>
-                            <div className="flex flex-col gap-0.5 min-w-0 pr-2">
-                              {hasProductDiscount && (
-                                <span className="inline-flex items-center gap-1 text-[9.5px] font-bold px-1.5 py-0.2 rounded bg-red-50 text-red-600 border border-red-200 w-fit">
-                                  <span className="material-symbols-outlined text-[11px]">bolt</span>GIẢM {(itemOriginalPrice - item.price).toLocaleString('vi-VN')}đ
-                                </span>
-                              )}
-                              <span className="inline-flex items-center gap-1 text-[9.5px] font-bold px-1.5 py-0.2 rounded bg-[var(--theme-primary,#003B2B)]/10 text-[var(--theme-primary,#003B2B)] w-fit">
-                                <span className="material-symbols-outlined text-[11px]">{item.type === 'ebook' ? 'bolt' : 'local_shipping'}</span>{item.format}
-                              </span>
+                            <div className="flex flex-col gap-1 min-w-0 pr-2">
+                              {hasProductDiscount && (() => {
+                                const isFs = isCartItemFlashSale(item);
+                                return (
+                                  <span className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold border whitespace-nowrap w-fit ${
+                                    isFs ? 'bg-rose-50 text-rose-600 border-rose-200' : 'bg-emerald-50 text-[#00875A] border-emerald-200'
+                                  }`}>
+                                    {isFs ? 'Flash Sale' : 'Giảm'} -{(itemOriginalPrice - item.price).toLocaleString('vi-VN')}đ
+                                  </span>
+                                );
+                              })()}
                               <Link href={bookPath} className="font-bold text-xs text-[var(--theme-text,#1c1b1f)] hover:text-[var(--theme-primary,#003B2B)] transition-colors line-clamp-1 leading-snug">{item.title}</Link>
                               <span className="text-[11px] text-[var(--theme-text-muted,#49454f)]">Tác giả: {item.author}</span>
-                              <span className="text-[10.5px] text-[var(--theme-text-muted,#49454f)]/80">{item.formatTag}</span>
                               {item.priceChangeMessage && (
                                 <div className={`mt-0.5 px-2 py-0.5 rounded text-[10.5px] font-bold flex items-center gap-1 border ${item.priceChange === 'DECREASED' ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-amber-50 text-amber-900 border-amber-200'}`}>
                                   <span className="material-symbols-outlined text-[13px]">{item.priceChange === 'DECREASED' ? 'trending_down' : 'info'}</span>
@@ -318,22 +385,41 @@ export default function CartPage() {
                               )}
                             </div>
                           </div>
+                          {/* Center-right Format Selector */}
+                          <div className="pl-6 sm:pl-0 shrink-0">
+                            <select
+                              aria-label="Chọn loại sách"
+                              value={item.type === 'ebook' ? 'DIGITAL' : String(item.format || '').toLowerCase().includes('combo') ? 'BOTH' : 'PHYSICAL'}
+                              onChange={(e) => changeItemFormat?.(item.id, e.target.value as 'PHYSICAL' | 'DIGITAL' | 'BOTH')}
+                              className="px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-white text-slate-700 border border-slate-200 hover:border-slate-300 cursor-pointer outline-none focus:border-[#003B2B] transition-colors"
+                            >
+                              <option value="PHYSICAL">Sách giấy</option>
+                              <option value="DIGITAL">Ebook</option>
+                              <option value="BOTH">Combo Giấy + Ebook</option>
+                            </select>
+                          </div>
                           <div className="flex items-center justify-between sm:justify-end gap-3.5 pl-6 sm:pl-0 shrink-0">
-                            <div className="text-left sm:text-right min-w-[65px]">
+                            <div className="text-left sm:text-right min-w-[75px]">
                               <span className="text-xs font-bold text-[var(--theme-text,#1c1b1f)] block">{item.price.toLocaleString('vi-VN')}đ</span>
                               {hasProductDiscount && <span className="text-[10px] text-[var(--theme-text-muted,#49454f)] line-through block">{itemOriginalPrice.toLocaleString('vi-VN')}đ</span>}
                             </div>
-                            <div className="flex items-center border border-[var(--theme-border,#e8e5df)] rounded-lg overflow-hidden bg-[var(--theme-surface,#ffffff)]">
+                            <div className="w-[78px] flex items-center justify-center border border-[var(--theme-border,#e8e5df)] rounded-lg overflow-hidden bg-[var(--theme-surface,#ffffff)]">
                               <button onClick={() => updateQuantity(item.id, -1)} disabled={item.quantity <= 1} className="w-6 h-6 flex items-center justify-center hover:bg-black/5 transition-colors disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"><span className="material-symbols-outlined text-[13px]">remove</span></button>
                               <span className="w-6 text-center font-bold text-xs">{item.quantity}</span>
                               <button onClick={() => updateQuantity(item.id, 1)} disabled={item.quantity >= (item.availableStock || 99)} className="w-6 h-6 flex items-center justify-center hover:bg-black/5 transition-colors disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"><span className="material-symbols-outlined text-[13px]">add</span></button>
                             </div>
-                            <div className="text-right min-w-[75px]">
+                            <div className="text-right min-w-[85px]">
                               <span className="text-xs font-bold text-[var(--theme-primary,#003B2B)] block">{(item.price * item.quantity).toLocaleString('vi-VN')}đ</span>
-                              {hasProductDiscount && <span className="text-[10px] text-red-500 font-semibold block">-{(itemOriginalPrice - item.price) * item.quantity}đ</span>}
+                              {hasProductDiscount && (() => {
+                                const isFs = isCartItemFlashSale(item);
+                                return (
+                                  <span className={`text-[10px] font-semibold block ${isFs ? 'text-rose-600' : 'text-[#00875A]'}`}>
+                                    -{(itemOriginalPrice - item.price) * item.quantity}đ
+                                  </span>
+                                );
+                              })()}
                             </div>
-                            <div className="flex items-center gap-0.5">
-                              <button onClick={() => handleSaveForLater(item)} className="p-1 rounded-md text-[var(--theme-text-muted,#49454f)] hover:text-[var(--theme-primary,#003B2B)] hover:bg-black/5 transition-colors cursor-pointer" title="Lưu lại mua sau"><span className="material-symbols-outlined text-[16px]">bookmark_border</span></button>
+                            <div className="w-7 flex items-center justify-end">
                               <button onClick={() => removeFromCart(item.id)} className="p-1 rounded-md text-[var(--theme-text-muted,#49454f)] hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer" title="Xóa ấn phẩm"><span className="material-symbols-outlined text-[16px]">delete</span></button>
                             </div>
                           </div>
@@ -459,18 +545,113 @@ export default function CartPage() {
                   )}
                 </div>
 
+                {/* Checked items breakdown */}
+                <div className="border-t border-[var(--theme-border,#e8e5df)] pt-3 space-y-2">
+                  <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                    <span>Ấn phẩm đã chọn ({checkedItems.length})</span>
+                    <span>{checkedItemsCount} cuốn</span>
+                  </div>
+                  {checkedItems.length === 0 ? (
+                    <p className="text-[11px] text-slate-400 italic py-1">
+                      Chưa chọn ấn phẩm nào để thanh toán.
+                    </p>
+                  ) : (
+                    <div className="max-h-[268px] overflow-y-auto pr-1 space-y-1.5">
+                      {checkedItems.map((i: any, idx: number) => {
+                        const qty = Number(i.quantity || 1);
+                        const unitOrig = (i.originalPrice && i.originalPrice > i.price) ? Number(i.originalPrice) : Number(i.price);
+                        const lineOrig = unitOrig * qty;
+                        const lineSale = Number(i.price) * qty;
+                        const hasDisc = lineOrig > lineSale;
+                        const isFs = isCartItemFlashSale(i);
+                        const rawFmt = String(i.apiFormat || i.format || '').toUpperCase();
+                        const fmtLabel =
+                          rawFmt === 'DIGITAL' || i.type === 'ebook'
+                            ? 'Ebook'
+                            : rawFmt === 'BOTH' || rawFmt.includes('COMBO')
+                              ? 'Combo Giấy + Ebook'
+                              : 'Sách giấy';
+                        return (
+                          <div
+                            key={i.id}
+                            className={`px-2.5 py-2 rounded-lg flex items-start justify-between gap-2.5 text-[11.5px] ${
+                              idx % 2 === 0 ? 'bg-white border border-slate-100' : 'bg-slate-50/90 border border-slate-100/80'
+                            }`}
+                          >
+                            <div className="min-w-0 flex-1 space-y-1">
+                              <p className="font-semibold text-slate-800 line-clamp-1 leading-snug" title={i.title}>
+                                {i.title}
+                              </p>
+                              <div className="flex items-center gap-1.5 flex-wrap text-[10.5px] text-slate-500">
+                                <span>{fmtLabel}</span>
+                                <span>× {qty}</span>
+                                {hasDisc && (
+                                  <span className={`px-1.5 py-0.5 rounded text-[9.5px] font-bold ${isFs ? 'bg-rose-50 text-rose-600' : 'bg-emerald-50 text-[#00875A]'}`}>
+                                    {isFs ? 'Flash Sale' : 'Giảm Shop'}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                            <div className="text-right shrink-0 font-mono space-y-0.5">
+                              <span className={`font-bold block ${hasDisc ? (isFs ? 'text-rose-600' : 'text-[#00875A]') : 'text-slate-800'}`}>
+                                {lineSale.toLocaleString('vi-VN')}đ
+                              </span>
+                              {hasDisc && (
+                                <span className="text-[10px] text-slate-400 line-through block">
+                                  {lineOrig.toLocaleString('vi-VN')}đ
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
                 {/* Summary */}
                 <div className="space-y-2 text-xs text-[var(--theme-text-muted,#49454f)] border-t border-[var(--theme-border,#e8e5df)] pt-3">
                   <div className="flex items-center justify-between">
                     <span>Tổng tiền niêm yết ({checkedItemsCount} ấn phẩm):</span>
                     <span className="font-bold text-[var(--theme-text,#1c1b1f)]">{originalSubtotal.toLocaleString('vi-VN')}đ</span>
                   </div>
-                  {productDiscount > 0 && (
-                    <div className="flex items-center justify-between text-red-600 font-semibold">
-                      <span className="flex items-center gap-1"><span className="material-symbols-outlined text-[13px]">bolt</span>Giảm giá Flash Sale:</span>
-                      <span>-{productDiscount.toLocaleString('vi-VN')}đ</span>
-                    </div>
-                  )}
+                  {productDiscount > 0 && (() => {
+                    let flashSaleDiscountTotal = 0;
+                    let shopDiscountTotal = 0;
+                    checkedItems.forEach((i: any) => {
+                      const orig = (i.originalPrice && i.originalPrice > i.price) ? i.originalPrice : i.price;
+                      const diff = Math.max(0, orig - i.price) * (i.quantity || 1);
+                      if (diff > 0) {
+                        if (isCartItemFlashSale(i)) {
+                          flashSaleDiscountTotal += diff;
+                        } else {
+                          shopDiscountTotal += diff;
+                        }
+                      }
+                    });
+                    return (
+                      <>
+                        {flashSaleDiscountTotal > 0 && (
+                          <div className="flex items-center justify-between text-rose-600 font-semibold">
+                            <span className="flex items-center gap-1">
+                              <span className="material-symbols-outlined !text-[13px]" style={{ fontSize: '13px' }}>bolt</span>
+                              Giảm giá Flash Sale:
+                            </span>
+                            <span>-{Math.round(flashSaleDiscountTotal).toLocaleString('vi-VN')}đ</span>
+                          </div>
+                        )}
+                        {shopDiscountTotal > 0 && (
+                          <div className="flex items-center justify-between text-[#00875A] font-semibold">
+                            <span className="flex items-center gap-1">
+                              <span className="material-symbols-outlined !text-[13px]" style={{ fontSize: '13px' }}>sell</span>
+                              Giảm giá sản phẩm (Shop):
+                            </span>
+                            <span>-{Math.round(shopDiscountTotal).toLocaleString('vi-VN')}đ</span>
+                          </div>
+                        )}
+                      </>
+                    );
+                  })()}
                   {voucherDiscount > 0 && (
                     <div className="flex items-center justify-between text-emerald-600 font-semibold">
                       <span className="flex items-center gap-1"><span className="material-symbols-outlined text-[13px]">confirmation_number</span>Voucher ({selectedVoucher.code}):</span>

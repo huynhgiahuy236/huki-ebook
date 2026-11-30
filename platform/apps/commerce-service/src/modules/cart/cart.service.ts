@@ -591,12 +591,18 @@ export class CartService {
     }
 
     try {
-      // 2. Check active seller book discount
+      // 2. Check active seller book discount matching purchased format
       const resDiscount = await fetch(`${promotionBaseUrl}/api/v1/discounts/active/${bookId}`);
       if (resDiscount.ok) {
         const json = await resDiscount.json() as any;
         const discount = json.data || json;
-        if (discount && discount.value > 0) {
+        const normTarget = String(discount?.targetFormat || 'PAPER').toUpperCase() === 'PAPER'
+          ? 'PHYSICAL'
+          : String(discount?.targetFormat || 'PAPER').toUpperCase();
+        const normPurchased = String(format || 'PHYSICAL').toUpperCase() === 'PAPER'
+          ? 'PHYSICAL'
+          : String(format || 'PHYSICAL').toUpperCase();
+        if (discount && discount.value > 0 && normTarget === normPurchased) {
           if (discount.type === 'PERCENTAGE') {
             const calculated = Math.max(0, Math.round(basePrice * (1 - Number(discount.value) / 100)));
             return calculated;

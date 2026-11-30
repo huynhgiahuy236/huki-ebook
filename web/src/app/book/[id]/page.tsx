@@ -389,7 +389,7 @@ export default function BookDetailPage() {
       discountApi
         .getDiscountByBookId(realBook.id)
         .then((res) => {
-          if (!isCancelled && res?.success && res.data && res.data.status === 'ACTIVE' && res.data.isCurrentlyActive) {
+          if (!isCancelled && res?.success && res.data && (res.data.status === 'ACTIVE' || res.data.isCurrentlyActive)) {
             setBookDiscount(res.data);
           } else if (!isCancelled) {
             setBookDiscount(null);
@@ -431,6 +431,17 @@ export default function BookDetailPage() {
               'Flash Sale cho sách này sẽ kết thúc sớm sau 5 phút. Nhanh tay đặt hàng nhé!',
               'warning',
             );
+          }
+        })
+        .catch(() => { });
+
+      discountApi
+        .getDiscountByBookId(realBook.id)
+        .then((res) => {
+          if (res?.success && res.data && (res.data.status === 'ACTIVE' || res.data.isCurrentlyActive)) {
+            setBookDiscount(res.data);
+          } else {
+            setBookDiscount(null);
           }
         })
         .catch(() => { });
@@ -1071,9 +1082,17 @@ export default function BookDetailPage() {
     let discountPercentValue = 0;
     let discountFixedValue = 0;
 
-    const hasActiveBookDiscount = Boolean(
-      bookDiscount && bookDiscount.status === 'ACTIVE' && bookDiscount.isCurrentlyActive
+    const nowMs = Date.now();
+    const isWithinDiscountWindow = Boolean(
+      bookDiscount &&
+        bookDiscount.status === 'ACTIVE' &&
+        (bookDiscount.isCurrentlyActive === true ||
+          (bookDiscount.startsAt &&
+            bookDiscount.expiresAt &&
+            nowMs >= new Date(bookDiscount.startsAt).getTime() &&
+            nowMs <= new Date(bookDiscount.expiresAt).getTime()))
     );
+    const hasActiveBookDiscount = isWithinDiscountWindow;
     const hasActiveFlashSale = Boolean(flashSaleInfo?.salePrice);
 
     if (hasActiveBookDiscount && bookDiscount) {
@@ -1086,7 +1105,7 @@ export default function BookDetailPage() {
         const discountAmt = Math.min(originalBasePrice, discountFixedValue);
         salePrice = Math.max(0, originalBasePrice - discountAmt);
       }
-    } else if (!hasActiveFlashSale && book.originalPrice && Number(book.originalPrice) > Number(book.price)) {
+    } else if (!hasActiveFlashSale && !bookDiscount && book.originalPrice && Number(book.originalPrice) > Number(book.price)) {
       salePrice = Number(book.price);
       discountPercentValue = Math.round(((originalBasePrice - salePrice) / originalBasePrice) * 100);
     } else {
@@ -1140,18 +1159,34 @@ export default function BookDetailPage() {
     }
 
     // 3. COMBO HYBRID (BOTH) -> Hiển thị cả 3 lựa chọn: Sách giấy, Ebook, Combo
+    const discountTargetFmt = hasActiveBookDiscount && bookDiscount ? (bookDiscount.targetFormat || 'PAPER') : null;
     const comboOriginalPrice = originalBasePrice;
-    const comboSalePrice = salePrice;
+    const comboSalePrice =
+      discountTargetFmt === 'BOTH'
+        ? calcSalePrice(comboOriginalPrice)
+        : !hasActiveBookDiscount && !hasActiveFlashSale && !bookDiscount
+          ? salePrice
+          : comboOriginalPrice;
 
     const physicalOriginalPrice =
       Number(realBook?.pricePaper || (realBook as any)?.physicalPrice) ||
       (comboOriginalPrice > 0 ? Math.round(comboOriginalPrice * 0.75) : 0);
-    const physicalSalePrice = calcSalePrice(physicalOriginalPrice);
+    const physicalSalePrice =
+      discountTargetFmt === 'PAPER'
+        ? calcSalePrice(physicalOriginalPrice)
+        : !hasActiveBookDiscount && !hasActiveFlashSale && !bookDiscount
+          ? calcSalePrice(physicalOriginalPrice)
+          : physicalOriginalPrice;
 
     const ebookOriginalPrice =
       Number(realBook?.priceEbook || (realBook as any)?.ebookPrice) ||
       (comboOriginalPrice > 0 ? Math.round(comboOriginalPrice * 0.45) : 0);
-    const ebookSalePrice = calcSalePrice(ebookOriginalPrice);
+    const ebookSalePrice =
+      discountTargetFmt === 'DIGITAL'
+        ? calcSalePrice(ebookOriginalPrice)
+        : !hasActiveBookDiscount && !hasActiveFlashSale && !bookDiscount
+          ? calcSalePrice(ebookOriginalPrice)
+          : ebookOriginalPrice;
 
     return {
       physical: {
@@ -1241,13 +1276,16 @@ export default function BookDetailPage() {
     return fmt === 'DIGITAL' ? 'ebook' : fmt === 'BOTH' ? 'hybrid' : 'physical';
   }, [flashSaleInfo, realBook?.format, book.format]);
 
-  const discountPercent =
-    activeFlashSale?.discountPercent ||
-    (bookDiscount && bookDiscount.type === 'PERCENTAGE'
-      ? Number(bookDiscount.value)
-      : currentPrice && currentPrice.originalPrice > currentPrice.price
-        ? Math.round(((currentPrice.originalPrice - currentPrice.price) / currentPrice.originalPrice) * 100)
-        : 0);
+  const isCurrentFormatDiscounted = Boolean(
+    activeFlashSale || (currentPrice && currentPrice.originalPrice > currentPrice.price)
+  );
+  const discountPercent = activeFlashSale?.discountPercent
+    ? activeFlashSale.discountPercent
+    : isCurrentFormatDiscounted
+      ? (bookDiscount && bookDiscount.type === 'PERCENTAGE'
+          ? Number(bookDiscount.value)
+          : Math.round(((currentPrice.originalPrice - currentPrice.price) / currentPrice.originalPrice) * 100))
+      : 0;
   const isPhysicalSelected = selectedFormat === 'physical' || selectedFormat === 'hybrid';
   const physicalAvailable =
     book.available !== undefined
@@ -1651,7 +1689,7 @@ export default function BookDetailPage() {
                             : isFormatFlashSale
                               ? 'border-rose-300 bg-rose-50/15 hover:border-rose-400'
                               : isDiscounted
-                                ? 'border-rose-200/80 bg-rose-50/10 hover:border-rose-300'
+                                ? 'border-emerald-300/80 bg-emerald-50/15 hover:border-emerald-400'
                                 : 'border-gray-200 bg-white hover:border-gray-300'
                           }`}
                       >
@@ -1661,7 +1699,7 @@ export default function BookDetailPage() {
                           </span>
                         )}
                         {!isFormatFlashSale && isDiscounted && (
-                          <span className="absolute -top-2 right-3 inline-flex items-center px-2 py-0.5 rounded-full bg-rose-50 text-rose-600 border border-rose-200 text-[9.5px] font-semibold ring-2 ring-white">
+                          <span className="absolute -top-2.5 right-3 inline-flex items-center px-2.5 py-0.5 rounded-full bg-[#00875A] text-white text-[10px] font-bold tracking-wide shadow-xs ring-2 ring-white">
                             Ưu đãi
                           </span>
                         )}
@@ -1749,7 +1787,7 @@ export default function BookDetailPage() {
                 <div className="border-b border-gray-100 pb-2.5">
                   <span className="text-[11px] text-gray-500 block mb-0.5">Tạm tính ({currentPrice.title}):</span>
                   <div className="flex items-baseline gap-2 flex-wrap">
-                    <span className={`text-2xl font-black ${activeFlashSale || discountPercent > 0 ? 'text-rose-600' : 'text-[#006953]'}`}>
+                    <span className={`text-2xl font-black ${activeFlashSale ? 'text-rose-600' : discountPercent > 0 ? 'text-[#00875A]' : 'text-[#006953]'}`}>
                       {((activeFlashSale ? activeFlashSale.salePrice : currentPrice.price) * quantity).toLocaleString('vi-VN')}₫
                     </span>
                     {(activeFlashSale || currentPrice.originalPrice > currentPrice.price) && (
@@ -1757,7 +1795,7 @@ export default function BookDetailPage() {
                         <span className="text-xs text-gray-400 line-through">
                           {((activeFlashSale ? activeFlashSale.originalPrice : currentPrice.originalPrice) * quantity).toLocaleString('vi-VN')}₫
                         </span>
-                        <span className="bg-rose-50 text-rose-600 border border-rose-200 text-[10px] font-bold px-1.5 py-0.2 rounded-md">
+                        <span className={`text-[10px] font-bold px-1.5 py-0.2 rounded-md border ${activeFlashSale ? 'bg-rose-50 text-rose-600 border-rose-200' : 'bg-emerald-50 text-[#00875A] border-emerald-200'}`}>
                           -{discountPercent}%
                         </span>
                       </div>

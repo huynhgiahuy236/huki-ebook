@@ -221,7 +221,7 @@ export default function SellerHeader({ isSidebarCollapsed, toggleSidebar, toggle
       {/* Center Search - Tinh tế & đồng bộ chuẩn HuKi */}
       <form
         onSubmit={handleSearch}
-        className="hidden md:flex items-center gap-2 bg-[#F8FAFC] hover:bg-[#F1F5F9] focus-within:bg-white border border-[#E2E8F0] focus-within:border-[#00875A] focus-within:ring-2 focus-within:ring-[#00875A]/15 rounded-full px-3.5 h-9 w-48 lg:w-64 xl:w-80 text-xs text-slate-800 transition-all shadow-2xs focus-within:shadow-xs shrink-0"
+        className="hidden md:flex items-center gap-2 bg-[#F8FAFC] hover:bg-[#F1F5F9] focus-within:bg-white border border-[#E2E8F0] focus-within:border-[#00875A] focus-within:ring-2 focus-within:ring-[#00875A]/15 rounded-full px-3.5 h-9 w-64 lg:w-80 xl:w-[440px] text-xs text-slate-800 transition-all shadow-2xs focus-within:shadow-xs shrink-0"
       >
         <span className="material-symbols-outlined text-[17px] text-slate-400 shrink-0">search</span>
         <input

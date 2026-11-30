@@ -10,6 +10,7 @@ import { addressApi } from "@/ui/api/addressApi";
 import { cartApi } from "@/ui/api/cartApi";
 import { checkoutApi } from "@/ui/api/checkoutApi";
 import { flashSaleApi, invalidateFlashSaleCache } from "@/ui/api/flashSaleApi";
+import BookCover from "@/ui/components/common/BookCover";
 import { paymentApi } from "@/ui/api/paymentApi";
 import { voucherApi } from "@/ui/api/voucherApi";
 import { tokenStorage } from "@/ui/api/tokenStorage";
@@ -34,7 +35,7 @@ export default function CheckoutPage() {
     checkedSubtotal = 0,
     checkedItemsCount = 0,
     hasPhysicalItems = false,
-    clearCart = () => {},
+    clearCart = () => { },
   } = (useCart() || {}) as any;
   const { showToast } = useToast();
 
@@ -224,7 +225,7 @@ export default function CheckoutPage() {
           resolvedList = res.data;
           try {
             window.localStorage.setItem("huki.user.addresses", JSON.stringify(res.data));
-          } catch {}
+          } catch { }
         }
       } catch (err) {
         console.warn("[Checkout] Failed to load server addresses, trying local cache:", err);
@@ -241,7 +242,7 @@ export default function CheckoutPage() {
             resolvedList = parsed;
           }
         }
-      } catch {}
+      } catch { }
     }
 
     // 3. Set address state and active address
@@ -294,10 +295,10 @@ export default function CheckoutPage() {
 
   const hasValidAddress = Boolean(
     activeAddress &&
-      activeAddress.name?.trim() &&
-      activeAddress.phone?.trim() &&
-      activeAddress.address?.trim() &&
-      activeAddress.province?.trim()
+    activeAddress.name?.trim() &&
+    activeAddress.phone?.trim() &&
+    activeAddress.address?.trim() &&
+    activeAddress.province?.trim()
   );
 
   // Voucher states (Shopee style) - from backend API
@@ -373,7 +374,7 @@ export default function CheckoutPage() {
                 handleApplyPlatformVoucher(found);
               }
             }
-          } catch {}
+          } catch { }
         }
       } catch (err) {
         console.warn("Failed to load wallet vouchers:", err);
@@ -869,13 +870,13 @@ export default function CheckoutPage() {
           shippingAddress:
             !selectedAddressId && effectiveHasPhysical && activeAddress
               ? {
-                  recipientName: activeAddress.name || user?.fullName || "Khách Hàng",
-                  phone: activeAddress.phone || user?.phone || "0988123456",
-                  line1: activeAddress.address || "",
-                  ward: activeAddress.ward || "",
-                  district: activeAddress.district || "",
-                  province: activeAddress.province || "",
-                }
+                recipientName: activeAddress.name || user?.fullName || "Khách Hàng",
+                phone: activeAddress.phone || user?.phone || "0988123456",
+                line1: activeAddress.address || "",
+                ward: activeAddress.ward || "",
+                district: activeAddress.district || "",
+                province: activeAddress.province || "",
+              }
               : undefined,
           note: note.trim() || undefined,
           platformVoucherCode,
@@ -974,9 +975,9 @@ export default function CheckoutPage() {
     checkoutPreview?.storeDiscountTotal !== undefined && checkoutPreview?.storeDiscountTotal !== null
       ? Number(checkoutPreview.storeDiscountTotal)
       : storeGroups.reduce((sum, g) => {
-          const v = appliedStoreVouchers[g.canonicalId];
-          return sum + (Number(v?.discount) || 0);
-        }, 0);
+        const v = appliedStoreVouchers[g.canonicalId];
+        return sum + (Number(v?.discount) || 0);
+      }, 0);
 
   const effectiveDiscountTotal =
     checkoutPreview?.discountTotal !== undefined && checkoutPreview?.discountTotal !== null
@@ -1081,7 +1082,7 @@ export default function CheckoutPage() {
     if (typeof window !== "undefined") {
       try {
         window.localStorage.setItem("huki.user.addresses", JSON.stringify(nextList));
-      } catch {}
+      } catch { }
     }
 
     setShowNewAddressForm(false);
@@ -1176,8 +1177,8 @@ export default function CheckoutPage() {
               if (isUUID) {
                 const apiFormat: "PHYSICAL" | "DIGITAL" | "BOTH" =
                   item.apiFormat === "BOTH" ||
-                  item.type === "hybrid" ||
-                  item.format?.toLowerCase().includes("combo")
+                    item.type === "hybrid" ||
+                    item.format?.toLowerCase().includes("combo")
                     ? "BOTH"
                     : item.type === "physical" ||
                       item.format?.toLowerCase().includes("giấy")
@@ -1301,8 +1302,8 @@ export default function CheckoutPage() {
               if (isUUID(it.id)) return it.id;
               const apiFormat =
                 it.apiFormat === "BOTH" ||
-                it.type === "hybrid" ||
-                it.format?.toLowerCase().includes("combo")
+                  it.type === "hybrid" ||
+                  it.format?.toLowerCase().includes("combo")
                   ? "BOTH"
                   : it.type === "physical" || it.format?.toLowerCase().includes("giấy")
                     ? "PHYSICAL"
@@ -1346,7 +1347,7 @@ export default function CheckoutPage() {
               localStorage.getItem("huki_aff_click") ||
               localStorage.getItem("huki_aff_code") ||
               undefined;
-          } catch {}
+          } catch { }
           if (!affToken && typeof document !== "undefined") {
             const match = document.cookie
               .split(";")
@@ -1518,8 +1519,8 @@ export default function CheckoutPage() {
             Array.isArray(confirmRes.error?.details) && confirmRes.error.details.length > 0
               ? confirmRes.error.details.map((d: any) => d.message || d).join(", ")
               : typeof confirmRes.error?.details === "string"
-              ? confirmRes.error.details
-              : "";
+                ? confirmRes.error.details
+                : "";
           const errMsg =
             errorDetail ||
             confirmRes.error?.message ||
@@ -1683,11 +1684,10 @@ export default function CheckoutPage() {
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-[var(--theme-border,#e8e5df)]/40">
                       <label
                         onClick={() => setShippingMethod("standard")}
-                        className={`p-3 rounded-xl border cursor-pointer flex items-center justify-between text-xs transition-all ${
-                          shippingMethod === "standard"
-                            ? "border-[var(--theme-primary,#003B2B)] bg-[var(--theme-primary,#003B2B)]/10 font-bold"
-                            : "border-[var(--theme-border,#e8e5df)] bg-[var(--theme-surface,#ffffff)]"
-                        }`}
+                        className={`p-3 rounded-xl border cursor-pointer flex items-center justify-between text-xs transition-all ${shippingMethod === "standard"
+                          ? "border-[var(--theme-primary,#003B2B)] bg-[var(--theme-primary,#003B2B)]/10 font-bold"
+                          : "border-[var(--theme-border,#e8e5df)] bg-[var(--theme-surface,#ffffff)]"
+                          }`}
                       >
                         <div>
                           <span className="font-bold text-[var(--theme-text,#1c1b1f)] block">
@@ -1785,11 +1785,10 @@ export default function CheckoutPage() {
                             setSelectedAddressId(addr.id);
                             setShowAddressList(false);
                           }}
-                          className={`p-2.5 rounded-lg border text-xs cursor-pointer flex items-center justify-between transition-all ${
-                            isSelected
-                              ? "border-[var(--theme-primary,#003B2B)] bg-[var(--theme-primary,#003B2B)]/10 font-bold"
-                              : "border-[var(--theme-border,#e8e5df)] bg-[var(--theme-surface,#ffffff)] hover:border-[var(--theme-primary,#003B2B)]/40"
-                          }`}
+                          className={`p-2.5 rounded-lg border text-xs cursor-pointer flex items-center justify-between transition-all ${isSelected
+                            ? "border-[var(--theme-primary,#003B2B)] bg-[var(--theme-primary,#003B2B)]/10 font-bold"
+                            : "border-[var(--theme-border,#e8e5df)] bg-[var(--theme-surface,#ffffff)] hover:border-[var(--theme-primary,#003B2B)]/40"
+                            }`}
                         >
                           <div className="space-y-0.5">
                             <div className="flex items-center gap-1.5">
@@ -2051,11 +2050,10 @@ export default function CheckoutPage() {
                 {/* PayOS VietQR (Active Online Payment) */}
                 <label
                   onClick={() => setPaymentMethod("ONLINE_PAYMENT")}
-                  className={`p-2.5 sm:p-3 rounded-lg border cursor-pointer flex items-center justify-between transition-all ${
-                    paymentMethod === "ONLINE_PAYMENT"
-                      ? "border border-[var(--theme-primary,#003B2B)] bg-[var(--theme-primary,#003B2B)]/10 shadow-2xs"
-                      : "border-[var(--theme-border,#e8e5df)] bg-[var(--theme-background,#F2FBF9)]/40 hover:border-[var(--theme-primary,#003B2B)]/40"
-                  }`}
+                  className={`p-2.5 sm:p-3 rounded-lg border cursor-pointer flex items-center justify-between transition-all ${paymentMethod === "ONLINE_PAYMENT"
+                    ? "border border-[var(--theme-primary,#003B2B)] bg-[var(--theme-primary,#003B2B)]/10 shadow-2xs"
+                    : "border-[var(--theme-border,#e8e5df)] bg-[var(--theme-background,#F2FBF9)]/40 hover:border-[var(--theme-primary,#003B2B)]/40"
+                    }`}
                 >
                   <div className="flex items-center gap-2.5">
                     <span className="w-7.5 h-7.5 rounded-lg bg-gradient-to-br from-emerald-600 to-teal-700 text-white flex items-center justify-center text-xs shadow-2xs shrink-0">
@@ -2090,11 +2088,10 @@ export default function CheckoutPage() {
                 {isPurePhysical ? (
                   <label
                     onClick={() => setPaymentMethod("COD")}
-                    className={`p-2.5 sm:p-3 rounded-lg border cursor-pointer flex items-center justify-between transition-all ${
-                      paymentMethod === "COD"
-                        ? "border border-[var(--theme-primary,#003B2B)] bg-[var(--theme-primary,#003B2B)]/10 shadow-2xs"
-                        : "border-[var(--theme-border,#e8e5df)] bg-[var(--theme-background,#F2FBF9)]/40 hover:border-[var(--theme-primary,#003B2B)]/40"
-                    }`}
+                    className={`p-2.5 sm:p-3 rounded-lg border cursor-pointer flex items-center justify-between transition-all ${paymentMethod === "COD"
+                      ? "border border-[var(--theme-primary,#003B2B)] bg-[var(--theme-primary,#003B2B)]/10 shadow-2xs"
+                      : "border-[var(--theme-border,#e8e5df)] bg-[var(--theme-background,#F2FBF9)]/40 hover:border-[var(--theme-primary,#003B2B)]/40"
+                      }`}
                   >
                     <div className="flex items-center gap-2.5">
                       <span className="w-7.5 h-7.5 rounded-lg bg-amber-600 text-white flex items-center justify-center text-xs shadow-2xs shrink-0">
@@ -2282,9 +2279,9 @@ export default function CheckoutPage() {
                             className="flex items-center justify-between gap-3 text-xs p-2 rounded-lg hover:bg-white transition-all group cursor-pointer border border-transparent hover:border-slate-200/60"
                           >
                             <div className="flex items-center gap-3 min-w-0">
-                              <img
+                              <BookCover
                                 className="w-11 h-15 rounded-md object-cover shrink-0 border border-slate-200/80 shadow-2xs"
-                                alt={item.title}
+                                title={item.title}
                                 src={item.cover}
                               />
                               <div className="min-w-0">
@@ -2414,13 +2411,12 @@ export default function CheckoutPage() {
                               return (
                                 <div
                                   key={v.code}
-                                  className={`rounded-lg border transition-all text-xs overflow-hidden ${
-                                    isSelected
-                                      ? "border-[var(--theme-primary,#003B2B)] bg-[var(--theme-primary,#003B2B)]/10 font-bold"
-                                      : isEligible
-                                        ? "border-[var(--theme-border,#e8e5df)] bg-[var(--theme-surface,#ffffff)] hover:border-[var(--theme-primary,#003B2B)]/50"
-                                        : "opacity-40 cursor-not-allowed bg-black/5"
-                                  }`}
+                                  className={`rounded-lg border transition-all text-xs overflow-hidden ${isSelected
+                                    ? "border-[var(--theme-primary,#003B2B)] bg-[var(--theme-primary,#003B2B)]/10 font-bold"
+                                    : isEligible
+                                      ? "border-[var(--theme-border,#e8e5df)] bg-[var(--theme-surface,#ffffff)] hover:border-[var(--theme-primary,#003B2B)]/50"
+                                      : "opacity-40 cursor-not-allowed bg-black/5"
+                                    }`}
                                 >
                                   <div className="p-2 flex items-center justify-between gap-2">
                                     <div className="flex-1 min-w-0">
@@ -2462,11 +2458,10 @@ export default function CheckoutPage() {
                                         type="button"
                                         disabled={!isEligible}
                                         onClick={() => isEligible && handleApplyPlatformVoucher(v)}
-                                        className={`px-2 py-1 rounded text-[10px] font-bold cursor-pointer transition-all ${
-                                          isSelected
-                                            ? "bg-emerald-600 text-white"
-                                            : "bg-[var(--theme-primary,#003B2B)] text-white hover:opacity-90"
-                                        }`}
+                                        className={`px-2 py-1 rounded text-[10px] font-bold cursor-pointer transition-all ${isSelected
+                                          ? "bg-emerald-600 text-white"
+                                          : "bg-[var(--theme-primary,#003B2B)] text-white hover:opacity-90"
+                                          }`}
                                       >
                                         {isSelected ? "Đang dùng" : "Dùng"}
                                       </button>
@@ -2621,13 +2616,12 @@ export default function CheckoutPage() {
                                       return (
                                         <div
                                           key={`${sId}-${sv.id || sv.code}`}
-                                          className={`rounded-lg border transition-all text-xs overflow-hidden ${
-                                            isSelected
-                                              ? "border-amber-600 bg-amber-500/15 font-bold"
-                                              : isEligible
-                                                ? "border-[var(--theme-border,#e8e5df)] bg-[var(--theme-surface,#ffffff)] hover:border-amber-500/50"
-                                                : "opacity-40 cursor-not-allowed bg-black/5"
-                                          }`}
+                                          className={`rounded-lg border transition-all text-xs overflow-hidden ${isSelected
+                                            ? "border-amber-600 bg-amber-500/15 font-bold"
+                                            : isEligible
+                                              ? "border-[var(--theme-border,#e8e5df)] bg-[var(--theme-surface,#ffffff)] hover:border-amber-500/50"
+                                              : "opacity-40 cursor-not-allowed bg-black/5"
+                                            }`}
                                         >
                                           <div className="p-2 flex items-center justify-between gap-2">
                                             <div className="flex-1 min-w-0">
@@ -2669,13 +2663,12 @@ export default function CheckoutPage() {
                                                 type="button"
                                                 disabled={!isEligible}
                                                 onClick={() => isEligible && handleApplyStoreVoucher(sId, sv)}
-                                                className={`px-2 py-1 rounded text-[10px] font-bold cursor-pointer transition-all ${
-                                                  isSelected
-                                                    ? "bg-[#003b2b] text-white"
-                                                    : isEligible
-                                                      ? "bg-[#003b2b] text-white hover:bg-[#00241a]"
-                                                      : "bg-gray-300 text-gray-500 cursor-not-allowed"
-                                                }`}
+                                                className={`px-2 py-1 rounded text-[10px] font-bold cursor-pointer transition-all ${isSelected
+                                                  ? "bg-[#003b2b] text-white"
+                                                  : isEligible
+                                                    ? "bg-[#003b2b] text-white hover:bg-[#00241a]"
+                                                    : "bg-gray-300 text-gray-500 cursor-not-allowed"
+                                                  }`}
                                                 aria-label="Áp dụng mã giảm giá"
                                               >
                                                 {isSelected ? "Đang dùng" : isEligible ? "Áp dụng" : "Chưa đủ ĐK"}
@@ -2760,11 +2753,10 @@ export default function CheckoutPage() {
                             return (
                               <div
                                 key={fv.code}
-                                className={`rounded-lg border transition-all text-xs overflow-hidden ${
-                                  isSelected
-                                    ? "border-teal-600 bg-teal-500/15 font-bold"
-                                    : "border-[var(--theme-border,#e8e5df)] bg-[var(--theme-surface,#ffffff)] hover:border-teal-500/50"
-                                }`}
+                                className={`rounded-lg border transition-all text-xs overflow-hidden ${isSelected
+                                  ? "border-teal-600 bg-teal-500/15 font-bold"
+                                  : "border-[var(--theme-border,#e8e5df)] bg-[var(--theme-surface,#ffffff)] hover:border-teal-500/50"
+                                  }`}
                               >
                                 <div className="p-2 flex items-center justify-between gap-2">
                                   <div className="flex-1 min-w-0">
@@ -2795,11 +2787,10 @@ export default function CheckoutPage() {
                                     <button
                                       type="button"
                                       onClick={() => handleApplyShippingVoucher(fv)}
-                                      className={`px-2 py-1 rounded text-[10px] font-bold cursor-pointer transition-all ${
-                                        isSelected
-                                          ? "bg-teal-600 text-white"
-                                          : "bg-teal-700 text-white hover:bg-teal-800"
-                                      }`}
+                                      className={`px-2 py-1 rounded text-[10px] font-bold cursor-pointer transition-all ${isSelected
+                                        ? "bg-teal-600 text-white"
+                                        : "bg-teal-700 text-white hover:bg-teal-800"
+                                        }`}
                                     >
                                       {isSelected ? "Đang dùng" : "Áp dụng"}
                                     </button>

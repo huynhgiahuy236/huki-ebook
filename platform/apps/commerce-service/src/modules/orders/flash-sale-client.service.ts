@@ -132,6 +132,7 @@ export class FlashSaleClientService {
     bookId: string;
     type: 'PERCENTAGE' | 'FIXED_AMOUNT';
     value: number;
+    targetFormat?: 'PAPER' | 'DIGITAL' | 'BOTH' | string;
     startsAt?: string;
     expiresAt?: string;
   } | null> {

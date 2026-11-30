@@ -1542,11 +1542,11 @@ export default function HomePage() {
           <div className="flex items-center justify-between flex-wrap gap-2 pb-1.5 border-b border-[#EADBCE]/80">
             <div className="flex items-center gap-2">
               <div
-                className={`px-2.5 py-1 rounded-lg font-bold text-xs sm:text-sm tracking-wide shadow-xs uppercase text-white ${platformSalePhase === 'TEASER' ? 'bg-amber-600' : 'bg-[#003b2b]'
+                className={`px-2.5 py-1 rounded-lg font-bold text-xs sm:text-sm tracking-wide shadow-xs uppercase text-white ${platformSalePhase === 'TEASER' ? 'bg-amber-600' : platformSalePhase === 'LIVE' ? 'bg-gradient-to-r from-orange-600 to-rose-600' : 'bg-[#003b2b]'
                   }`}
               >
                 <span>
-                  {platformSalePhase === 'LIVE'
+                  {platformSalePhase === 'LIVE' || (platformSalePhase === 'TEASER' && flashSeconds === 0)
                     ? "FLASH SALE ĐANG LIVE"
                     : platformSalePhase === 'TEASER'
                       ? "FLASH SALE SẮP MỞ BÁN"
@@ -1554,7 +1554,7 @@ export default function HomePage() {
                 </span>
               </div>
 
-              {activeFlashSale && (
+              {activeFlashSale && flashSeconds > 0 && (
                 <div className="flex items-center gap-1 text-xs font-mono font-bold text-[#17201F]">
                   {platformSalePhase === 'TEASER' && (
                     <span className="text-[11px] font-sans font-semibold text-amber-800 mr-1">

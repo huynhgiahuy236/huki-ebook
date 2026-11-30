@@ -196,7 +196,13 @@ export class CheckoutService {
         unitPrice = Number(flashSale.salePrice);
       } else {
         const customDiscount = await this.flashSales.getCustomBookDiscount(book.id);
-        if (customDiscount) {
+        const normTarget = String(customDiscount?.targetFormat || 'PAPER').toUpperCase() === 'PAPER'
+          ? 'PHYSICAL'
+          : String(customDiscount?.targetFormat || 'PAPER').toUpperCase();
+        const normPurchased = String(dto.directItem.format || 'PHYSICAL').toUpperCase() === 'PAPER'
+          ? 'PHYSICAL'
+          : String(dto.directItem.format || 'PHYSICAL').toUpperCase();
+        if (customDiscount && normTarget === normPurchased) {
           if (customDiscount.type === 'PERCENTAGE') {
             const discountAmt = Math.round(basePrice * (Number(customDiscount.value) / 100));
             unitPrice = Math.max(0, basePrice - discountAmt);
@@ -301,7 +307,13 @@ export class CheckoutService {
             unitPrice = Number(flashSale.salePrice);
           } else {
             const customDiscount = await this.flashSales.getCustomBookDiscount(book.id);
-            if (customDiscount) {
+            const normTarget = String(customDiscount?.targetFormat || 'PAPER').toUpperCase() === 'PAPER'
+              ? 'PHYSICAL'
+              : String(customDiscount?.targetFormat || 'PAPER').toUpperCase();
+            const normPurchased = String(item.format || 'PHYSICAL').toUpperCase() === 'PAPER'
+              ? 'PHYSICAL'
+              : String(item.format || 'PHYSICAL').toUpperCase();
+            if (customDiscount && normTarget === normPurchased) {
               if (customDiscount.type === 'PERCENTAGE') {
                 const discountAmt = Math.round(basePrice * (Number(customDiscount.value) / 100));
                 unitPrice = Math.max(0, basePrice - discountAmt);

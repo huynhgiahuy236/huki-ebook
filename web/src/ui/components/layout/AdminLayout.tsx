@@ -417,7 +417,7 @@ export function AdminLayout({ children }: AdminLayoutProps) {
         </div>
 
         {/* Center: Global Search Bar - Absolute centering to stay in the exact dead-center of the screen */}
-        <div className="hidden md:flex absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-72 lg:w-96 z-10 pointer-events-none">
+        <div className="hidden md:flex absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-80 lg:w-[460px] xl:w-[520px] z-10 pointer-events-none">
           <form onSubmit={handleSearch} className="relative w-full pointer-events-auto group">
             <span className="material-symbols-outlined absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 group-focus-within:text-[#003B2B] text-[18px] transition-colors pointer-events-none">
               search

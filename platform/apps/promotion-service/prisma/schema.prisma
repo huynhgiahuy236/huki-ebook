@@ -179,9 +179,10 @@ enum BannerScope {
 
 model BookDiscount {
   id     String       @id @default(uuid())
-  bookId String       @map("book_id")
-  type   DiscountType
-  value  Float
+  bookId       String       @map("book_id")
+  type         DiscountType
+  value        Float
+  targetFormat String       @default("PAPER") @map("target_format")
 
   // Conditions
   minQuantity Int? @map("min_quantity")
