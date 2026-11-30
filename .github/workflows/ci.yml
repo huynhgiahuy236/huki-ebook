@@ -9,6 +9,7 @@ on:
     branches:
       - main
       - develop
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -202,7 +203,7 @@ jobs:
 
   deploy-uat:
     name: Deploy UAT after CI
-    if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/develop'
     needs:
       - backend-quality
       - frontend-quality
