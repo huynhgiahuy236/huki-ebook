@@ -1205,7 +1205,7 @@ export default function HomePage() {
       <section className="flex flex-col gap-3.5">
         <h1 className="sr-only">
           HUKI EBOOK - Sàn Thương Mại Điện Tử Sách Giấy &amp; Ebook Bản Quyền
-        </h1>ccdp
+        </h1>
         <div className="grid grid-cols-12 gap-3.5 items-stretch">
 
           {/* 1.1 CỘT TRÁI: MENU DANH MỤC DỌC (Hiện trên Desktop lg+) */}
