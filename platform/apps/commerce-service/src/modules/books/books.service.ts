@@ -109,6 +109,8 @@ import { throwConflict, throwNotFound, throwForbidden, throwBadRequest } from '@
 import { ErrorCode } from '@huki/shared/errors';
 import { SanctionsService } from '../sanctions/sanctions.service';
 import { DrmVaultService } from './drm-vault.service';
+import { randomUUID } from 'crypto';
+import { DomainEvent, RabbitMqEventBus } from '@huki/shared';
 
 @Injectable()
 export class BooksService implements OnModuleInit {
@@ -117,6 +119,7 @@ export class BooksService implements OnModuleInit {
     @Optional() private readonly sanctionsService?: SanctionsService,
     @Optional() private readonly drmVaultService?: DrmVaultService,
     @Optional() @Inject(EBOOK_STORAGE) private readonly ebookStorage?: EbookStorage,
+    @Optional() private readonly eventBus?: RabbitMqEventBus,
   ) {}
 
   async onModuleInit() {
@@ -1083,6 +1086,39 @@ export class BooksService implements OnModuleInit {
 
       return book;
     });
+
+    const eventPayload = {
+      bookId: updated.id,
+      storeId: updated.storeId,
+      format: updated.format,
+      price: updated.price,
+      changedFields: Object.keys(dto).filter((key) => dto[key as keyof UpdateBookDto] !== undefined),
+      updatedAt: new Date().toISOString(),
+    };
+
+    await this.prisma.outboxEvent.create({
+      data: {
+        eventId: randomUUID(),
+        aggregateId: updated.id,
+        type: 'BOOK_UPDATED',
+        payload: eventPayload,
+      },
+    });
+
+    if (this.eventBus) {
+      const event: DomainEvent = {
+        eventId: randomUUID(),
+        eventType: 'BOOK_UPDATED',
+        occurredAt: eventPayload.updatedAt,
+        producer: 'commerce-service',
+        version: 1,
+        aggregateId: updated.id,
+        payload: eventPayload,
+      };
+      void this.eventBus.publish(event).catch((err) =>
+        console.warn('[BooksService] Immediate BOOK_UPDATED publish failed; outbox will retry:', err?.message || err),
+      );
+    }
 
     if (dto.status === BookStatus.SUSPENDED && existing!.status !== BookStatus.SUSPENDED) {
       await this.cancelUnpaidOrdersForSuspendedBook(id, title);

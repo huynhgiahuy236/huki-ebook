@@ -6,7 +6,6 @@ import { ToastProvider } from '@/ui/context/ToastContext';
 import { AuthProvider } from '@/ui/context/AuthContext';
 import { CartProvider } from '@/ui/context/CartContext';
 import { ReaderProvider } from '@/ui/context/ReaderContext';
-import Toast from '@/ui/components/common/Toast';
 import AppRouteShell from '@/ui/components/layout/AppRouteShell';
 
 export function Providers({ children }: { children: ReactNode }) {
@@ -17,7 +16,6 @@ export function Providers({ children }: { children: ReactNode }) {
           <CartProvider>
             <ReaderProvider>
               <AppRouteShell>{children}</AppRouteShell>
-              <Toast />
             </ReaderProvider>
           </CartProvider>
         </AuthProvider>

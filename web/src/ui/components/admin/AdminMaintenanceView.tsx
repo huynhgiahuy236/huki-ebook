@@ -678,7 +678,7 @@ export default function AdminMaintenanceView() {
       >
         <div className="space-y-4 px-5 pb-5 pt-1 text-xs text-slate-700">
           <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 flex items-start gap-2.5">
-            <span className="material-symbols-outlined text-xl text-rose-600 mt-0.5">warning</span>
+            <span className="material-symbols-outlined shrink-0 text-xl text-rose-600 mt-0.5">warning</span>
             <div>
               <p className="font-bold">Hành động này sẽ ngắt toàn bộ truy cập ngay lập tức!</p>
               <p className="mt-1 leading-relaxed">
@@ -728,7 +728,7 @@ export default function AdminMaintenanceView() {
       >
         <div className="space-y-4 px-5 pb-5 pt-1 text-xs text-slate-700">
           <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 flex items-start gap-2.5">
-            <span className="material-symbols-outlined text-xl text-amber-600 mt-0.5">timer</span>
+            <span className="material-symbols-outlined shrink-0 text-xl text-amber-600 mt-0.5">timer</span>
             <div>
               <p className="font-bold">Đếm ngược {drainMinutes} phút trước khi khóa toàn sàn</p>
               <p className="mt-1 leading-relaxed">
@@ -774,7 +774,7 @@ export default function AdminMaintenanceView() {
       >
         <div className="space-y-4 px-5 pb-5 pt-1 text-xs text-slate-700">
           <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 flex items-start gap-2.5">
-            <span className="material-symbols-outlined text-xl text-emerald-600 mt-0.5">check_circle</span>
+            <span className="material-symbols-outlined shrink-0 text-xl text-emerald-600 mt-0.5">check_circle</span>
             <div>
               <p className="font-bold">Mở khóa toàn sàn và đưa người dùng trở lại hoạt động bình thường</p>
               <p className="mt-1 leading-relaxed">

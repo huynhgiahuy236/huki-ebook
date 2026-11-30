@@ -46,6 +46,7 @@ export class NotificationEventConsumer implements OnApplicationBootstrap {
     "flash_sale.grace_started",
     "flash_sale.resumed",
     "flash_sale.status_changed",
+    "BOOK_UPDATED",
     "business.update_requested",
     "business.update_approved",
     "business.update_rejected",
@@ -69,6 +70,12 @@ export class NotificationEventConsumer implements OnApplicationBootstrap {
   }
 
   private async handle(event: DomainEvent): Promise<void> {
+    if (event.eventType === "BOOK_UPDATED") {
+      this.gateway?.emitBookUpdate({
+        eventType: event.eventType,
+        ...(event.payload || {}),
+      });
+    }
     if (event.eventType.startsWith("flash_sale.")) {
       this.gateway?.emitFlashSaleUpdate({
         eventType: event.eventType,

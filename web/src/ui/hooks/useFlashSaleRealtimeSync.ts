@@ -76,6 +76,9 @@ function ensureFallbackSocket() {
     socket.on('book:moderated', (payload: any) => {
       realtimeSyncBus.publish('BOOK_MODERATED', payload);
     });
+    socket.on('book:updated', (payload: any) => {
+      realtimeSyncBus.publish('BOOK_UPDATED', payload);
+    });
     sharedGuestSocket = socket;
   }, 200);
 }

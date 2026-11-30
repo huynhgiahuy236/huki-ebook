@@ -800,6 +800,13 @@ export default function SellerEditProductView({ productId: propProductId }: Sell
           const res = await catalogApi.updateBook(bookId, payload);
 
           if (res.success) {
+            realtimeSyncBus.publish('BOOK_UPDATED', {
+              bookId,
+              storeId: currentBizId,
+              format: form.format,
+              changedFields,
+              updatedAt: new Date().toISOString(),
+            });
             if (isDigital && newEbookFile) {
               const uploadRes = await catalogApi.uploadBookFile(bookId, newEbookFile);
               if (!uploadRes.success) {

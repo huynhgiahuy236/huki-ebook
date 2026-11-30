@@ -449,6 +449,26 @@ export default function BookDetailPage() {
   });
 
   useEffect(() => {
+    if (!realBook?.id) return undefined;
+    const unsubscribe = realtimeSyncBus.subscribe((message) => {
+      if (message.type !== 'BOOK_UPDATED') return;
+      const payload = message.payload as any;
+      if (String(payload?.bookId || '') !== realBook.id) return;
+
+      const fetchTarget = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(realBook.id)
+        ? catalogApi.getBookById(realBook.id)
+        : catalogApi.getBookBySlug(realBook.slug || realBook.id);
+      fetchTarget
+        .then((res) => {
+          const fresh = (res?.data as any)?.data || res?.data;
+          if (fresh && (fresh.id || fresh.title)) setRealBook(fresh);
+        })
+        .catch(() => {});
+    });
+    return unsubscribe;
+  }, [realBook?.id, realBook?.slug]);
+
+  useEffect(() => {
     if (!flashSaleInfo?.endsAt) {
       setFlashSaleSecondsLeft(0);
       return undefined;

@@ -372,12 +372,6 @@ export default function CartPage() {
                               })()}
                               <Link href={bookPath} className="font-bold text-xs text-[var(--theme-text,#1c1b1f)] hover:text-[var(--theme-primary,#003B2B)] transition-colors line-clamp-1 leading-snug">{item.title}</Link>
                               <span className="text-[11px] text-[var(--theme-text-muted,#49454f)]">Tác giả: {item.author}</span>
-                              {item.priceChangeMessage && (
-                                <div className={`mt-0.5 px-2 py-0.5 rounded text-[10.5px] font-bold flex items-center gap-1 border ${item.priceChange === 'DECREASED' ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-amber-50 text-amber-900 border-amber-200'}`}>
-                                  <span className="material-symbols-outlined text-[13px]">{item.priceChange === 'DECREASED' ? 'trending_down' : 'info'}</span>
-                                  <span>{item.priceChangeMessage}</span>
-                                </div>
-                              )}
                               {item.stockWarning && (
                                 <div className="mt-0.5 px-2 py-0.5 rounded text-[10.5px] font-bold flex items-center gap-1 bg-amber-50 text-amber-900 border border-amber-200">
                                   <span className="material-symbols-outlined text-[13px]">warning</span><span>{item.stockWarning}</span>

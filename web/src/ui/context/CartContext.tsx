@@ -4,6 +4,7 @@ import { useAuth } from './AuthContext';
 import { cartApi, type CartItemFormat } from '../api/cartApi';
 import { invalidateFlashSaleCache } from '../api/flashSaleApi';
 import { useFlashSaleRealtimeSync } from '../hooks/useFlashSaleRealtimeSync';
+import { realtimeSyncBus } from '../services/realtimeSyncBus';
 
 const OFFICIAL_STORE_ID = '77777777-0000-4000-8000-000000000001';
 const OFFICIAL_STORE_SEED_ALIASES = new Set([
@@ -245,20 +246,6 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setCartItems(mapped);
         persistCart(mapped, user);
 
-        // Notify user if any price changed
-        const priceChangedItems = mapped.filter((i) => i.priceChange && i.priceChangeMessage);
-        if (priceChangedItems.length > 0) {
-          priceChangedItems.forEach((item) => {
-            showToast(
-              {
-                title: item.priceChange === 'DECREASED' ? 'Giá sách giảm' : 'Cập nhật giá mới',
-                message: item.priceChangeMessage || '',
-              },
-              item.priceChange === 'DECREASED' ? 'success' : 'info'
-            );
-          });
-        }
-
         // Notify user if any stock adjusted
         const stockAdjustedItems = mapped.filter((i) => i.stockWarning);
         if (stockAdjustedItems.length > 0) {
@@ -299,6 +286,19 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
       fetchServerCart();
     },
   });
+
+  useEffect(() => {
+    const unsubscribe = realtimeSyncBus.subscribe((message) => {
+      if (message.type !== 'BOOK_UPDATED') return;
+      const payload = message.payload as any;
+      const changedBookId = String(payload?.bookId || '');
+      if (changedBookId && cartBookIds.includes(changedBookId)) {
+        invalidateFlashSaleCache();
+        fetchServerCart();
+      }
+    });
+    return unsubscribe;
+  }, [cartBookIds, fetchServerCart]);
 
   // Sync Guest Cart to Server on Login (One-shot merge)
   useEffect(() => {

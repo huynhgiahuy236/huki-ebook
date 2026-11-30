@@ -107,6 +107,7 @@ export type SyncEventType =
   | 'AFFILIATE_COMMISSION_CREATED'
   | 'SYSTEM_MAINTENANCE_CHANGED'
   | 'WISHLIST_UPDATED'
+  | 'BOOK_UPDATED'
   | 'FLASH_SALE_UPDATED';
 
 export interface DisputeArbitratedPayload {

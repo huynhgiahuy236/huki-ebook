@@ -255,6 +255,15 @@ export class NotificationGateway implements OnGatewayConnection {
     this.server.to("broadcast_channel").emit("flash_sale:updated", data);
   }
 
+  emitBookUpdate(data: Record<string, unknown>) {
+    if (!this.server) return;
+    const bookId = String(data.bookId || "");
+    if (bookId) {
+      this.server.to(`book:${bookId}`).emit("book:updated", data);
+    }
+    this.server.to("broadcast_channel").emit("book:updated", data);
+  }
+
   private room(recipientId: string) {
     return `user:${recipientId}`;
   }
