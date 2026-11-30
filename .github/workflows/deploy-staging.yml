@@ -87,6 +87,8 @@ jobs:
               exit 1
             fi
             export DOCKERHUB_USERNAME="${{ secrets.DOCKERHUB_USERNAME }}"
+            mkdir -p /root/huki-uat/docker/nginx
+            touch /root/huki-uat/docker/nginx/.htpasswd
             docker compose --env-file /root/huki/.env -f /root/huki-uat/docker-compose.uat.yml config --quiet
             echo "${{ secrets.DOCKERHUB_TOKEN }}" | docker login -u "${{ secrets.DOCKERHUB_USERNAME }}" --password-stdin
             docker compose --env-file /root/huki/.env -f /root/huki-uat/docker-compose.uat.yml pull

@@ -95,6 +95,7 @@ service-account.json
 serviceAccountKey.json
 google-services.json
 *.local.properties
+docker/nginx/.htpasswd
 
 # ============================================
 # Logs
