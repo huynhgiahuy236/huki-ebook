@@ -5,6 +5,7 @@ import {
   Logger,
   NotFoundException,
   OnApplicationBootstrap,
+  OnModuleDestroy,
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -73,8 +74,10 @@ export interface SettlementExecutionResult {
 }
 
 @Injectable()
-export class SettlementService implements OnApplicationBootstrap {
+export class SettlementService implements OnApplicationBootstrap, OnModuleDestroy {
   private readonly logger = new Logger(SettlementService.name);
+  private settlementTimer?: NodeJS.Timeout;
+  private isSettling = false;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -85,11 +88,21 @@ export class SettlementService implements OnApplicationBootstrap {
 
   onApplicationBootstrap() {
     this.logger.log('Starting automated escrow settlement worker (interval 15s)...');
-    setInterval(() => {
+    this.settlementTimer = setInterval(() => {
       this.settleEligibleOrders().catch((err) => {
         this.logger.warn(`Automated escrow settlement worker failed: ${err?.message}`);
       });
     }, 15_000);
+    if (typeof this.settlementTimer.unref === 'function') {
+      this.settlementTimer.unref();
+    }
+  }
+
+  onModuleDestroy() {
+    if (this.settlementTimer) {
+      clearInterval(this.settlementTimer);
+      this.settlementTimer = undefined;
+    }
   }
 
   /**
@@ -793,48 +806,77 @@ export class SettlementService implements OnApplicationBootstrap {
     settledCount: number;
     errors: Array<{ sellerOrderId: string; error: string }>;
   }> {
-    const candidateOrders = await this.prisma.sellerOrder.findMany({
-      where: {
-        status: { in: [SellerOrderStatus.COMPLETED, SellerOrderStatus.CONFIRMED, SellerOrderStatus.DELIVERED, SellerOrderStatus.SHIPPED] },
-        OR: [
-          { order: { paymentStatus: PaymentStatus.SUCCEEDED } },
-          { order: { paymentMethod: 'COD', status: OrderStatus.COMPLETED } },
-        ],
-      },
-      include: {
-        order: {
-          include: { statusHistory: true },
-        },
-        items: true,
-      },
-      take: 100,
-    });
-
-    let processedCount = 0;
-    let settledCount = 0;
-    const errors: Array<{ sellerOrderId: string; error: string }> = [];
-
-    for (const so of candidateOrders) {
-      processedCount++;
-      try {
-        const eligibility = await this.checkEligibility(so.id);
-        if (eligibility.isEligible && !eligibility.isAlreadySettled) {
-          await this.settleSellerOrder(so.id);
-          settledCount++;
-        }
-      } catch (err: any) {
-        errors.push({
-          sellerOrderId: so.id,
-          error: err?.message || String(err),
-        });
-        this.logger.warn(`Failed to auto-settle sellerOrder ${so.id}: ${err?.message}`);
-      }
+    if (this.isSettling) {
+      return { processedCount: 0, settledCount: 0, errors: [] };
     }
 
-    return {
-      processedCount,
-      settledCount,
-      errors,
-    };
+    this.isSettling = true;
+    try {
+      // Only fetch IDs of unsettled candidate seller orders to avoid re-scanning
+      // historical settled orders every 15s.
+      const candidateOrders = await this.prisma.$queryRaw<Array<{ id: string }>>`
+        SELECT so.id
+        FROM seller_orders so
+        JOIN orders o ON o.id = so.order_id
+        WHERE so.status::text IN ('COMPLETED', 'CONFIRMED', 'DELIVERED', 'SHIPPED')
+          AND (
+            o.payment_status::text = 'SUCCEEDED'
+            OR (o.payment_method::text = 'COD' AND o.status::text = 'COMPLETED')
+          )
+          AND NOT EXISTS (
+            SELECT 1
+            FROM ledger_transactions lt
+            WHERE lt.idempotency_key = 'SETTLEMENT:' || so.id
+          )
+          AND NOT EXISTS (
+            SELECT 1
+            FROM order_status_history osh
+            WHERE osh.order_id = so.order_id
+              AND osh.to_status = 'ESCROW_RELEASED'
+              AND (
+                osh.seller_order_id = so.id
+                OR (
+                  osh.seller_order_id IS NULL
+                  AND (
+                    SELECT COUNT(*)
+                    FROM seller_orders so2
+                    WHERE so2.order_id = so.order_id
+                  ) = 1
+                )
+              )
+          )
+        ORDER BY so.created_at ASC
+        LIMIT 100
+      `;
+
+      let processedCount = 0;
+      let settledCount = 0;
+      const errors: Array<{ sellerOrderId: string; error: string }> = [];
+
+      for (const so of candidateOrders) {
+        processedCount++;
+        try {
+          const eligibility = await this.checkEligibility(so.id);
+          if (eligibility.isEligible && !eligibility.isAlreadySettled) {
+            await this.settleSellerOrder(so.id);
+            settledCount++;
+          }
+        } catch (err: any) {
+          errors.push({
+            sellerOrderId: so.id,
+            error: err?.message || String(err),
+          });
+          this.logger.warn(`Failed to auto-settle sellerOrder ${so.id}: ${err?.message}`);
+        }
+      }
+
+      return {
+        processedCount,
+        settledCount,
+        errors,
+      };
+    } finally {
+      this.isSettling = false;
+    }
   }
 }
