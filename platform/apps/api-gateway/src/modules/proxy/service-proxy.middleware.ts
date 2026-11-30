@@ -7,6 +7,7 @@ import {
   classifyRoute,
   isInternalRoute,
   isPaymentWebhookRoute,
+  normalizePath,
   ADMIN_ROLES,
   SELLER_ROLES,
   SHIPPER_ROLES,
@@ -67,6 +68,29 @@ const ROUTES: Record<string, ServiceName> = {
 
 const RETRYABLE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 const RETRYABLE_STATUS_CODES = new Set([502, 503, 504]);
+const READ_ONLY_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+const MAINTENANCE_WRITE_EXEMPTIONS = new Set([
+  '/auth/login',
+  '/auth/logout',
+  '/auth/refresh',
+  '/auth/google',
+]);
+const MAINTENANCE_MANAGEMENT_PATHS = new Set([
+  '/system/maintenance',
+  '/system-maintenance',
+  '/maintenance',
+]);
+
+interface MaintenanceConfig {
+  isActive: boolean;
+  mode?: string;
+  drainStartedAt?: string | null;
+  drainDurationMinutes?: number;
+}
+
+interface MaintenanceResponse {
+  data?: MaintenanceConfig;
+}
 
 @Injectable()
 export class ServiceProxyMiddleware implements NestMiddleware {
@@ -76,6 +100,10 @@ export class ServiceProxyMiddleware implements NestMiddleware {
   private readonly retryDelayMs: number;
 
   private readonly authAttempts = new Map<string, number[]>();
+  private maintenanceStatusCache?: { status: MaintenanceConfig | null; expiresAt: number };
+  private maintenanceStatusRequest?: Promise<MaintenanceConfig | null>;
+  private lastMaintenanceWarningAt = 0;
+  private maintenanceStatusVersion = 0;
 
   private getClientIp(req: Request): string {
     const forwarded = req.headers['x-forwarded-for'];
@@ -103,7 +131,7 @@ export class ServiceProxyMiddleware implements NestMiddleware {
     this.retryDelayMs = this.nonNegativeInteger('PROXY_RETRY_DELAY_MS', 100);
   }
 
-  use(req: Request, res: Response, next: NextFunction) {
+  async use(req: Request, res: Response, next: NextFunction) {
     // 0. Ingress Hard Shielding: Block any attempt to access internal service-to-service endpoints
     if (isInternalRoute(req.originalUrl)) {
       return this.sendGatewayError(
@@ -201,6 +229,38 @@ export class ServiceProxyMiddleware implements NestMiddleware {
       }
     }
 
+    if (
+      !READ_ONLY_METHODS.has(req.method.toUpperCase()) &&
+      !this.isMaintenanceWriteExempt(req, user)
+    ) {
+      let maintenanceStatus: MaintenanceConfig | null;
+      let version: number;
+      do {
+        version = this.maintenanceStatusVersion;
+        maintenanceStatus = await this.getMaintenanceStatus();
+      } while (version !== this.maintenanceStatusVersion);
+
+      if (!maintenanceStatus) {
+        return this.sendGatewayError(
+          res,
+          req,
+          503,
+          'MAINTENANCE_STATUS_UNAVAILABLE',
+          'System maintenance status is temporarily unavailable; write requests are paused.',
+        );
+      }
+
+      if (this.shouldBlockMaintenanceWrite(maintenanceStatus)) {
+        return this.sendGatewayError(
+          res,
+          req,
+          503,
+          'SYSTEM_MAINTENANCE_ACTIVE',
+          'Write requests are temporarily unavailable during system maintenance.',
+        );
+      }
+    }
+
     const host = this.config.get<string>(`services.${service}.host`);
     const port = this.config.get<number>(`services.${service}.port`);
     if (!host || !port) return next(new Error(`No target configured for ${service}`));
@@ -229,6 +289,15 @@ export class ServiceProxyMiddleware implements NestMiddleware {
         },
         (upstreamResponse) => {
           const statusCode = upstreamResponse.statusCode ?? 502;
+          if (
+            !READ_ONLY_METHODS.has(req.method.toUpperCase()) &&
+            statusCode >= 200 &&
+            statusCode < 400 &&
+            MAINTENANCE_MANAGEMENT_PATHS.has(normalizePath(req.originalUrl).toLowerCase())
+          ) {
+            this.maintenanceStatusVersion += 1;
+            this.maintenanceStatusCache = undefined;
+          }
           if (
             canRetry &&
             attempt < attempts &&
@@ -289,6 +358,106 @@ export class ServiceProxyMiddleware implements NestMiddleware {
     };
 
     proxy(1);
+  }
+
+  private isMaintenanceWriteExempt(req: Request, user?: { role?: string }): boolean {
+    const path = normalizePath(req.originalUrl).toLowerCase();
+    if (isPaymentWebhookRoute(req.originalUrl)) return true;
+
+    if (
+      MAINTENANCE_MANAGEMENT_PATHS.has(path) &&
+      user?.role &&
+      ADMIN_ROLES.has(user.role)
+    ) {
+      return true;
+    }
+
+    return req.method.toUpperCase() === 'POST' && MAINTENANCE_WRITE_EXEMPTIONS.has(path);
+  }
+
+  private shouldBlockMaintenanceWrite(status: MaintenanceConfig): boolean {
+    if (!status.isActive) return false;
+
+    if (status.mode === 'GRACEFUL' && status.drainStartedAt) {
+      const start = Date.parse(status.drainStartedAt);
+      const durationMinutes =
+        typeof status.drainDurationMinutes === 'number' && status.drainDurationMinutes > 0
+          ? status.drainDurationMinutes
+          : 5;
+      if (Number.isFinite(start) && Date.now() < start + durationMinutes * 60_000) {
+        return false;
+      }
+    }
+
+    return true;
+  }
+
+  private async getMaintenanceStatus(): Promise<MaintenanceConfig | null> {
+    const now = Date.now();
+    if (this.maintenanceStatusCache && this.maintenanceStatusCache.expiresAt > now) {
+      return this.maintenanceStatusCache.status;
+    }
+    if (this.maintenanceStatusRequest) return this.maintenanceStatusRequest;
+
+    const version = this.maintenanceStatusVersion;
+    const request = this.fetchMaintenanceStatus();
+    this.maintenanceStatusRequest = request;
+    try {
+      const status = await request;
+      if (version === this.maintenanceStatusVersion) {
+        this.maintenanceStatusCache = { status, expiresAt: Date.now() + 5_000 };
+      }
+      return status;
+    } finally {
+      if (this.maintenanceStatusRequest === request) {
+        this.maintenanceStatusRequest = undefined;
+      }
+    }
+  }
+
+  private async fetchMaintenanceStatus(): Promise<MaintenanceConfig | null> {
+    const host = this.config.get<string>('services.identity.host');
+    const port = this.config.get<number>('services.identity.port');
+    if (!host || !port) {
+      this.logMaintenanceStatusFailure('Identity service target is not configured.');
+      return null;
+    }
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 1_500);
+    try {
+      const response = await fetch(
+        `http://${host}:${port}/api/v1/system/maintenance`,
+        { signal: controller.signal, cache: 'no-store' },
+      );
+      if (!response.ok) {
+        throw new Error(`Identity service returned ${response.status}.`);
+      }
+
+      const payload = await response.json() as MaintenanceResponse;
+      if (
+        !payload ||
+        !payload.data ||
+        typeof payload.data.isActive !== 'boolean'
+      ) {
+        throw new Error('Identity service returned an invalid maintenance status.');
+      }
+      return payload.data;
+    } catch (error) {
+      this.logMaintenanceStatusFailure(
+        error instanceof Error ? error.message : 'Unknown maintenance status error.',
+      );
+      return null;
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  private logMaintenanceStatusFailure(message: string): void {
+    const now = Date.now();
+    if (now - this.lastMaintenanceWarningAt < 30_000) return;
+    this.lastMaintenanceWarningAt = now;
+    this.logger.warn(`Maintenance write gate is failing closed: ${message}`);
   }
 
   private getOrCreateCorrelationId(req?: Request, res?: Response, headers?: IncomingHttpHeaders): string {

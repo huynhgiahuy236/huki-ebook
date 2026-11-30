@@ -245,11 +245,18 @@ export function AdminMarketingView() {
 
   // BUG-03-015 & BUG-026: Đồng bộ dữ liệu Banner thật từ promotion-service backend (kèm auto-refresh lượt click)
   useEffect(() => {
-    const syncBannersFromServer = () => {
-      if (typeof document !== 'undefined' && document.hidden) return;
-      bannerApi.getBanners().then((res: any) => {
+    let isSyncing = false;
+    const syncBannersFromServer = async () => {
+      if ((typeof document !== 'undefined' && document.hidden) || isSyncing) return;
+      isSyncing = true;
+      try {
+        const res: any = await bannerApi.getBanners();
+        if (!res.success) {
+          console.warn('[AdminMarketing] Banner sync was rejected by the server.');
+          return;
+        }
         const items = Array.isArray(res.data) ? res.data : (res.data?.items ?? []);
-        if (res.success && Array.isArray(items)) {
+        if (Array.isArray(items)) {
           if (items.length > 0) {
             const backendBanners: MarketingBanner[] = items.map((b: BannerData, idx: number) => {
               const pos = b.position || idx + 1;
@@ -279,11 +286,15 @@ export function AdminMarketingView() {
             }
           }
         }
-      }).catch(() => {});
+      } catch (error) {
+        console.error('[AdminMarketing] Failed to sync banners from the server.', error);
+      } finally {
+        isSyncing = false;
+      }
     };
 
-    syncBannersFromServer();
-    const timer = setInterval(syncBannersFromServer, 6000);
+    void syncBannersFromServer();
+    const timer = setInterval(() => void syncBannersFromServer(), 30_000);
     const onFocusOrVisible = () => {
       if (!document.hidden) syncBannersFromServer();
     };

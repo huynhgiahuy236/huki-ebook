@@ -18,6 +18,8 @@ export default function AppRouteShell({ children }: AppRouteShellProps) {
   const router = useRouter();
   const { user, isLoggedIn, isLoading } = useAuth();
   const [hasMounted, setHasMounted] = useState(false);
+  const [hasMaintenanceBypass, setHasMaintenanceBypass] = useState(false);
+  const [isBypassStatusLoading, setIsBypassStatusLoading] = useState(true);
   const [maintenanceState, setMaintenanceState] = useState({
     isActive: false,
     isDrain: false,
@@ -31,6 +33,36 @@ export default function AppRouteShell({ children }: AppRouteShellProps) {
       isDrain: maintenanceService.isUnderGracefulDrain(),
       drainSec: maintenanceService.getRemainingDrainSeconds(),
     });
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    const handleBypassStatus = (event: Event) => {
+      setHasMaintenanceBypass((event as CustomEvent<boolean>).detail === true);
+      setIsBypassStatusLoading(false);
+    };
+    const refreshBypassStatus = async () => {
+      try {
+        const authorized = await maintenanceService.hasBypassPermission();
+        if (active) {
+          setHasMaintenanceBypass(authorized);
+          setIsBypassStatusLoading(false);
+        }
+      } catch (error) {
+        console.warn('[AppRouteShell] Failed to verify maintenance bypass status.', error);
+        if (active) {
+          setHasMaintenanceBypass(false);
+          setIsBypassStatusLoading(false);
+        }
+      }
+    };
+
+    window.addEventListener('huki_maintenance_bypass_changed', handleBypassStatus);
+    void refreshBypassStatus();
+    return () => {
+      active = false;
+      window.removeEventListener('huki_maintenance_bypass_changed', handleBypassStatus);
+    };
   }, []);
 
   // Synchronize maintenance state without causing unnecessary tree re-renders every second
@@ -74,7 +106,6 @@ export default function AppRouteShell({ children }: AppRouteShellProps) {
     user?.email === 'adminhuki@gmail.com'
   );
 
-  const hasMaintenanceBypass = maintenanceService.hasBypassPermission();
   const hasAdminBypass = isAdminUser || hasMaintenanceBypass;
 
   // Route classifications
@@ -85,7 +116,7 @@ export default function AppRouteShell({ children }: AppRouteShellProps) {
 
   // Hook 6: Maintenance redirect effect
   useEffect(() => {
-    if (maintenanceState.isActive) {
+    if (maintenanceState.isActive && !isBypassStatusLoading) {
       if (isAdminRoute && hasAdminBypass) {
         return;
       }
@@ -96,7 +127,15 @@ export default function AppRouteShell({ children }: AppRouteShellProps) {
         router.replace('/maintenance');
       }
     }
-  }, [maintenanceState.isActive, isAdminRoute, hasAdminBypass, isBypassLoginRoute, isMaintenanceRoute, router]);
+  }, [
+    maintenanceState.isActive,
+    isBypassStatusLoading,
+    isAdminRoute,
+    hasAdminBypass,
+    isBypassLoginRoute,
+    isMaintenanceRoute,
+    router,
+  ]);
 
   // Hook 7: Super Admin portal guard effect
   useEffect(() => {
@@ -115,7 +154,7 @@ export default function AppRouteShell({ children }: AppRouteShellProps) {
   // --- ALL HOOKS ABOVE. CONDITIONAL RETURNS BELOW ---
 
   // 1. Full Maintenance Active screen
-  if (hasMounted && maintenanceState.isActive && !isMaintenanceRoute) {
+  if (hasMounted && maintenanceState.isActive && !isBypassStatusLoading && !isMaintenanceRoute) {
     if (!(isAdminRoute && hasAdminBypass) && !isBypassLoginRoute) {
       return (
         <div className="fixed inset-0 z-[10000] flex h-dvh w-full items-center justify-center overflow-hidden bg-[#f2fbf9] px-5 text-[#17201f]">

@@ -78,6 +78,9 @@ export function classifyRoute(method: string, originalUrl: string): RouteTier {
     normPath === '/system/maintenance' ||
     normPath.startsWith('/system/maintenance') ||
     normPath === '/system-maintenance' ||
+    normPath.startsWith('/system-maintenance/') ||
+    normPath === '/maintenance' ||
+    normPath.startsWith('/maintenance/') ||
     normPath === '/broadcast-notifications' ||
     normPath.startsWith('/broadcast-notifications') ||
     normPath === '/seller/feature-flags' ||
@@ -168,7 +171,17 @@ export function classifyRoute(method: string, originalUrl: string): RouteTier {
     normPath.startsWith('/payout/admin') ||
     normPath.startsWith('/sanctions') ||
     ((normPath === '/broadcast-notifications' || normPath.startsWith('/broadcast-notifications')) && upperMethod !== 'GET') ||
-    ((normPath.startsWith('/system/maintenance') || normPath.startsWith('/system-maintenance')) && upperMethod !== 'GET')
+    (
+      (
+        normPath.startsWith('/system/maintenance') ||
+        normPath === '/system-maintenance' ||
+        normPath.startsWith('/system-maintenance/') ||
+        normPath === '/maintenance' ||
+        normPath.startsWith('/maintenance/')
+      ) &&
+      upperMethod !== 'GET' &&
+      upperMethod !== 'HEAD'
+    )
   ) {
     return 'ADMIN';
   }

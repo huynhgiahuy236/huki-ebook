@@ -1,9 +1,6 @@
 name: Deploy UAT to VPS
 
 on:
-  push:
-    branches:
-      - develop
   workflow_dispatch:
 
 concurrency:
@@ -12,6 +9,7 @@ concurrency:
 
 jobs:
   build-and-push:
+    if: github.ref == 'refs/heads/develop'
     name: Build & Push to Docker Hub
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -49,10 +47,13 @@ jobs:
           cache-to: type=gha,mode=max
 
   deploy-uat:
+    if: github.ref == 'refs/heads/develop'
     name: Deploy UAT Stack on VPS
     needs: build-and-push
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    environment:
+      name: uat
 
     steps:
       - name: Pull and Restart on VPS
@@ -64,158 +65,63 @@ jobs:
           script_stop: true
           command_timeout: 35m
           script: |
-            set -e
-            echo "=== [0/5] Checking and maintaining disk space on VPS ==="
+            set -eo pipefail
+            echo "=== Checking UAT host prerequisites ==="
             df -h
-            # Clean dangling images and builder cache
-            docker image prune -f || true
-            docker builder prune -f || true
-            journalctl --vacuum-size=100M 2>/dev/null || true
-            rm -rf /tmp/* /var/tmp/* 2>/dev/null || true
-            echo "--- Disk space status ---"
-            df -h
-
-            echo "=== [1/5] Pulling latest code on develop branch ==="
             cd /root/huki
             git fetch origin develop
             git checkout develop
-            git pull origin develop
+            git pull --ff-only origin develop
 
-            echo "=== Loading environment variables from /root/huki/.env ==="
-            if [ -f /root/huki/.env ]; then
-              set -a
-              . /root/huki/.env
-              set +a
-              echo "Loaded .env successfully"
-            else
-              echo "WARNING: /root/huki/.env not found"
+            if [ ! -f /root/huki/.env ]; then
+              echo "ERROR: /root/huki/.env is required for UAT deployment"
+              exit 1
             fi
+            set -a
+            . /root/huki/.env
+            set +a
 
-            echo "=== [2/5] Ensuring Infrastructure is healthy ==="
-            docker compose -f docker-compose.prod.yml up -d postgres mongo redis rabbitmq
-            echo "Restarting PostgreSQL to clear any out-of-disk crash lock..."
-            docker restart huki-postgres || true
-            sleep 3
-
-            set +e
-            PG_READY=0
-            for i in $(seq 1 30); do
-              if docker exec huki-postgres pg_isready -U postgres; then
-                echo "PostgreSQL is ready!"
-                PG_READY=1
-                break
-              fi
-              echo "Waiting for PostgreSQL to be ready ($i/30)..."
-              docker logs --tail 3 huki-postgres 2>/dev/null || true
-              sleep 5
-            done
-
-            # If still not ready after 150s, try one clean container restart
-            if [ "$PG_READY" -ne 1 ]; then
-              echo "PostgreSQL not ready, attempting container restart..."
-              docker restart huki-postgres
-              for i in $(seq 1 20); do
-                if docker exec huki-postgres pg_isready -U postgres; then
-                  echo "PostgreSQL is ready after restart!"
-                  PG_READY=1
-                  break
-                fi
-                echo "Waiting for PostgreSQL to be ready after restart ($i/20)..."
-                docker logs --tail 3 huki-postgres 2>/dev/null || true
-                sleep 5
-              done
-            fi
-            set -e
-
-            if [ "$PG_READY" -ne 1 ]; then
-              echo "Error: PostgreSQL failed to become ready in time"
-              docker logs --tail 100 huki-postgres
+            if [ -z "${UAT_MAINTENANCE_BYPASS_KEY:-}" ]; then
+              echo "ERROR: UAT_MAINTENANCE_BYPASS_KEY is missing from /root/huki/.env"
               exit 1
             fi
 
-            echo "=== Ensuring UAT databases exist in PostgreSQL ==="
-            for db in huki_uat_identity huki_uat_business huki_uat_commerce huki_uat_shipping huki_uat_promotion huki_uat_analytics; do
-              docker exec huki-postgres psql -U postgres -tc "SELECT 1 FROM pg_database WHERE datname = '$db'" | grep -q 1 || docker exec huki-postgres psql -U postgres -c "CREATE DATABASE $db;"
+            echo "=== Checking shared infrastructure without restarting it ==="
+            docker network inspect huki-network >/dev/null
+            for container in huki-postgres huki-mongo huki-redis huki-rabbitmq; do
+              state=$(docker inspect --format '{{.State.Status}}' "$container" 2>/dev/null || true)
+              if [ "$state" != "running" ]; then
+                echo "ERROR: Required infrastructure container $container is not running"
+                exit 1
+              fi
             done
 
-            echo "=== Migrating huki_uat_promotion schema if needed ==="
-            docker exec huki-postgres psql -U postgres -d huki_uat_promotion -tc "SELECT 1 FROM information_schema.tables WHERE table_name = 'vouchers'" | grep -q 1 || {
-              echo "Applying base promotion migrations..."
-              docker exec -i huki-postgres psql -U postgres -d huki_uat_promotion < /root/huki/platform/apps/promotion-service/prisma/migrations/20260817135338_init/migration.sql
-              docker exec -i huki-postgres psql -U postgres -d huki_uat_promotion < /root/huki/platform/apps/promotion-service/prisma/migrations/20260824062827_init_promotions/migration.sql
-              docker exec -i huki-postgres psql -U postgres -d huki_uat_promotion < /root/huki/platform/apps/promotion-service/prisma/migrations/20260916073000_add_flash_sale_banner/migration.sql
-            }
-            docker exec -i huki-postgres psql -U postgres -d huki_uat_promotion < /root/huki/platform/apps/promotion-service/prisma/migrations/20261105000000_add_voucher_target_audience/migration.sql || true
-            docker exec -i huki-postgres psql -U postgres -d huki_uat_promotion < /root/huki/platform/apps/promotion-service/prisma/migrations/20261106000000_add_outbox_audit_saved/migration.sql || true
-            docker exec -i huki-postgres psql -U postgres -d huki_uat_promotion < /root/huki/platform/apps/promotion-service/prisma/migrations/20261115000000_add_flash_sale_paused_and_grace_period/migration.sql || true
-            docker exec -i huki-postgres psql -U postgres -d huki_uat_promotion < /root/huki/platform/apps/promotion-service/prisma/migrations/20261127000000_add_flash_sale_target_format/migration.sql || true
-            docker exec -i huki-postgres psql -U postgres -d huki_uat_commerce < /root/huki/platform/apps/commerce-service/prisma/migrations/20261127000000_add_cart_item_format_both/migration.sql || true
+            docker exec huki-postgres pg_isready -U postgres
+            docker exec huki-mongo mongosh --quiet --eval 'db.adminCommand({ ping: 1 }).ok' | grep -qx '1'
+            docker exec huki-redis redis-cli ping | grep -qx 'PONG'
+            docker exec huki-rabbitmq rabbitmq-diagnostics -q ping
 
-            echo "=== [3/5] Pulling latest pre-built images from Docker Hub ==="
-            echo "${{ secrets.DOCKERHUB_TOKEN }}" | docker login -u "${{ secrets.DOCKERHUB_USERNAME }}" --password-stdin || true
-            docker pull "${{ secrets.DOCKERHUB_USERNAME }}/huki-platform:uat"
-            docker pull "${{ secrets.DOCKERHUB_USERNAME }}/huki-web:uat"
+            for db in huki_uat_identity huki_uat_business huki_uat_commerce huki_uat_shipping huki_uat_promotion huki_uat_analytics; do
+              exists=$(docker exec huki-postgres psql -U postgres -tAc "SELECT 1 FROM pg_database WHERE datname = '$db'")
+              if [ "$exists" != "1" ]; then
+                echo "ERROR: Expected UAT database $db is missing; provision it separately"
+                exit 1
+              fi
+            done
 
-            echo "=== Syncing UAT database schemas with Prisma ==="
-            docker run --rm \
-              --network huki-network \
-              -e COMMERCE_DATABASE_URL="postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/huki_uat_commerce?schema=public" \
-              -e DATABASE_URL="postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/huki_uat_commerce?schema=public" \
-              "${{ secrets.DOCKERHUB_USERNAME }}/huki-platform:uat" \
-              npx prisma db push --schema=apps/commerce-service/prisma/schema.prisma --skip-generate --accept-data-loss || echo "Commerce prisma push completed"
+            echo "${{ secrets.DOCKERHUB_TOKEN }}" | docker login -u "${{ secrets.DOCKERHUB_USERNAME }}" --password-stdin
+            export DOCKERHUB_USERNAME="${{ secrets.DOCKERHUB_USERNAME }}"
+            docker compose --env-file /root/huki/.env -f docker-compose.uat.yml config --quiet
+            docker compose --env-file /root/huki/.env -f docker-compose.uat.yml pull
 
-            docker run --rm \
-              --network huki-network \
-              -e SHIPPING_DATABASE_URL="postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/huki_uat_shipping?schema=public" \
-              -e DATABASE_URL="postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/huki_uat_shipping?schema=public" \
-              "${{ secrets.DOCKERHUB_USERNAME }}/huki-platform:uat" \
-              npx prisma db push --schema=apps/shipping-service/prisma/schema.prisma --skip-generate --accept-data-loss || echo "Shipping prisma push completed"
+            echo "=== Deploying UAT application containers only; no database migrations ==="
+            docker compose --env-file /root/huki/.env -f docker-compose.uat.yml up -d --remove-orphans
 
-            docker run --rm \
-              --network huki-network \
-              -e IDENTITY_DATABASE_URL="postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/huki_uat_identity?schema=public" \
-              -e DATABASE_URL="postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/huki_uat_identity?schema=public" \
-              "${{ secrets.DOCKERHUB_USERNAME }}/huki-platform:uat" \
-              npx prisma db push --schema=apps/identity-service/prisma/schema.prisma --skip-generate --accept-data-loss || echo "Identity prisma push completed"
+            echo "=== Checking UAT health ==="
+            curl --fail --retry 5 --retry-delay 5 --retry-connrefused http://127.0.0.1:3010/api/v1/health/live >/dev/null
+            curl --fail --retry 5 --retry-delay 5 --retry-connrefused http://127.0.0.1:3110/api/health?probe=live >/dev/null
+            bypass_status=$(curl --fail --retry 5 --retry-delay 5 --retry-connrefused http://127.0.0.1:3110/api/system/maintenance/bypass)
+            printf '%s' "$bypass_status" | grep -Eq '"configured"[[:space:]]*:[[:space:]]*true'
 
-            docker run --rm \
-              --network huki-network \
-              -e BUSINESS_DATABASE_URL="postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/huki_uat_business?schema=public" \
-              -e DATABASE_URL="postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/huki_uat_business?schema=public" \
-              "${{ secrets.DOCKERHUB_USERNAME }}/huki-platform:uat" \
-              npx prisma db push --schema=apps/business-service/prisma/schema.prisma --skip-generate --accept-data-loss || echo "Business prisma push completed"
-
-            docker run --rm \
-              --network huki-network \
-              -e PROMOTION_DATABASE_URL="postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/huki_uat_promotion?schema=public" \
-              -e DATABASE_URL="postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/huki_uat_promotion?schema=public" \
-              "${{ secrets.DOCKERHUB_USERNAME }}/huki-platform:uat" \
-              npx prisma db push --schema=apps/promotion-service/prisma/schema.prisma --skip-generate --accept-data-loss || echo "Promotion prisma push completed"
-
-            docker run --rm \
-              --network huki-network \
-              -e ANALYTICS_DATABASE_URL="postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/huki_uat_analytics?schema=public" \
-              -e DATABASE_URL="postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/huki_uat_analytics?schema=public" \
-              "${{ secrets.DOCKERHUB_USERNAME }}/huki-platform:uat" \
-              npx prisma db push --schema=apps/analytics-service/prisma/schema.prisma --skip-generate --accept-data-loss || echo "Analytics prisma push completed"
-
-            echo "=== Bootstrapping All Personas (Admin, Buyer, Seller, Shipper, Affiliate) in UAT Databases ==="
-            docker exec -i huki-postgres psql -U postgres -d huki_uat_identity < /root/huki/platform/apps/identity-service/prisma/bootstrap-uat-personas.sql || true
-            docker exec -i huki-postgres psql -U postgres -d huki_uat_shipping < /root/huki/platform/apps/shipping-service/prisma/bootstrap-uat-shipping.sql || true
-            docker exec -i huki-postgres psql -U postgres -d huki_uat_commerce < /root/huki/platform/apps/commerce-service/prisma/bootstrap-uat-affiliate.sql || true
-
-            echo "=== [4/5] Starting UAT services ==="
-            docker compose -f docker-compose.uat.yml up -d --remove-orphans
-            docker restart huki-uat-promotion-service || true
-            docker restart huki-uat-nginx || true
-
-            echo "=== [5/5] Verifying UAT health routes ==="
-            sleep 30
-            curl --fail --retry 5 --retry-delay 5 http://127.0.0.1:3010/api/v1/health/live || echo "UAT API Gateway health check warning"
-            curl --fail --retry 5 --retry-delay 5 http://127.0.0.1:3010/api/v1/vouchers || echo "UAT Promotion Service health check warning"
-
-            echo "=== Cleaning up dangling images ==="
-            docker image prune -f
-
-            echo "=== UAT Deployment Complete! ==="
+            echo "=== UAT deployment complete ==="
             docker compose -f docker-compose.uat.yml ps

@@ -22,15 +22,12 @@ export interface SystemMaintenanceConfig {
   allowShipperOfflineCod: boolean;
   supportHotline: string;
   supportEmail: string;
-  masterBypassKey: string;
   whitelistIps: string[];
   updatedAt: string;
   updatedBy: string;
 }
 
 const STORAGE_KEY = 'huki_system_maintenance_config';
-const BYPASS_COOKIE_NAME = 'huki_bypass_token';
-const ACTIVE_COOKIE_NAME = 'huki_maintenance_active';
 const MODE_COOKIE_NAME = 'huki_maintenance_mode';
 
 export const DEFAULT_MAINTENANCE_CONFIG: SystemMaintenanceConfig = {
@@ -43,7 +40,6 @@ export const DEFAULT_MAINTENANCE_CONFIG: SystemMaintenanceConfig = {
   allowShipperOfflineCod: true,
   supportHotline: '1900 6868',
   supportEmail: 'hotro@huki.vn',
-  masterBypassKey: 'HUKI_MASTER_ADMIN_2026',
   whitelistIps: ['127.0.0.1', '::1'],
   updatedAt: '2026-01-01T00:00:00.000Z',
   updatedBy: 'Hệ Thống HuKi',
@@ -54,6 +50,15 @@ class MaintenanceService {
   private initialized = false;
   private isSyncing = false;
   private isSaving = false;
+
+  private mergeConfig(value: unknown): SystemMaintenanceConfig {
+    const candidate: Partial<SystemMaintenanceConfig> & { masterBypassKey?: unknown } =
+      value && typeof value === 'object' && !Array.isArray(value)
+        ? { ...(value as Record<string, unknown>) }
+        : {};
+    delete candidate.masterBypassKey;
+    return { ...DEFAULT_MAINTENANCE_CONFIG, ...candidate };
+  }
 
   constructor() {
     if (typeof window !== 'undefined') {
@@ -69,7 +74,7 @@ class MaintenanceService {
     try {
       const stored = localStorage.getItem(STORAGE_KEY);
       if (stored) {
-        this.config = { ...DEFAULT_MAINTENANCE_CONFIG, ...JSON.parse(stored) };
+        this.config = this.mergeConfig(JSON.parse(stored));
       }
     } catch {
       this.config = { ...DEFAULT_MAINTENANCE_CONFIG };
@@ -82,7 +87,7 @@ class MaintenanceService {
     window.addEventListener('storage', (e) => {
       if (e.key === STORAGE_KEY && e.newValue) {
         try {
-          this.config = { ...DEFAULT_MAINTENANCE_CONFIG, ...JSON.parse(e.newValue) };
+          this.config = this.mergeConfig(JSON.parse(e.newValue));
           this.syncCookies();
           this.dispatchLocalEvent();
         } catch {}
@@ -94,19 +99,19 @@ class MaintenanceService {
       if (msg.type === 'SYSTEM_MAINTENANCE_CHANGED') {
         const payload = (msg as any).payload as SystemMaintenanceConfig;
         if (payload) {
-          this.config = { ...DEFAULT_MAINTENANCE_CONFIG, ...payload };
+          this.config = this.mergeConfig(payload);
           this.syncCookies();
           this.dispatchLocalEvent();
         }
       }
     });
 
-    // Background interval check for scheduled auto-maintenance & server sync (every 4s, visible tab only)
+    // Background interval check for scheduled auto-maintenance & server sync (visible tabs only)
     setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return;
       this.checkScheduledMaintenance();
       void this.syncFromServer();
-    }, 4000);
+    }, 30_000);
 
     window.addEventListener('focus', () => {
       void this.syncFromServer();
@@ -126,21 +131,24 @@ class MaintenanceService {
       const headers: Record<string, string> = {};
       if (token) headers['Authorization'] = `Bearer ${token}`;
 
-      const res = await fetch('/api/v1/system/maintenance', { headers, cache: 'no-store' });
-      if (res.ok) {
-        const json = await res.json();
-        const confData = json.data;
-        if (confData && typeof confData === 'object') {
-          this.config = { ...DEFAULT_MAINTENANCE_CONFIG, ...confData };
-          try {
-            localStorage.setItem(STORAGE_KEY, JSON.stringify(this.config));
-          } catch {}
-          this.syncCookies();
-          this.dispatchLocalEvent();
-        }
+      const res = await fetch('/api/system/maintenance', { headers, cache: 'no-store' });
+      if (!res.ok) {
+        console.warn(`[MaintenanceService] Server sync failed with status ${res.status}.`);
+        return this.config;
       }
-    } catch {
-      // offline fallback to memory config
+
+      const json = await res.json();
+      const confData = json.data;
+      if (confData && typeof confData === 'object') {
+        this.config = this.mergeConfig(confData);
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(this.config));
+        } catch {}
+        this.syncCookies();
+        this.dispatchLocalEvent();
+      }
+    } catch (error) {
+      console.warn('[MaintenanceService] Server sync failed; retaining cached configuration.', error);
     } finally {
       this.isSyncing = false;
     }
@@ -196,21 +204,20 @@ class MaintenanceService {
   public updateConfig(
     partial: Partial<SystemMaintenanceConfig>,
     updatedBy: string = 'Super Admin'
-  ): SystemMaintenanceConfig {
-    this.config = {
-      ...this.config,
+  ): Promise<SystemMaintenanceConfig> {
+    const nextConfig = {
+      ...this.mergeConfig(this.config),
       ...partial,
       updatedAt: new Date().toISOString(),
       updatedBy,
     };
 
     if (typeof window !== 'undefined') {
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(this.config));
-      } catch {}
-      this.syncCookies();
-      this.dispatchLocalEvent();
+      if (this.isSaving) {
+        return Promise.reject(new Error('A maintenance update is already in progress.'));
+      }
 
+      this.isSaving = true;
       const token = tokenStorage.getAccessToken();
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
       if (token) headers['Authorization'] = `Bearer ${token}`;
@@ -219,52 +226,63 @@ class MaintenanceService {
         id: _omitId,
         createdAt: _omitCreatedAt,
         ...dtoPayload
-      } = this.config as SystemMaintenanceConfig & { id?: string; createdAt?: string };
+      } = nextConfig as SystemMaintenanceConfig & { id?: string; createdAt?: string };
 
-      this.isSaving = true;
-      fetch('/api/v1/system/maintenance', {
+      return fetch('/api/system/maintenance', {
         method: 'POST',
         headers,
         body: JSON.stringify(dtoPayload),
       })
         .then(async (res) => {
           if (!res.ok) {
-            const errText = await res.text().catch(() => '');
-            console.warn('Failed to persist maintenance to server:', res.status, errText);
-          } else {
-            const json = await res.json().catch(() => null);
-            if (json?.data && typeof json.data === 'object') {
-              this.config = { ...DEFAULT_MAINTENANCE_CONFIG, ...json.data };
-              try {
-                localStorage.setItem(STORAGE_KEY, JSON.stringify(this.config));
-              } catch {}
-              this.syncCookies();
-              this.dispatchLocalEvent();
-            }
+            throw new Error(`Maintenance update failed with status ${res.status}.`);
           }
+
+          const json = await res.json();
+          if (
+            !json?.data ||
+            typeof json.data !== 'object' ||
+            typeof json.data.isActive !== 'boolean'
+          ) {
+            throw new Error('Maintenance service returned an invalid update response.');
+          }
+
+          this.config = this.mergeConfig(json.data);
+          try {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(this.config));
+          } catch {}
+          this.syncCookies();
+          this.dispatchLocalEvent();
+
+          realtimeSyncBus.publish({
+            type: 'SYSTEM_MAINTENANCE_CHANGED',
+            payload: this.config,
+          } as any);
+
+          return { ...this.config };
         })
-        .catch((err) => console.warn('Failed to persist maintenance to server:', err))
         .finally(() => {
           this.isSaving = false;
         });
     }
 
+    this.config = this.mergeConfig(nextConfig);
     realtimeSyncBus.publish({
       type: 'SYSTEM_MAINTENANCE_CHANGED',
       payload: this.config,
     } as any);
 
-    return { ...this.config };
+    return Promise.resolve({ ...this.config });
   }
 
-  public activateInstantBlackout(
+  public async activateInstantBlackout(
     params: {
       reason?: string;
       scheduledEndTime?: string;
       updatedBy?: string;
     } = {}
-  ): SystemMaintenanceConfig {
-    const updated = this.updateConfig(
+  ): Promise<SystemMaintenanceConfig> {
+    const updated = await this.updateConfig(
       {
         isActive: true,
         mode: 'IMMEDIATE',
@@ -296,16 +314,16 @@ class MaintenanceService {
     return updated;
   }
 
-  public activateGracefulDrain(
+  public async activateGracefulDrain(
     params: {
       drainDurationMinutes?: number;
       reason?: string;
       scheduledEndTime?: string;
       updatedBy?: string;
     } = {}
-  ): SystemMaintenanceConfig {
+  ): Promise<SystemMaintenanceConfig> {
     const minutes = params.drainDurationMinutes || this.config.drainDurationMinutes || 5;
-    const updated = this.updateConfig(
+    const updated = await this.updateConfig(
       {
         isActive: true,
         mode: 'GRACEFUL',
@@ -341,15 +359,15 @@ class MaintenanceService {
   /**
    * Schedule future auto-maintenance with timer countdown
    */
-  public scheduleMaintenance(params: {
+  public async scheduleMaintenance(params: {
     scheduledStartTime: string;
     scheduledEndTime?: string;
     drainMinutes?: number;
     reason?: string;
     mode?: 'IMMEDIATE' | 'GRACEFUL';
     updatedBy?: string;
-  }): SystemMaintenanceConfig {
-    const updated = this.updateConfig(
+  }): Promise<SystemMaintenanceConfig> {
+    const updated = await this.updateConfig(
       {
         scheduledStartTime: params.scheduledStartTime,
         scheduledEndTime: params.scheduledEndTime || new Date(new Date(params.scheduledStartTime).getTime() + 2 * 3600 * 1000).toISOString(),
@@ -390,8 +408,8 @@ class MaintenanceService {
   /**
    * Cancel active scheduled maintenance
    */
-  public cancelScheduledMaintenance(updatedBy: string = 'Super Admin'): SystemMaintenanceConfig {
-    const updated = this.updateConfig(
+  public async cancelScheduledMaintenance(updatedBy: string = 'Super Admin'): Promise<SystemMaintenanceConfig> {
+    const updated = await this.updateConfig(
       {
         scheduledStartTime: undefined,
         scheduledEndTime: undefined,
@@ -427,7 +445,7 @@ class MaintenanceService {
   }
 
   private checkScheduledMaintenance() {
-    if (typeof window === 'undefined') return;
+    if (typeof window === 'undefined' || this.isSaving) return;
     const conf = this.getConfig();
     if (conf.isActive || !conf.scheduledStartTime) return;
 
@@ -435,25 +453,26 @@ class MaintenanceService {
     if (Date.now() >= targetMs) {
       // Auto trigger maintenance!
       const targetMode = conf.scheduledMode || 'GRACEFUL';
-      if (targetMode === 'IMMEDIATE') {
-        this.activateInstantBlackout({
+      const activation = targetMode === 'IMMEDIATE'
+        ? this.activateInstantBlackout({
           reason: conf.reason,
           scheduledEndTime: conf.scheduledEndTime,
           updatedBy: 'Hẹn Giờ Tự Động',
-        });
-      } else {
-        this.activateGracefulDrain({
+        })
+        : this.activateGracefulDrain({
           drainDurationMinutes: conf.drainDurationMinutes || 5,
           reason: conf.reason,
           scheduledEndTime: conf.scheduledEndTime,
           updatedBy: 'Hẹn Giờ Tự Động',
         });
-      }
+      void activation.catch((error) => {
+        console.error('[MaintenanceService] Scheduled maintenance activation failed.', error);
+      });
     }
   }
 
-  public deactivateMaintenance(updatedBy: string = 'Super Admin'): SystemMaintenanceConfig {
-    const updated = this.updateConfig(
+  public async deactivateMaintenance(updatedBy: string = 'Super Admin'): Promise<SystemMaintenanceConfig> {
+    const updated = await this.updateConfig(
       {
         isActive: false,
         drainStartedAt: undefined,
@@ -486,66 +505,50 @@ class MaintenanceService {
 
   public async verifyAndSaveBypassKey(key: string): Promise<boolean> {
     if (!key || !key.trim()) return false;
-    try {
-      const res = await fetch('/api/system/maintenance/bypass', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ key: key.trim() }),
-      });
-      if (res.ok) {
-        const json = await res.json();
-        return Boolean(json.success);
-      }
-    } catch (err) {
-      console.warn('Error verifying bypass key with server:', err);
+
+    const res = await fetch('/api/system/maintenance/bypass', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key: key.trim() }),
+    });
+    const json = await res.json().catch(() => null);
+
+    if (res.status === 503 && json?.code === 'MAINTENANCE_BYPASS_NOT_CONFIGURED') {
+      throw new Error('MAINTENANCE_BYPASS_NOT_CONFIGURED');
     }
-    return false;
+    if (res.status === 403) return false;
+    if (!res.ok) throw new Error(`Maintenance bypass verification failed with status ${res.status}.`);
+
+    const authorized = json?.success === true;
+    if (authorized) this.dispatchBypassStatus(true);
+    return authorized;
   }
 
   public async clearBypassKey(): Promise<void> {
-    if (typeof window !== 'undefined') {
-      try {
-        localStorage.removeItem(BYPASS_COOKIE_NAME);
-        document.cookie = `${BYPASS_COOKIE_NAME}=; path=/; max-age=0; SameSite=Lax`;
-        await fetch('/api/system/maintenance/bypass', { method: 'DELETE' });
-      } catch {}
-    }
+    const res = await fetch('/api/system/maintenance/bypass', { method: 'DELETE' });
+    if (!res.ok) throw new Error(`Failed to clear maintenance bypass with status ${res.status}.`);
+    this.dispatchBypassStatus(false);
   }
 
-  public hasBypassPermission(): boolean {
-    if (typeof window === 'undefined') return false;
-
-    // Check query param first
-    try {
-      const urlParams = new URLSearchParams(window.location.search);
-      const tokenInQuery = urlParams.get('bypass_token') || urlParams.get('master_key');
-      if (tokenInQuery) {
-        this.verifyAndSaveBypassKey(tokenInQuery);
-      }
-    } catch {}
-
-    // Check cookie set by server
-    try {
-      const cookies = document.cookie.split(';');
-      for (const cookie of cookies) {
-        const [k, v] = cookie.trim().split('=');
-        if (k === BYPASS_COOKIE_NAME && v && decodeURIComponent(v).length > 0) {
-          return true;
-        }
-      }
-    } catch {}
-
-    return false;
+  public async hasBypassPermission(): Promise<boolean> {
+    const res = await fetch('/api/system/maintenance/bypass', { cache: 'no-store' });
+    if (!res.ok) throw new Error(`Failed to check maintenance bypass with status ${res.status}.`);
+    const json = await res.json();
+    return json?.data?.authorized === true;
   }
 
   private syncCookies() {
     if (typeof document === 'undefined') return;
     try {
-      const activeVal = this.config.isActive ? '1' : '0';
       const modeVal = this.config.mode;
-      document.cookie = `${ACTIVE_COOKIE_NAME}=${activeVal}; path=/; max-age=86400; SameSite=Lax`;
       document.cookie = `${MODE_COOKIE_NAME}=${modeVal}; path=/; max-age=86400; SameSite=Lax`;
     } catch {}
+  }
+
+  private dispatchBypassStatus(authorized: boolean) {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('huki_maintenance_bypass_changed', { detail: authorized }));
+    }
   }
 
   private dispatchLocalEvent() {

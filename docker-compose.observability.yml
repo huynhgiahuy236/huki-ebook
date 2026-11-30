@@ -9,7 +9,7 @@ services:
     container_name: huki-prometheus
     restart: unless-stopped
     ports:
-      - "9090:9090"
+      - "127.0.0.1:9090:9090"
     volumes:
       - ./platform/config/prometheus.yml:/etc/prometheus/prometheus.yml
       - prometheus_data:/prometheus
@@ -26,7 +26,7 @@ services:
     container_name: huki-loki
     restart: unless-stopped
     ports:
-      - "3105:3100"
+      - "127.0.0.1:3105:3100"
     volumes:
       - ./loki/loki-config.yml:/etc/loki/local-config.yaml
       - loki_data:/loki
@@ -55,9 +55,9 @@ services:
       - ./tempo/tempo-config.yml:/etc/tempo.yaml
       - tempo_data:/tmp/tempo
     ports:
-      - "3200:3200"   # tempo HTTP
-      - "4317:4317"   # otlp grpc
-      - "4318:4318"   # otlp http
+      - "127.0.0.1:3200:3200"   # tempo HTTP
+      - "127.0.0.1:4317:4317"   # otlp grpc
+      - "127.0.0.1:4318:4318"   # otlp http
     networks:
       - huki-network
 
@@ -66,7 +66,7 @@ services:
     container_name: huki-grafana
     restart: unless-stopped
     ports:
-      - "3101:3000"
+      - "127.0.0.1:3101:3000"
     environment:
       - GF_SECURITY_ADMIN_USER=admin
       - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:-admin123}

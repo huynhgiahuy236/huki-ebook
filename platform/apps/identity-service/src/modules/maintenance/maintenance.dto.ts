@@ -35,11 +35,6 @@ export class UpdateMaintenanceDto {
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
-  masterBypassKey?: string;
-
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsString()
   updatedAt?: string;
 
   @ApiPropertyOptional()

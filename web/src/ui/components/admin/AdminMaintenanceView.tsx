@@ -15,7 +15,6 @@ export default function AdminMaintenanceView() {
   );
   const [hotlineInput, setHotlineInput] = useState<string>(config.supportHotline);
   const [emailInput, setEmailInput] = useState<string>(config.supportEmail);
-  const [bypassKeyInput, setBypassKeyInput] = useState<string>(config.masterBypassKey);
   const [whitelistInput, setWhitelistInput] = useState<string>(config.whitelistIps.join(', '));
   const [allowOfflineDrm, setAllowOfflineDrm] = useState<boolean>(config.allowOfflineDrm);
   const [allowShipperCod, setAllowShipperCod] = useState<boolean>(config.allowShipperOfflineCod);
@@ -61,7 +60,6 @@ export default function AdminMaintenanceView() {
       setReasonInput(current.reason);
       setHotlineInput(current.supportHotline);
       setEmailInput(current.supportEmail);
-      setBypassKeyInput(current.masterBypassKey);
       setWhitelistInput(current.whitelistIps.join(', '));
       setAllowOfflineDrm(current.allowOfflineDrm);
       setAllowShipperCod(current.allowShipperOfflineCod);
@@ -94,56 +92,86 @@ export default function AdminMaintenanceView() {
     });
   };
 
-  const handleSaveSettings = (e: React.FormEvent) => {
+  const showError = (msg: string) => {
+    showToast({
+      type: 'error',
+      title: 'Không thể cập nhật hệ thống',
+      message: msg,
+    });
+  };
+
+  const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     const ips = whitelistInput
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean);
 
-    const updated = maintenanceService.updateConfig({
-      reason: reasonInput,
-      scheduledEndTime: endTimeInput ? new Date(endTimeInput).toISOString() : undefined,
-      supportHotline: hotlineInput,
-      supportEmail: emailInput,
-      masterBypassKey: bypassKeyInput,
-      whitelistIps: ips,
-      allowOfflineDrm,
-      allowShipperOfflineCod: allowShipperCod,
-    });
+    try {
+      const updated = await maintenanceService.updateConfig({
+        reason: reasonInput,
+        scheduledEndTime: endTimeInput ? new Date(endTimeInput).toISOString() : undefined,
+        supportHotline: hotlineInput,
+        supportEmail: emailInput,
+        whitelistIps: ips,
+        allowOfflineDrm,
+        allowShipperOfflineCod: allowShipperCod,
+      });
 
-    setConfig(updated);
-    showNotification('Đã cập nhật các thông số kỹ thuật bảo trì thành công!');
+      setConfig(updated);
+      showNotification('Đã cập nhật các thông số kỹ thuật bảo trì thành công!');
+    } catch (error) {
+      console.error('[AdminMaintenanceView] Failed to save maintenance settings.', error);
+      showError('Không thể lưu cấu hình. Vui lòng kiểm tra quyền quản trị và kết nối máy chủ.');
+    }
   };
 
-  const handleTriggerInstantBlackout = () => {
-    const updated = maintenanceService.activateInstantBlackout({
-      reason: reasonInput,
-      scheduledEndTime: endTimeInput ? new Date(endTimeInput).toISOString() : undefined,
-      updatedBy: 'Admin Trung Tâm',
-    });
-    setConfig(updated);
-    setIsBlackoutModalOpen(false);
+  const handleTriggerInstantBlackout = async () => {
+    try {
+      const updated = await maintenanceService.activateInstantBlackout({
+        reason: reasonInput,
+        scheduledEndTime: endTimeInput ? new Date(endTimeInput).toISOString() : undefined,
+        updatedBy: 'Admin Trung Tâm',
+      });
+      setConfig(updated);
+      setIsBlackoutModalOpen(false);
+      showNotification('Đã bật chế độ bảo trì khẩn cấp.');
+    } catch (error) {
+      console.error('[AdminMaintenanceView] Failed to activate maintenance blackout.', error);
+      showError('Không thể bật bảo trì. Cấu hình chưa được lưu vào máy chủ.');
+    }
   };
 
-  const handleTriggerGracefulDrain = () => {
-    const updated = maintenanceService.activateGracefulDrain({
-      drainDurationMinutes: drainMinutes,
-      reason: reasonInput,
-      scheduledEndTime: endTimeInput ? new Date(endTimeInput).toISOString() : undefined,
-      updatedBy: 'Admin Trung Tâm',
-    });
-    setConfig(updated);
-    setIsDrainModalOpen(false);
+  const handleTriggerGracefulDrain = async () => {
+    try {
+      const updated = await maintenanceService.activateGracefulDrain({
+        drainDurationMinutes: drainMinutes,
+        reason: reasonInput,
+        scheduledEndTime: endTimeInput ? new Date(endTimeInput).toISOString() : undefined,
+        updatedBy: 'Admin Trung Tâm',
+      });
+      setConfig(updated);
+      setIsDrainModalOpen(false);
+      showNotification('Đã bắt đầu xả tải trước khi bảo trì.');
+    } catch (error) {
+      console.error('[AdminMaintenanceView] Failed to start graceful maintenance.', error);
+      showError('Không thể bắt đầu bảo trì. Cấu hình chưa được lưu vào máy chủ.');
+    }
   };
 
-  const handleRestoreSystem = () => {
-    const updated = maintenanceService.deactivateMaintenance('Admin Trung Tâm');
-    setConfig(updated);
-    setIsRestoreModalOpen(false);
+  const handleRestoreSystem = async () => {
+    try {
+      const updated = await maintenanceService.deactivateMaintenance('Admin Trung Tâm');
+      setConfig(updated);
+      setIsRestoreModalOpen(false);
+      showNotification('Đã khôi phục hệ thống.');
+    } catch (error) {
+      console.error('[AdminMaintenanceView] Failed to restore the system.', error);
+      showError('Không thể khôi phục hệ thống. Vui lòng thử lại sau.');
+    }
   };
 
-  const handleSaveSchedule = () => {
+  const handleSaveSchedule = async () => {
     let targetStartMs: number;
     if (scheduleCustomTime) {
       targetStartMs = new Date(scheduleCustomTime).getTime();
@@ -151,28 +179,38 @@ export default function AdminMaintenanceView() {
       targetStartMs = Date.now() + schedulePresetMinutes * 60 * 1000;
     }
 
-    if (targetStartMs <= Date.now()) {
-      showNotification('Thời gian hẹn giờ phải lớn hơn thời điểm hiện tại!');
+    if (!Number.isFinite(targetStartMs) || targetStartMs <= Date.now()) {
+      showError('Thời gian hẹn giờ phải hợp lệ và lớn hơn thời điểm hiện tại.');
       return;
     }
 
-    const updated = maintenanceService.scheduleMaintenance({
-      scheduledStartTime: new Date(targetStartMs).toISOString(),
-      scheduledEndTime: endTimeInput ? new Date(endTimeInput).toISOString() : undefined,
-      drainMinutes: scheduleDrainMinutes,
-      reason: scheduleReasonInput.trim() || 'Bảo trì nâng cấp hệ thống định kỳ',
-      mode: scheduleMode,
-      updatedBy: 'Admin Trung Tâm',
-    });
+    try {
+      const updated = await maintenanceService.scheduleMaintenance({
+        scheduledStartTime: new Date(targetStartMs).toISOString(),
+        scheduledEndTime: endTimeInput ? new Date(endTimeInput).toISOString() : undefined,
+        drainMinutes: scheduleDrainMinutes,
+        reason: scheduleReasonInput.trim() || 'Bảo trì nâng cấp hệ thống định kỳ',
+        mode: scheduleMode,
+        updatedBy: 'Admin Trung Tâm',
+      });
 
-    setConfig(updated);
-    showNotification('ĐÃ THIẾT LẬP LỊCH HẸN GIỜ BẢO TRÌ TỰ ĐỘNG THÀNH CÔNG!');
+      setConfig(updated);
+      showNotification('ĐÃ THIẾT LẬP LỊCH HẸN GIỜ BẢO TRÌ TỰ ĐỘNG THÀNH CÔNG!');
+    } catch (error) {
+      console.error('[AdminMaintenanceView] Failed to schedule maintenance.', error);
+      showError('Không thể lưu lịch bảo trì. Vui lòng thử lại sau.');
+    }
   };
 
-  const handleCancelSchedule = () => {
-    const updated = maintenanceService.cancelScheduledMaintenance('Admin Trung Tâm');
-    setConfig(updated);
-    showNotification('Đã hủy lịch hẹn giờ bảo trì hệ thống.');
+  const handleCancelSchedule = async () => {
+    try {
+      const updated = await maintenanceService.cancelScheduledMaintenance('Admin Trung Tâm');
+      setConfig(updated);
+      showNotification('Đã hủy lịch hẹn giờ bảo trì hệ thống.');
+    } catch (error) {
+      console.error('[AdminMaintenanceView] Failed to cancel maintenance schedule.', error);
+      showError('Không thể hủy lịch bảo trì. Vui lòng thử lại sau.');
+    }
   };
 
   const isUnderDrain = maintenanceService.isUnderGracefulDrain();
@@ -206,18 +244,6 @@ export default function AdminMaintenanceView() {
             <span>Xem Trang Bảo Trì</span>
           </Link>
 
-          <button
-            type="button"
-            onClick={() => {
-              navigator.clipboard.writeText(config.masterBypassKey);
-              showNotification('Đã sao chép Master Bypass Key vào clipboard!');
-            }}
-            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 transition-colors"
-            title="Sao chép khóa khẩn cấp"
-          >
-            <span className="material-symbols-outlined text-sm">key</span>
-            <span>Copy Master Key</span>
-          </button>
         </div>
       </div>
 
@@ -281,7 +307,7 @@ export default function AdminMaintenanceView() {
 
               <p className="text-xs text-slate-600 mt-1 max-w-2xl leading-relaxed">
                 {isFullBlackout
-                  ? 'Mọi người dùng truy cập web đều được tự động chuyển hướng đến /maintenance và khóa phím điều hướng lùi/lên. Chỉ Admin có khóa Master hoặc IP Whitelist mới có thể truy cập.'
+                  ? 'Mọi người dùng truy cập web đều được tự động chuyển hướng đến /maintenance. Chỉ quản trị viên đã đăng nhập và được xác thực mới có thể tiếp tục.'
                   : isUnderDrain
                   ? 'Cảnh báo bảo trì đang được phát toàn diện tới mọi màn hình. Sau khi đồng hồ đếm ngược kết thúc, hệ thống sẽ tự động chuyển sang chế độ Blackout hoàn toàn.'
                   : 'Hệ thống đang phục vụ bình thường. Các bộ đệm webhook thanh toán và quy trình bảo vệ sẵn sàng hoạt động khi có lệnh ngắt khẩn cấp.'}
@@ -595,25 +621,11 @@ export default function AdminMaintenanceView() {
         <details className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
           <summary className="cursor-pointer text-xs font-bold text-slate-700 flex items-center gap-2 select-none">
             <span className="material-symbols-outlined text-base text-slate-500">settings_applications</span>
-            <span>Cài Đặt Kỹ Thuật Nâng Cao (Master Bypass Key, IP Whitelist &amp; Bảo Vệ Offline)</span>
+            <span>Cài Đặt Kỹ Thuật Nâng Cao (IP Whitelist &amp; Bảo Vệ Offline)</span>
           </summary>
 
           <div className="mt-4 space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                  Master Bypass Key (Khóa Truy Cập Khẩn Cấp Cho Admin)
-                </label>
-                <input
-                  type="text"
-                  value={bypassKeyInput}
-                  onChange={(e) => setBypassKeyInput(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-950 font-mono text-xs focus:outline-none focus:border-amber-500 focus:bg-white font-bold"
-                  placeholder="HUKI_MASTER_ADMIN_2026"
-                  required
-                />
-              </div>
-
+            <div className="grid grid-cols-1 gap-4">
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1.5">
                   Danh Sách IP Whitelist (Cách nhau dấu phẩy)
@@ -627,6 +639,12 @@ export default function AdminMaintenanceView() {
                 />
               </div>
             </div>
+
+            <p className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs leading-relaxed text-emerald-900">
+              Khóa truy cập khẩn cấp được cấu hình riêng trên máy chủ bằng biến
+              <code className="mx-1 font-mono font-bold">MAINTENANCE_BYPASS_KEY</code>;
+              khóa không được lưu hoặc hiển thị trong trình duyệt.
+            </p>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <label className="flex items-center gap-3 p-3 rounded-xl bg-white border border-slate-200 cursor-pointer hover:bg-slate-50 transition-colors">

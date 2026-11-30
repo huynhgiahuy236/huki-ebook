@@ -164,18 +164,27 @@ export default function MaintenancePage() {
       return;
     }
 
-    const isValid = await maintenanceService.verifyAndSaveBypassKey(bypassInputKey.trim());
-    if (isValid) {
-      setBypassSuccess(true);
-      setTimeout(() => {
-        const adminMaintenancePath = '/admin/maintenance';
-        const target = isLoggedIn && user?.role === 'PLATFORM_ADMIN'
-          ? adminMaintenancePath
-          : `/auth/login?redirect=${encodeURIComponent(adminMaintenancePath)}`;
-        router.replace(target);
-      }, 700);
-    } else {
-      setBypassError('Mã khóa kỹ thuật không chính xác. Quyền truy cập bị từ chối.');
+    try {
+      const isValid = await maintenanceService.verifyAndSaveBypassKey(bypassInputKey.trim());
+      if (isValid) {
+        setBypassSuccess(true);
+        setTimeout(() => {
+          const adminMaintenancePath = '/admin/maintenance';
+          const target = isLoggedIn && user?.role === 'PLATFORM_ADMIN'
+            ? adminMaintenancePath
+            : `/auth/login?redirect=${encodeURIComponent(adminMaintenancePath)}`;
+          router.replace(target);
+        }, 700);
+      } else {
+        setBypassError('Mã khóa kỹ thuật không chính xác. Quyền truy cập bị từ chối.');
+      }
+    } catch (error) {
+      if (error instanceof Error && error.message === 'MAINTENANCE_BYPASS_NOT_CONFIGURED') {
+        setBypassError('Lối truy cập khẩn cấp chưa được cấu hình trên máy chủ. Vui lòng liên hệ quản trị viên.');
+      } else {
+        console.error('[MaintenancePage] Bypass verification failed.', error);
+        setBypassError('Không thể kết nối máy chủ xác thực. Vui lòng thử lại sau.');
+      }
     }
   };
 
