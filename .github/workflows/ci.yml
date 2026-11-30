@@ -12,7 +12,7 @@ on:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   # ========================================================
@@ -199,3 +199,13 @@ jobs:
             echo "Validating $schema..."
             npx prisma validate --schema "$schema"
           done
+
+  deploy-uat:
+    name: Deploy UAT after CI
+    if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
+    needs:
+      - backend-quality
+      - frontend-quality
+      - schema-and-migration-integrity
+    uses: ./.github/workflows/deploy-staging.yml
+    secrets: inherit

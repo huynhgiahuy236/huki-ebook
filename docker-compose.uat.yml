@@ -1,6 +1,6 @@
 # ========================================================
 # HUKI EBOOK - UAT / Staging Environment Stack
-# Runs alongside Production on the same VPS
+# Isolated from Production; all stateful services use dedicated UAT volumes
 # Domain: https://huki-uat.duckdns.org
 # ========================================================
 
@@ -14,6 +14,77 @@ x-logging: &default-logging
       max-file: "3"
 
 services:
+  postgres:
+    <<: *default-logging
+    image: postgres:15-alpine
+    container_name: huki-uat-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${UAT_POSTGRES_PASSWORD:?Set UAT_POSTGRES_PASSWORD}
+      POSTGRES_MULTIPLE_DATABASES: huki_uat_identity,huki_uat_business,huki_uat_commerce,huki_uat_shipping,huki_uat_promotion,huki_uat_analytics
+    volumes:
+      - uat_postgres_data:/var/lib/postgresql/data
+      - ./docker/postgres/init-multiple-databases.sh:/docker-entrypoint-initdb.d/init.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - huki-uat-network
+
+  mongo:
+    <<: *default-logging
+    image: mongo:6
+    container_name: huki-uat-mongo
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_DATABASE: community_uat_db
+    volumes:
+      - uat_mongo_data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - huki-uat-network
+
+  redis:
+    <<: *default-logging
+    image: redis:7-alpine
+    container_name: huki-uat-redis
+    restart: unless-stopped
+    command: redis-server --appendonly yes
+    volumes:
+      - uat_redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - huki-uat-network
+
+  rabbitmq:
+    <<: *default-logging
+    image: rabbitmq:3-management-alpine
+    container_name: huki-uat-rabbitmq
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${UAT_RABBITMQ_USER:?Set UAT_RABBITMQ_USER}
+      RABBITMQ_DEFAULT_PASS: ${UAT_RABBITMQ_PASS:?Set UAT_RABBITMQ_PASS}
+    volumes:
+      - uat_rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - huki-uat-network
+
   # ============================================
   # UAT BACKEND MICROSERVICES
   # ============================================
@@ -44,9 +115,9 @@ services:
       COMMUNITY_SERVICE_PORT: 3005
       ANALYTICS_SERVICE_HOST: analytics-service-uat
       ANALYTICS_SERVICE_PORT: 3008
-      JWT_SECRET: ${JWT_SECRET}
-      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET}
-      INTERNAL_SERVICE_KEY: ${INTERNAL_SERVICE_KEY:-huki-production-internal-key}
+      JWT_SECRET: ${UAT_JWT_SECRET:?Set UAT_JWT_SECRET}
+      JWT_REFRESH_SECRET: ${UAT_JWT_REFRESH_SECRET:?Set UAT_JWT_REFRESH_SECRET}
+      INTERNAL_SERVICE_KEY: ${UAT_INTERNAL_SERVICE_KEY:?Set UAT_INTERNAL_SERVICE_KEY}
       CORS_ORIGIN: https://huki-uat.duckdns.org,http://localhost:3100,http://103.67.197.73
       CORS_ORIGINS: https://huki-uat.duckdns.org,http://localhost:3100,http://103.67.197.73
     ports:
@@ -72,7 +143,7 @@ services:
       analytics-service-uat:
         condition: service_started
     networks:
-      - huki-network
+      - huki-uat-network
 
   identity-service-uat:
     <<: *default-logging
@@ -83,6 +154,13 @@ services:
     container_name: huki-uat-identity-service
     restart: unless-stopped
     command: ["node", "dist/out-tsc/identity-service/apps/identity-service/src/main.js"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
     environment:
       PORT: 3001
       IDENTITY_SERVICE_PORT: 3001
@@ -90,19 +168,19 @@ services:
       DATABASE_HOST: postgres
       DATABASE_PORT: 5432
       DATABASE_USER: postgres
-      DATABASE_PASSWORD: ${POSTGRES_PASSWORD}
+      DATABASE_PASSWORD: ${UAT_POSTGRES_PASSWORD:?Set UAT_POSTGRES_PASSWORD}
       DATABASE_NAME: huki_uat_identity
-      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/huki_uat_identity?schema=public
-      IDENTITY_DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/huki_uat_identity?schema=public
+      DATABASE_URL: postgresql://postgres:${UAT_POSTGRES_PASSWORD:?Set UAT_POSTGRES_PASSWORD}@postgres:5432/huki_uat_identity?schema=public
+      IDENTITY_DATABASE_URL: postgresql://postgres:${UAT_POSTGRES_PASSWORD:?Set UAT_POSTGRES_PASSWORD}@postgres:5432/huki_uat_identity?schema=public
       FRONTEND_URL: ${FRONTEND_URL:-https://huki-uat.duckdns.org}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET}
       GOOGLE_CALLBACK_URL: ${GOOGLE_CALLBACK_URL:-https://huki-uat.duckdns.org/api/v1/auth/google/callback}
       GMAIL_USER: ${GMAIL_USER}
       GMAIL_APP_PASSWORD: ${GMAIL_APP_PASSWORD}
-      JWT_SECRET: ${JWT_SECRET}
-      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET}
-      INTERNAL_SERVICE_KEY: ${INTERNAL_SERVICE_KEY:-huki-production-internal-key}
+      JWT_SECRET: ${UAT_JWT_SECRET:?Set UAT_JWT_SECRET}
+      JWT_REFRESH_SECRET: ${UAT_JWT_REFRESH_SECRET:?Set UAT_JWT_REFRESH_SECRET}
+      INTERNAL_SERVICE_KEY: ${UAT_INTERNAL_SERVICE_KEY:?Set UAT_INTERNAL_SERVICE_KEY}
       IDENTITY_SERVICE_URL: http://identity-service-uat:3001
       COMMERCE_SERVICE_URL: http://commerce-service-uat:3003
       BUSINESS_SERVICE_URL: http://business-service-uat:3002
@@ -114,14 +192,14 @@ services:
       BCRYPT_ROUNDS: ${BCRYPT_ROUNDS:-10}
       REDIS_HOST: redis
       REDIS_PORT: 6379
-      RABBITMQ_URL: amqp://${RABBITMQ_USER:-guest}:${RABBITMQ_PASS:-guest123}@rabbitmq:5672
+      RABBITMQ_URL: amqp://${UAT_RABBITMQ_USER:?Set UAT_RABBITMQ_USER}:${UAT_RABBITMQ_PASS:?Set UAT_RABBITMQ_PASS}@rabbitmq:5672
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:3001/api/v1/health/live"]
       interval: 15s
       timeout: 5s
       retries: 5
     networks:
-      - huki-network
+      - huki-uat-network
 
   business-service-uat:
     <<: *default-logging
@@ -132,6 +210,11 @@ services:
     container_name: huki-uat-business-service
     restart: unless-stopped
     command: ["node", "dist/out-tsc/business-service/apps/business-service/src/main.js"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
     environment:
       PORT: 3002
       BUSINESS_SERVICE_PORT: 3002
@@ -139,27 +222,27 @@ services:
       DATABASE_HOST: postgres
       DATABASE_PORT: 5432
       DATABASE_USER: postgres
-      DATABASE_PASSWORD: ${POSTGRES_PASSWORD}
+      DATABASE_PASSWORD: ${UAT_POSTGRES_PASSWORD:?Set UAT_POSTGRES_PASSWORD}
       DATABASE_NAME: huki_uat_business
-      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/huki_uat_business?schema=public
-      BUSINESS_DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/huki_uat_business?schema=public
-      IDENTITY_DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/huki_uat_identity?schema=public
-      COMMERCE_DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/huki_uat_commerce?schema=public
-      JWT_SECRET: ${JWT_SECRET}
-      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET}
-      INTERNAL_SERVICE_KEY: ${INTERNAL_SERVICE_KEY:-huki-production-internal-key}
+      DATABASE_URL: postgresql://postgres:${UAT_POSTGRES_PASSWORD:?Set UAT_POSTGRES_PASSWORD}@postgres:5432/huki_uat_business?schema=public
+      BUSINESS_DATABASE_URL: postgresql://postgres:${UAT_POSTGRES_PASSWORD:?Set UAT_POSTGRES_PASSWORD}@postgres:5432/huki_uat_business?schema=public
+      IDENTITY_DATABASE_URL: postgresql://postgres:${UAT_POSTGRES_PASSWORD:?Set UAT_POSTGRES_PASSWORD}@postgres:5432/huki_uat_identity?schema=public
+      COMMERCE_DATABASE_URL: postgresql://postgres:${UAT_POSTGRES_PASSWORD:?Set UAT_POSTGRES_PASSWORD}@postgres:5432/huki_uat_commerce?schema=public
+      JWT_SECRET: ${UAT_JWT_SECRET:?Set UAT_JWT_SECRET}
+      JWT_REFRESH_SECRET: ${UAT_JWT_REFRESH_SECRET:?Set UAT_JWT_REFRESH_SECRET}
+      INTERNAL_SERVICE_KEY: ${UAT_INTERNAL_SERVICE_KEY:?Set UAT_INTERNAL_SERVICE_KEY}
       IDENTITY_SERVICE_URL: http://identity-service-uat:3001
       GMAIL_USER: ${GMAIL_USER}
       GMAIL_APP_PASSWORD: ${GMAIL_APP_PASSWORD}
       FRONTEND_URL: ${FRONTEND_URL:-https://huki-uat.duckdns.org}
-      RABBITMQ_URL: amqp://${RABBITMQ_USER:-guest}:${RABBITMQ_PASS:-guest123}@rabbitmq:5672
+      RABBITMQ_URL: amqp://${UAT_RABBITMQ_USER:?Set UAT_RABBITMQ_USER}:${UAT_RABBITMQ_PASS:?Set UAT_RABBITMQ_PASS}@rabbitmq:5672
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:3002/api/v1/health/live"]
       interval: 15s
       timeout: 5s
       retries: 5
     networks:
-      - huki-network
+      - huki-uat-network
 
   commerce-service-uat:
     <<: *default-logging
@@ -170,6 +253,13 @@ services:
     container_name: huki-uat-commerce-service
     restart: unless-stopped
     command: ["node", "dist/out-tsc/commerce-service/apps/commerce-service/src/main.js"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
     environment:
       PORT: 3003
       COMMERCE_SERVICE_PORT: 3003
@@ -178,7 +268,7 @@ services:
       DATABASE_HOST: postgres
       DATABASE_PORT: 5432
       DATABASE_USER: postgres
-      DATABASE_PASSWORD: ${POSTGRES_PASSWORD}
+      DATABASE_PASSWORD: ${UAT_POSTGRES_PASSWORD:?Set UAT_POSTGRES_PASSWORD}
       DATABASE_NAME: huki_uat_commerce
       PROMOTION_SERVICE_URL: http://promotion-service-uat:3007
       PROMOTION_SERVICE_HOST: promotion-service-uat
@@ -189,7 +279,7 @@ services:
       BUSINESS_SERVICE_URL: http://business-service-uat:3002
       BUSINESS_SERVICE_HOST: business-service-uat
       BUSINESS_SERVICE_PORT: 3002
-      BUSINESS_DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/huki_uat_business?schema=public
+      BUSINESS_DATABASE_URL: postgresql://postgres:${UAT_POSTGRES_PASSWORD:?Set UAT_POSTGRES_PASSWORD}@postgres:5432/huki_uat_business?schema=public
       CHECKOUT_SESSION_TTL_MINUTES: ${CHECKOUT_SESSION_TTL_MINUTES:-15}
       CHECKOUT_SHIPPING_BASE_FEE: ${CHECKOUT_SHIPPING_BASE_FEE:-25000}
       BOOK_COVER_MAX_BYTES: ${BOOK_COVER_MAX_BYTES:-5242880}
@@ -204,8 +294,8 @@ services:
       FEATURE_COIN_ENABLED: ${FEATURE_COIN_ENABLED:-true}
       COMMISSION_CALCULATION_BASIS: ${COMMISSION_CALCULATION_BASIS:-NET_SALES}
       VAT_INVOICE_MODE: ${VAT_INVOICE_MODE:-ENABLED}
-      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/huki_uat_commerce?schema=public
-      COMMERCE_DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/huki_uat_commerce?schema=public
+      DATABASE_URL: postgresql://postgres:${UAT_POSTGRES_PASSWORD:?Set UAT_POSTGRES_PASSWORD}@postgres:5432/huki_uat_commerce?schema=public
+      COMMERCE_DATABASE_URL: postgresql://postgres:${UAT_POSTGRES_PASSWORD:?Set UAT_POSTGRES_PASSWORD}@postgres:5432/huki_uat_commerce?schema=public
       CLOUDFLARE_R2_ENDPOINT: ${CLOUDFLARE_R2_ENDPOINT:-}
       CLOUDFLARE_R2_ACCESS_KEY_ID: ${CLOUDFLARE_R2_ACCESS_KEY_ID:-}
       CLOUDFLARE_R2_SECRET_ACCESS_KEY: ${CLOUDFLARE_R2_SECRET_ACCESS_KEY:-}
@@ -220,25 +310,25 @@ services:
       CLOUDINARY_CLOUD_NAME: ${CLOUDINARY_CLOUD_NAME}
       CLOUDINARY_API_KEY: ${CLOUDINARY_API_KEY}
       CLOUDINARY_API_SECRET: ${CLOUDINARY_API_SECRET}
-      PAYOS_CLIENT_ID: ${PAYOS_CLIENT_ID}
-      PAYOS_API_KEY: ${PAYOS_API_KEY}
-      PAYOS_CHECKSUM_KEY: ${PAYOS_CHECKSUM_KEY}
-      JWT_SECRET: ${JWT_SECRET}
-      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET}
-      INTERNAL_SERVICE_KEY: ${INTERNAL_SERVICE_KEY:-huki-production-internal-key}
+      PAYOS_CLIENT_ID: ${UAT_PAYOS_CLIENT_ID:?Set UAT_PAYOS_CLIENT_ID}
+      PAYOS_API_KEY: ${UAT_PAYOS_API_KEY:?Set UAT_PAYOS_API_KEY}
+      PAYOS_CHECKSUM_KEY: ${UAT_PAYOS_CHECKSUM_KEY:?Set UAT_PAYOS_CHECKSUM_KEY}
+      JWT_SECRET: ${UAT_JWT_SECRET:?Set UAT_JWT_SECRET}
+      JWT_REFRESH_SECRET: ${UAT_JWT_REFRESH_SECRET:?Set UAT_JWT_REFRESH_SECRET}
+      INTERNAL_SERVICE_KEY: ${UAT_INTERNAL_SERVICE_KEY:?Set UAT_INTERNAL_SERVICE_KEY}
       IDENTITY_SERVICE_URL: http://identity-service-uat:3001
       GMAIL_USER: ${GMAIL_USER}
       GMAIL_APP_PASSWORD: ${GMAIL_APP_PASSWORD}
       REDIS_HOST: redis
       REDIS_PORT: 6379
-      RABBITMQ_URL: amqp://${RABBITMQ_USER:-guest}:${RABBITMQ_PASS:-guest123}@rabbitmq:5672
+      RABBITMQ_URL: amqp://${UAT_RABBITMQ_USER:?Set UAT_RABBITMQ_USER}:${UAT_RABBITMQ_PASS:?Set UAT_RABBITMQ_PASS}@rabbitmq:5672
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:3003/api/v1/health/live"]
       interval: 15s
       timeout: 5s
       retries: 5
     networks:
-      - huki-network
+      - huki-uat-network
 
   shipping-service-uat:
     <<: *default-logging
@@ -249,6 +339,11 @@ services:
     container_name: huki-uat-shipping-service
     restart: unless-stopped
     command: ["node", "dist/out-tsc/shipping-service/apps/shipping-service/src/main.js"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
     environment:
       PORT: 3004
       SHIPPING_SERVICE_PORT: 3004
@@ -256,21 +351,21 @@ services:
       DATABASE_HOST: postgres
       DATABASE_PORT: 5432
       DATABASE_USER: postgres
-      DATABASE_PASSWORD: ${POSTGRES_PASSWORD}
+      DATABASE_PASSWORD: ${UAT_POSTGRES_PASSWORD:?Set UAT_POSTGRES_PASSWORD}
       DATABASE_NAME: huki_uat_shipping
-      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/huki_uat_shipping?schema=public
-      SHIPPING_DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/huki_uat_shipping?schema=public
-      JWT_SECRET: ${JWT_SECRET}
-      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET}
-      INTERNAL_SERVICE_KEY: ${INTERNAL_SERVICE_KEY:-huki-production-internal-key}
-      RABBITMQ_URL: amqp://${RABBITMQ_USER:-guest}:${RABBITMQ_PASS:-guest123}@rabbitmq:5672
+      DATABASE_URL: postgresql://postgres:${UAT_POSTGRES_PASSWORD:?Set UAT_POSTGRES_PASSWORD}@postgres:5432/huki_uat_shipping?schema=public
+      SHIPPING_DATABASE_URL: postgresql://postgres:${UAT_POSTGRES_PASSWORD:?Set UAT_POSTGRES_PASSWORD}@postgres:5432/huki_uat_shipping?schema=public
+      JWT_SECRET: ${UAT_JWT_SECRET:?Set UAT_JWT_SECRET}
+      JWT_REFRESH_SECRET: ${UAT_JWT_REFRESH_SECRET:?Set UAT_JWT_REFRESH_SECRET}
+      INTERNAL_SERVICE_KEY: ${UAT_INTERNAL_SERVICE_KEY:?Set UAT_INTERNAL_SERVICE_KEY}
+      RABBITMQ_URL: amqp://${UAT_RABBITMQ_USER:?Set UAT_RABBITMQ_USER}:${UAT_RABBITMQ_PASS:?Set UAT_RABBITMQ_PASS}@rabbitmq:5672
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:3004/api/v1/health/live"]
       interval: 15s
       timeout: 5s
       retries: 5
     networks:
-      - huki-network
+      - huki-uat-network
 
   community-service-uat:
     <<: *default-logging
@@ -281,6 +376,13 @@ services:
     container_name: huki-uat-community-service
     restart: unless-stopped
     command: ["node", "dist/out-tsc/community-service/apps/community-service/src/main.js"]
+    depends_on:
+      mongo:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
     environment:
       PORT: 3005
       COMMUNITY_SERVICE_PORT: 3005
@@ -293,12 +395,12 @@ services:
       PROMOTION_SERVICE_URL: http://promotion-service-uat:3007
       SOCKET_CORS_ORIGIN: "*"
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
-      JWT_SECRET: ${JWT_SECRET}
-      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET}
-      INTERNAL_SERVICE_KEY: ${INTERNAL_SERVICE_KEY:-huki-production-internal-key}
+      JWT_SECRET: ${UAT_JWT_SECRET:?Set UAT_JWT_SECRET}
+      JWT_REFRESH_SECRET: ${UAT_JWT_REFRESH_SECRET:?Set UAT_JWT_REFRESH_SECRET}
+      INTERNAL_SERVICE_KEY: ${UAT_INTERNAL_SERVICE_KEY:?Set UAT_INTERNAL_SERVICE_KEY}
       REDIS_HOST: redis
       REDIS_PORT: 6379
-      RABBITMQ_URL: amqp://${RABBITMQ_USER:-guest}:${RABBITMQ_PASS:-guest123}@rabbitmq:5672
+      RABBITMQ_URL: amqp://${UAT_RABBITMQ_USER:?Set UAT_RABBITMQ_USER}:${UAT_RABBITMQ_PASS:?Set UAT_RABBITMQ_PASS}@rabbitmq:5672
     ports:
       - "127.0.0.1:3015:3005"
     healthcheck:
@@ -307,7 +409,7 @@ services:
       timeout: 5s
       retries: 5
     networks:
-      - huki-network
+      - huki-uat-network
 
   promotion-service-uat:
     <<: *default-logging
@@ -318,6 +420,13 @@ services:
     container_name: huki-uat-promotion-service
     restart: unless-stopped
     command: ["node", "dist/out-tsc/promotion-service/apps/promotion-service/src/main.js"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
     environment:
       PORT: 3007
       PROMOTION_SERVICE_PORT: 3007
@@ -325,29 +434,29 @@ services:
       DATABASE_HOST: postgres
       DATABASE_PORT: 5432
       DATABASE_USER: postgres
-      DATABASE_PASSWORD: ${POSTGRES_PASSWORD}
+      DATABASE_PASSWORD: ${UAT_POSTGRES_PASSWORD:?Set UAT_POSTGRES_PASSWORD}
       DATABASE_NAME: huki_uat_promotion
-      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/huki_uat_promotion?schema=public
-      PROMOTION_DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/huki_uat_promotion?schema=public
-      BUSINESS_DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/huki_uat_business?schema=public
+      DATABASE_URL: postgresql://postgres:${UAT_POSTGRES_PASSWORD:?Set UAT_POSTGRES_PASSWORD}@postgres:5432/huki_uat_promotion?schema=public
+      PROMOTION_DATABASE_URL: postgresql://postgres:${UAT_POSTGRES_PASSWORD:?Set UAT_POSTGRES_PASSWORD}@postgres:5432/huki_uat_promotion?schema=public
+      BUSINESS_DATABASE_URL: postgresql://postgres:${UAT_POSTGRES_PASSWORD:?Set UAT_POSTGRES_PASSWORD}@postgres:5432/huki_uat_business?schema=public
       COMMERCE_SERVICE_URL: http://commerce-service-uat:3003
       COMMERCE_SERVICE_HOST: commerce-service-uat
       COMMERCE_SERVICE_PORT: 3003
       BUSINESS_SERVICE_URL: http://business-service-uat:3002
       IDENTITY_SERVICE_URL: http://identity-service-uat:3001
-      JWT_SECRET: ${JWT_SECRET}
-      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET}
-      INTERNAL_SERVICE_KEY: ${INTERNAL_SERVICE_KEY:-huki-production-internal-key}
+      JWT_SECRET: ${UAT_JWT_SECRET:?Set UAT_JWT_SECRET}
+      JWT_REFRESH_SECRET: ${UAT_JWT_REFRESH_SECRET:?Set UAT_JWT_REFRESH_SECRET}
+      INTERNAL_SERVICE_KEY: ${UAT_INTERNAL_SERVICE_KEY:?Set UAT_INTERNAL_SERVICE_KEY}
       REDIS_HOST: redis
       REDIS_PORT: 6379
-      RABBITMQ_URL: amqp://${RABBITMQ_USER:-guest}:${RABBITMQ_PASS:-guest123}@rabbitmq:5672
+      RABBITMQ_URL: amqp://${UAT_RABBITMQ_USER:?Set UAT_RABBITMQ_USER}:${UAT_RABBITMQ_PASS:?Set UAT_RABBITMQ_PASS}@rabbitmq:5672
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:3007/api/v1/health/live"]
       interval: 15s
       timeout: 5s
       retries: 5
     networks:
-      - huki-network
+      - huki-uat-network
 
   analytics-service-uat:
     <<: *default-logging
@@ -358,6 +467,9 @@ services:
     container_name: huki-uat-analytics-service
     restart: unless-stopped
     command: ["node", "dist/out-tsc/analytics-service/apps/analytics-service/src/main.js"]
+    depends_on:
+      postgres:
+        condition: service_healthy
     environment:
       PORT: 3008
       ANALYTICS_SERVICE_PORT: 3008
@@ -366,20 +478,20 @@ services:
       DATABASE_HOST: postgres
       DATABASE_PORT: 5432
       DATABASE_USER: postgres
-      DATABASE_PASSWORD: ${POSTGRES_PASSWORD}
+      DATABASE_PASSWORD: ${UAT_POSTGRES_PASSWORD:?Set UAT_POSTGRES_PASSWORD}
       DATABASE_NAME: huki_uat_analytics
-      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/huki_uat_analytics?schema=public
-      ANALYTICS_DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/huki_uat_analytics?schema=public
-      JWT_SECRET: ${JWT_SECRET}
-      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET}
-      INTERNAL_SERVICE_KEY: ${INTERNAL_SERVICE_KEY:-huki-production-internal-key}
+      DATABASE_URL: postgresql://postgres:${UAT_POSTGRES_PASSWORD:?Set UAT_POSTGRES_PASSWORD}@postgres:5432/huki_uat_analytics?schema=public
+      ANALYTICS_DATABASE_URL: postgresql://postgres:${UAT_POSTGRES_PASSWORD:?Set UAT_POSTGRES_PASSWORD}@postgres:5432/huki_uat_analytics?schema=public
+      JWT_SECRET: ${UAT_JWT_SECRET:?Set UAT_JWT_SECRET}
+      JWT_REFRESH_SECRET: ${UAT_JWT_REFRESH_SECRET:?Set UAT_JWT_REFRESH_SECRET}
+      INTERNAL_SERVICE_KEY: ${UAT_INTERNAL_SERVICE_KEY:?Set UAT_INTERNAL_SERVICE_KEY}
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:3008/api/v1/health/live"]
       interval: 15s
       timeout: 5s
       retries: 5
     networks:
-      - huki-network
+      - huki-uat-network
 
   # ============================================
   # UAT FRONTEND WEB APPLICATION
@@ -414,7 +526,7 @@ services:
       api-gateway-uat:
         condition: service_healthy
     networks:
-      - huki-network
+      - huki-uat-network
 
   nginx-uat:
     <<: *default-logging
@@ -436,9 +548,19 @@ services:
       web-uat:
         condition: service_started
     networks:
-      - huki-network
+      - huki-uat-network
+
+volumes:
+  uat_postgres_data:
+    name: huki-uat-postgres-data
+  uat_mongo_data:
+    name: huki-uat-mongo-data
+  uat_redis_data:
+    name: huki-uat-redis-data
+  uat_rabbitmq_data:
+    name: huki-uat-rabbitmq-data
 
 networks:
-  huki-network:
-    external: true
+  huki-uat-network:
+    name: huki-uat-network
 

@@ -1,11 +1,11 @@
 name: Deploy UAT to VPS
 
 on:
-  workflow_dispatch:
+  workflow_call:
 
 concurrency:
-  group: deploy-staging
-  cancel-in-progress: true
+  group: deploy-vps
+  cancel-in-progress: false
 
 jobs:
   build-and-push:
@@ -51,27 +51,36 @@ jobs:
     name: Deploy UAT Stack on VPS
     needs: build-and-push
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 120
     environment:
       name: uat
 
     steps:
       - name: Pull and Restart on VPS
         uses: appleboy/ssh-action@v1.0.3
+        env:
+          DEPLOY_SHA: ${{ github.sha }}
         with:
           host: ${{ secrets.VPS_HOST }}
           username: 'root'
           password: ${{ secrets.VPS_PASSWORD }}
+          envs: DEPLOY_SHA
           script_stop: true
-          command_timeout: 35m
+          command_timeout: 120m
           script: |
             set -eo pipefail
             echo "=== Checking UAT host prerequisites ==="
             df -h
-            cd /root/huki
-            git fetch origin develop
-            git checkout develop
-            git pull --ff-only origin develop
+            if [ -d /root/huki-uat ] && [ -f /root/huki-uat/.git ]; then
+              git -C /root/huki-uat fetch origin develop
+              git -C /root/huki-uat checkout --detach "$DEPLOY_SHA"
+            elif [ ! -e /root/huki-uat ]; then
+              git -C /root/huki fetch origin develop
+              git -C /root/huki worktree add --detach /root/huki-uat "$DEPLOY_SHA"
+            else
+              echo "ERROR: /root/huki-uat exists but is not the expected Git worktree"
+              exit 1
+            fi
 
             if [ ! -f /root/huki/.env ]; then
               echo "ERROR: /root/huki/.env is required for UAT deployment"
@@ -86,36 +95,21 @@ jobs:
               exit 1
             fi
 
-            echo "=== Checking shared infrastructure without restarting it ==="
-            docker network inspect huki-network >/dev/null
-            for container in huki-postgres huki-mongo huki-redis huki-rabbitmq; do
-              state=$(docker inspect --format '{{.State.Status}}' "$container" 2>/dev/null || true)
-              if [ "$state" != "running" ]; then
-                echo "ERROR: Required infrastructure container $container is not running"
-                exit 1
-              fi
-            done
-
-            docker exec huki-postgres pg_isready -U postgres
-            docker exec huki-mongo mongosh --quiet --eval 'db.adminCommand({ ping: 1 }).ok' | grep -qx '1'
-            docker exec huki-redis redis-cli ping | grep -qx 'PONG'
-            docker exec huki-rabbitmq rabbitmq-diagnostics -q ping
-
-            for db in huki_uat_identity huki_uat_business huki_uat_commerce huki_uat_shipping huki_uat_promotion huki_uat_analytics; do
-              exists=$(docker exec huki-postgres psql -U postgres -tAc "SELECT 1 FROM pg_database WHERE datname = '$db'")
-              if [ "$exists" != "1" ]; then
-                echo "ERROR: Expected UAT database $db is missing; provision it separately"
+            for variable in UAT_POSTGRES_PASSWORD UAT_RABBITMQ_USER UAT_RABBITMQ_PASS UAT_JWT_SECRET UAT_JWT_REFRESH_SECRET UAT_INTERNAL_SERVICE_KEY UAT_PAYOS_CLIENT_ID UAT_PAYOS_API_KEY UAT_PAYOS_CHECKSUM_KEY; do
+              if [ -z "${!variable:-}" ]; then
+                echo "ERROR: $variable is missing from /root/huki/.env"
                 exit 1
               fi
             done
 
             echo "${{ secrets.DOCKERHUB_TOKEN }}" | docker login -u "${{ secrets.DOCKERHUB_USERNAME }}" --password-stdin
             export DOCKERHUB_USERNAME="${{ secrets.DOCKERHUB_USERNAME }}"
-            docker compose --env-file /root/huki/.env -f docker-compose.uat.yml config --quiet
-            docker compose --env-file /root/huki/.env -f docker-compose.uat.yml pull
+            docker compose --env-file /root/huki/.env -f /root/huki-uat/docker-compose.uat.yml config --quiet
+            docker compose --env-file /root/huki/.env -f /root/huki-uat/docker-compose.uat.yml pull
+            bash /root/huki-uat/docker/uat/migrate-shared-data.sh
 
-            echo "=== Deploying UAT application containers only; no database migrations ==="
-            docker compose --env-file /root/huki/.env -f docker-compose.uat.yml up -d --remove-orphans
+            echo "=== Deploying UAT stack with isolated infrastructure ==="
+            docker compose --env-file /root/huki/.env -f /root/huki-uat/docker-compose.uat.yml up -d --remove-orphans
 
             echo "=== Checking UAT health ==="
             curl --fail --retry 5 --retry-delay 5 --retry-connrefused http://127.0.0.1:3010/api/v1/health/live >/dev/null
@@ -124,4 +118,4 @@ jobs:
             printf '%s' "$bypass_status" | grep -Eq '"configured"[[:space:]]*:[[:space:]]*true'
 
             echo "=== UAT deployment complete ==="
-            docker compose -f docker-compose.uat.yml ps
+            docker compose --env-file /root/huki/.env -f /root/huki-uat/docker-compose.uat.yml ps
