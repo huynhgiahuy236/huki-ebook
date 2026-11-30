@@ -720,4 +720,62 @@ describe('SettlementService (Task 72 / POL-14 / POL-15)', () => {
       }),
     );
   });
+
+  describe('settleEligibleOrders (Automated Batch Worker)', () => {
+    it('returns zero counts without querying individual orders when no unsettled candidates exist', async () => {
+      prisma.$queryRaw = jest.fn().mockResolvedValue([]);
+      const checkSpy = jest.spyOn(service, 'checkEligibility');
+
+      const result = await service.settleEligibleOrders();
+
+      expect(result).toEqual({
+        processedCount: 0,
+        settledCount: 0,
+        errors: [],
+      });
+      expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
+      expect(checkSpy).not.toHaveBeenCalled();
+    });
+
+    it('processes returned unsettled candidate IDs and skips overlapping runs', async () => {
+      let resolveFirstQuery!: (rows: Array<{ id: string }>) => void;
+      prisma.$queryRaw = jest.fn().mockImplementationOnce(
+        () =>
+          new Promise<Array<{ id: string }>>((resolve) => {
+            resolveFirstQuery = resolve;
+          }),
+      );
+      const checkSpy = jest.spyOn(service, 'checkEligibility').mockResolvedValue({
+        sellerOrderId: 'so-pending-1',
+        isEligible: true,
+        isAlreadySettled: false,
+      });
+      const settleSpy = jest.spyOn(service, 'settleSellerOrder').mockResolvedValue({
+        success: true,
+        sellerOrderId: 'so-pending-1',
+        storeId: mockStoreA,
+        calculation: {} as any,
+        settledAt: new Date(),
+      });
+
+      const firstRun = service.settleEligibleOrders();
+      const overlappingRun = await service.settleEligibleOrders();
+      expect(overlappingRun).toEqual({
+        processedCount: 0,
+        settledCount: 0,
+        errors: [],
+      });
+
+      resolveFirstQuery([{ id: 'so-pending-1' }]);
+      const firstResult = await firstRun;
+
+      expect(firstResult).toEqual({
+        processedCount: 1,
+        settledCount: 1,
+        errors: [],
+      });
+      expect(checkSpy).toHaveBeenCalledWith('so-pending-1');
+      expect(settleSpy).toHaveBeenCalledWith('so-pending-1');
+    });
+  });
 });
