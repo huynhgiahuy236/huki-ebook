@@ -35,4 +35,10 @@ Production databases and production application containers are not modified. Red
 
 If the transfer fails, deployment stops before replacing the UAT applications; the script attempts to restart any UAT application containers it stopped. Keep the backup directory until the new UAT stack is verified. UAT JWT keys are now separate, so existing UAT login sessions will need to sign in again.
 
+## Fresh VPS restore from backup
+
+For a fresh VPS restored from the per-database archive, restore the six UAT PostgreSQL dumps and `community_uat_db` directly into the isolated UAT containers, and restore the PRO dumps into the production containers. After validating both environments, create `/var/lib/huki-restore/restore-ready-complete`. The UAT migration script recognizes this marker, rechecks the UAT databases and MongoDB collections, and preserves the production infrastructure instead of attempting a shared-data migration.
+
+Do not create the marker until all restores have completed and been verified. Keep the original VPS and its volumes untouched until both environments on the new VPS are confirmed healthy.
+
 This separates UAT's data services on the same VPS; it does not provision a second VPS. Database schema migrations remain a separate reviewed operation.

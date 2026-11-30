@@ -8,6 +8,7 @@ repo_root=$(cd "$script_dir/../.." && pwd)
 env_file=/root/huki/.env
 marker=/var/lib/huki-uat/shared-data-migrated
 progress_marker=/var/lib/huki-uat/shared-data-migration-in-progress
+direct_restore_marker=/var/lib/huki-restore/restore-ready-complete
 database_names=(
   huki_uat_identity
   huki_uat_business
@@ -54,16 +55,11 @@ restart_previous_uat() {
 trap restart_previous_uat EXIT
 
 cd "$repo_root"
-set -a
-. "$env_file"
-set +a
-
-for variable in UAT_POSTGRES_PASSWORD UAT_RABBITMQ_USER UAT_RABBITMQ_PASS; do
-  if [ -z "${!variable:-}" ]; then
-    echo "ERROR: $variable must be configured in /root/huki/.env"
-    exit 1
-  fi
-done
+if [ ! -f "$env_file" ]; then
+  echo "ERROR: /root/huki/.env is required for UAT data migration"
+  exit 1
+fi
+docker compose --env-file "$env_file" -f "$repo_root/docker-compose.uat.yml" config --quiet
 
 if [ ! -f "$marker" ] && [ ! -f "$progress_marker" ]; then
   for container in huki-uat-postgres huki-uat-mongo huki-uat-redis huki-uat-rabbitmq; do
@@ -97,6 +93,11 @@ wait_healthy() {
 }
 
 stop_legacy_infrastructure_if_production_is_off() {
+  if [ -f "$direct_restore_marker" ]; then
+    echo "Direct restore marker exists; keeping production infrastructure online"
+    return 0
+  fi
+
   for container in "${production_app_containers[@]}"; do
     state=$(docker inspect --format '{{.State.Status}}' "$container" 2>/dev/null || true)
     if [ "$state" = "running" ]; then
@@ -117,7 +118,7 @@ stop_legacy_infrastructure_if_production_is_off() {
   done
 }
 
-if [ -f "$marker" ]; then
+if [ -f "$marker" ] || [ -f "$direct_restore_marker" ]; then
   docker compose --env-file "$env_file" -f "$repo_root/docker-compose.uat.yml" up -d postgres mongo redis rabbitmq
   for container in huki-uat-postgres huki-uat-mongo huki-uat-redis huki-uat-rabbitmq; do
     wait_healthy "$container"
@@ -135,7 +136,14 @@ if [ -f "$marker" ]; then
       exit 1
     fi
   done
-  echo "UAT data migration already completed; leaving existing UAT volumes unchanged"
+  if [ -f "$direct_restore_marker" ]; then
+    collection_count=$(docker exec huki-uat-mongo mongosh --quiet --eval 'db.getSiblingDB("community_uat_db").getCollectionNames().length')
+    if ! [[ "$collection_count" =~ ^[0-9]+$ ]] || [ "$collection_count" -eq 0 ]; then
+      echo "ERROR: Direct restore marker exists but community_uat_db has no collections"
+      exit 1
+    fi
+  fi
+  echo "UAT data is already initialized; leaving existing UAT volumes unchanged"
   migration_complete=1
   stop_legacy_infrastructure_if_production_is_off
   exit 0

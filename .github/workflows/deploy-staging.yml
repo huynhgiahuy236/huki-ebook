@@ -86,25 +86,9 @@ jobs:
               echo "ERROR: /root/huki/.env is required for UAT deployment"
               exit 1
             fi
-            set -a
-            . /root/huki/.env
-            set +a
-
-            if [ -z "${UAT_MAINTENANCE_BYPASS_KEY:-}" ]; then
-              echo "ERROR: UAT_MAINTENANCE_BYPASS_KEY is missing from /root/huki/.env"
-              exit 1
-            fi
-
-            for variable in UAT_POSTGRES_PASSWORD UAT_RABBITMQ_USER UAT_RABBITMQ_PASS UAT_JWT_SECRET UAT_JWT_REFRESH_SECRET UAT_INTERNAL_SERVICE_KEY UAT_PAYOS_CLIENT_ID UAT_PAYOS_API_KEY UAT_PAYOS_CHECKSUM_KEY; do
-              if [ -z "${!variable:-}" ]; then
-                echo "ERROR: $variable is missing from /root/huki/.env"
-                exit 1
-              fi
-            done
-
-            echo "${{ secrets.DOCKERHUB_TOKEN }}" | docker login -u "${{ secrets.DOCKERHUB_USERNAME }}" --password-stdin
             export DOCKERHUB_USERNAME="${{ secrets.DOCKERHUB_USERNAME }}"
             docker compose --env-file /root/huki/.env -f /root/huki-uat/docker-compose.uat.yml config --quiet
+            echo "${{ secrets.DOCKERHUB_TOKEN }}" | docker login -u "${{ secrets.DOCKERHUB_USERNAME }}" --password-stdin
             docker compose --env-file /root/huki/.env -f /root/huki-uat/docker-compose.uat.yml pull
             bash /root/huki-uat/docker/uat/migrate-shared-data.sh
 
