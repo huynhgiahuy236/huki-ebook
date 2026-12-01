@@ -2904,3 +2904,36 @@ Nhằm ngăn ngừa xung đột lợi ích, tự trục lợi hoa hồng và cá
 - **Phân tích 4 Tầng & Nguyên nhân gốc rễ (cần kiểm tra đối chiếu DB Production ngay):**
   - `orders.service.ts:143-146` lọc `where.OR = [{ storeId: { in: scope.storeIds } }, { ownerUserId: { in: scope.ownerUserIds } }]`.
   - Nếu tài khoản mới trên cùng trình duyệt kế thừa `activeBusinessId` trong `localStorage` từ phiên đăng nhập `business@huki.com` trước đó (chưa clear khi logout), hoặc trong DB `huki_business` tài khoản mới bị gắn vào `Member` của `Alpha Books Official`, hoặc `BookWriteGuard` / `getSellerScope` trả nhầm `storeIds` → dẫn tới xem chéo đơn hàng của shop khác.
+
+---
+
+### Bổ sung Bước 1 & Bước 2 — Giai đoạn 6 (`BUG-71`, `BUG-72`, `BUG-73`, `BUG-74` & Cập nhật `BUG-68`, `BUG-59`)
+
+- **Cập nhật `BUG-68`:** Ở mục `"Tất cả"` trên trang chủ (`web/src/app/page.tsx`), khi bấm vào 1 pill danh mục con thì bị mất luôn cả section `"Tất cả"` (thay vì giữ section với bộ lọc hoặc thông báo không có sách thuộc danh mục đó).
+- **Cập nhật `BUG-59`:** Tài khoản Seller local (`phuong thuy`, chưa đăng ký ngân hàng) khi vào `http://localhost:3100/seller/stores/setup` gặp trang đen `"This page couldn't load"` (liên quan vòng lặp/treo điều hướng giữa `seller/layout.tsx` và `setup/page.tsx` hoặc tiến trình web local).
+
+#### `BUG-71`: Đơn hàng Seller (`/seller/orders`) không hiển thị thông tin khách hàng chuẩn (hiện `"Khách Hàng"`, `"Số điện thoại: —"`)
+- **Who (Role):** `BUSINESS` (Seller xem danh sách & chi tiết đơn hàng, đặc biệt đơn Ebook).
+- **Where (Route / Screen):** [`web/src/app/seller/orders/page.tsx`](file:///e:/HuKi/web/src/app/seller/orders/page.tsx#L679) (`GroupedDataTable` cột Khách hàng + phần mở rộng `"TÀI KHOẢN & NGƯỜI NHẬN EBOOK"`), `commerce-service` (`orders.service.ts` `sellerList`).
+- **Phân tích 4 Tầng & Nguyên nhân gốc rễ:**
+  - Đơn Ebook (`DIGITAL`) không có `shippingAddress`, trong khi `orders.service.ts` (`sellerList`) chưa gọi `identity-service` (internal batch user lookup) để đính kèm `buyer.fullName`, `buyer.phone`, `buyer.email` vào dữ liệu đơn trả về.
+  - Frontend fallback về `'Khách Hàng'` và `'—'` trên cả dòng bảng lẫn thẻ mở rộng.
+
+#### `BUG-72`: Trang Giảm giá Seller (`/seller/promotions`) lấy sai giá ở phần mở rộng `GroupedDataTable`
+- **Who (Role):** `BUSINESS` (Seller quản lý giảm giá sản phẩm).
+- **Where (Route / Screen):** [`SellerDiscountsView.tsx`](file:///e:/HuKi/web/src/ui/components/seller/SellerDiscountsView.tsx#L754-L787).
+- **Phân tích 4 Tầng & Nguyên nhân gốc rễ:**
+  - Ở cột bảng chính (`columns`), giá gốc được lấy theo `discount.targetFormat` (khi `Ebook` lấy `priceEbook = 49.000đ` → sau giảm `44.100đ`).
+  - Nhưng ở hàm `renderExpandedDiscountDetail` ([dòng 757](file:///e:/HuKi/web/src/ui/components/seller/SellerDiscountsView.tsx#L757)), code lại hardcode `const basePrice = Number(book.price) || 0;` (lấy giá `119.000đ` thay vì `priceEbook` / `pricePaper` / `priceCombo` theo `targetFormat`), gây sai lệch hoàn toàn giữa dòng chính và phần mở rộng.
+
+#### `BUG-73`: Quét toàn bộ `GroupedDataTable` trên Frontend để chuẩn hóa bóc tách dữ liệu đồng nhất giữa dòng chính và dòng mở rộng
+- **Who (Role):** `USER`, `BUSINESS`, `PLATFORM_ADMIN`.
+- **Where (Route / Screen):** Toàn bộ các màn hình sử dụng `GroupedDataTable` (`seller/orders`, `SellerDiscountsView`, `seller/products`, `seller/inventory`, `seller/escrow`, `seller/returns`, `seller/replacement-orders`, `seller/transactions`, `seller/affiliate`, `account/affiliate/links`, `AdminAccountsView`, `AdminAffiliatesView`, `AdminBookModerationView`, v.v.).
+- **Phân tích 4 Tầng & Nguyên nhân gốc rễ:** Một số màn hình tự tính lại giá/số lượng/tên khách hàng ở `renderExpandedRow` khác với hàm tính ở `columns` (như `BUG-72`, `BUG-71`), dẫn đến số liệu không đồng nhất trong cùng 1 bảng. Cần trích xuất helper chung cho mỗi bảng để dòng chính và dòng mở rộng dùng chung 1 nguồn tính toán duy nhất.
+
+#### `BUG-74`: Chat lấy ảnh đại diện Seller từ link tĩnh fallback (`unsplash.com`) thay vì kéo từ DB
+- **Who (Role):** `USER` & `BUSINESS` (trong hộp thoại Chat).
+- **Where (Route / Screen):** [`FloatingChatWidget.tsx:71`](file:///e:/HuKi/web/src/ui/components/chat/FloatingChatWidget.tsx#L71), `community-service` (`chat.service.ts` dòng 163, 219, 471–474).
+- **Phân tích 4 Tầng & Nguyên nhân gốc rễ:**
+  - `FloatingChatWidget.tsx:71` dùng fallback cứng `https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c...` khi `conv.store.avatar` / `logo` rỗng.
+  - Phía `chat.service.ts` chưa đồng bộ kéo `logo` thật của `Store`/`Business` từ `business-service` (hoặc `avatar` của chủ shop từ `identity-service`) khi tạo/trả danh sách hội thoại.
