@@ -2903,7 +2903,7 @@ export function SellerFlashSaleView() {
                       >
                         <div className="min-w-0">
                           <p className="font-semibold text-slate-900 truncate">
-                            {item.book?.title || item.bookTitle || 'Ấn phẩm HUKI'}
+                            {item.book?.title || item.bookTitle || (item as any).title || 'Ấn phẩm HUKI'}
                           </p>
                           <p className="text-[11px] text-slate-500 font-mono mt-0.5">
                             {sale.toLocaleString('vi-VN')} đ

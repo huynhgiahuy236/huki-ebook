@@ -3050,3 +3050,29 @@ Nhằm ngăn ngừa xung đột lợi ích, tự trục lợi hoa hồng và cá
   - `npm --prefix platform run build:commerce`: **PASS (0 errors)**.
   - `npx jest apps/commerce-service/src/modules/books/books.service.spec.ts --runInBand`: **PASS (11/11 tests)**.
   - `npm --prefix web run typecheck`: **PASS (0 errors)**.
+
+---
+
+### Bước 3 & Bước 4 — Giai đoạn 6 (`BUG-72`, `BUG-73`, `BUG-74`): Khắc phục Mã nguồn & Kiểm chứng (01/12/2026)
+
+- **`BUG-72` (Đã sửa — `SellerDiscountsView` đồng nhất giá gốc & giá sau giảm theo định dạng):**
+  - [`bookPricing.ts`](file:///e:/HuKi/web/src/ui/utils/bookPricing.ts): Tạo helper dùng chung `getBookBasePriceByFormat()` & `resolveBookDisplayPrices()` tính giá gốc và giá sau giảm chuẩn xác theo `targetFormat` (`DIGITAL`, `PAPER`/`PHYSICAL`, `BOTH`).
+  - [`SellerDiscountsView.tsx:606, 734`](file:///e:/HuKi/web/src/ui/components/seller/SellerDiscountsView.tsx#L606): Dùng chung `resolveBookDisplayPrices()` cho cả cột `Giá Bán & Giảm Giá` và `renderExpandedDiscountDetail`, xóa bỏ lỗi đọc `book.price` cứng ở dòng mở rộng.
+- **`BUG-73` (Đã sửa — Audit toàn bộ 32 màn hình `GroupedDataTable` có `expandedRowRender`):**
+  - **Seller:**
+    - [`seller/orders/page.tsx:1056`](file:///e:/HuKi/web/src/app/seller/orders/page.tsx#L1056): Khớp kiểm tra `it.format === 'DIGITAL' || it.format === 'EBOOK'` để gắn badge Ebook trong khối mở rộng giống dòng chính.
+    - [`seller/products/page.tsx:860`](file:///e:/HuKi/web/src/app/seller/products/page.tsx#L860): Khớp logic `book.format !== 'DIGITAL'` cho tồn kho vật lý giữa cột chính và khối mở rộng.
+    - [`seller/returns/page.tsx:521`](file:///e:/HuKi/web/src/app/seller/returns/page.tsx#L521): Đồng bộ ánh xạ `RETURNED_TO_STORE` cho `<SellerStatusBadge />` trong `renderExpandedReturnDetail`.
+    - [`seller/transactions/page.tsx:432`](file:///e:/HuKi/web/src/app/seller/transactions/page.tsx#L432): Dùng `formatWalletTransactionDescription(item.description, item.metadata)` giống cột chính.
+    - [`SellerAppealsView.tsx:518-572`](file:///e:/HuKi/web/src/ui/components/seller/SellerAppealsView.tsx#L518-L572): Dùng `renderLevelBadge(s.level)`, `renderStatusBadge(s)` và nhãn tiếng Việt cho `s.appeal.decision` thay vì enum thô.
+    - [`SellerCorrectionView.tsx:427`](file:///e:/HuKi/web/src/ui/components/seller/SellerCorrectionView.tsx#L427): Hiển thị `DRM Vô hạn (Ebook)` khi `book.format === 'DIGITAL'` thay vì `0 cuốn`.
+    - [`SellerFlashSaleView.tsx:2906`](file:///e:/HuKi/web/src/ui/components/seller/SellerFlashSaleView.tsx#L2906): Bổ sung fallback `(item as any).title` cho tiêu đề sách.
+    - [`SellerStaffView.tsx:1027`](file:///e:/HuKi/web/src/ui/components/seller/SellerStaffView.tsx#L1027): Dùng `ROLE_LABEL_MAP[member.role] || member.role` giống cột chính.
+  - **Admin & Shipper:**
+    - [`AdminDisputesView.tsx:608`](file:///e:/HuKi/web/src/ui/components/admin/AdminDisputesView.tsx#L608): Hiển thị `rulingMeta.label` khi khiếu nại đã có phán quyết thay vì hardcode `Đang đóng băng`.
+    - [`AdminFlashSaleView.tsx:1591`](file:///e:/HuKi/web/src/ui/components/admin/AdminFlashSaleView.tsx#L1591): Tính phần trăm thanh tiến độ theo `sold / (sold + stock)` đồng nhất với cột chính.
+    - [`ShipperHistoryView.tsx:378-388`](file:///e:/HuKi/web/src/ui/components/shipper/ShipperHistoryView.tsx#L378-L388): Đơn `COD` chưa giao thành công (`!isDelivered`) hiển thị `0đ (Đã hoàn hàng)` và `0đ` nộp quỹ sàn khớp với cột tài chính.
+- **`BUG-74` (Đã sửa — Avatar Seller trong `FloatingChatWidget`):**
+  - [`FloatingChatWidget.tsx:67-85, 495-511`](file:///e:/HuKi/web/src/ui/components/chat/FloatingChatWidget.tsx#L67-L85): Gỡ bỏ URL Unsplash cứng; đọc `avatarUrl`/`logoUrl`/`avatar`/`logo` từ store và fallback sang badge chữ cái đầu tên Shop khi chưa có ảnh hoặc ảnh lỗi.
+- **Kiểm chứng (sau chỉnh sửa cuối):**
+  - `npm --prefix web run typecheck`: **PASS (0 errors)**.

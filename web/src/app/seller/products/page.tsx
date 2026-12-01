@@ -857,7 +857,7 @@ function SellerProductsContent() {
   );
 
   const renderExpandedBookDetail = (book: SellerBookItem) => {
-    const isPhysical = book.format === 'PHYSICAL' || book.format === 'BOTH';
+    const isPhysical = book.format !== 'DIGITAL';
     const modInfo = moderationDetailsMap[book.id];
     return (
       <div className="flex flex-col gap-4 text-xs">

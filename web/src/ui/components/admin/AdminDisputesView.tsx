@@ -606,9 +606,15 @@ export function AdminDisputesView() {
                     </div>
                     <div className="flex justify-between">
                       <span className="text-gray-500">Trạng thái Escrow:</span>
-                      <span className="font-semibold text-rose-700 bg-rose-50 px-1.5 py-0.2 rounded border border-rose-200">
-                        Đang đóng băng
-                      </span>
+                      {rulingMeta ? (
+                        <span className={`font-semibold px-1.5 py-0.2 rounded border ${rulingMeta.badge}`}>
+                          {rulingMeta.label}
+                        </span>
+                      ) : (
+                        <span className="font-semibold text-rose-700 bg-rose-50 px-1.5 py-0.2 rounded border border-rose-200">
+                          Đang đóng băng
+                        </span>
+                      )}
                     </div>
                     <div className="flex justify-between">
                       <span className="text-gray-500">Phân loại lỗi:</span>

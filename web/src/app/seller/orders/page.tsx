@@ -1053,7 +1053,7 @@ function SellerOrdersContent() {
                   items.map((it, idx) => (
                     <div key={it.id || idx} className="flex items-center justify-between gap-2 text-[11px] border-b border-slate-100 pb-1">
                       <div className="flex items-center gap-1 min-w-0">
-                        {it.format === 'DIGITAL' && (
+                        {(it.format === 'DIGITAL' || it.format === 'EBOOK') && (
                           <span className="px-1 py-0.2 rounded bg-purple-100 text-purple-700 text-[9.5px] font-bold shrink-0">Ebook</span>
                         )}
                         <span className="text-slate-800 font-medium break-words line-clamp-1">{it.title || it.bookTitle || 'Sách'}</span>

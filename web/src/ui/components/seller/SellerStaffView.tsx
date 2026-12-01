@@ -1024,7 +1024,7 @@ export function SellerStaffView() {
             </div>
             <div className="flex justify-between">
               <span className="text-slate-500">Vai trò:</span>
-              <span className="font-bold text-slate-900">{member.role}</span>
+              <span className="font-bold text-slate-900">{ROLE_LABEL_MAP[member.role] || member.role}</span>
             </div>
           </div>
         </div>

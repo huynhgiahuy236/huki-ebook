@@ -20,6 +20,7 @@ import {
   SellerPagination,
 } from '@/ui/components/seller/SellerUI';
 import GroupedDataTable, { Column } from '@/ui/components/common/GroupedDataTable';
+import { getBookBasePriceByFormat, resolveBookDisplayPrices } from '@/ui/utils/bookPricing';
 import {
   DataTableFilterBar,
   DateFilterValue,
@@ -104,21 +105,8 @@ export function SellerDiscountsView() {
     return num.toLocaleString('vi-VN') + 'đ';
   };
 
-  const getBasePriceByFormat = (book: BookItem, fmt?: string): number => {
-    const comboPrice = Number(book.price) || 0;
-    const bookFmt = String(book.format || 'BOTH').toUpperCase();
-    const target = String(fmt || 'PAPER').toUpperCase();
-    if (bookFmt === 'PHYSICAL' || bookFmt === 'DIGITAL') return comboPrice;
-    if (target === 'DIGITAL') {
-      const ebookP = Number(book.priceEbook) || 0;
-      return ebookP > 0 ? ebookP : Math.round(comboPrice * 0.45);
-    }
-    if (target === 'PAPER' || target === 'PHYSICAL') {
-      const paperP = Number(book.pricePaper) || 0;
-      return paperP > 0 ? paperP : Math.round(comboPrice * 0.75);
-    }
-    return comboPrice;
-  };
+  const getBasePriceByFormat = (book: BookItem, fmt?: string): number =>
+    getBookBasePriceByFormat(book, fmt);
 
   const getAuthorName = (book: BookItem): string => {
     if (!book.author) return 'HUKI Official';
@@ -617,15 +605,7 @@ export function SellerDiscountsView() {
         width: 190,
         render: (_val, book) => {
           const discount = discountsMap[book.id];
-          const hasDiscount = Boolean(discount);
-          const basePrice = hasDiscount
-            ? getBasePriceByFormat(book, discount?.targetFormat)
-            : Number(book.price) || 0;
-          const discountedPrice = hasDiscount
-            ? discount.type === 'PERCENTAGE'
-              ? Math.max(0, basePrice * (1 - discount.value / 100))
-              : Math.max(0, basePrice - discount.value)
-            : basePrice;
+          const { hasDiscount, basePrice, discountedPrice } = resolveBookDisplayPrices(book, discount);
 
           return (
             <div className="py-1 text-xs">
@@ -753,13 +733,7 @@ export function SellerDiscountsView() {
 
   const renderExpandedDiscountDetail = (book: BookItem) => {
     const discount = discountsMap[book.id];
-    const hasDiscount = Boolean(discount);
-    const basePrice = Number(book.price) || 0;
-    const discountedPrice = hasDiscount
-      ? discount.type === 'PERCENTAGE'
-        ? Math.max(0, basePrice * (1 - discount.value / 100))
-        : Math.max(0, basePrice - discount.value)
-      : basePrice;
+    const { hasDiscount, basePrice, discountedPrice, savings } = resolveBookDisplayPrices(book, discount);
 
     return (
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4 bg-white rounded-xl p-4 border border-emerald-200/70 shadow-xs">
