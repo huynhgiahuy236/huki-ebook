@@ -274,21 +274,17 @@ class AdminNotificationService {
       return true;
     }
 
-    // 2. Đối với tài khoản/Shop MỚI TẠO:
-    // Luôn hiển thị các thông báo ACTIVE đang có hiệu lực (kể cả không ghim) để không bị sót thông báo hệ thống
-    if (notif.status === 'ACTIVE') {
+    // 2. Đối với tài khoản/Shop MỚI TẠO (tạo sau thời điểm phát hành thông báo):
+    // Thông báo được GHIM (isPinnedTop === true) và đang ACTIVE thì vẫn thấy; không ghim thì không thấy.
+    if (notif.isPinnedTop && notif.status === 'ACTIVE') {
       return true;
     }
 
-    if (notif.scheduleType === 'SCHEDULED' && notif.scheduledAt) {
+    if (notif.scheduleType === 'SCHEDULED' && notif.scheduledAt && notif.isPinnedTop) {
       const scheduledTime = new Date(notif.scheduledAt).getTime();
       if (scheduledTime >= now - 3600000 * 2) {
         return true;
       }
-    }
-
-    if (notif.scheduleType === 'RECURRING') {
-      return true;
     }
 
     return false;
