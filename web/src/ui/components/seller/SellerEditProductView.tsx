@@ -146,32 +146,24 @@ export default function SellerEditProductView({ productId: propProductId }: Sell
     showToast?.('Đã gỡ bỏ ảnh bìa.', 'info');
   };
 
-  // 1. Load catalog master data
+  const masterDataLoadedRef = useRef(false);
+  const masterDataRef = useRef<{
+    categories: CategoryData[];
+    authors: CatalogEntity[];
+    publishers: CatalogEntity[];
+    issuingCompanies: CatalogEntity[];
+  }>({
+    categories: [],
+    authors: [],
+    publishers: [],
+    issuingCompanies: [],
+  });
+  const showToastRef = useRef(showToast);
   useEffect(() => {
-    let isMounted = true;
-    const loadMasterData = async () => {
-      try {
-        const [catRes, authRes, pubRes, issuingRes] = await Promise.all([
-          catalogApi.getCategories(),
-          catalogApi.getAuthors(),
-          catalogApi.getPublishers(),
-          catalogApi.getIssuingCompanies(),
-        ]);
-        if (isMounted) {
-          if (catRes.success && Array.isArray(catRes.data)) setCategories(catRes.data);
-          if (authRes.success && Array.isArray(authRes.data)) setAuthors(authRes.data);
-          if (pubRes.success && Array.isArray(pubRes.data)) setPublishers(pubRes.data);
-          if (issuingRes.success && Array.isArray(issuingRes.data)) setIssuingCompanies(issuingRes.data);
-        }
-      } catch (err) {
-        console.warn('Could not load master data:', err);
-      }
-    };
-    loadMasterData();
-    return () => { isMounted = false; };
-  }, []);
+    showToastRef.current = showToast;
+  }, [showToast]);
 
-  // 2. Load book details
+  // 1. Load book details + catalog master data (once per bookId without re-fetch loops)
   const loadBookData = useCallback(async () => {
     if (!bookId) {
       setLoadingBook(false);
@@ -281,13 +273,14 @@ export default function SellerEditProductView({ productId: propProductId }: Sell
         book = KNOWN_BOOKS[bookId] || Object.values(KNOWN_BOOKS).find(b => b.id === bookId || (bookId && b.title.toLowerCase().includes(bookId.toLowerCase())));
       }
 
-      let currentCategories = categories;
-      let currentAuthors = authors;
-      let currentPublishers = publishers;
-      let currentIssuingCompanies = issuingCompanies;
+      let currentCategories = masterDataRef.current.categories;
+      let currentAuthors = masterDataRef.current.authors;
+      let currentPublishers = masterDataRef.current.publishers;
+      let currentIssuingCompanies = masterDataRef.current.issuingCompanies;
 
-      // Ensure master data is available before mapping book metadata
-      if (currentCategories.length === 0 || currentAuthors.length === 0 || currentPublishers.length === 0 || currentIssuingCompanies.length === 0) {
+      // Load master data once before mapping book metadata (safe even when categories is empty)
+      if (!masterDataLoadedRef.current) {
+        masterDataLoadedRef.current = true;
         try {
           const [catRes, authRes, pubRes, issuingRes] = await Promise.all([
             catalogApi.getCategories(),
@@ -309,18 +302,22 @@ export default function SellerEditProductView({ productId: propProductId }: Sell
             };
             walkCats(catRes.data);
             currentCategories = flatCats;
+            masterDataRef.current.categories = flatCats;
             setCategories(flatCats);
           }
           if (authRes.success && Array.isArray(authRes.data)) {
             currentAuthors = authRes.data;
+            masterDataRef.current.authors = authRes.data;
             setAuthors(authRes.data);
           }
           if (pubRes.success && Array.isArray(pubRes.data)) {
             currentPublishers = pubRes.data;
+            masterDataRef.current.publishers = pubRes.data;
             setPublishers(pubRes.data);
           }
           if (issuingRes.success && Array.isArray(issuingRes.data)) {
             currentIssuingCompanies = issuingRes.data;
+            masterDataRef.current.issuingCompanies = issuingRes.data;
             setIssuingCompanies(issuingRes.data);
           }
         } catch {}
@@ -524,15 +521,16 @@ export default function SellerEditProductView({ productId: propProductId }: Sell
         setCategoryMode('EXISTING');
         setExistingPdfAvailable(Boolean(book.hasPdf || book.hasSourceFile || book.digitalDetails?.hasSourceFile));
       } else {
-        showToast?.('Không tìm thấy thông tin sản phẩm sách này.', 'error');
+        showToastRef.current?.('Không tìm thấy thông tin sản phẩm sách này.', 'error');
       }
     } catch (err) {
       console.error('Error loading book details:', err);
-      showToast?.('Lỗi kết nối khi tải chi tiết sản phẩm.', 'error');
+      showToastRef.current?.('Lỗi kết nối khi tải chi tiết sản phẩm.', 'error');
     } finally {
       setLoadingBook(false);
     }
-  }, [bookId, currentBizName, authors, categories, publishers, showToast]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bookId, currentBizName]);
 
   useEffect(() => {
     loadBookData();

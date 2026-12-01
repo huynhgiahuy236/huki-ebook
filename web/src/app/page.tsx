@@ -1210,8 +1210,8 @@ export default function HomePage() {
         <div className="grid grid-cols-12 gap-3.5 items-stretch">
 
           {/* 1.1 CỘT TRÁI: MENU DANH MỤC DỌC (Hiện trên Desktop lg+) */}
-          <div className="hidden lg:flex lg:col-span-3 flex-col bg-white rounded-2xl border border-[#E8E5DF] p-3 shadow-2xs justify-between min-h-[320px]">
-            <div className="space-y-0.5">
+          <div className="hidden lg:flex lg:col-span-3 flex-col bg-white rounded-2xl border border-[#E8E5DF] p-3 shadow-2xs justify-between h-[320px] overflow-hidden">
+            <div className="space-y-0.5 overflow-hidden">
               <div className="px-3 py-2 text-[11px] font-bold text-gray-500 uppercase tracking-wider border-b border-gray-100 mb-1">
                 Danh Mục Sách
               </div>
@@ -1680,11 +1680,12 @@ export default function HomePage() {
                   </div>
                 </div>
               ))
-              : filteredBestsellers.slice(0, 6).map((book) => (
+              : filteredBestsellers.slice(0, 6).map((book, idx) => (
                 <BookCard
                   key={book.id}
                   book={book as any}
                   variant="compact"
+                  priority={idx === 0}
                 />
               ))}
           </div>
@@ -1694,7 +1695,7 @@ export default function HomePage() {
       {/* =========================================================================
           SECTION 5: LỌC SÁCH THEO NHÀ XUẤT BẢN (NXB LÀ THUỘC TÍNH LỌC, KHÔNG PHẢI GIAN HÀNG)
       ========================================================================= */}
-      {officialStores.length > 0 && (
+      {officialStores.length > 0 && !isLoadingBooks && (
         <section className="bg-gray-50/70 rounded-2xl p-3 sm:p-3.5 border border-gray-200/80 flex flex-col gap-2.5">
           <div className="flex items-center justify-between pb-1.5 border-b border-gray-200/60">
             <h2 className="text-xs sm:text-[14px] font-bold text-gray-900 uppercase tracking-wide">

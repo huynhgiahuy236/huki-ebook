@@ -24,6 +24,7 @@ export interface BookCoverProps {
   author?: string;
   className?: string;
   widthHint?: number;
+  priority?: boolean;
 }
 
 export default function BookCover({
@@ -32,6 +33,7 @@ export default function BookCover({
   author = 'HUKI EBOOK',
   className = '',
   widthHint = 800,
+  priority = false,
 }: BookCoverProps) {
   const safeSrc = sanitizeImageUrl(src, widthHint);
   const [hasError, setHasError] = useState(false);
@@ -84,7 +86,8 @@ export default function BookCover({
       referrerPolicy="no-referrer"
       onError={() => setHasError(true)}
       className={`w-full h-full object-cover ${className}`}
-      loading="lazy"
+      loading={priority ? "eager" : "lazy"}
+      fetchPriority={priority ? "high" : undefined}
     />
   );
 }

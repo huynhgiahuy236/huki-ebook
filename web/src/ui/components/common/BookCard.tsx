@@ -58,6 +58,7 @@ export interface BookCardProps {
   variant?: 'standard' | 'compact' | 'list' | 'grid';
   className?: string;
   isMock?: boolean;
+  priority?: boolean;
 }
 
 /**
@@ -68,7 +69,8 @@ export default function BookCard({
   book,
   variant = 'standard',
   className = '',
-  isMock: explicitMock
+  isMock: explicitMock,
+  priority = false,
 }: BookCardProps) {
   const router = useRouter();
   const { addToCart, cartItems } = useCart();
@@ -517,6 +519,7 @@ export default function BookCard({
           title={book.title}
           author={authorName}
           widthHint={400}
+          priority={priority}
           className="group-hover:scale-105 transition-transform duration-300 w-full h-full object-cover"
         />
 

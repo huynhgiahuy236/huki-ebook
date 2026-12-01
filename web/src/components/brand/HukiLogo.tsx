@@ -32,6 +32,7 @@ export function HukiLogo({
       priority={priority}
       sizes={sizes}
       fetchPriority={fetchPriority}
+      style={{ aspectRatio: '1090 / 210' }}
       className={`select-none object-contain ${className}`}
     />
   );

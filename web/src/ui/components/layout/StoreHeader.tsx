@@ -759,7 +759,7 @@ export default function StoreHeader({
 
           {/* User Account / Auth Buttons - Standardized Profile Button */}
           {!isMounted || isLoading ? (
-            <div className="h-9 w-9 sm:w-24 bg-slate-100 dark:bg-zinc-800/60 animate-pulse rounded-full shrink-0" />
+            <div className="h-9 w-[100px] sm:w-[196px] bg-slate-100 dark:bg-zinc-800/60 animate-pulse rounded-xl shrink-0" />
           ) : isLoggedIn ? (
             <div ref={userMenuRef} className="relative shrink-0">
               <button
