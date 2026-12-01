@@ -2726,3 +2726,36 @@ Nhằm ngăn ngừa xung đột lợi ích, tự trục lợi hoa hồng và cá
   - **Actual:** Khi chuyển tab qua lại, giỏ hàng bị mất/lệch trạng thái (`localStorage` vs DB), thao tác chọn sách bị lỗi, và tài khoản Seller khi thêm vào giỏ chưa bị chặn dứt điểm kèm thông báo (thêm xong bị mất).
 - **Evidence (Bằng chứng):** Phản ánh trực tiếp từ người dùng (`01/12/2026`) và cấu trúc lưu trữ trong [`CartContext.tsx`](file:///e:/HuKi/web/src/ui/context/CartContext.tsx).
 - **Trạng thái:** `[CHỜ BỔ SUNG THÊM BUG TRONG ĐỢT — BƯỚC 1]`
+
+---
+
+### Bước 2 — Giai đoạn 1 (`BUG-56`, `BUG-57`, `BUG-58`): Phân tích Nguyên nhân Gốc rễ 4 Tầng & Ma trận Domino
+
+#### 1. `BUG-56`: Lệch trường và mất dữ liệu Tạo/Cập nhật sách + Lỗi 404 `/seller/stores/setup`
+- **Tầng 1 (Database `huki_commerce`):** Bảng `books` không có cột riêng cho `originalPrice`, `pricePaper`, `priceEbook`, `priceCombo`, `teaser`, `tags`, `sku`, `edition`, `publishDate`. Các giá phụ và kích thước `dimensions` đang lưu dạng JSON string trong `physical_book_details.dimensions`, còn `pageCount` nằm ở `physical_book_details.page_count`.
+- **Tầng 2 (Backend `commerce-service`):**
+  - [`books.service.ts`](file:///e:/HuKi/platform/apps/commerce-service/src/modules/books/books.service.ts#L420-L453): `create()` chỉ tạo `physicalBookDetails` khi `format === PHYSICAL | BOTH` → sách `DIGITAL` bị mất trắng `pageCount`, `originalPrice`, `priceEbook`. Đồng thời `create()` quên ghép `length x width x height` thành `dimObj.dimensions` (chỉ `update()` mới ghép).
+  - `DigitalBookDetailsDto` nhận `allowOnlineRead`, `allowDownload`, `drmEnabled` nhưng `digital_book_details` chưa có 3 cột này nên BE bỏ qua không lưu.
+- **Tầng 3 (Gateway & Proxy):** Không có lỗi proxy; `ValidationPipe` (`forbidNonWhitelisted`) chặn `status` nếu gửi ở `POST /books`.
+- **Tầng 4 (Frontend Client):**
+  - [`SellerCreateProductView.tsx`](file:///e:/HuKi/web/src/ui/components/seller/SellerCreateProductView.tsx): Có state thừa (`sku`, `edition`, `publishDate`, `teaser`, `tags`) không lưu DB; quên truyền `originalPrice` khi tạo.
+  - [`SellerEditProductView.tsx`](file:///e:/HuKi/web/src/ui/components/seller/SellerEditProductView.tsx): Đã sửa bước đầu việc bỏ ID giả (`auth-...`, `cat-...`) và đọc field phẳng, nhưng vẫn còn các ô UI (`teaser`, `tags`, `edition`, `sku`) không khớp DB.
+  - [`setup/page.tsx`](file:///e:/HuKi/web/src/app/seller/stores/setup/page.tsx): Khi `GET /businesses/me` trả `404 BUSINESS_NOT_FOUND` (do chưa tạo bản ghi `huki_business`), điều kiện check lỗi rơi vào nhánh `502/500`.
+- **Ma trận Rủi ro Domino:** Sửa `booksService.create()` để lưu `physicalBookDetails` (với `physicalEnabled: false, stock: 0`) cho sách `DIGITAL` có `pageCount`/`originalPrice`/`priceEbook` có thể ảnh hưởng đến các nơi check `Boolean(book.physicalDetails)` → phải kiểm tra luôn `physicalEnabled` để không nhầm sách `DIGITAL` thành sách giấy trong giỏ hàng/checkout/shipper.
+
+#### 2. `BUG-57`: Thống kê GMV và đơn hàng tính cả đơn chưa thanh toán / chưa hoàn thành
+- **Tầng 1 (Database `huki_analytics` & `huki_commerce`):** `DailyAggregate` trong `huki_analytics` lưu snapshot theo `DomainFactSnapshot`; khi chưa có dữ liệu rollup, Frontend tự tính từ `order_items` / escrow items của `huki_commerce`.
+- **Tầng 2 (Backend `analytics-service` & `commerce-service`):**
+  - [`EventProcessor.ts`](file:///e:/HuKi/platform/apps/analytics-service/src/services/EventProcessor.ts#L40-L51): Đã lọc nghe `ORDER_EVENTS.PAID`, `ORDER_EVENTS.COMPLETED`, `SETTLEMENT_EVENTS.COMPLETED` (không nghe `order.created`). Tuy nhiên cần rà soát kỹ các API thống kê trực tiếp trong `commerce-service` (Dashboard Seller/Admin, `getEscrowItems`, `bestsellers`, `conversion`) xem có cộng cả đơn `UNPAID` / `PENDING` / `CANCELLED` không.
+- **Tầng 3 (Gateway & Events):** Cần kiểm tra xem `commerce-service` phát `ORDER_EVENTS.COMPLETED` ở đúng mốc đã thanh toán & hết hạn đổi trả/đối soát hay phát sớm.
+- **Tầng 4 (Frontend Client):**
+  - [`AdminReportsView.tsx`](file:///e:/HuKi/web/src/ui/components/admin/AdminReportsView.tsx#L196-L255): Khi `DailyAggregate` trả về `0`, hàm `getValidEscrowItems()` gọi `adminApi.getEscrowItems()` và **chỉ loại mỗi `escrowStatus === 'REFUNDED'`**, dẫn đến cộng toàn bộ đơn **chưa thanh toán (`UNPAID`), đang chờ (`PENDING`), đang giữ (`HOLDING`), chưa hoàn tất** vào biểu đồ `"Diễn Biến Tổng GMV Hoàn Tất"` và `"Số Đơn"`.
+- **Ma trận Rủi ro Domino:** Lọc chặt lại điều kiện tính GMV/Đơn hoàn tất & Dòng tiền tại cả `AdminReportsView.tsx`, `SellerReports`/Dashboard và `commerce-service` sẽ thay đổi con số hiển thị ở cả 4 tab Báo cáo Admin và Dashboard Seller (giảm các đơn ảo chưa thanh toán, khớp 100% với tiền thực tế đã thanh toán/hoàn tất).
+
+#### 3. `BUG-58`: Chi tiết duyệt doanh nghiệp (`/admin/businesses`) dùng dữ liệu mock/tự điền, thiếu trường thật
+- **Tầng 1 (Database `huki_business`):** Bảng `businesses` chỉ lưu các cột cơ bản (`name`, `email`, `phone`, `address`, `taxCode`, `businessType`, `bank*`, `registryNumber`, `status`), chưa có cột lưu hồ sơ 33 trường (`rep_*`, `publishing_license_number`, `document_*` URL).
+- **Tầng 2 (Backend `business-service`):** [`business.dto.ts`](file:///e:/HuKi/platform/apps/business-service/src/modules/business/dto/business.dto.ts#L5-L88) (`CreateBusinessDto`) cũng chỉ nhận các trường cơ bản trên, không nhận hay trả thông tin người đại diện pháp luật và ảnh giấy tờ.
+- **Tầng 3 (Gateway & Proxy):** Không chặn, truyền thẳng payload `business-service`.
+- **Tầng 4 (Frontend Client):**
+  - [`AdminBusinessesView.tsx`](file:///e:/HuKi/web/src/ui/components/admin/AdminBusinessesView.tsx#L76-L136): Hàm `buildFullEnterpriseProfile(biz)` **hardcode mock toàn bộ** các trường thiếu (như `rep_full_name: 'Huỳnh Gia Huy'`, `rep_id_card_number: '079098012345'`, `issue_date: '2021-04-15'`, 4 link ảnh `unsplash.com`) thay vì đọc từ dữ liệu người dùng nhập; đồng thời `useEffect` (dòng 524-539) chạy ngay trên object `selectedBiz` từ danh sách mà không đợi fetch chi tiết đầy đủ từ API (`getBusinessById`), gây cảm giác tự điền đè thông tin người dùng.
+- **Ma trận Rủi ro Domino:** Cần kiểm tra form đăng ký `/seller/register` đang gửi những trường nào lên `POST /businesses` để quyết định đồng bộ lưu thêm các trường thật vào DB `huki_business` (hoặc metadata JSON) và gỡ bỏ 100% dữ liệu mock tại `AdminBusinessesView.tsx` (không ảnh hưởng luồng duyệt `approve`/`reject`, nhưng sẽ ảnh hưởng dữ liệu hiển thị cho các doanh nghiệp cũ đã tạo trước đó nếu thiếu trường).
