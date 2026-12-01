@@ -2981,3 +2981,20 @@ Nhằm ngăn ngừa xung đột lợi ích, tự trục lợi hoa hồng và cá
   - **Actual:** Đơn Combo sau thanh toán tự nhảy thẳng sang `Hoàn Tất`, bỏ qua khâu giao sách giấy; dòng bảng `/seller/orders` hiện badge `SÁCH IN` nhưng phần mở rộng lại hiện `TÀI KHOẢN & NGƯỜI NHẬN EBOOK` (coi như đơn thuần số).
 - **Evidence:** Ảnh chụp màn hình đơn `#ORD-MX4DG02X-2BB253B9-S1` trên `/seller/orders` (`01/12/2026`).
 - **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ THEO LỘ TRÌNH]`
+
+---
+
+### Bước 3 & Bước 4 — Giai đoạn 3 (`BUG-62`, `BUG-63`, `BUG-64`): Khắc phục Mã nguồn & Kiểm chứng (01/12/2026)
+
+- **`BUG-62` (Đã sửa — Đồng bộ dữ liệu `/admin/users`):**
+  - [`AdminUsersView.tsx:239-248, 770`](file:///e:/HuKi/web/src/ui/components/admin/AdminUsersView.tsx#L239-L248): Bổ sung tự động refetch danh sách người dùng (silent) khi quay lại tab (`window focus`) và khi Admin bấm mở chi tiết `inspectingUser`, đảm bảo SĐT và thông tin hồ sơ luôn cập nhật mới nhất từ DB.
+- **`BUG-63` (Đã sửa — Lưu cấu hình Bảo trì Khẩn cấp):**
+  - [`maintenanceService.ts:225-260`](file:///e:/HuKi/web/src/ui/services/maintenanceService.ts#L225-L260): Whitelist tường minh 16 trường hợp lệ của `UpdateMaintenanceDto` (loại bỏ `id`, `createdAt`, `masterBypassKey` gây lỗi `400` ở `ValidationPipe`) và trích xuất chi tiết thông báo lỗi từ server.
+  - [`AdminMaintenanceView.tsx:139-160`](file:///e:/HuKi/web/src/ui/components/admin/AdminMaintenanceView.tsx#L139-L160): Hiển thị rõ `error.message` từ server thay vì nuốt lỗi chung chung.
+  - *Lưu ý Production:* Đảm bảo biến `MAINTENANCE_BYPASS_KEY` được điền giá trị trong `/root/huki/.env` trên VPS.
+- **`BUG-64` (Đã sửa — Giỏ hàng DB SSOT, bảo toàn checkbox & chặn Seller):**
+  - [`cart.controller.ts:53-82`](file:///e:/HuKi/platform/apps/commerce-service/src/modules/cart/cart.controller.ts#L53-L82): Chặn tài khoản `BUSINESS`, `BUSINESS_STAFF`, `SELLER` tại `POST /cart/items` và `POST /cart/merge` (`403 ForbiddenException`).
+  - [`CartContext.tsx:228-265, 410-421`](file:///e:/HuKi/web/src/ui/context/CartContext.tsx#L228-L265): Chặn Seller ngay ở `addItem` kèm Toast thông báo rõ ràng; dùng `cartItemsRef` hiện tại để bảo toàn trạng thái `checked` khi `fetchServerCart` đồng bộ lại ở `focus`/`visibilitychange`, không dùng cache cũ ghi đè state đang chọn.
+- **Kiểm chứng (sau chỉnh sửa cuối):**
+  - `npm --prefix platform run build:commerce`: **PASS (0 errors)**.
+  - `npm --prefix web run typecheck`: **PASS (0 errors)**.

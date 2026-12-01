@@ -222,11 +222,29 @@ class MaintenanceService {
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
       if (token) headers['Authorization'] = `Bearer ${token}`;
 
-      const {
-        id: _omitId,
-        createdAt: _omitCreatedAt,
-        ...dtoPayload
-      } = nextConfig as SystemMaintenanceConfig & { id?: string; createdAt?: string };
+      const allowedKeys: Array<keyof SystemMaintenanceConfig> = [
+        'isActive',
+        'mode',
+        'scheduledStartTime',
+        'scheduledEndTime',
+        'scheduledMode',
+        'drainStartedAt',
+        'updatedAt',
+        'drainDurationMinutes',
+        'reason',
+        'affectedRoles',
+        'allowOfflineDrm',
+        'allowShipperOfflineCod',
+        'supportHotline',
+        'supportEmail',
+        'whitelistIps',
+        'updatedBy',
+      ];
+      const dtoPayload: Record<string, any> = {};
+      for (const key of allowedKeys) {
+        const val = (nextConfig as any)[key];
+        if (val !== undefined) dtoPayload[key] = val;
+      }
 
       return fetch('/api/system/maintenance', {
         method: 'POST',
@@ -235,7 +253,13 @@ class MaintenanceService {
       })
         .then(async (res) => {
           if (!res.ok) {
-            throw new Error(`Maintenance update failed with status ${res.status}.`);
+            let detail = `status ${res.status}`;
+            try {
+              const errJson = await res.json();
+              const msg = errJson?.message || errJson?.error?.message;
+              if (msg) detail = Array.isArray(msg) ? msg.join(', ') : String(msg);
+            } catch {}
+            throw new Error(`Không thể lưu cấu hình bảo trì (${detail}).`);
           }
 
           const json = await res.json();

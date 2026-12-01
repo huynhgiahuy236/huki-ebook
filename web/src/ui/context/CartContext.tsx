@@ -225,23 +225,31 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
   }, []);
 
-  // Fetch cart from server for logged-in user
+  const cartItemsRef = useRef<CartItem[]>([]);
+  useEffect(() => {
+    cartItemsRef.current = cartItems;
+  }, [cartItems]);
+
+  // Fetch cart from server for logged-in user (DB is Single Source of Truth)
   const fetchServerCart = useCallback(async () => {
     if (!isLoggedIn || !user?.id) return;
     setIsLoading(true);
     try {
-      let localUserItems: CartItem[] = [];
-      try {
-        const saved = window.localStorage.getItem(`huki.cart.user_${user.id}`);
-        if (saved) localUserItems = JSON.parse(saved);
-      } catch {
-        localUserItems = [];
+      const currentItems = cartItemsRef.current;
+      let fallbackCheckedItems: CartItem[] = currentItems;
+      if (fallbackCheckedItems.length === 0) {
+        try {
+          const saved = window.localStorage.getItem(`huki.cart.user_${user.id}`);
+          if (saved) fallbackCheckedItems = JSON.parse(saved);
+        } catch {
+          fallbackCheckedItems = [];
+        }
       }
 
       const res = await cartApi.getCart();
       if (res.success && res.data?.items) {
         const mapped = res.data.items.map((serverItem: any) =>
-          mapServerItemToLocal(serverItem, localUserItems)
+          mapServerItemToLocal(serverItem, fallbackCheckedItems)
         );
         setCartItems(mapped);
         persistCart(mapped, user);
@@ -261,13 +269,7 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
       }
     } catch {
-      // Fallback to local storage if API call fails
-      try {
-        const saved = window.localStorage.getItem(`huki.cart.user_${user.id}`);
-        if (saved) setCartItems(JSON.parse(saved));
-      } catch {
-        // Keep current state
-      }
+      // Keep current in-memory state if API call fails transiently instead of overwriting with stale cache
     } finally {
       setIsLoading(false);
     }
@@ -407,6 +409,17 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // Add Item to Cart
   const addItem = useCallback(
     async (itemOrBook: any, format = 'paper') => {
+      const role = String(user?.role || '').toUpperCase();
+      if (isLoggedIn && (role === 'BUSINESS' || role === 'BUSINESS_STAFF' || role === 'SELLER')) {
+        showToast(
+          {
+            title: 'Không thể thêm vào giỏ hàng',
+            message: 'Tài khoản Người bán (Seller) không hỗ trợ mua hàng. Vui lòng sử dụng tài khoản Độc giả.',
+          },
+          'warning'
+        );
+        return;
+      }
       let newItem: CartItem | null = null;
       let apiFormat = 'PHYSICAL';
       let bookId = '';

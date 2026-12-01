@@ -136,9 +136,9 @@ export default function AdminMaintenanceView() {
       setConfig(updated);
       setIsBlackoutModalOpen(false);
       showNotification('Đã bật chế độ bảo trì khẩn cấp.');
-    } catch (error) {
+    } catch (error: any) {
       console.error('[AdminMaintenanceView] Failed to activate maintenance blackout.', error);
-      showError('Không thể bật bảo trì. Cấu hình chưa được lưu vào máy chủ.');
+      showError(error?.message || 'Không thể bật bảo trì. Cấu hình chưa được lưu vào máy chủ.');
     }
   };
 
@@ -153,9 +153,9 @@ export default function AdminMaintenanceView() {
       setConfig(updated);
       setIsDrainModalOpen(false);
       showNotification('Đã bắt đầu xả tải trước khi bảo trì.');
-    } catch (error) {
+    } catch (error: any) {
       console.error('[AdminMaintenanceView] Failed to start graceful maintenance.', error);
-      showError('Không thể bắt đầu bảo trì. Cấu hình chưa được lưu vào máy chủ.');
+      showError(error?.message || 'Không thể bắt đầu bảo trì. Cấu hình chưa được lưu vào máy chủ.');
     }
   };
 
