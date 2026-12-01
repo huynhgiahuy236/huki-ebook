@@ -2695,6 +2695,10 @@ export class OrdersService {
     const scope = await getSellerScope(actor);
     const storeIds = scope.isPlatformAdmin ? [] : scope.storeIds;
 
+    if (!scope.isPlatformAdmin && storeIds.length === 0) {
+      return [];
+    }
+
     const whereOrder: any = {};
     if (!scope.isPlatformAdmin && storeIds.length > 0) {
       whereOrder.sellerOrders = {

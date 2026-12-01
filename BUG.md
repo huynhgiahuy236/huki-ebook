@@ -2937,3 +2937,21 @@ Nhằm ngăn ngừa xung đột lợi ích, tự trục lợi hoa hồng và cá
 - **Phân tích 4 Tầng & Nguyên nhân gốc rễ:**
   - `FloatingChatWidget.tsx:71` dùng fallback cứng `https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c...` khi `conv.store.avatar` / `logo` rỗng.
   - Phía `chat.service.ts` chưa đồng bộ kéo `logo` thật của `Store`/`Business` từ `business-service` (hoặc `avatar` của chủ shop từ `identity-service`) khi tạo/trả danh sách hội thoại.
+
+---
+
+### Bước 3 & Bước 4 — Giai đoạn 2 (`BUG-70`, `BUG-59`, `BUG-60`, `BUG-61`): Khắc phục Mã nguồn & Kiểm chứng (01/12/2026)
+
+- **`BUG-70` (Đã sửa nóng — Bảo mật phân tách Shop):**
+  - [`orders.service.ts:2698-2700`](file:///e:/HuKi/platform/apps/commerce-service/src/modules/orders/orders.service.ts#L2698-L2700): Trong `sellerListEscrowItems()`, bổ sung chặn sớm `if (!scope.isPlatformAdmin && storeIds.length === 0) return [];`, triệt tiêu lỗ hổng trả về toàn bộ đơn hàng của các shop khác khi tài khoản Seller mới chưa có cửa hàng.
+- **`BUG-59` (Đã sửa — Ràng buộc thiết lập ngân hàng sau duyệt):**
+  - [`web/src/app/seller/layout.tsx:55-99`](file:///e:/HuKi/web/src/app/seller/layout.tsx#L55-L99): Chỉ công nhận `isSetupCompleted` khi đã có tài khoản ngân hàng (`bankAccountNumber && bankName`) hoặc cờ hoàn tất setup rõ ràng (bỏ điều kiện `stores.length > 0`), bắt buộc điều hướng về `/seller/stores/setup` nếu chưa thiết lập ngân hàng.
+- **`BUG-60` (Đã sửa — Xóa mật khẩu điền sẵn cho Seller con):**
+  - [`SellerStaffView.tsx`](file:///e:/HuKi/web/src/ui/components/seller/SellerStaffView.tsx#L44-L52) & [`change-password/page.tsx`](file:///e:/HuKi/web/src/app/auth/change-password/page.tsx#L25): Xóa bỏ toàn bộ giá trị mặc định điền sẵn (`StaffPassword123!`, `123456`, `NewStaffPassword123!`), trả về chuỗi rỗng `''`.
+- **`BUG-61` (Đã sửa — Thông báo Admin `/admin/notifications`):**
+  - [`route-classification.ts:173`](file:///e:/HuKi/platform/apps/api-gateway/src/modules/proxy/route-classification.ts#L173): Chỉ khóa `POST`/`DELETE` `/broadcast-notifications` cho `ADMIN`, mở `PUT` (`MARK_READ`) cho người dùng/Seller đã đăng nhập, đồng thời bổ sung `Authorization` Bearer token trong [`adminNotificationService.ts:415-425`](file:///e:/HuKi/web/src/ui/services/adminNotificationService.ts#L415-L425).
+  - [`adminNotificationService.ts:277-295`](file:///e:/HuKi/web/src/ui/services/adminNotificationService.ts#L277-L295): Tài khoản mới tạo luôn hiển thị các thông báo `ACTIVE` (kể cả không ghim).
+  - [`AdminNotificationsView.tsx`](file:///e:/HuKi/web/src/ui/components/admin/AdminNotificationsView.tsx): Thống kê lượt đọc unique theo tỷ lệ `đã đọc / tổng đối tượng` (`X / Y shop`), bổ sung bộ chọn đích đến preset giống Banner + chế độ `#detail` (Mở Popup Chi Tiết Thông Báo) và bắt buộc có đích đến hợp lệ trước khi tạo để tránh 404.
+- **Kiểm chứng (sau chỉnh sửa cuối):**
+  - `npm --prefix platform run build:gateway` & `build:commerce`: **PASS (0 errors)**.
+  - `npm --prefix web run typecheck`: **PASS (0 errors)**.

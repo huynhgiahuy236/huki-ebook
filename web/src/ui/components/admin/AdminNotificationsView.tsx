@@ -46,7 +46,7 @@ export default function AdminNotificationsView() {
   const [scheduleType, setScheduleType] = useState<ScheduleType>('INSTANT');
   const [scheduledAt, setScheduledAt] = useState('');
   const [recurringRule, setRecurringRule] = useState<RecurringFrequency>('BI_MONTHLY');
-  const [actionUrl, setActionUrl] = useState('');
+  const [actionUrl, setActionUrl] = useState('#detail');
   const [actionLabel, setActionLabel] = useState('');
 
   // Modal State for Detail View
@@ -132,6 +132,17 @@ export default function AdminNotificationsView() {
       return;
     }
 
+    const trimmedUrl = actionUrl.trim();
+    const isValidTarget =
+      trimmedUrl === '#detail' ||
+      trimmedUrl.startsWith('/') ||
+      trimmedUrl.startsWith('http://') ||
+      trimmedUrl.startsWith('https://');
+    if (!isValidTarget) {
+      showToast('Vui lòng chọn đích đến hoặc đường dẫn hợp lệ (bắt đầu bằng /, http(s):// hoặc Mở popup chi tiết) để tránh 404', 'error');
+      return;
+    }
+
     const selectedBiz = businesses.find((b) => b.id === targetBusinessId);
 
     adminNotificationService.createNotification({
@@ -153,8 +164,8 @@ export default function AdminNotificationsView() {
       recurringRule: scheduleType === 'RECURRING' ? recurringRule : undefined,
       status: 'ACTIVE',
       authorName: 'Ban Quản Trị HUKI',
-      actionUrl: actionUrl.trim() || undefined,
-      actionLabel: actionLabel.trim() || undefined,
+      actionUrl: trimmedUrl,
+      actionLabel: actionLabel.trim() || (trimmedUrl === '#detail' ? 'Xem chi tiết' : undefined),
     });
 
     const targetDesc =
@@ -475,7 +486,13 @@ export default function AdminNotificationsView() {
                       </td>
 
                       <td className="py-3.5 px-4 text-center whitespace-nowrap font-bold text-slate-800">
-                        {readCount} shop
+                        {readCount}{(() => {
+                          const totalTargets =
+                            n.targetType === 'DIRECT' && n.targetBusinessIds?.length
+                              ? n.targetBusinessIds.length
+                              : businesses.length;
+                          return totalTargets > 0 ? ` / ${totalTargets} shop` : ' lượt';
+                        })()}
                       </td>
 
                       <td className="py-3.5 px-4 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
@@ -623,27 +640,66 @@ export default function AdminNotificationsView() {
                     />
                   </div>
 
-                  {/* Action Link (Optional) */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 pt-1">
+                  {/* Action Link (Bắt buộc chọn đích đến hoặc Mở popup chi tiết tránh 404) */}
+                  <div className="space-y-2.5 pt-1">
                     <div>
-                      <label className="block font-bold text-slate-700 mb-1.5">Đường Dẫn Hành Động (CTA Link)</label>
-                      <input
-                        type="text"
-                        value={actionUrl}
-                        onChange={(e) => setActionUrl(e.target.value)}
-                        placeholder="Ví dụ: /seller/finance hoặc /seller/returns"
+                      <label className="block font-bold text-slate-700 mb-1.5">Đích Đến Khi Bấm Thông Báo *</label>
+                      <select
+                        value={[
+                          '#detail',
+                          '/books',
+                          '/flash-sales',
+                          '/vouchers',
+                          '/seller/finance',
+                          '/seller/orders',
+                          '/seller/promotions',
+                          '/seller/notifications',
+                          '/shipper',
+                        ].includes(actionUrl) ? actionUrl : 'CUSTOM'}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          if (val === 'CUSTOM') {
+                            if (actionUrl === '#detail') setActionUrl('/');
+                          } else {
+                            setActionUrl(val);
+                          }
+                        }}
                         className="w-full h-10 px-3.5 bg-white border border-slate-200 hover:border-slate-300 rounded-lg font-medium text-slate-800 focus:outline-none focus:border-[#00875A] focus:ring-2 focus:ring-emerald-500/10 shadow-2xs transition-all"
-                      />
+                      >
+                        <option value="#detail">Mở Popup Chi Tiết Thông Báo (An toàn - Không 404)</option>
+                        <option value="/books">Trang Khám Phá Sách (/books)</option>
+                        <option value="/flash-sales">Trang Giờ Vàng Flash Sale (/flash-sales)</option>
+                        <option value="/vouchers">Trang Kho Voucher (/vouchers)</option>
+                        <option value="/seller/finance">Ví &amp; Doanh Thu Seller (/seller/finance)</option>
+                        <option value="/seller/orders">Đơn Hàng Seller (/seller/orders)</option>
+                        <option value="/seller/promotions">Khuyến Mãi Seller (/seller/promotions)</option>
+                        <option value="/seller/notifications">Trung Tâm Thông Báo Seller (/seller/notifications)</option>
+                        <option value="/shipper">Cổng Bưu Tá (/shipper)</option>
+                        <option value="CUSTOM">Nhập đường dẫn tùy chỉnh...</option>
+                      </select>
                     </div>
-                    <div>
-                      <label className="block font-bold text-slate-700 mb-1.5">Nhãn Nút Bấm</label>
-                      <input
-                        type="text"
-                        value={actionLabel}
-                        onChange={(e) => setActionLabel(e.target.value)}
-                        placeholder="Ví dụ: Kiểm Tra Ví Escrow"
-                        className="w-full h-10 px-3.5 bg-white border border-slate-200 hover:border-slate-300 rounded-lg font-medium text-slate-800 focus:outline-none focus:border-[#00875A] focus:ring-2 focus:ring-emerald-500/10 shadow-2xs transition-all"
-                      />
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                      <div>
+                        <label className="block font-bold text-slate-700 mb-1.5">Đường Dẫn Chi Tiết *</label>
+                        <input
+                          type="text"
+                          value={actionUrl}
+                          onChange={(e) => setActionUrl(e.target.value)}
+                          placeholder="Ví dụ: #detail hoặc /seller/finance"
+                          className="w-full h-10 px-3.5 bg-white border border-slate-200 hover:border-slate-300 rounded-lg font-medium text-slate-800 focus:outline-none focus:border-[#00875A] focus:ring-2 focus:ring-emerald-500/10 shadow-2xs transition-all"
+                          required
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-bold text-slate-700 mb-1.5">Nhãn Nút Bấm</label>
+                        <input
+                          type="text"
+                          value={actionLabel}
+                          onChange={(e) => setActionLabel(e.target.value)}
+                          placeholder="Ví dụ: Xem chi tiết / Kiểm Tra Ví"
+                          className="w-full h-10 px-3.5 bg-white border border-slate-200 hover:border-slate-300 rounded-lg font-medium text-slate-800 focus:outline-none focus:border-[#00875A] focus:ring-2 focus:ring-emerald-500/10 shadow-2xs transition-all"
+                        />
+                      </div>
                     </div>
                   </div>
                 </div>

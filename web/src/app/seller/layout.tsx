@@ -52,18 +52,17 @@ function SellerRouteLayoutContent({ children }: { children: React.ReactNode }) {
     const bizStatus = user?.business?.status;
     const isApprovedSeller = user?.role === 'BUSINESS' || Boolean(user?.hasApprovedBusiness) || bizStatus === 'APPROVED';
 
-    // Kiểm tra seller đã hoàn tất bước ngân hàng & thiết lập gian hàng chưa (BUG-02-013)
+    // Kiểm tra seller đã hoàn tất bước thiết lập ngân hàng chưa (BUG-59)
+    const hasBankAccount = Boolean(user?.business?.bankAccountNumber && user?.business?.bankName);
     const isSetupCompleted = Boolean(
+      hasBankAccount ||
       (user?.business as any)?.isSetupCompleted ||
-      ((user?.business as any)?.stores && (user?.business as any).stores.length > 0) ||
-      (user?.business?.bankAccountNumber && user?.business?.bankName) ||
-      (typeof window !== 'undefined' && (
-        (user?.business?.id && localStorage.getItem(`huki_store_setup_completed_${user.business.id}`) === 'true') ||
-        localStorage.getItem('huki_store_setup_completed_') === 'true'
-      ))
+      (typeof window !== 'undefined' &&
+        user?.business?.id &&
+        localStorage.getItem(`huki_store_setup_completed_${user.business.id}`) === 'true')
     );
 
-    // THỨ TỰ: 1. Regis -> 2. Pending -> 3. Seller Dashboard
+    // THỨ TỰ: 1. Regis -> 2. Pending -> 3. Setup Bank -> 4. Seller Dashboard
     // 1. CHƯA ĐĂNG KÝ HỒ SƠ:
     if (!isApprovedSeller && !user?.business && user?.role !== 'PLATFORM_ADMIN') {
       if (pathname !== '/seller' && !pathname.startsWith('/seller/register')) {
@@ -81,9 +80,21 @@ function SellerRouteLayoutContent({ children }: { children: React.ReactNode }) {
     }
 
     // 3. ĐÃ ĐƯỢC DUYỆT (APPROVED):
-    // Cho phép truy cập Seller Dashboard bình thường (Shopee/Lazada standard)
     if (isApprovedSeller) {
-      if (pathname === '/seller' || pathname.startsWith('/seller/register') || pathname.startsWith('/seller/pending')) {
+      if (!isSetupCompleted) {
+        if (
+          pathname !== '/seller' &&
+          !pathname.startsWith('/seller/stores/setup') &&
+          !pathname.startsWith('/seller/wallet')
+        ) {
+          router.replace('/seller/stores/setup');
+          return;
+        }
+      } else if (
+        pathname === '/seller' ||
+        pathname.startsWith('/seller/register') ||
+        pathname.startsWith('/seller/pending')
+      ) {
         router.replace('/seller/dashboard');
         return;
       }

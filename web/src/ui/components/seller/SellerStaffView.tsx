@@ -45,8 +45,8 @@ const initialForm = {
   fullName: '',
   email: '',
   phone: '',
-  initialPassword: 'StaffPassword123!',
-  initialPin: '123456',
+  initialPassword: '',
+  initialPin: '',
   selectedPreset: 'SALES_STAFF',
   permissions: ['DASHBOARD_VIEW', 'ORDER_VIEW', 'ORDER_PROCESS', 'ORDER_CANCEL', 'PRODUCT_VIEW'],
 };
@@ -107,7 +107,7 @@ export function SellerStaffView() {
 
   // In-Page Reset Password State
   const [resetPasswordMemberId, setResetPasswordMemberId] = useState<string | null>(null);
-  const [newPasswordValue, setNewPasswordValue] = useState('NewStaffPassword123!');
+  const [newPasswordValue, setNewPasswordValue] = useState('');
   const [resettingPassword, setResettingPassword] = useState(false);
 
   // Action Loading States
@@ -645,7 +645,7 @@ export function SellerStaffView() {
               message: `Mật khẩu mới đã được áp dụng và ghi nhận vào Audit Log.`,
             }, 'success');
             setResetPasswordMemberId(null);
-            setNewPasswordValue('NewStaffPassword123!');
+            setNewPasswordValue('');
           } else {
             showToast({ title: 'Lỗi', message: res.error?.message || 'Không thể đặt lại mật khẩu.' }, 'error');
           }

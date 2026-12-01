@@ -22,7 +22,7 @@ export default function ChangePasswordPage() {
   const [otpError, setOtpError] = useState('');
 
   // Step 2 / Standard Form State
-  const [currentPassword, setCurrentPassword] = useState('StaffPassword123!');
+  const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [personalPin, setPersonalPin] = useState('');
