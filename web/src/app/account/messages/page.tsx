@@ -573,12 +573,33 @@ function MessengerContent() {
         if (res.success && rawList) {
           const mappedMsgs: MessageItem[] = rawList.map((m: ChatMessage) => {
             const isMe = m.senderType === 'USER';
+            const rawAtts = Array.isArray(m.attachments) ? m.attachments : [];
+            const normalizedAtts: ChatAttachment[] = rawAtts
+              .filter((a: any) => a && (a.url || a.thumbnail))
+              .map((a: any) => {
+                const rawUrl = String(a.url || a.thumbnail || '');
+                const resolvedUrl =
+                  rawUrl.startsWith('/') && typeof window !== 'undefined'
+                    ? `${window.location.origin}${rawUrl}`
+                    : rawUrl;
+                const rawThumb = a.thumbnail ? String(a.thumbnail) : undefined;
+                const resolvedThumb =
+                  rawThumb && rawThumb.startsWith('/') && typeof window !== 'undefined'
+                    ? `${window.location.origin}${rawThumb}`
+                    : rawThumb;
+                return {
+                  ...a,
+                  type: String(a.type || (String(m.messageType || '').toUpperCase() === 'VIDEO' ? 'VIDEO' : 'IMAGE')).toUpperCase(),
+                  url: resolvedUrl,
+                  thumbnail: resolvedThumb,
+                };
+              });
             return {
               id: (m.id as any) || (m as any)._id || Math.random().toString(),
               sender: isMe ? 'user' : 'other',
               text: m.content,
-              type: m.messageType === 'VOUCHER' ? 'voucher' : (m.messageType === 'ORDER' ? 'order_status' : ((m.attachments && m.attachments.length > 0) ? 'media' : undefined)),
-              attachments: m.attachments,
+              type: m.messageType === 'VOUCHER' ? 'voucher' : (m.messageType === 'ORDER' ? 'order_status' : (normalizedAtts.length > 0 ? 'media' : undefined)),
+              attachments: normalizedAtts.length > 0 ? normalizedAtts : m.attachments,
               voucherId: m.metadata?.voucherId,
               voucherCode: m.metadata?.voucherCode,
               discountText: m.metadata?.discountText,
@@ -1305,8 +1326,16 @@ function MessengerContent() {
               <div ref={messagesContainerRef} className="flex-1 overflow-y-auto p-6 space-y-4 custom-scrollbar">
                 {activeMessages.map((msg) => {
                   const isMe = msg.sender === 'user';
-                  const imageAttachments = msg.attachments?.filter((a) => a.type === 'IMAGE') || [];
-                  const videoAttachments = msg.attachments?.filter((a) => a.type === 'VIDEO') || [];
+                  const imageAttachments =
+                    msg.attachments?.filter(
+                      (a) =>
+                        String(a?.type || '').toUpperCase() === 'IMAGE' ||
+                        (!a?.type && Boolean(a?.url)),
+                    ) || [];
+                  const videoAttachments =
+                    msg.attachments?.filter(
+                      (a) => String(a?.type || '').toUpperCase() === 'VIDEO',
+                    ) || [];
 
                   return (
                     <div
@@ -1376,6 +1405,15 @@ function MessengerContent() {
                                     <img
                                       src={img.thumbnail || img.url}
                                       alt={img.name || 'Ảnh đính kèm'}
+                                      onError={(e) => {
+                                        const el = e.currentTarget;
+                                        if (img.url && el.src !== img.url && !el.dataset.retriedUrl) {
+                                          el.dataset.retriedUrl = '1';
+                                          el.src = img.url;
+                                        } else {
+                                          el.style.display = 'none';
+                                        }
+                                      }}
                                       className="w-full h-32 object-cover transition-transform duration-200 group-hover:scale-105"
                                       loading="lazy"
                                     />

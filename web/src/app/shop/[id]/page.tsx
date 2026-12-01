@@ -69,12 +69,13 @@ export default function ShopPage() {
         .getMyFollowedBusinessIds()
         .then((res) => {
           if (res?.success && Array.isArray(res.data)) {
-            setIsFollowed(res.data.includes(business.id));
+            const candidates = [business.id, (business as any).businessId, business.slug].filter(Boolean);
+            setIsFollowed(candidates.some((cid) => res.data!.includes(cid)));
           }
         })
         .catch(() => { });
     }
-  }, [user, business?.id]);
+  }, [user, business?.id, business?.slug]);
 
   // Handle countdown for unfollow modal
   useEffect(() => {
@@ -106,6 +107,9 @@ export default function ShopPage() {
       const res = await businessApi.followBusiness(business.id);
       if (res?.success) {
         setIsFollowed(true);
+        if (typeof res.data?.totalFollowers === 'number') {
+          setBusiness((prev) => prev ? { ...prev, followerCount: res.data!.totalFollowers } as any : prev);
+        }
         showToast(`Đã theo dõi gian hàng ${business.name}!`, 'success');
       } else {
         showToast(res?.error?.message || 'Không thể theo dõi gian hàng', 'error');
@@ -123,6 +127,9 @@ export default function ShopPage() {
       const res = await businessApi.unfollowBusiness(business.id);
       if (res?.success) {
         setIsFollowed(false);
+        if (typeof res.data?.totalFollowers === 'number') {
+          setBusiness((prev) => prev ? { ...prev, followerCount: res.data!.totalFollowers } as any : prev);
+        }
         setIsFollowDropdownOpen(false);
         setIsUnfollowModalOpen(false);
         showToast(`Đã hủy theo dõi gian hàng ${business.name}!`, 'info');

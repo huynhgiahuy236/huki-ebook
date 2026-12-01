@@ -3078,6 +3078,25 @@ Nhằm ngăn ngừa xung đột lợi ích, tự trục lợi hoa hồng và cá
 
 ---
 
+### Bước 3 & Bước 4 — Giai đoạn 10 (`BUG-80` bổ sung `/account/messages`, `BUG-83`, `BUG-84`, `BUG-85`): Khắc phục Mã nguồn & Kiểm chứng (01/12/2026)
+
+- **`BUG-80` (Bổ sung `/account/messages`):**
+  - [`account/messages/page.tsx:573-600, 1329-1415`](file:///e:/HuKi/web/src/app/account/messages/page.tsx#L573-L600): Chuẩn hóa `attachments` (hỗ trợ `type` không phân biệt hoa/thường, resolve URL tương đối) và thêm fallback `onError` từ `thumbnail` sang `url` gốc.
+- **`BUG-83` (Đã sửa — Tự động điền & đồng bộ SĐT từ DB người dùng):**
+  - [`SellerRegisterView.tsx:130-156`](file:///e:/HuKi/web/src/ui/components/seller/SellerRegisterView.tsx#L130-L156): Đồng bộ `operator_phone`, `warehouse_contact_phone`, `operator_email`, `rep_full_name` từ `user` (kể cả khi `user` hydrate sau mount) thay vì để trống.
+- **`BUG-84` (Đã sửa — Follow/Unfollow gian hàng đồng bộ DB & UI):**
+  - [`business.service.ts:624-705`](file:///e:/HuKi/platform/apps/business-service/src/modules/business/business.service.ts#L624-L705): Hỗ trợ tìm `Store` theo cả `id` và `slug` khi gọi `followBusiness()` / `unfollowBusiness()`.
+  - [`shop/[id]/page.tsx:65-135`](file:///e:/HuKi/web/src/app/shop/%5Bid%5D/page.tsx#L65-L135) & [`book/[id]/page.tsx:790-805`](file:///e:/HuKi/web/src/app/book/%5Bid%5D/page.tsx#L790-L805): Kiểm tra khớp cả `businessId`, `storeId`, `slug` khi xác định trạng thái đã theo dõi và cập nhật `followerCount` ngay theo `res.data.totalFollowers` từ server.
+- **`BUG-85` (Đã sửa — Khóa SL = 1 cho Ebook & Combo trong giỏ + chặn thêm trùng):**
+  - [`cart.service.ts:125-130, 203-218, 264-270`](file:///e:/HuKi/platform/apps/commerce-service/src/modules/cart/cart.service.ts#L203-L218): Áp dụng giới hạn `quantity = 1` và chặn thêm trùng (`CART_DIGITAL_ALREADY_OWNED`) / chặn sửa số lượng (`CART_QUANTITY_INVALID`) cho cả `CartItemFormat.DIGITAL` và `CartItemFormat.BOTH`.
+  - [`CartContext.tsx:636-670, 745-765`](file:///e:/HuKi/web/src/ui/context/CartContext.tsx#L636-L670) & [`cart/page.tsx:410-435`](file:///e:/HuKi/web/src/app/cart/page.tsx#L410-L435): Khóa SL = 1 cho Ebook & Combo (ẩn nút `+/-`, hiển thị nhãn `SL: 1`).
+  - [`book/[id]/page.tsx:1339-1355, 1895-1905`](file:///e:/HuKi/web/src/app/book/%5Bid%5D/page.tsx#L1339-L1355) & [`BookCard.tsx:265-278, 475-492, 596-605`](file:///e:/HuKi/web/src/ui/components/common/BookCard.tsx#L265-L278): Chặn & disable các nút "Thêm vào giỏ" khi Ebook hoặc Combo đã có trong giỏ hàng.
+- **Kiểm chứng (sau chỉnh sửa cuối):**
+  - `npm --prefix platform run build:business` & `build:commerce`: **PASS (0 errors)**.
+  - `npm --prefix web run typecheck`: **PASS (0 errors)**.
+
+---
+
 ### Bước 3 & Bước 4 — Giai đoạn 4 (`BUG-65`, `BUG-66`, `BUG-67`): Khắc phục Mã nguồn & Kiểm chứng (01/12/2026)
 
 - **`BUG-65` (Đã sửa — Follow/Unfollow realtime):**
@@ -3152,6 +3171,25 @@ Nhằm ngăn ngừa xung đột lợi ích, tự trục lợi hoa hồng và cá
 - **`BUG-74` (Đã sửa — Avatar Seller trong `FloatingChatWidget`):**
   - [`FloatingChatWidget.tsx:67-85, 495-511`](file:///e:/HuKi/web/src/ui/components/chat/FloatingChatWidget.tsx#L67-L85): Gỡ bỏ URL Unsplash cứng; đọc `avatarUrl`/`logoUrl`/`avatar`/`logo` từ store và fallback sang badge chữ cái đầu tên Shop khi chưa có ảnh hoặc ảnh lỗi.
 - **Kiểm chứng (sau chỉnh sửa cuối):**
+  - `npm --prefix web run typecheck`: **PASS (0 errors)**.
+
+---
+
+### Bước 3 & Bước 4 — Giai đoạn 10 (`BUG-80` bổ sung `/account/messages`, `BUG-83`, `BUG-84`, `BUG-85`): Khắc phục Mã nguồn & Kiểm chứng (01/12/2026)
+
+- **`BUG-80` (Bổ sung `/account/messages`):**
+  - [`account/messages/page.tsx:573-600, 1329-1415`](file:///e:/HuKi/web/src/app/account/messages/page.tsx#L573-L600): Chuẩn hóa `attachments` (hỗ trợ `type` không phân biệt hoa/thường, resolve URL tương đối) và thêm fallback `onError` từ `thumbnail` sang `url` gốc.
+- **`BUG-83` (Đã sửa — Tự động điền & đồng bộ SĐT từ DB người dùng):**
+  - [`SellerRegisterView.tsx:130-156`](file:///e:/HuKi/web/src/ui/components/seller/SellerRegisterView.tsx#L130-L156): Đồng bộ `operator_phone`, `warehouse_contact_phone`, `operator_email`, `rep_full_name` từ `user` (kể cả khi `user` hydrate sau mount) thay vì để trống.
+- **`BUG-84` (Đã sửa — Follow/Unfollow gian hàng đồng bộ DB & UI):**
+  - [`business.service.ts:624-705`](file:///e:/HuKi/platform/apps/business-service/src/modules/business/business.service.ts#L624-L705): Hỗ trợ tìm `Store` theo cả `id` và `slug` khi gọi `followBusiness()` / `unfollowBusiness()`.
+  - [`shop/[id]/page.tsx:65-135`](file:///e:/HuKi/web/src/app/shop/%5Bid%5D/page.tsx#L65-L135) & [`book/[id]/page.tsx:790-805`](file:///e:/HuKi/web/src/app/book/%5Bid%5D/page.tsx#L790-L805): Kiểm tra khớp cả `businessId`, `storeId`, `slug` khi xác định trạng thái đã theo dõi và cập nhật `followerCount` ngay theo `res.data.totalFollowers` từ server.
+- **`BUG-85` (Đã sửa — Khóa SL = 1 cho Ebook & Combo trong giỏ + chặn thêm trùng):**
+  - [`cart.service.ts:125-130, 203-218, 264-270`](file:///e:/HuKi/platform/apps/commerce-service/src/modules/cart/cart.service.ts#L203-L218): Áp dụng giới hạn `quantity = 1` và chặn thêm trùng (`CART_DIGITAL_ALREADY_OWNED`) / chặn sửa số lượng (`CART_QUANTITY_INVALID`) cho cả `CartItemFormat.DIGITAL` và `CartItemFormat.BOTH`.
+  - [`CartContext.tsx:636-670, 745-765`](file:///e:/HuKi/web/src/ui/context/CartContext.tsx#L636-L670) & [`cart/page.tsx:410-435`](file:///e:/HuKi/web/src/app/cart/page.tsx#L410-L435): Khóa SL = 1 cho Ebook & Combo (ẩn nút `+/-`, hiển thị nhãn `SL: 1`).
+  - [`book/[id]/page.tsx:1339-1355, 1895-1905`](file:///e:/HuKi/web/src/app/book/%5Bid%5D/page.tsx#L1339-L1355) & [`BookCard.tsx:265-278, 475-492, 596-605`](file:///e:/HuKi/web/src/ui/components/common/BookCard.tsx#L265-L278): Chặn & disable các nút "Thêm vào giỏ" khi Ebook hoặc Combo đã có trong giỏ hàng.
+- **Kiểm chứng (sau chỉnh sửa cuối):**
+  - `npm --prefix platform run build:business` & `build:commerce`: **PASS (0 errors)**.
   - `npm --prefix web run typecheck`: **PASS (0 errors)**.
 
 ---
@@ -3262,4 +3300,23 @@ Nhằm ngăn ngừa xung đột lợi ích, tự trục lợi hoa hồng và cá
   - [`SellerRegisterView.tsx:191-225, 985-1565`](file:///e:/HuKi/web/src/ui/components/seller/SellerRegisterView.tsx#L191-L225): Thay `URL.createObjectURL(file)` (chết ngay khi đổi phiên/trình duyệt) bằng `FileReader.readAsDataURL` lưu thẳng vào `legalProfile` và thay link mẫu chết `cdn.hukiebook.vn` bằng bản mẫu SVG nội bộ.
   - [`AdminBusinessesView.tsx:1159-1215, 1515-1530`](file:///e:/HuKi/web/src/ui/components/admin/AdminBusinessesView.tsx#L1159-L1215): Xử lý trạng thái trống/`blob:`/PDF/`onError` sạch sẽ trong `renderDocAuditCard` và bổ sung hiển thị cụm **Thông Tin Kho Hàng & Đầu Mối Giao Nhận** (`warehouse_address`, `warehouse_contact_name`, `warehouse_contact_phone`).
 - **Kiểm chứng (sau chỉnh sửa cuối):**
+  - `npm --prefix web run typecheck`: **PASS (0 errors)**.
+
+---
+
+### Bước 3 & Bước 4 — Giai đoạn 10 (`BUG-80` bổ sung `/account/messages`, `BUG-83`, `BUG-84`, `BUG-85`): Khắc phục Mã nguồn & Kiểm chứng (01/12/2026)
+
+- **`BUG-80` (Bổ sung `/account/messages`):**
+  - [`account/messages/page.tsx:573-600, 1329-1415`](file:///e:/HuKi/web/src/app/account/messages/page.tsx#L573-L600): Chuẩn hóa `attachments` (hỗ trợ `type` không phân biệt hoa/thường, resolve URL tương đối) và thêm fallback `onError` từ `thumbnail` sang `url` gốc.
+- **`BUG-83` (Đã sửa — Tự động điền & đồng bộ SĐT từ DB người dùng):**
+  - [`SellerRegisterView.tsx:130-156`](file:///e:/HuKi/web/src/ui/components/seller/SellerRegisterView.tsx#L130-L156): Đồng bộ `operator_phone`, `warehouse_contact_phone`, `operator_email`, `rep_full_name` từ `user` (kể cả khi `user` hydrate sau mount) thay vì để trống.
+- **`BUG-84` (Đã sửa — Follow/Unfollow gian hàng đồng bộ DB & UI):**
+  - [`business.service.ts:624-705`](file:///e:/HuKi/platform/apps/business-service/src/modules/business/business.service.ts#L624-L705): Hỗ trợ tìm `Store` theo cả `id` và `slug` khi gọi `followBusiness()` / `unfollowBusiness()`.
+  - [`shop/[id]/page.tsx:65-135`](file:///e:/HuKi/web/src/app/shop/%5Bid%5D/page.tsx#L65-L135) & [`book/[id]/page.tsx:790-805`](file:///e:/HuKi/web/src/app/book/%5Bid%5D/page.tsx#L790-L805): Kiểm tra khớp cả `businessId`, `storeId`, `slug` khi xác định trạng thái đã theo dõi và cập nhật `followerCount` ngay theo `res.data.totalFollowers` từ server.
+- **`BUG-85` (Đã sửa — Khóa SL = 1 cho Ebook & Combo trong giỏ + chặn thêm trùng):**
+  - [`cart.service.ts:125-130, 203-218, 264-270`](file:///e:/HuKi/platform/apps/commerce-service/src/modules/cart/cart.service.ts#L203-L218): Áp dụng giới hạn `quantity = 1` và chặn thêm trùng (`CART_DIGITAL_ALREADY_OWNED`) / chặn sửa số lượng (`CART_QUANTITY_INVALID`) cho cả `CartItemFormat.DIGITAL` và `CartItemFormat.BOTH`.
+  - [`CartContext.tsx:636-670, 745-765`](file:///e:/HuKi/web/src/ui/context/CartContext.tsx#L636-L670) & [`cart/page.tsx:410-435`](file:///e:/HuKi/web/src/app/cart/page.tsx#L410-L435): Khóa SL = 1 cho Ebook & Combo (ẩn nút `+/-`, hiển thị nhãn `SL: 1`).
+  - [`book/[id]/page.tsx:1339-1355, 1895-1905`](file:///e:/HuKi/web/src/app/book/%5Bid%5D/page.tsx#L1339-L1355) & [`BookCard.tsx:265-278, 475-492, 596-605`](file:///e:/HuKi/web/src/ui/components/common/BookCard.tsx#L265-L278): Chặn & disable các nút "Thêm vào giỏ" khi Ebook hoặc Combo đã có trong giỏ hàng.
+- **Kiểm chứng (sau chỉnh sửa cuối):**
+  - `npm --prefix platform run build:business` & `build:commerce`: **PASS (0 errors)**.
   - `npm --prefix web run typecheck`: **PASS (0 errors)**.

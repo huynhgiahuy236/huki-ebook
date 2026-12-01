@@ -789,12 +789,16 @@ export default function BookDetailPage() {
 
   useEffect(() => {
     if (isLoggedIn && (storeInfo?.id || realBook?.businessId)) {
-      const targetBizId = storeInfo?.id || realBook?.businessId;
+      const candidates = [
+        storeInfo?.id,
+        (storeInfo as any)?.businessId,
+        realBook?.businessId,
+      ].filter(Boolean) as string[];
       businessApi
         .getMyFollowedBusinessIds()
         .then((res) => {
           if (res?.success && Array.isArray(res.data)) {
-            setIsFollowingStore(res.data.includes(targetBizId));
+            setIsFollowingStore(candidates.some((cid) => res.data!.includes(cid)));
           }
         })
         .catch(() => { });
@@ -1331,6 +1335,17 @@ export default function BookDetailPage() {
     )
   );
 
+  const isSingleUnitFormat = selectedFormat === 'ebook' || selectedFormat === 'hybrid';
+  const isSingleUnitInCart = Boolean(
+    isSingleUnitFormat &&
+    cartItems.some((ci) => {
+      if (ci.bookId !== book.id) return false;
+      const rawFmt = String(ci.apiFormat || ci.format || '').toUpperCase();
+      if (selectedFormat === 'ebook') return rawFmt === 'DIGITAL' || ci.type === 'ebook';
+      return rawFmt === 'BOTH' || rawFmt.includes('COMBO') || rawFmt.includes('HYBRID');
+    })
+  );
+
   const handleAddToCart = () => {
     if (isSuspended) {
       showToast('Tác phẩm này đang tạm ngưng lưu hành để kiểm tra tiêu chuẩn.', 'warning');
@@ -1338,6 +1353,10 @@ export default function BookDetailPage() {
     }
     if (isOwnerOfBook) {
       showToast('Bạn không thể mua sản phẩm từ gian hàng của chính mình (chính sách Shopee).', 'warning');
+      return;
+    }
+    if (isSingleUnitInCart) {
+      showToast('Ebook / Combo bản quyền đã có trong giỏ hàng (giới hạn số lượng 1).', 'warning');
       return;
     }
     if (isOutOfStock) {
@@ -1373,7 +1392,7 @@ export default function BookDetailPage() {
       format: currentPrice.title,
       type: selectedFormat === 'ebook' ? 'ebook' : selectedFormat === 'hybrid' ? 'hybrid' : 'physical',
       cover: book.cover,
-      quantity: quantity,
+      quantity: isSingleUnitFormat ? 1 : quantity,
     });
     showToast(`Đã thêm "${book.title} (${currentPrice.title})" vào giỏ hàng!`, 'success');
   };
@@ -1874,13 +1893,14 @@ export default function BookDetailPage() {
                   <div className="flex items-center gap-2 pt-1">
                     <button
                       onClick={handleAddToCart}
-                      disabled={isOutOfStock}
-                      title="Thêm Vào Giỏ Hàng"
+                      disabled={isOutOfStock || isSingleUnitInCart}
+                      title={isSingleUnitInCart ? 'Đã có trong giỏ hàng (SL 1)' : 'Thêm Vào Giỏ Hàng'}
                       aria-label="Thêm Vào Giỏ Hàng"
-                      className={`w-11 h-10 shrink-0 border rounded-xl transition-colors flex items-center justify-center cursor-pointer ${isOutOfStock
-                        ? 'border-gray-200 bg-gray-100 text-gray-400 cursor-not-allowed'
-                        : 'border-[#006953] text-[#006953] hover:bg-[#006953]/10'
-                        }`}
+                      className={`w-11 h-10 shrink-0 border rounded-xl transition-colors flex items-center justify-center ${
+                        isOutOfStock || isSingleUnitInCart
+                          ? 'border-gray-200 bg-gray-100 text-gray-400 cursor-not-allowed'
+                          : 'border-[#006953] text-[#006953] hover:bg-[#006953]/10 cursor-pointer'
+                      }`}
                     >
                       <span className="material-symbols-outlined text-[20px]">add_shopping_cart</span>
                     </button>

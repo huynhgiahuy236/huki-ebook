@@ -627,9 +627,9 @@ export class BusinessService {
       where: { id: targetBizId },
     });
     if (!business) {
-      // Check if businessId is actually a storeId
-      const store = await this.prisma.store.findUnique({
-        where: { id: businessId },
+      // Check if businessId is actually a storeId or storeSlug
+      const store = await this.prisma.store.findFirst({
+        where: { OR: [{ id: businessId }, { slug: businessId }] },
       });
       if (store?.businessId) {
         targetBizId = store.businessId;
@@ -637,6 +637,9 @@ export class BusinessService {
           where: { id: targetBizId },
         });
       }
+    }
+    if (business) {
+      targetBizId = business.id;
     }
     if (!business) {
       throwNotFound(ErrorCode.BUSINESS_NOT_FOUND, 'Không tìm thấy nhà xuất bản/doanh nghiệp');
@@ -682,12 +685,14 @@ export class BusinessService {
 
   async unfollowBusiness(userId: string, businessId: string) {
     let targetBizId = businessId;
-    let business = await this.prisma.business.findUnique({
+    const business = await this.prisma.business.findUnique({
       where: { id: targetBizId },
     });
-    if (!business) {
-      const store = await this.prisma.store.findUnique({
-        where: { id: businessId },
+    if (business) {
+      targetBizId = business.id;
+    } else {
+      const store = await this.prisma.store.findFirst({
+        where: { OR: [{ id: businessId }, { slug: businessId }] },
       });
       if (store?.businessId) {
         targetBizId = store.businessId;

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/ui/context/AuthContext';
@@ -127,8 +127,8 @@ export function SellerRegisterView() {
     warehouse_ward: '',
     warehouse_ward_code: '',
     warehouse_street: '',
-    warehouse_contact_name: '',
-    warehouse_contact_phone: '',
+    warehouse_contact_name: user?.fullName || '',
+    warehouse_contact_phone: user?.phone || '',
 
     // 4. Collection: business_compliance_docs
     compliance_doc_type: 'GIAY_PHEP_XUAT_BAN_SO',
@@ -141,6 +141,19 @@ export function SellerRegisterView() {
   });
 
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    if (!user) return;
+    setFormData((prev) => ({
+      ...prev,
+      rep_full_name: prev.rep_full_name || user.fullName || '',
+      operator_name: prev.operator_name || user.fullName || '',
+      operator_phone: prev.operator_phone || user.phone || '',
+      operator_email: prev.operator_email || user.email || '',
+      warehouse_contact_name: prev.warehouse_contact_name || user.fullName || '',
+      warehouse_contact_phone: prev.warehouse_contact_phone || user.phone || '',
+    }));
+  }, [user]);
 
   const notify = (msg: string | { title?: string; message: string; type?: 'success' | 'error' | 'info' | 'warning' }, type?: 'success' | 'error' | 'info' | 'warning') => {
     if (typeof msg === 'string') {

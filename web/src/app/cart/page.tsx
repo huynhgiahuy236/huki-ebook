@@ -407,11 +407,32 @@ export default function CartPage() {
                               <span className="text-xs font-bold text-[var(--theme-text,#1c1b1f)] block">{item.price.toLocaleString('vi-VN')}đ</span>
                               {hasProductDiscount && <span className="text-[10px] text-[var(--theme-text-muted,#49454f)] line-through block">{itemOriginalPrice.toLocaleString('vi-VN')}đ</span>}
                             </div>
-                            <div className="w-[78px] flex items-center justify-center border border-[var(--theme-border,#e8e5df)] rounded-lg overflow-hidden bg-[var(--theme-surface,#ffffff)]">
-                              <button onClick={() => updateQuantity(item.id, -1)} disabled={item.quantity <= 1} className="w-6 h-6 flex items-center justify-center hover:bg-black/5 transition-colors disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"><span className="material-symbols-outlined text-[13px]">remove</span></button>
-                              <span className="w-6 text-center font-bold text-xs">{item.quantity}</span>
-                              <button onClick={() => updateQuantity(item.id, 1)} disabled={item.quantity >= (item.availableStock || 99)} className="w-6 h-6 flex items-center justify-center hover:bg-black/5 transition-colors disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"><span className="material-symbols-outlined text-[13px]">add</span></button>
-                            </div>
+                            {(() => {
+                              const rawFmt = String(item.apiFormat || item.format || '').toUpperCase();
+                              const isSingleUnitFormat =
+                                item.type === 'ebook' ||
+                                rawFmt === 'DIGITAL' ||
+                                rawFmt === 'BOTH' ||
+                                rawFmt.includes('COMBO') ||
+                                rawFmt.includes('HYBRID');
+                              if (isSingleUnitFormat) {
+                                return (
+                                  <div
+                                    title="Ebook & Combo bản quyền cố định số lượng 1"
+                                    className="w-[78px] h-6 flex items-center justify-center border border-slate-200 rounded-lg bg-slate-50 text-[11px] font-bold text-slate-600 select-none"
+                                  >
+                                    SL: 1
+                                  </div>
+                                );
+                              }
+                              return (
+                                <div className="w-[78px] flex items-center justify-center border border-[var(--theme-border,#e8e5df)] rounded-lg overflow-hidden bg-[var(--theme-surface,#ffffff)]">
+                                  <button onClick={() => updateQuantity(item.id, -1)} disabled={item.quantity <= 1} className="w-6 h-6 flex items-center justify-center hover:bg-black/5 transition-colors disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"><span className="material-symbols-outlined text-[13px]">remove</span></button>
+                                  <span className="w-6 text-center font-bold text-xs">{item.quantity}</span>
+                                  <button onClick={() => updateQuantity(item.id, 1)} disabled={item.quantity >= (item.availableStock || 99)} className="w-6 h-6 flex items-center justify-center hover:bg-black/5 transition-colors disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"><span className="material-symbols-outlined text-[13px]">add</span></button>
+                                </div>
+                              );
+                            })()}
                             <div className="text-right min-w-[85px]">
                               <span className="text-xs font-bold text-[var(--theme-primary,#003B2B)] block">{(item.price * item.quantity).toLocaleString('vi-VN')}đ</span>
                               {hasProductDiscount && (() => {
