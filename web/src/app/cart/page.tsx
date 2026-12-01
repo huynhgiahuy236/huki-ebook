@@ -350,7 +350,7 @@ export default function CartPage() {
                   <div className="divide-y divide-[var(--theme-border,#e8e5df)]/40 p-2.5 sm:p-3.5">
                     {(store.items || []).map((item: any) => {
                       const bookPath = `/book/${item.slug || item.bookId || item.id}`;
-                      const itemOriginalPrice = item.originalPrice || item.price * 1.3;
+                      const itemOriginalPrice = Number(item.originalPrice || item.price);
                       const hasProductDiscount = itemOriginalPrice > item.price;
                       return (
                         <div key={item.id} className="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 group">

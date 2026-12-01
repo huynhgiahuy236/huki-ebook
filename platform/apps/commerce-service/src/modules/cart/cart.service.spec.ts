@@ -141,4 +141,81 @@ describe('CartService (Prisma)', () => {
     expect(res.storeGroups[0].items).toHaveLength(3);
     fetchSpy.mockRestore();
   });
+
+  it('drops legacy (cart_id, book_id) unique index and creates per-format unique index on init', async () => {
+    const execRaw = jest.fn().mockResolvedValue(0);
+    const localPrisma = { ...prisma, $executeRawUnsafe: execRaw };
+    const localService = new CartService(localPrisma as any, cache as any);
+
+    await localService.onModuleInit();
+
+    expect(execRaw).toHaveBeenCalledWith('DROP INDEX IF EXISTS "cart_items_cart_id_book_id_key";');
+    expect(execRaw).toHaveBeenCalledWith(
+      'CREATE UNIQUE INDEX IF NOT EXISTS "cart_items_cart_id_book_id_format_key" ON "cart_items"("cart_id", "book_id", "format");',
+    );
+  });
+
+  it('merges multiple formats (PHYSICAL, DIGITAL, BOTH) of the same book independently without transaction poisoning', async () => {
+    const localPrisma = {
+      cart: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'cart-1',
+          userId: 'user-1',
+          updatedAt: new Date('2026-12-01T10:00:00Z'),
+          items: [],
+        }),
+        create: jest.fn(),
+        update: jest.fn(),
+      },
+      book: {
+        findUnique: jest
+          .fn()
+          .mockResolvedValueOnce({
+            id: 'book-1',
+            status: 'PUBLISHED',
+            format: 'BOTH',
+            price: 79000,
+            physicalDetails: {
+              physicalEnabled: true,
+              stock: 10,
+              reserved: 0,
+              dimensions: JSON.stringify({ pricePaper: 79000, priceEbook: 55300 }),
+            },
+            digitalDetails: { digitalEnabled: true },
+          })
+          .mockResolvedValueOnce({
+            id: 'book-1',
+            status: 'PUBLISHED',
+            format: 'BOTH',
+            price: 79000,
+            physicalDetails: {
+              physicalEnabled: true,
+              stock: 10,
+              reserved: 0,
+              dimensions: JSON.stringify({ pricePaper: 79000, priceEbook: 55300 }),
+            },
+            digitalDetails: { digitalEnabled: true },
+          }),
+      },
+      cartItem: {
+        findFirst: jest.fn().mockResolvedValue(null),
+        create: jest
+          .fn()
+          .mockRejectedValueOnce(new Error('Simulated failure on item 1'))
+          .mockResolvedValueOnce({ id: 'ci-2' }),
+        update: jest.fn(),
+      },
+    };
+    const localService = new CartService(localPrisma as any, cache as any);
+    const fetchSpy = jest.spyOn(global, 'fetch' as any).mockResolvedValue({ ok: false } as any);
+
+    await localService.mergeGuestCart('user-1', [
+      { bookId: 'book-1', format: 'PHYSICAL' as any, quantity: 1 },
+      { bookId: 'book-1', format: 'DIGITAL' as any, quantity: 1 },
+    ]);
+
+    expect(localPrisma.cartItem.create).toHaveBeenCalledTimes(2);
+    expect(localPrisma.cart.update).toHaveBeenCalledTimes(1);
+    fetchSpy.mockRestore();
+  });
 });

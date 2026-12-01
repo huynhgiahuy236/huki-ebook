@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
   BookFormat,
@@ -12,13 +12,29 @@ import { throwConflict, throwNotFound, throwBadRequest } from '@huki/shared/erro
 import { ErrorCode } from '@huki/shared/errors';
 
 @Injectable()
-export class CartService {
+export class CartService implements OnModuleInit {
   private readonly logger = new Logger(CartService.name);
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly cache: CartCacheService,
   ) {}
+
+  async onModuleInit() {
+    if (typeof (this.prisma as any)?.$executeRawUnsafe !== 'function') {
+      return;
+    }
+    try {
+      await (this.prisma as any).$executeRawUnsafe(
+        'DROP INDEX IF EXISTS "cart_items_cart_id_book_id_key";',
+      );
+      await (this.prisma as any).$executeRawUnsafe(
+        'CREATE UNIQUE INDEX IF NOT EXISTS "cart_items_cart_id_book_id_format_key" ON "cart_items"("cart_id", "book_id", "format");',
+      );
+    } catch (err) {
+      this.logger.warn('Failed to ensure per-format unique index on cart_items', err);
+    }
+  }
 
   async getCartEntity(userId: string, create = true) {
     let cart = await this.prisma.cart.findUnique({
@@ -79,82 +95,85 @@ export class CartService {
       return this.getCart(userId);
     }
 
-    await this.prisma.$transaction(async (tx) => {
-      let cart = await tx.cart.findUnique({ where: { userId } });
-      if (!cart) {
-        cart = await tx.cart.create({ data: { userId } });
-      }
+    let cart = await this.prisma.cart.findUnique({ where: { userId } });
+    if (!cart) {
+      cart = await this.prisma.cart.create({ data: { userId } });
+    }
 
-      for (const guestItem of guestItems) {
-        try {
-          const book = await tx.book.findUnique({
-            where: { id: guestItem.bookId },
-            include: { physicalDetails: true, digitalDetails: true },
-          });
+    for (const guestItem of guestItems) {
+      try {
+        const book = await this.prisma.book.findUnique({
+          where: { id: guestItem.bookId },
+          include: { physicalDetails: true, digitalDetails: true },
+        });
 
-          if (!book || book.status !== BookStatus.PUBLISHED) {
-            continue;
-          }
+        if (!book || book.status !== BookStatus.PUBLISHED) {
+          continue;
+        }
 
-          // Calculate available stock
-          let maxAvailable = 99;
-          const isPhysicalNeeded =
-            guestItem.format === CartItemFormat.PHYSICAL ||
-            guestItem.format === CartItemFormat.BOTH;
-          const isDigitalNeeded =
+        // Calculate available stock
+        let maxAvailable = 99;
+        const isPhysicalNeeded =
+          guestItem.format === CartItemFormat.PHYSICAL ||
+          guestItem.format === CartItemFormat.BOTH;
+        const isDigitalNeeded =
+          guestItem.format === CartItemFormat.DIGITAL ||
+          guestItem.format === CartItemFormat.BOTH;
+        if (isPhysicalNeeded) {
+          if (!book.physicalDetails?.physicalEnabled) continue;
+          const available = (book.physicalDetails.stock ?? 0) - (book.physicalDetails.reserved ?? 0);
+          if (available <= 0) continue;
+          maxAvailable = available;
+        }
+        if (isDigitalNeeded) {
+          if (!book.digitalDetails?.digitalEnabled) continue;
+          if (!isPhysicalNeeded) maxAvailable = 1;
+        }
+
+        const existing = await this.prisma.cartItem.findFirst({
+          where: { cartId: cart.id, bookId: guestItem.bookId, format: guestItem.format },
+        });
+
+        const basePrice = this.resolveFormatBasePrice(book, guestItem.format);
+        const currentPrice = await this.resolveBookPrice(book.id, basePrice, guestItem.format);
+
+        if (existing) {
+          const isSingleUnitFormat =
             guestItem.format === CartItemFormat.DIGITAL ||
             guestItem.format === CartItemFormat.BOTH;
-          if (isPhysicalNeeded) {
-            if (!book.physicalDetails?.physicalEnabled) continue;
-            const available = (book.physicalDetails.stock ?? 0) - (book.physicalDetails.reserved ?? 0);
-            if (available <= 0) continue;
-            maxAvailable = available;
-          }
-          if (isDigitalNeeded) {
-            if (!book.digitalDetails?.digitalEnabled) continue;
-            if (!isPhysicalNeeded) maxAvailable = 1;
-          }
+          const targetQty = isSingleUnitFormat
+            ? 1
+            : Math.min(existing.quantity + guestItem.quantity, maxAvailable);
 
-          const existing = await tx.cartItem.findFirst({
-            where: { cartId: cart.id, bookId: guestItem.bookId, format: guestItem.format },
+          await this.prisma.cartItem.update({
+            where: { id: existing.id },
+            data: { format: guestItem.format, quantity: targetQty, unitPrice: currentPrice },
           });
-
-          const basePrice = this.resolveFormatBasePrice(book, guestItem.format);
-          const currentPrice = await this.resolveBookPrice(book.id, basePrice, guestItem.format);
-
-          if (existing) {
-            const isSingleUnitFormat =
-              guestItem.format === CartItemFormat.DIGITAL ||
-              guestItem.format === CartItemFormat.BOTH;
-            const targetQty = isSingleUnitFormat
-              ? 1
-              : Math.min(existing.quantity + guestItem.quantity, maxAvailable);
-
-            await tx.cartItem.update({
-              where: { id: existing.id },
-              data: { format: guestItem.format, quantity: targetQty, unitPrice: currentPrice },
-            });
-          } else {
-            const targetQty = Math.min(guestItem.quantity, maxAvailable);
-            await tx.cartItem.create({
-              data: {
-                cartId: cart.id,
-                bookId: book.id,
-                format: guestItem.format,
-                quantity: targetQty,
-                unitPrice: currentPrice,
-              },
-            });
-          }
-        } catch (err) {
-          this.logger.warn(`Failed to merge guest item ${guestItem.bookId}:`, err);
+        } else {
+          const isSingleUnitFormat =
+            guestItem.format === CartItemFormat.DIGITAL ||
+            guestItem.format === CartItemFormat.BOTH;
+          const targetQty = isSingleUnitFormat
+            ? 1
+            : Math.min(guestItem.quantity, maxAvailable);
+          await this.prisma.cartItem.create({
+            data: {
+              cartId: cart.id,
+              bookId: book.id,
+              format: guestItem.format,
+              quantity: targetQty,
+              unitPrice: currentPrice,
+            },
+          });
         }
+      } catch (err) {
+        this.logger.warn(`Failed to merge guest item ${guestItem.bookId} (${guestItem.format}):`, err);
       }
+    }
 
-      await tx.cart.update({
-        where: { id: cart.id },
-        data: { updatedAt: new Date() },
-      });
+    await this.prisma.cart.update({
+      where: { id: cart.id },
+      data: { updatedAt: new Date() },
     });
 
     await this.cache.invalidate(userId);

@@ -488,7 +488,7 @@ function SellerCreateProductContent({ initialFormat = 'BOTH' }: SellerCreateProd
         teaser: foundData.teaser,
         coverUrl: foundData.coverUrl || prev.coverUrl,
         physicalPrice: foundData.price || prev.physicalPrice || '120000',
-        originalPrice: String(Math.round((Number(foundData.price || 120000) * 1.25) / 1000) * 1000),
+        originalPrice: foundData.originalPrice ? String(foundData.originalPrice) : '',
         ebookPrice: String(Math.round((Number(foundData.price || 120000) * 0.45) / 1000) * 1000),
         comboPrice: String(Math.round((Number(foundData.price || 120000) * 1.1) / 1000) * 1000),
         stock: prev.stock || '50',

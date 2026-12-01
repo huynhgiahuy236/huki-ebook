@@ -2,6 +2,7 @@ import React, { createContext, useContext, useEffect, useState, useMemo, useRef,
 import { useToast } from './ToastContext';
 import { useAuth } from './AuthContext';
 import { cartApi, type CartItemFormat } from '../api/cartApi';
+import { tokenStorage } from '../api/tokenStorage';
 import { invalidateFlashSaleCache } from '../api/flashSaleApi';
 import { useFlashSaleRealtimeSync } from '../hooks/useFlashSaleRealtimeSync';
 import { realtimeSyncBus } from '../services/realtimeSyncBus';
@@ -114,11 +115,17 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const { user, isLoggedIn } = useAuth();
 
   const [cartItems, setCartItems] = useState<CartItem[]>([]);
+  const cartMutationSeqRef = useRef(0);
 
   useEffect(() => {
     try {
       if (typeof window !== 'undefined') {
-        const saved = window.localStorage.getItem(STORAGE_KEY_GUEST) || window.localStorage.getItem(STORAGE_KEY_LEGACY);
+        const hasTokens = Boolean(tokenStorage.getTokens()?.accessToken);
+        const cachedUser = hasTokens ? tokenStorage.getUserSession() : null;
+        const storageKey = cachedUser?.id ? `huki.cart.user_${cachedUser.id}` : null;
+        const saved = storageKey
+          ? window.localStorage.getItem(storageKey)
+          : window.localStorage.getItem(STORAGE_KEY_GUEST) || window.localStorage.getItem(STORAGE_KEY_LEGACY);
         if (saved) {
           setCartItems(JSON.parse(saved));
         }
@@ -127,6 +134,27 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
       // ignore
     }
   }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleStorage = (e: StorageEvent) => {
+      if (!e.key) return;
+      const expectedKey = isLoggedIn && user?.id ? `huki.cart.user_${user.id}` : STORAGE_KEY_GUEST;
+      if (e.key !== expectedKey && (!isLoggedIn && e.key !== STORAGE_KEY_LEGACY)) {
+        return;
+      }
+      try {
+        const parsed = e.newValue ? JSON.parse(e.newValue) : [];
+        if (Array.isArray(parsed)) {
+          setCartItems(parsed);
+        }
+      } catch {
+        // ignore malformed storage payload
+      }
+    };
+    window.addEventListener('storage', handleStorage);
+    return () => window.removeEventListener('storage', handleStorage);
+  }, [isLoggedIn, user?.id]);
 
   const [isLoading, setIsLoading] = useState(false);
   const prevLoggedInRef = useRef(isLoggedIn);
@@ -233,6 +261,7 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // Fetch cart from server for logged-in user (DB is Single Source of Truth)
   const fetchServerCart = useCallback(async () => {
     if (!isLoggedIn || !user?.id) return;
+    const requestSeq = cartMutationSeqRef.current;
     setIsLoading(true);
     try {
       const currentItems = cartItemsRef.current;
@@ -247,6 +276,9 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
 
       const res = await cartApi.getCart();
+      if (requestSeq !== cartMutationSeqRef.current) {
+        return;
+      }
       if (res.success && res.data?.items) {
         const mapped = res.data.items.map((serverItem: any) =>
           mapServerItemToLocal(serverItem, fallbackCheckedItems)
@@ -341,6 +373,7 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
               });
 
             if (payloadItems.length > 0) {
+              cartMutationSeqRef.current += 1;
               const res = await cartApi.mergeCart(payloadItems);
               if (res.success && res.data?.items) {
                 const mapped = res.data.items.map((serverItem: any) => mapServerItemToLocal(serverItem, guestItems));
@@ -364,10 +397,9 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
                 );
                 return;
               } else {
-                try {
-                  window.localStorage.removeItem(STORAGE_KEY_GUEST);
-                  window.localStorage.removeItem(STORAGE_KEY_LEGACY);
-                } catch {}
+                // Keep guest storage intact if merge failed transiently, and load server cart below
+                await fetchServerCart();
+                return;
               }
             } else {
               try {
@@ -517,7 +549,7 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
                 : 'Ebook DRM Bản quyền'),
           price: Number(itemOrBook.price),
           addedPrice: Number(itemOrBook.price),
-          originalPrice: Number(itemOrBook.originalPrice || itemOrBook.price * 1.3),
+          originalPrice: Number(itemOrBook.originalPrice || itemOrBook.price),
           quantity: itemOrBook.quantity || 1,
           checked: true,
           cover: itemOrBook.cover || itemOrBook.image || '/banners/hero-library.jpg',
@@ -581,7 +613,7 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
           formatTag: isEbook ? 'Ebook DRM Bản quyền' : (isCombo ? 'Sách Giấy + Ebook trọn đời' : 'Bìa mềm cao cấp'),
           price: Number(price || 79000),
           addedPrice: Number(price || 79000),
-          originalPrice: Number(isEbook ? (book.originalPriceEbook || 119000) : (book.originalPricePaper || 169000)),
+          originalPrice: Number(isEbook ? (book.originalPriceEbook || price || 79000) : (book.originalPricePaper || price || 79000)),
           quantity: 1,
           checked: true,
           cover: book.cover || book.coverUrl || '/banners/hero-library.jpg',
@@ -595,6 +627,7 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const isUUID = typeof bookId === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(bookId);
 
       if (isLoggedIn && isUUID) {
+        cartMutationSeqRef.current += 1;
         try {
           const res = await cartApi.addToCart({
             bookId,
@@ -617,6 +650,19 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
             );
             return;
           }
+
+          const apiErrMsg =
+            (res.error as any)?.message ||
+            (res as any)?.message ||
+            'Không thể thêm sản phẩm vào giỏ hàng.';
+          showToast(
+            {
+              title: 'Không thể thêm vào giỏ hàng',
+              message: Array.isArray(apiErrMsg) ? apiErrMsg.join(', ') : apiErrMsg,
+            },
+            'error'
+          );
+          return;
         } catch (err: any) {
           const rawMsg = err?.response?.data?.message || err?.message;
           const errMsg = Array.isArray(rawMsg)
@@ -687,10 +733,34 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const itemToRemove = cartItems.find((i) => i.id === id);
 
       if (isLoggedIn && id && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
+        cartMutationSeqRef.current += 1;
         try {
-          await cartApi.removeCartItem(id);
+          const res = await cartApi.removeCartItem(id);
+          if (res.success && res.data?.items) {
+            setCartItems((prev) => {
+              const nextState = res.data!.items.map((srvItem: any) => mapServerItemToLocal(srvItem, prev));
+              persistCart(nextState, user);
+              return nextState;
+            });
+            showToast(
+              {
+                title: 'Đã xóa ấn phẩm',
+                message: itemToRemove ? `Đã xóa "${itemToRemove.title}" khỏi giỏ hàng.` : 'Đã xóa ấn phẩm khỏi giỏ hàng.',
+              },
+              'info'
+            );
+            return;
+          }
+          if (!res.success) {
+            const errMsg = (res.error as any)?.message || 'Không thể xóa sản phẩm khỏi giỏ hàng.';
+            showToast({ title: 'Lỗi giỏ hàng', message: errMsg }, 'error');
+            await fetchServerCart();
+            return;
+          }
         } catch {
-          // Continue with optimistic UI removal
+          showToast({ title: 'Lỗi giỏ hàng', message: 'Không thể xóa sản phẩm khỏi giỏ hàng.' }, 'error');
+          await fetchServerCart();
+          return;
         }
       }
 
@@ -708,7 +778,7 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
         'info'
       );
     },
-    [cartItems, isLoggedIn, user, persistCart, showToast]
+    [cartItems, isLoggedIn, user, mapServerItemToLocal, persistCart, showToast, fetchServerCart]
   );
 
   // Clear all unavailable/out-of-stock items
@@ -770,10 +840,27 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (newQty === targetItem.quantity) return;
 
       if (isLoggedIn && id && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
+        cartMutationSeqRef.current += 1;
         try {
-          await cartApi.updateCartItem(id, newQty);
+          const res = await cartApi.updateCartItem(id, newQty);
+          if (res.success && res.data?.items) {
+            setCartItems((prev) => {
+              const nextState = res.data!.items.map((srvItem: any) => mapServerItemToLocal(srvItem, prev));
+              persistCart(nextState, user);
+              return nextState;
+            });
+            return;
+          }
+          if (!res.success) {
+            const errMsg = (res.error as any)?.message || 'Không thể cập nhật số lượng trong giỏ hàng.';
+            showToast({ title: 'Không thể cập nhật số lượng', message: errMsg }, 'warning');
+            await fetchServerCart();
+            return;
+          }
         } catch {
-          // Fallback to local
+          showToast({ title: 'Không thể cập nhật số lượng', message: 'Không thể cập nhật số lượng trong giỏ hàng.' }, 'error');
+          await fetchServerCart();
+          return;
         }
       }
 
@@ -788,7 +875,7 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return nextState;
       });
     },
-    [cartItems, isLoggedIn, user, persistCart]
+    [cartItems, isLoggedIn, user, mapServerItemToLocal, persistCart, showToast, fetchServerCart]
   );
 
   // Switch item format (Sách giấy / Ebook / Combo) in-place with server price sync
@@ -803,6 +890,7 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
         newFormat === 'DIGITAL' ? 'ebook' : 'physical';
 
       if (isLoggedIn && targetItem.bookId) {
+        cartMutationSeqRef.current += 1;
         try {
           if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
             await cartApi.removeCartItem(id);
@@ -949,6 +1037,7 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // Clear entire cart
   const clearCart = useCallback(async () => {
     if (isLoggedIn) {
+      cartMutationSeqRef.current += 1;
       try {
         await cartApi.clearCart();
       } catch {

@@ -1196,21 +1196,17 @@ export default function BookDetailPage() {
       Number(realBook?.pricePaper || (realBook as any)?.physicalPrice) ||
       (comboOriginalPrice > 0 ? Math.round(comboOriginalPrice * 0.75) : 0);
     const physicalSalePrice =
-      discountTargetFmt === 'PAPER'
+      hasActiveBookDiscount && discountTargetFmt === 'PAPER'
         ? calcSalePrice(physicalOriginalPrice)
-        : !hasActiveBookDiscount && !hasActiveFlashSale && !bookDiscount
-          ? calcSalePrice(physicalOriginalPrice)
-          : physicalOriginalPrice;
+        : physicalOriginalPrice;
 
     const ebookOriginalPrice =
       Number(realBook?.priceEbook || (realBook as any)?.ebookPrice) ||
       (comboOriginalPrice > 0 ? Math.round(comboOriginalPrice * 0.45) : 0);
     const ebookSalePrice =
-      discountTargetFmt === 'DIGITAL'
+      hasActiveBookDiscount && discountTargetFmt === 'DIGITAL'
         ? calcSalePrice(ebookOriginalPrice)
-        : !hasActiveBookDiscount && !hasActiveFlashSale && !bookDiscount
-          ? calcSalePrice(ebookOriginalPrice)
-          : ebookOriginalPrice;
+        : ebookOriginalPrice;
 
     return {
       physical: {
@@ -1346,7 +1342,7 @@ export default function BookDetailPage() {
     })
   );
 
-  const handleAddToCart = () => {
+  const handleAddToCart = async () => {
     if (isSuspended) {
       showToast('Tác phẩm này đang tạm ngưng lưu hành để kiểm tra tiêu chuẩn.', 'warning');
       return;
@@ -1379,7 +1375,7 @@ export default function BookDetailPage() {
       realBook?.business?.name ||
       'Nhà Sách HuKi Official';
 
-    addItem({
+    await addItem({
       id: `${book.id}-${selectedFormat}`,
       bookId: book.id,
       title: book.title,
@@ -1394,7 +1390,6 @@ export default function BookDetailPage() {
       cover: book.cover,
       quantity: isSingleUnitFormat ? 1 : quantity,
     });
-    showToast(`Đã thêm "${book.title} (${currentPrice.title})" vào giỏ hàng!`, 'success');
   };
 
   const handleBuyNow = () => {
