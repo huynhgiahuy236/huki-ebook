@@ -1313,7 +1313,25 @@ export function AdminBusinessesView() {
                 </span>
               </div>
               <p className="text-[11px] text-gray-500">
-                Mã hồ sơ: <span className="font-mono font-medium">{fullProfile.id}</span> • Ngày nộp: {fullProfile.createdAt ? new Date(fullProfile.createdAt).toLocaleDateString('vi-VN') : '14/09/2026'}
+                Mã hồ sơ: <span className="font-mono font-medium">{fullProfile.id}</span> • Ngày nộp:{' '}
+                {fullProfile.createdAt
+                  ? new Date(fullProfile.createdAt).toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' })
+                  : '—'}
+                {(() => {
+                  const approvedTime =
+                    selectedBiz.approvedAt ||
+                    selectedBiz.reviewedAt ||
+                    (selectedBiz.status === 'APPROVED' ? selectedBiz.updatedAt : null);
+                  if (!approvedTime) return null;
+                  return (
+                    <>
+                      {' '}• Ngày phê duyệt:{' '}
+                      <span className="font-semibold text-emerald-700">
+                        {new Date(approvedTime).toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' })}
+                      </span>
+                    </>
+                  );
+                })()}
               </p>
             </div>
           </div>
@@ -1383,39 +1401,10 @@ export function AdminBusinessesView() {
             <span className="material-symbols-outlined text-[16px]">verified</span>
             <span>Hồ Sơ Doanh Nghiệp</span>
           </button>
-
-          <button
-            type="button"
-            onClick={() => setDetailTab('stores')}
-            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
-              detailTab === 'stores'
-                ? 'bg-emerald-50 text-[#00875A] border border-emerald-200 shadow-2xs'
-                : 'text-gray-600 hover:bg-gray-100 hover:text-gray-900'
-            }`}
-          >
-            <span className="material-symbols-outlined text-[16px]">storefront</span>
-            <span>Gian Hàng Chính Hãng</span>
-            <span className="ml-1 px-1.5 py-0.2 rounded-full text-[10px] bg-emerald-100 text-emerald-800 font-bold">
-              {selectedBiz.stores?.length || 0}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setDetailTab('governance_audit')}
-            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
-              detailTab === 'governance_audit'
-                ? 'bg-emerald-50 text-[#00875A] border border-emerald-200 shadow-2xs'
-                : 'text-gray-600 hover:bg-gray-100 hover:text-gray-900'
-            }`}
-          >
-            <span className="material-symbols-outlined text-[16px]">history_edu</span>
-            <span>Lịch Sử Quản Trị</span>
-          </button>
         </div>
 
         {/* TAB 1: HỒ SƠ DOANH NGHIỆP */}
-        {detailTab === 'profile' && (
+        {true && (
           <>
         {/* 2. AUDIT SUMMARY BANNER (TỔNG KẾT THẨM ĐỊNH TỰ ĐỘNG) */}
         <div className="bg-gradient-to-r from-gray-900 to-slate-800 rounded-2xl p-6 text-white shadow-md flex flex-col md:flex-row md:items-center justify-between gap-6">
@@ -1721,66 +1710,6 @@ export function AdminBusinessesView() {
           </div>
         </div>
         </>
-        )}
-
-        {/* TAB 2: GIAN HÀNG LIÊN KẾT */}
-        {detailTab === 'stores' && (
-          <div className="bg-white rounded-2xl border border-gray-200 p-6 shadow-2xs space-y-4">
-            <div className="flex items-center justify-between border-b border-gray-100 pb-3">
-              <div className="flex items-center gap-2">
-                <span className="material-symbols-outlined text-emerald-600 text-xl">storefront</span>
-                <h3 className="font-extrabold text-gray-900 text-sm">Danh Sách Gian Hàng Trực Thuộc</h3>
-              </div>
-              <span className="text-xs font-bold text-gray-500">
-                Tổng cộng: {selectedBiz.stores?.length || 0} gian hàng
-              </span>
-            </div>
-
-            {(!selectedBiz.stores || selectedBiz.stores.length === 0) ? (
-              <div className="py-12 text-center text-gray-400">
-                <span className="material-symbols-outlined text-4xl text-gray-300 mb-2">store</span>
-                <p className="text-xs font-bold text-gray-600">Chưa có gian hàng nào liên kết</p>
-                <p className="text-[11px] text-gray-400">Doanh nghiệp này chưa tạo hoặc chưa được duyệt gian hàng nào.</p>
-              </div>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs border-collapse">
-                  <thead className="bg-[#003B2B] text-[10.5px] font-bold text-white uppercase tracking-wider border-b border-[#00281D]">
-                    <tr>
-                      <th className="py-2.5 px-3">Tên Gian Hàng</th>
-                      <th className="py-2.5 px-3">Mã Slug</th>
-                      <th className="py-2.5 px-3">Mô Tả</th>
-                      <th className="py-2.5 px-3 text-center">Trạng Thái</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-gray-100">
-                    {selectedBiz.stores.map((st: any) => (
-                      <tr key={st.id} className="hover:bg-gray-50">
-                        <td className="py-2.5 px-3 font-bold text-gray-900">{st.name}</td>
-                        <td className="py-2.5 px-3 font-mono text-gray-600">/{st.slug}</td>
-                        <td className="py-2.5 px-3 text-gray-500 max-w-xs truncate">{st.description || '—'}</td>
-                        <td className="py-2.5 px-3 text-center">
-                          <AdminStatusBadge variant={st.status === 'APPROVED' ? 'success' : 'warning'} label={st.status || 'Hoạt động'} />
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* TAB 3: LỊCH SỬ QUẢN TRỊ (AUDIT HISTORY TIMELINE) */}
-        {detailTab === 'governance_audit' && (
-          <AuditHistoryTimeline
-            title="Lịch Sử Quản Trị & Phê Duyệt Doanh Nghiệp"
-            description="Theo dõi toàn bộ nhật ký phê duyệt, từ chối, tạm ngưng hoặc mở khóa tài khoản doanh nghiệp từ Platform Admin."
-            items={bizAuditLogs}
-            loading={loadingAudit}
-            emptyTitle="Chưa có nhật ký thay đổi quản trị"
-            emptyMessage="Hồ sơ doanh nghiệp này chưa có thao tác thay đổi trạng thái nào được ghi nhận từ Platform Admin."
-          />
         )}
 
         {/* MODAL PHÓNG TO ẢNH TÀI LIỆU MINH CHỨNG */}
@@ -2203,7 +2132,23 @@ export function AdminBusinessesView() {
                     <div className="flex justify-between items-start gap-2">
                       <span className="text-gray-500 shrink-0">Ngày Đăng Ký:</span>
                       <span className="font-mono text-gray-700">
-                        {biz.createdAt ? new Date(biz.createdAt).toLocaleDateString('vi-VN') : '—'}
+                        {biz.createdAt
+                          ? new Date(biz.createdAt).toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' })
+                          : '—'}
+                      </span>
+                    </div>
+                    <div className="flex justify-between items-start gap-2">
+                      <span className="text-gray-500 shrink-0">Ngày Phê Duyệt:</span>
+                      <span className="font-mono font-semibold text-emerald-700">
+                        {(() => {
+                          const approvedTime =
+                            biz.approvedAt ||
+                            biz.reviewedAt ||
+                            (biz.status === 'APPROVED' ? biz.updatedAt : null);
+                          return approvedTime
+                            ? new Date(approvedTime).toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' })
+                            : 'Chờ phê duyệt';
+                        })()}
                       </span>
                     </div>
                     <div className="pt-1 border-t border-gray-100 flex flex-col">

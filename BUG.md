@@ -3130,6 +3130,17 @@ Nhằm ngăn ngừa xung đột lợi ích, tự trục lợi hoa hồng và cá
 
 ---
 
+### Bước 3 & Bước 4 — Giai đoạn 13 (`BUG-92`, `BUG-93`): Khắc phục Mã nguồn & Kiểm chứng (01/12/2026)
+
+- **`BUG-92` (Đã sửa — `/admin/businesses` gỡ bỏ 2 tab `Gian Hàng Chính Hãng` & `Lịch Sử Quản Trị`):**
+  - [`AdminBusinessesView.tsx:1401, 1712`](file:///e:/HuKi/web/src/ui/components/admin/AdminBusinessesView.tsx#L1401): Gỡ bỏ 2 tab `Gian Hàng Chính Hãng` và `Lịch Sử Quản Trị` trong trang chi tiết doanh nghiệp, giữ view thẩm định `Hồ Sơ Doanh Nghiệp` tập trung và sạch sẽ.
+- **`BUG-93` (Đã sửa — `/admin/businesses` hiển thị Ngày giờ phê duyệt):**
+  - [`AdminBusinessesView.tsx:1315-1333, 2192-2210`](file:///e:/HuKi/web/src/ui/components/admin/AdminBusinessesView.tsx#L1315-L1333): Hiển thị đầy đủ ngày giờ (`dd/MM/yyyy HH:mm`) cho `Ngày nộp` / `Ngày Đăng Ký` và bổ sung `Ngày Phê Duyệt` (`approvedAt` / `reviewedAt` / `updatedAt` khi `APPROVED`, hoặc `Chờ phê duyệt`) ở cả header chi tiết và khối mở rộng danh sách.
+- **Kiểm chứng (sau chỉnh sửa cuối):**
+  - `npm --prefix web run typecheck`: **PASS (0 errors)**.
+
+---
+
 ### Bước 3 & Bước 4 — Giai đoạn 10 (`BUG-80` bổ sung `/account/messages`, `BUG-83`, `BUG-84`, `BUG-85`): Khắc phục Mã nguồn & Kiểm chứng (01/12/2026)
 
 - **`BUG-80` (Bổ sung `/account/messages`):**
@@ -3212,6 +3223,17 @@ Nhằm ngăn ngừa xung đột lợi ích, tự trục lợi hoa hồng và cá
   - [`useRealtimeNotifications.ts:418-420`](file:///e:/HuKi/web/src/ui/hooks/useRealtimeNotifications.ts#L418-L420): Lắng nghe sự kiện WebSocket `business:follower_updated` và bridge sang `realtimeSyncBus.publish('BUSINESS_FOLLOWER_UPDATED', evt)` để `/seller/followers` tự động cập nhật tức thì cả Follow và Unfollow từ khác trình duyệt.
 - **Kiểm chứng (sau chỉnh sửa cuối):**
   - `npm --prefix platform run build:community`: **PASS (0 errors)**.
+  - `npm --prefix web run typecheck`: **PASS (0 errors)**.
+
+---
+
+### Bước 3 & Bước 4 — Giai đoạn 13 (`BUG-92`, `BUG-93`): Khắc phục Mã nguồn & Kiểm chứng (01/12/2026)
+
+- **`BUG-92` (Đã sửa — `/admin/businesses` gỡ bỏ 2 tab `Gian Hàng Chính Hãng` & `Lịch Sử Quản Trị`):**
+  - [`AdminBusinessesView.tsx:1401, 1712`](file:///e:/HuKi/web/src/ui/components/admin/AdminBusinessesView.tsx#L1401): Gỡ bỏ 2 tab `Gian Hàng Chính Hãng` và `Lịch Sử Quản Trị` trong trang chi tiết doanh nghiệp, giữ view thẩm định `Hồ Sơ Doanh Nghiệp` tập trung và sạch sẽ.
+- **`BUG-93` (Đã sửa — `/admin/businesses` hiển thị Ngày giờ phê duyệt):**
+  - [`AdminBusinessesView.tsx:1315-1333, 2192-2210`](file:///e:/HuKi/web/src/ui/components/admin/AdminBusinessesView.tsx#L1315-L1333): Hiển thị đầy đủ ngày giờ (`dd/MM/yyyy HH:mm`) cho `Ngày nộp` / `Ngày Đăng Ký` và bổ sung `Ngày Phê Duyệt` (`approvedAt` / `reviewedAt` / `updatedAt` khi `APPROVED`, hoặc `Chờ phê duyệt`) ở cả header chi tiết và khối mở rộng danh sách.
+- **Kiểm chứng (sau chỉnh sửa cuối):**
   - `npm --prefix web run typecheck`: **PASS (0 errors)**.
 
 ---
@@ -3282,6 +3304,17 @@ Nhằm ngăn ngừa xung đột lợi ích, tự trục lợi hoa hồng và cá
 
 ---
 
+### Bước 3 & Bước 4 — Giai đoạn 13 (`BUG-92`, `BUG-93`): Khắc phục Mã nguồn & Kiểm chứng (01/12/2026)
+
+- **`BUG-92` (Đã sửa — `/admin/businesses` gỡ bỏ 2 tab `Gian Hàng Chính Hãng` & `Lịch Sử Quản Trị`):**
+  - [`AdminBusinessesView.tsx:1401, 1712`](file:///e:/HuKi/web/src/ui/components/admin/AdminBusinessesView.tsx#L1401): Gỡ bỏ 2 tab `Gian Hàng Chính Hãng` và `Lịch Sử Quản Trị` trong trang chi tiết doanh nghiệp, giữ view thẩm định `Hồ Sơ Doanh Nghiệp` tập trung và sạch sẽ.
+- **`BUG-93` (Đã sửa — `/admin/businesses` hiển thị Ngày giờ phê duyệt):**
+  - [`AdminBusinessesView.tsx:1315-1333, 2192-2210`](file:///e:/HuKi/web/src/ui/components/admin/AdminBusinessesView.tsx#L1315-L1333): Hiển thị đầy đủ ngày giờ (`dd/MM/yyyy HH:mm`) cho `Ngày nộp` / `Ngày Đăng Ký` và bổ sung `Ngày Phê Duyệt` (`approvedAt` / `reviewedAt` / `updatedAt` khi `APPROVED`, hoặc `Chờ phê duyệt`) ở cả header chi tiết và khối mở rộng danh sách.
+- **Kiểm chứng (sau chỉnh sửa cuối):**
+  - `npm --prefix web run typecheck`: **PASS (0 errors)**.
+
+---
+
 ### Bước 3 & Bước 4 — Giai đoạn 10 (`BUG-80` bổ sung `/account/messages`, `BUG-83`, `BUG-84`, `BUG-85`): Khắc phục Mã nguồn & Kiểm chứng (01/12/2026)
 
 - **`BUG-80` (Bổ sung `/account/messages`):**
@@ -3364,6 +3397,17 @@ Nhằm ngăn ngừa xung đột lợi ích, tự trục lợi hoa hồng và cá
   - [`useRealtimeNotifications.ts:418-420`](file:///e:/HuKi/web/src/ui/hooks/useRealtimeNotifications.ts#L418-L420): Lắng nghe sự kiện WebSocket `business:follower_updated` và bridge sang `realtimeSyncBus.publish('BUSINESS_FOLLOWER_UPDATED', evt)` để `/seller/followers` tự động cập nhật tức thì cả Follow và Unfollow từ khác trình duyệt.
 - **Kiểm chứng (sau chỉnh sửa cuối):**
   - `npm --prefix platform run build:community`: **PASS (0 errors)**.
+  - `npm --prefix web run typecheck`: **PASS (0 errors)**.
+
+---
+
+### Bước 3 & Bước 4 — Giai đoạn 13 (`BUG-92`, `BUG-93`): Khắc phục Mã nguồn & Kiểm chứng (01/12/2026)
+
+- **`BUG-92` (Đã sửa — `/admin/businesses` gỡ bỏ 2 tab `Gian Hàng Chính Hãng` & `Lịch Sử Quản Trị`):**
+  - [`AdminBusinessesView.tsx:1401, 1712`](file:///e:/HuKi/web/src/ui/components/admin/AdminBusinessesView.tsx#L1401): Gỡ bỏ 2 tab `Gian Hàng Chính Hãng` và `Lịch Sử Quản Trị` trong trang chi tiết doanh nghiệp, giữ view thẩm định `Hồ Sơ Doanh Nghiệp` tập trung và sạch sẽ.
+- **`BUG-93` (Đã sửa — `/admin/businesses` hiển thị Ngày giờ phê duyệt):**
+  - [`AdminBusinessesView.tsx:1315-1333, 2192-2210`](file:///e:/HuKi/web/src/ui/components/admin/AdminBusinessesView.tsx#L1315-L1333): Hiển thị đầy đủ ngày giờ (`dd/MM/yyyy HH:mm`) cho `Ngày nộp` / `Ngày Đăng Ký` và bổ sung `Ngày Phê Duyệt` (`approvedAt` / `reviewedAt` / `updatedAt` khi `APPROVED`, hoặc `Chờ phê duyệt`) ở cả header chi tiết và khối mở rộng danh sách.
+- **Kiểm chứng (sau chỉnh sửa cuối):**
   - `npm --prefix web run typecheck`: **PASS (0 errors)**.
 
 ---
@@ -3498,6 +3542,17 @@ Nhằm ngăn ngừa xung đột lợi ích, tự trục lợi hoa hồng và cá
 
 ---
 
+### Bước 3 & Bước 4 — Giai đoạn 13 (`BUG-92`, `BUG-93`): Khắc phục Mã nguồn & Kiểm chứng (01/12/2026)
+
+- **`BUG-92` (Đã sửa — `/admin/businesses` gỡ bỏ 2 tab `Gian Hàng Chính Hãng` & `Lịch Sử Quản Trị`):**
+  - [`AdminBusinessesView.tsx:1401, 1712`](file:///e:/HuKi/web/src/ui/components/admin/AdminBusinessesView.tsx#L1401): Gỡ bỏ 2 tab `Gian Hàng Chính Hãng` và `Lịch Sử Quản Trị` trong trang chi tiết doanh nghiệp, giữ view thẩm định `Hồ Sơ Doanh Nghiệp` tập trung và sạch sẽ.
+- **`BUG-93` (Đã sửa — `/admin/businesses` hiển thị Ngày giờ phê duyệt):**
+  - [`AdminBusinessesView.tsx:1315-1333, 2192-2210`](file:///e:/HuKi/web/src/ui/components/admin/AdminBusinessesView.tsx#L1315-L1333): Hiển thị đầy đủ ngày giờ (`dd/MM/yyyy HH:mm`) cho `Ngày nộp` / `Ngày Đăng Ký` và bổ sung `Ngày Phê Duyệt` (`approvedAt` / `reviewedAt` / `updatedAt` khi `APPROVED`, hoặc `Chờ phê duyệt`) ở cả header chi tiết và khối mở rộng danh sách.
+- **Kiểm chứng (sau chỉnh sửa cuối):**
+  - `npm --prefix web run typecheck`: **PASS (0 errors)**.
+
+---
+
 ### Bước 3 & Bước 4 — Giai đoạn 10 (`BUG-80` bổ sung `/account/messages`, `BUG-83`, `BUG-84`, `BUG-85`): Khắc phục Mã nguồn & Kiểm chứng (01/12/2026)
 
 - **`BUG-80` (Bổ sung `/account/messages`):**
@@ -3584,6 +3639,17 @@ Nhằm ngăn ngừa xung đột lợi ích, tự trục lợi hoa hồng và cá
 
 ---
 
+### Bước 3 & Bước 4 — Giai đoạn 13 (`BUG-92`, `BUG-93`): Khắc phục Mã nguồn & Kiểm chứng (01/12/2026)
+
+- **`BUG-92` (Đã sửa — `/admin/businesses` gỡ bỏ 2 tab `Gian Hàng Chính Hãng` & `Lịch Sử Quản Trị`):**
+  - [`AdminBusinessesView.tsx:1401, 1712`](file:///e:/HuKi/web/src/ui/components/admin/AdminBusinessesView.tsx#L1401): Gỡ bỏ 2 tab `Gian Hàng Chính Hãng` và `Lịch Sử Quản Trị` trong trang chi tiết doanh nghiệp, giữ view thẩm định `Hồ Sơ Doanh Nghiệp` tập trung và sạch sẽ.
+- **`BUG-93` (Đã sửa — `/admin/businesses` hiển thị Ngày giờ phê duyệt):**
+  - [`AdminBusinessesView.tsx:1315-1333, 2192-2210`](file:///e:/HuKi/web/src/ui/components/admin/AdminBusinessesView.tsx#L1315-L1333): Hiển thị đầy đủ ngày giờ (`dd/MM/yyyy HH:mm`) cho `Ngày nộp` / `Ngày Đăng Ký` và bổ sung `Ngày Phê Duyệt` (`approvedAt` / `reviewedAt` / `updatedAt` khi `APPROVED`, hoặc `Chờ phê duyệt`) ở cả header chi tiết và khối mở rộng danh sách.
+- **Kiểm chứng (sau chỉnh sửa cuối):**
+  - `npm --prefix web run typecheck`: **PASS (0 errors)**.
+
+---
+
 ### Bước 3 & Bước 4 — Giai đoạn 10 (`BUG-80` bổ sung `/account/messages`, `BUG-83`, `BUG-84`, `BUG-85`): Khắc phục Mã nguồn & Kiểm chứng (01/12/2026)
 
 - **`BUG-80` (Bổ sung `/account/messages`):**
@@ -3666,6 +3732,17 @@ Nhằm ngăn ngừa xung đột lợi ích, tự trục lợi hoa hồng và cá
   - [`useRealtimeNotifications.ts:418-420`](file:///e:/HuKi/web/src/ui/hooks/useRealtimeNotifications.ts#L418-L420): Lắng nghe sự kiện WebSocket `business:follower_updated` và bridge sang `realtimeSyncBus.publish('BUSINESS_FOLLOWER_UPDATED', evt)` để `/seller/followers` tự động cập nhật tức thì cả Follow và Unfollow từ khác trình duyệt.
 - **Kiểm chứng (sau chỉnh sửa cuối):**
   - `npm --prefix platform run build:community`: **PASS (0 errors)**.
+  - `npm --prefix web run typecheck`: **PASS (0 errors)**.
+
+---
+
+### Bước 3 & Bước 4 — Giai đoạn 13 (`BUG-92`, `BUG-93`): Khắc phục Mã nguồn & Kiểm chứng (01/12/2026)
+
+- **`BUG-92` (Đã sửa — `/admin/businesses` gỡ bỏ 2 tab `Gian Hàng Chính Hãng` & `Lịch Sử Quản Trị`):**
+  - [`AdminBusinessesView.tsx:1401, 1712`](file:///e:/HuKi/web/src/ui/components/admin/AdminBusinessesView.tsx#L1401): Gỡ bỏ 2 tab `Gian Hàng Chính Hãng` và `Lịch Sử Quản Trị` trong trang chi tiết doanh nghiệp, giữ view thẩm định `Hồ Sơ Doanh Nghiệp` tập trung và sạch sẽ.
+- **`BUG-93` (Đã sửa — `/admin/businesses` hiển thị Ngày giờ phê duyệt):**
+  - [`AdminBusinessesView.tsx:1315-1333, 2192-2210`](file:///e:/HuKi/web/src/ui/components/admin/AdminBusinessesView.tsx#L1315-L1333): Hiển thị đầy đủ ngày giờ (`dd/MM/yyyy HH:mm`) cho `Ngày nộp` / `Ngày Đăng Ký` và bổ sung `Ngày Phê Duyệt` (`approvedAt` / `reviewedAt` / `updatedAt` khi `APPROVED`, hoặc `Chờ phê duyệt`) ở cả header chi tiết và khối mở rộng danh sách.
+- **Kiểm chứng (sau chỉnh sửa cuối):**
   - `npm --prefix web run typecheck`: **PASS (0 errors)**.
 
 ---
@@ -3832,6 +3909,17 @@ Nhằm ngăn ngừa xung đột lợi ích, tự trục lợi hoa hồng và cá
 
 ---
 
+### Bước 3 & Bước 4 — Giai đoạn 13 (`BUG-92`, `BUG-93`): Khắc phục Mã nguồn & Kiểm chứng (01/12/2026)
+
+- **`BUG-92` (Đã sửa — `/admin/businesses` gỡ bỏ 2 tab `Gian Hàng Chính Hãng` & `Lịch Sử Quản Trị`):**
+  - [`AdminBusinessesView.tsx:1401, 1712`](file:///e:/HuKi/web/src/ui/components/admin/AdminBusinessesView.tsx#L1401): Gỡ bỏ 2 tab `Gian Hàng Chính Hãng` và `Lịch Sử Quản Trị` trong trang chi tiết doanh nghiệp, giữ view thẩm định `Hồ Sơ Doanh Nghiệp` tập trung và sạch sẽ.
+- **`BUG-93` (Đã sửa — `/admin/businesses` hiển thị Ngày giờ phê duyệt):**
+  - [`AdminBusinessesView.tsx:1315-1333, 2192-2210`](file:///e:/HuKi/web/src/ui/components/admin/AdminBusinessesView.tsx#L1315-L1333): Hiển thị đầy đủ ngày giờ (`dd/MM/yyyy HH:mm`) cho `Ngày nộp` / `Ngày Đăng Ký` và bổ sung `Ngày Phê Duyệt` (`approvedAt` / `reviewedAt` / `updatedAt` khi `APPROVED`, hoặc `Chờ phê duyệt`) ở cả header chi tiết và khối mở rộng danh sách.
+- **Kiểm chứng (sau chỉnh sửa cuối):**
+  - `npm --prefix web run typecheck`: **PASS (0 errors)**.
+
+---
+
 ### Bước 3 & Bước 4 — Giai đoạn 10 (`BUG-80` bổ sung `/account/messages`, `BUG-83`, `BUG-84`, `BUG-85`): Khắc phục Mã nguồn & Kiểm chứng (01/12/2026)
 
 - **`BUG-80` (Bổ sung `/account/messages`):**
@@ -3914,6 +4002,17 @@ Nhằm ngăn ngừa xung đột lợi ích, tự trục lợi hoa hồng và cá
   - [`useRealtimeNotifications.ts:418-420`](file:///e:/HuKi/web/src/ui/hooks/useRealtimeNotifications.ts#L418-L420): Lắng nghe sự kiện WebSocket `business:follower_updated` và bridge sang `realtimeSyncBus.publish('BUSINESS_FOLLOWER_UPDATED', evt)` để `/seller/followers` tự động cập nhật tức thì cả Follow và Unfollow từ khác trình duyệt.
 - **Kiểm chứng (sau chỉnh sửa cuối):**
   - `npm --prefix platform run build:community`: **PASS (0 errors)**.
+  - `npm --prefix web run typecheck`: **PASS (0 errors)**.
+
+---
+
+### Bước 3 & Bước 4 — Giai đoạn 13 (`BUG-92`, `BUG-93`): Khắc phục Mã nguồn & Kiểm chứng (01/12/2026)
+
+- **`BUG-92` (Đã sửa — `/admin/businesses` gỡ bỏ 2 tab `Gian Hàng Chính Hãng` & `Lịch Sử Quản Trị`):**
+  - [`AdminBusinessesView.tsx:1401, 1712`](file:///e:/HuKi/web/src/ui/components/admin/AdminBusinessesView.tsx#L1401): Gỡ bỏ 2 tab `Gian Hàng Chính Hãng` và `Lịch Sử Quản Trị` trong trang chi tiết doanh nghiệp, giữ view thẩm định `Hồ Sơ Doanh Nghiệp` tập trung và sạch sẽ.
+- **`BUG-93` (Đã sửa — `/admin/businesses` hiển thị Ngày giờ phê duyệt):**
+  - [`AdminBusinessesView.tsx:1315-1333, 2192-2210`](file:///e:/HuKi/web/src/ui/components/admin/AdminBusinessesView.tsx#L1315-L1333): Hiển thị đầy đủ ngày giờ (`dd/MM/yyyy HH:mm`) cho `Ngày nộp` / `Ngày Đăng Ký` và bổ sung `Ngày Phê Duyệt` (`approvedAt` / `reviewedAt` / `updatedAt` khi `APPROVED`, hoặc `Chờ phê duyệt`) ở cả header chi tiết và khối mở rộng danh sách.
+- **Kiểm chứng (sau chỉnh sửa cuối):**
   - `npm --prefix web run typecheck`: **PASS (0 errors)**.
 
 ---
@@ -3984,6 +4083,17 @@ Nhằm ngăn ngừa xung đột lợi ích, tự trục lợi hoa hồng và cá
 
 ---
 
+### Bước 3 & Bước 4 — Giai đoạn 13 (`BUG-92`, `BUG-93`): Khắc phục Mã nguồn & Kiểm chứng (01/12/2026)
+
+- **`BUG-92` (Đã sửa — `/admin/businesses` gỡ bỏ 2 tab `Gian Hàng Chính Hãng` & `Lịch Sử Quản Trị`):**
+  - [`AdminBusinessesView.tsx:1401, 1712`](file:///e:/HuKi/web/src/ui/components/admin/AdminBusinessesView.tsx#L1401): Gỡ bỏ 2 tab `Gian Hàng Chính Hãng` và `Lịch Sử Quản Trị` trong trang chi tiết doanh nghiệp, giữ view thẩm định `Hồ Sơ Doanh Nghiệp` tập trung và sạch sẽ.
+- **`BUG-93` (Đã sửa — `/admin/businesses` hiển thị Ngày giờ phê duyệt):**
+  - [`AdminBusinessesView.tsx:1315-1333, 2192-2210`](file:///e:/HuKi/web/src/ui/components/admin/AdminBusinessesView.tsx#L1315-L1333): Hiển thị đầy đủ ngày giờ (`dd/MM/yyyy HH:mm`) cho `Ngày nộp` / `Ngày Đăng Ký` và bổ sung `Ngày Phê Duyệt` (`approvedAt` / `reviewedAt` / `updatedAt` khi `APPROVED`, hoặc `Chờ phê duyệt`) ở cả header chi tiết và khối mở rộng danh sách.
+- **Kiểm chứng (sau chỉnh sửa cuối):**
+  - `npm --prefix web run typecheck`: **PASS (0 errors)**.
+
+---
+
 ### Bước 3 & Bước 4 — Giai đoạn 10 (`BUG-80` bổ sung `/account/messages`, `BUG-83`, `BUG-84`, `BUG-85`): Khắc phục Mã nguồn & Kiểm chứng (01/12/2026)
 
 - **`BUG-80` (Bổ sung `/account/messages`):**
@@ -4066,4 +4176,15 @@ Nhằm ngăn ngừa xung đột lợi ích, tự trục lợi hoa hồng và cá
   - [`useRealtimeNotifications.ts:418-420`](file:///e:/HuKi/web/src/ui/hooks/useRealtimeNotifications.ts#L418-L420): Lắng nghe sự kiện WebSocket `business:follower_updated` và bridge sang `realtimeSyncBus.publish('BUSINESS_FOLLOWER_UPDATED', evt)` để `/seller/followers` tự động cập nhật tức thì cả Follow và Unfollow từ khác trình duyệt.
 - **Kiểm chứng (sau chỉnh sửa cuối):**
   - `npm --prefix platform run build:community`: **PASS (0 errors)**.
+  - `npm --prefix web run typecheck`: **PASS (0 errors)**.
+
+---
+
+### Bước 3 & Bước 4 — Giai đoạn 13 (`BUG-92`, `BUG-93`): Khắc phục Mã nguồn & Kiểm chứng (01/12/2026)
+
+- **`BUG-92` (Đã sửa — `/admin/businesses` gỡ bỏ 2 tab `Gian Hàng Chính Hãng` & `Lịch Sử Quản Trị`):**
+  - [`AdminBusinessesView.tsx:1401, 1712`](file:///e:/HuKi/web/src/ui/components/admin/AdminBusinessesView.tsx#L1401): Gỡ bỏ 2 tab `Gian Hàng Chính Hãng` và `Lịch Sử Quản Trị` trong trang chi tiết doanh nghiệp, giữ view thẩm định `Hồ Sơ Doanh Nghiệp` tập trung và sạch sẽ.
+- **`BUG-93` (Đã sửa — `/admin/businesses` hiển thị Ngày giờ phê duyệt):**
+  - [`AdminBusinessesView.tsx:1315-1333, 2192-2210`](file:///e:/HuKi/web/src/ui/components/admin/AdminBusinessesView.tsx#L1315-L1333): Hiển thị đầy đủ ngày giờ (`dd/MM/yyyy HH:mm`) cho `Ngày nộp` / `Ngày Đăng Ký` và bổ sung `Ngày Phê Duyệt` (`approvedAt` / `reviewedAt` / `updatedAt` khi `APPROVED`, hoặc `Chờ phê duyệt`) ở cả header chi tiết và khối mở rộng danh sách.
+- **Kiểm chứng (sau chỉnh sửa cuối):**
   - `npm --prefix web run typecheck`: **PASS (0 errors)**.
