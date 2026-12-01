@@ -159,12 +159,17 @@ export class NotificationEventConsumer implements OnApplicationBootstrap {
     };
 
     switch (event.eventType) {
-      case ORDER_EVENTS.CREATED:
-        buyer(
-          "ORDER_STATUS",
-          "Đặt hàng thành công",
-          `Đơn hàng ${code} đã được tạo.`,
-        );
+      case ORDER_EVENTS.CREATED: {
+        const isPendingOnline =
+          payload.paymentMethod === "ONLINE_PAYMENT" &&
+          payload.paymentStatus === "PENDING";
+        if (!isPendingOnline) {
+          buyer(
+            "ORDER_STATUS",
+            "Đặt hàng thành công",
+            `Đơn hàng ${code} đã được tạo.`,
+          );
+        }
         for (const seller of payload.sellerOrders ?? []) {
           if (seller.ownerUserId)
             targets.push({
@@ -177,6 +182,7 @@ export class NotificationEventConsumer implements OnApplicationBootstrap {
             });
         }
         break;
+      }
       case ORDER_EVENTS.PAID:
         buyer(
           "PAYMENT_SUCCESS",

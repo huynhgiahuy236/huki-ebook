@@ -4377,8 +4377,18 @@ export class OrdersService {
       : order.sellerOrders;
 
     for (const so of targetSellerOrders) {
-      const ebookItems = so.items.filter((it: any) => it.format === 'DIGITAL' || it.format === 'BOTH' || it.bookTitle?.toLowerCase().includes('ebook'));
-      const physicalItems = so.items.filter((it: any) => it.format !== 'DIGITAL' && !it.bookTitle?.toLowerCase().includes('ebook'));
+      const ebookItems = so.items.filter(
+        (it: any) =>
+          it.format === 'DIGITAL' ||
+          it.format === 'BOTH' ||
+          it.bookTitle?.toLowerCase().includes('ebook'),
+      );
+      const physicalItems = so.items.filter(
+        (it: any) =>
+          it.format === 'PHYSICAL' ||
+          it.format === 'BOTH' ||
+          (it.format !== 'DIGITAL' && !it.bookTitle?.toLowerCase().includes('ebook')),
+      );
       const hasPhysical = physicalItems.length > 0;
       const ebookSubtotal = ebookItems.reduce((sum: number, it: any) => sum + Number(it.subtotal), 0);
       const physicalSubtotal = physicalItems.reduce((sum: number, it: any) => sum + Number(it.subtotal), 0);

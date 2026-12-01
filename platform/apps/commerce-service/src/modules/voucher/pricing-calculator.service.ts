@@ -16,7 +16,7 @@ export interface PricingItem {
   storeId: string;
   ownerUserId: string;
   title: string;
-  format: 'PHYSICAL' | 'DIGITAL';
+  format: 'PHYSICAL' | 'DIGITAL' | 'BOTH';
   quantity: number;
   unitPrice: number;
   subtotal: number;
@@ -127,7 +127,9 @@ export class PricingCalculatorService {
     // Step 2: Calculate base subtotals per store
     for (const group of groups) {
       group.itemSubtotal = group.items.reduce((sum, item) => sum + item.subtotal, 0);
-      group.requiresShipping = group.items.some((item) => item.format === 'PHYSICAL');
+      group.requiresShipping = group.items.some(
+        (item) => item.format === 'PHYSICAL' || item.format === 'BOTH',
+      );
     }
 
     // Step 3: Calculate shipping fees

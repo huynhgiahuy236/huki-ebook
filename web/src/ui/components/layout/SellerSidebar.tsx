@@ -468,11 +468,11 @@ export default function SellerSidebar({ isCollapsed, toggleSidebar: _toggleSideb
 
   return (
     <aside 
-      className={`bg-white text-slate-800 border-r border-[#00875A]/20 flex flex-col justify-between shrink-0 h-[calc(100vh-54px)] sticky top-[54px] overflow-y-auto overflow-x-hidden transition-all duration-300 ease-in-out select-none shadow-2xs z-20 custom-scrollbar ${
+      className={`bg-white text-slate-800 border-r border-[#00875A]/20 flex flex-col justify-between shrink-0 h-[calc(100vh-54px)] sticky top-[54px] overflow-hidden transition-all duration-300 ease-in-out select-none shadow-2xs z-20 ${
         isMobile ? 'w-full h-full p-3.5 static shadow-none border-none' : isCollapsed ? 'w-[64px] p-2' : 'w-[255px] p-2.5'
       }`}
     >
-      <div className="space-y-3 pb-8">
+      <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar space-y-3 pb-4 pr-0.5">
         {/* Mobile Header with Close button */}
         {isMobile && (
           <div className="p-3.5 border-b border-slate-100 flex items-center justify-between bg-slate-50/80 -m-3 mb-3">

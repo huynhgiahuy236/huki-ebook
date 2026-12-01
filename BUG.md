@@ -3076,3 +3076,21 @@ Nhằm ngăn ngừa xung đột lợi ích, tự trục lợi hoa hồng và cá
   - [`FloatingChatWidget.tsx:67-85, 495-511`](file:///e:/HuKi/web/src/ui/components/chat/FloatingChatWidget.tsx#L67-L85): Gỡ bỏ URL Unsplash cứng; đọc `avatarUrl`/`logoUrl`/`avatar`/`logo` từ store và fallback sang badge chữ cái đầu tên Shop khi chưa có ảnh hoặc ảnh lỗi.
 - **Kiểm chứng (sau chỉnh sửa cuối):**
   - `npm --prefix web run typecheck`: **PASS (0 errors)**.
+
+---
+
+### Bước 3 & Bước 4 — Giai đoạn 7 (`BUG-75`, `BUG-76`, `BUG-77`): Khắc phục Mã nguồn & Kiểm chứng (01/12/2026)
+
+- **`BUG-75` (Đã sửa — Nút Đăng xuất ở Seller luôn hiển thị cố định):**
+  - [`SellerSidebar.tsx:470-476`](file:///e:/HuKi/web/src/ui/components/layout/SellerSidebar.tsx#L470-L476): Chuyển cuộn dọc vào riêng vùng danh sách menu (`flex-1 min-h-0 overflow-y-auto`), giữ thanh dưới cùng (`Xem Sàn` & `Đăng xuất`) luôn ghim cố định ở đáy sidebar không bị trôi khuất khi mở rộng nhiều nhóm menu.
+  - [`SellerHeader.tsx:23, 297-305`](file:///e:/HuKi/web/src/ui/components/layout/SellerHeader.tsx#L297-L305): Bổ sung thêm nút `Đăng xuất` trực tiếp trên thanh header để thao tác được cả trên mobile/tablet khi sidebar đóng.
+- **`BUG-76` (Đã sửa — Chặn thông báo "Đặt hàng thành công" sớm khi vừa vào trang QR thanh toán):**
+  - [`notification-event.consumer.ts:161-178`](file:///e:/HuKi/platform/apps/community-service/src/modules/notifications/notification-event.consumer.ts#L161-L178): Không phát thông báo `"Đặt hàng thành công"` cho người mua ở sự kiện `ORDER_EVENTS.CREATED` nếu đơn là `ONLINE_PAYMENT` đang `PENDING`, chỉ báo `"Thanh toán thành công"` khi `ORDER_EVENTS.PAID` được xác nhận.
+- **`BUG-77` (Đã sửa — Đơn Combo `BOTH` bắt buộc giao sách giấy & hiển thị rõ 2 phần):**
+  - [`pricing-calculator.service.ts:19, 128-133`](file:///e:/HuKi/platform/apps/commerce-service/src/modules/voucher/pricing-calculator.service.ts#L128-L133): Sửa điều kiện `requiresShipping` thành `item.format === 'PHYSICAL' || item.format === 'BOTH'` để đơn Combo luôn tính phí vận chuyển và đi qua quy trình giao hàng vật lý thay vì auto-complete như Ebook.
+  - [`checkout.service.ts:438`](file:///e:/HuKi/platform/apps/commerce-service/src/modules/orders/checkout.service.ts#L438) & [`orders.service.ts:4379-4391`](file:///e:/HuKi/platform/apps/commerce-service/src/modules/orders/orders.service.ts#L4379-L4391): Hỗ trợ đầy đủ `BOTH` trong `PricingItem` và phân loại `physicalItems`/`ebookItems` khi giải ngân/xác nhận nhận hàng.
+  - [`seller/orders/page.tsx:958-968, 1029-1048`](file:///e:/HuKi/web/src/app/seller/orders/page.tsx#L958-L968): Phân tách rõ đơn Combo (`isComboOrder`) để luôn hiển thị khối giao sách giấy kèm dòng xác nhận kích hoạt Ebook DRM.
+- **Kiểm chứng (sau chỉnh sửa cuối):**
+  - `npm --prefix platform run build:commerce` & `build:community`: **PASS (0 errors)**.
+  - `npx jest apps/commerce-service/src/modules/orders/checkout.service.spec.ts --runInBand`: **PASS (4/4 tests)**.
+  - `npm --prefix web run typecheck`: **PASS (0 errors)**.

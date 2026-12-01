@@ -956,11 +956,16 @@ function SellerOrdersContent() {
       'Địa chỉ tiêu chuẩn';
 
     const items = order.items || [];
-    const physicalItems = items.filter((it) => it.format !== 'DIGITAL' && it.format !== 'EBOOK');
-    const ebookItems = items.filter((it) => it.format === 'DIGITAL' || it.format === 'EBOOK');
+    const physicalItems = items.filter(
+      (it) => it.format === 'PHYSICAL' || it.format === 'BOTH' || (it.format !== 'DIGITAL' && it.format !== 'EBOOK'),
+    );
+    const ebookItems = items.filter(
+      (it) => it.format === 'DIGITAL' || it.format === 'EBOOK' || it.format === 'BOTH',
+    );
     const hasPhysical = physicalItems.length > 0 || (order.requiresShipping && ebookItems.length === 0);
+    const isComboOrder = hasPhysical && ebookItems.length > 0;
 
-    const isDigitalOrder = !hasPhysical || order.requiresShipping === false;
+    const isDigitalOrder = !hasPhysical;
 
     return (
       <div className="flex flex-col gap-4 text-xs">
@@ -1027,10 +1032,18 @@ function SellerOrdersContent() {
                   <span className="text-emerald-700 font-semibold">Tự động kích hoạt bản quyền DRM khi thanh toán</span>
                 </div>
               ) : (
-                <div>
-                  <span className="text-slate-400">Tổng đầu sách: </span>
-                  <span className="font-semibold text-slate-800">{items.length} tựa sách ({items.reduce((s, it) => s + (it.quantity || 1), 0)} cuốn)</span>
-                </div>
+                <>
+                  <div>
+                    <span className="text-slate-400">Tổng đầu sách: </span>
+                    <span className="font-semibold text-slate-800">{items.length} tựa sách ({items.reduce((s, it) => s + (it.quantity || 1), 0)} cuốn)</span>
+                  </div>
+                  {isComboOrder && (
+                    <div>
+                      <span className="text-slate-400">Phần Ebook Combo: </span>
+                      <span className="text-emerald-700 font-semibold">Kích hoạt DRM kèm giao sách giấy</span>
+                    </div>
+                  )}
+                </>
               )}
               <div>
                 <span className="text-slate-400">Tổng thanh toán: </span>
