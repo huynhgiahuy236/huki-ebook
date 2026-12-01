@@ -13,7 +13,7 @@ const BLOCKED_EXTERNAL_COVER_IDS = [
   'compressed.photo.goodreads.com/books/1608620242i/56379564.jpg',
 ];
 
-export function sanitizeImageUrl(url?: string | null): string | undefined {
+export function sanitizeImageUrl(url?: string | null, width = 800): string | undefined {
   if (!url || typeof url !== 'string') return undefined;
   const trimmed = url.trim();
   if (!trimmed || trimmed === 'null' || trimmed === 'undefined') return undefined;
@@ -22,7 +22,7 @@ export function sanitizeImageUrl(url?: string | null): string | undefined {
   if (BLOCKED_EXTERNAL_COVER_IDS.some((sig) => lower.includes(sig))) return undefined;
   // Auto-optimize Cloudinary images to WebP/AVIF & reasonable width to slash LCP & payload size
   if (trimmed.includes('res.cloudinary.com/') && trimmed.includes('/image/upload/') && !trimmed.includes('f_auto')) {
-    return trimmed.replace('/image/upload/', '/image/upload/f_auto,q_auto,w_800/');
+    return trimmed.replace('/image/upload/', `/image/upload/f_auto,q_auto,w_${width}/`);
   }
   return trimmed;
 }

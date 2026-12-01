@@ -34,6 +34,44 @@ export default function StoreFooter() {
                 Ví Escrow an toàn
               </Link>
             </div>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 pt-1 text-[11px] text-white/80">
+              <span className="font-semibold text-[var(--theme-header-top-accent,#94f5d6)]">Kết nối &amp; Đối tác:</span>
+              <a
+                href="https://www.facebook.com/huynh.gia.huy.33739/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="hover:text-white underline-offset-2 hover:underline transition-colors"
+              >
+                Facebook Huỳnh Gia Huy
+              </a>
+              <span aria-hidden="true">•</span>
+              <a
+                href="https://www.facebook.com/uckien.705719"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="hover:text-white underline-offset-2 hover:underline transition-colors"
+              >
+                Facebook Kiên
+              </a>
+              <span aria-hidden="true">•</span>
+              <a
+                href="https://payos.vn"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="hover:text-white underline-offset-2 hover:underline transition-colors"
+              >
+                Cổng thanh toán PayOS
+              </a>
+              <span aria-hidden="true">•</span>
+              <a
+                href="https://ppdvn.gov.vn"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="hover:text-white underline-offset-2 hover:underline transition-colors"
+              >
+                Cục Xuất Bản Việt Nam
+              </a>
+            </div>
           </div>
 
           {/* Links Column 1: Mua sắm */}

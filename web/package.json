@@ -25,6 +25,15 @@
     "vietnam-address-database": "^1.0.0",
     "zod": "^4.6.5"
   },
+  "browserslist": [
+    "last 2 Chrome versions",
+    "last 2 Edge versions",
+    "last 2 Firefox versions",
+    "last 2 Safari versions",
+    "> 1%",
+    "not dead",
+    "not op_mini all"
+  ],
   "devDependencies": {
     "@playwright/test": "^1.64.1",
     "@testing-library/dom": "^10.4.2",

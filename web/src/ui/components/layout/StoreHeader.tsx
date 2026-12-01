@@ -485,7 +485,7 @@ export default function StoreHeader({
           </button>
 
           <Link href="/" className="flex flex-col group select-none shrink-0 pl-1">
-            <HukiLogo variant="dark" className="h-5 sm:h-6 w-auto" priority />
+            <HukiLogo variant="dark" className="h-5 sm:h-6 w-auto" priority sizes="140px" fetchPriority="high" />
             <span className="text-[7px] sm:text-[8px] uppercase tracking-widest text-[#006953] font-bold mt-0.5">
               Sách Số &amp; Sách In
             </span>

@@ -230,14 +230,14 @@
 
 @layer base {
   body {
-    font-family: 'Be Vietnam Pro', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    font-family: var(--font-sans), 'Be Vietnam Pro', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     background-color: var(--theme-bg);
     color: var(--theme-text);
     transition: background-color 0.25s ease, color 0.2s ease;
   }
 
   h1, h2, h3, .font-editorial {
-    font-family: 'Newsreader', Georgia, serif;
+    font-family: var(--font-editorial), 'Newsreader', Georgia, serif;
     font-optical-sizing: auto;
   }
 }

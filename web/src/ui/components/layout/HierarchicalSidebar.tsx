@@ -359,7 +359,7 @@ export default function HierarchicalSidebar({
                             href={item.to}
                             prefetch={false}
                             target={item.targetBlank || item.id === 'web-reader' ? '_blank' : undefined}
-                            rel={item.targetBlank || item.id === 'web-reader' ? 'noopener noreferrer' : undefined}
+                            rel={item.targetBlank || item.id === 'web-reader' ? 'noopener noreferrer' : item.to.includes('?') ? 'nofollow' : undefined}
                             onClick={closeMobile}
                             className={`flex items-center justify-center w-10 h-10 rounded-xl transition-all duration-200 relative shrink-0 active:scale-95 ${isActive
                               ? 'bg-white text-[var(--theme-primary,#003b2b)] shadow-sm font-bold border border-white/40'
@@ -383,7 +383,7 @@ export default function HierarchicalSidebar({
                           href={item.to}
                           prefetch={false}
                           target={item.targetBlank || item.id === 'web-reader' ? '_blank' : undefined}
-                          rel={item.targetBlank || item.id === 'web-reader' ? 'noopener noreferrer' : undefined}
+                          rel={item.targetBlank || item.id === 'web-reader' ? 'noopener noreferrer' : item.to.includes('?') ? 'nofollow' : undefined}
                           onClick={closeMobile}
                           className={`flex items-center justify-between gap-2 px-3 h-10 rounded-xl text-[12.5px] transition-all duration-200 shrink-0 ${isActive
                             ? 'bg-white text-[var(--theme-primary,#003b2b)] font-bold shadow-sm border border-white/40'

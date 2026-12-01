@@ -1,3 +1,5 @@
+@import "./ui.css";
+
 /* Tỷ lệ thu phóng toàn cục chuẩn 85% cho màn hình máy tính (giữ chuẩn 100vh, không bị hở đáy đen) */
 html {
   font-size: 85%;
@@ -24,7 +26,7 @@ body {
   min-width: 320px;
   background-color: var(--theme-bg, #f2fbf9);
   color: var(--theme-text, #141d1c);
-  font-family: "Be Vietnam Pro", Arial, Helvetica, sans-serif;
+  font-family: var(--font-sans), "Be Vietnam Pro", Arial, Helvetica, sans-serif;
 }
 
 ::selection {
@@ -32,14 +34,13 @@ body {
   color: #ffffff;
 }
 
-/* Material Symbols Outlined Icon Font Definition */
+/* Material Symbols Outlined Icon Font Definition (Self-hosted static 453KB subset-friendly font) */
 @font-face {
   font-family: 'Material Symbols Outlined';
   font-style: normal;
-  font-weight: 100 700;
-  font-display: block;
-  src: url('https://fonts.gstatic.com/s/materialsymbolsoutlined/v377/kJEhBvYX7BgnkSrUwT8OhrdQw4oELdPIeeII9v6oFsI.woff2') format('woff2'),
-    url('/fonts/material-symbols-outlined.woff2') format('woff2');
+  font-weight: 400;
+  font-display: swap;
+  src: url('/fonts/material-symbols-outlined.woff2') format('woff2');
 }
 
 .material-symbols-outlined {

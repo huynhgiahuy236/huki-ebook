@@ -6,6 +6,8 @@ interface HukiLogoProps {
   /** Tailwind height utility, e.g. 'h-6', 'h-7', 'h-8' */
   className?: string;
   priority?: boolean;
+  sizes?: string;
+  fetchPriority?: 'high' | 'low' | 'auto';
 }
 
 /**
@@ -15,6 +17,8 @@ export function HukiLogo({
   variant = 'mint',
   className = 'h-7 w-auto',
   priority = false,
+  sizes = '(max-width: 640px) 160px, 240px',
+  fetchPriority,
 }: HukiLogoProps) {
   const src =
     variant === 'dark' ? '/images/huki-logo-dark.png' : '/images/huki-logo-mint.png';
@@ -26,6 +30,8 @@ export function HukiLogo({
       width={1090}
       height={210}
       priority={priority}
+      sizes={sizes}
+      fetchPriority={fetchPriority}
       className={`select-none object-contain ${className}`}
     />
   );

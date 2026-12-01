@@ -23,15 +23,17 @@ export interface BookCoverProps {
   title?: string;
   author?: string;
   className?: string;
+  widthHint?: number;
 }
 
 export default function BookCover({
   src,
   title = 'Sách HUKI',
   author = 'HUKI EBOOK',
-  className = ''
+  className = '',
+  widthHint = 800,
 }: BookCoverProps) {
-  const safeSrc = sanitizeImageUrl(src);
+  const safeSrc = sanitizeImageUrl(src, widthHint);
   const [hasError, setHasError] = useState(false);
   useEffect(() => {
     setHasError(false);

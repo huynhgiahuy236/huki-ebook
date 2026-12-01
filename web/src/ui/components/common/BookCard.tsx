@@ -394,6 +394,7 @@ export default function BookCard({
               src={book.cover || book.coverUrl}
               title={book.title}
               author={authorName}
+              widthHint={200}
               className="group-hover:scale-105 transition-transform duration-300"
             />
             {/* Nút Yêu Thích trên List Variant */}
@@ -515,6 +516,7 @@ export default function BookCard({
           src={book.cover || book.coverUrl}
           title={book.title}
           author={authorName}
+          widthHint={400}
           className="group-hover:scale-105 transition-transform duration-300 w-full h-full object-cover"
         />
 

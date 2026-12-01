@@ -2,13 +2,17 @@
 
 import React, { useState, createContext, useContext } from 'react';
 import Link from 'next/link';
+import dynamic from 'next/dynamic';
 import { usePathname } from 'next/navigation';
 import StoreHeader from './StoreHeader';
 import HierarchicalSidebar from './HierarchicalSidebar';
 import StoreFooter from './StoreFooter';
 import { useCart } from '@/ui/context/CartContext';
 import ScrollToTop from '@/ui/components/common/ScrollToTop';
-import FloatingAIChatbox from '@/ui/components/ai/FloatingAIChatbox';
+
+const FloatingAIChatbox = dynamic(() => import('@/ui/components/ai/FloatingAIChatbox'), {
+  ssr: false,
+});
 
 
 export interface LayoutContextType {
@@ -88,10 +92,10 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
         </div>
 
         {/* Mobile Bottom Navigation Bar */}
-        <nav className="fixed bottom-0 left-0 right-0 z-40 bg-[var(--theme-surface,#ffffff)] border-t border-[var(--theme-border,#e8e5df)] flex items-center justify-around h-12 px-2 lg:hidden shadow-md">
+        <nav className="fixed bottom-0 left-0 right-0 z-40 bg-[var(--theme-surface,#ffffff)] border-t border-[var(--theme-border,#e8e5df)] flex items-center justify-around h-14 px-2 lg:hidden shadow-md">
           <Link
             href="/"
-            className={`flex flex-col items-center gap-0.5 text-[9.5px] font-bold ${
+            className={`min-w-[52px] min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold ${
               pathname === '/' ? 'text-[#003b2b]' : 'text-[#6b7280]'
             }`}
           >
@@ -100,7 +104,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
           </Link>
           <Link
             href="/books"
-            className={`flex flex-col items-center gap-0.5 text-[9.5px] font-bold ${
+            className={`min-w-[52px] min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold ${
               pathname.startsWith('/books') ? 'text-[#003b2b]' : 'text-[#6b7280]'
             }`}
           >
@@ -109,7 +113,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
           </Link>
           <Link
             href="/library"
-            className={`flex flex-col items-center gap-0.5 text-[9.5px] font-bold ${
+            className={`min-w-[52px] min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold ${
               pathname.startsWith('/library') ? 'text-[#003b2b]' : 'text-[#6b7280]'
             }`}
           >
@@ -118,13 +122,13 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
           </Link>
           <Link
             href="/cart"
-            className={`flex flex-col items-center gap-0.5 text-[9.5px] font-bold relative ${
+            className={`min-w-[52px] min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold relative ${
               pathname.startsWith('/cart') ? 'text-[#003b2b]' : 'text-[#6b7280]'
             }`}
           >
             <span className="material-symbols-outlined text-[18px]">shopping_cart</span>
             {totalItemsCount > 0 && (
-              <span className="absolute -top-1 right-1 bg-[#003b2b] text-white text-[7.5px] font-bold w-3 h-3 rounded-full flex items-center justify-center">
+              <span className="absolute top-0.5 right-2 bg-[#003b2b] text-white text-[8px] font-bold min-w-[14px] h-3.5 px-0.5 rounded-full flex items-center justify-center">
                 {totalItemsCount}
               </span>
             )}
@@ -132,7 +136,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
           </Link>
           <Link
             href="/profile"
-            className={`flex flex-col items-center gap-0.5 text-[9.5px] font-bold ${
+            className={`min-w-[52px] min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold ${
               pathname.startsWith('/profile') ? 'text-[#003b2b]' : 'text-[#6b7280]'
             }`}
           >

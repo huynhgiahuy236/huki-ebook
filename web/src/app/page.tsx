@@ -16,6 +16,7 @@ import { tokenStorage } from "@/ui/api/tokenStorage";
 import { reviewApi } from "@/ui/api/reviewApi";
 import BookCard from "@/ui/components/common/BookCard";
 import UserAvatar from "@/ui/components/common/UserAvatar";
+import { HukiLogo } from "@/components/brand/HukiLogo";
 import { selectFeaturedReviews } from "@/ui/utils/featuredReviews";
 import { personalizationService } from "@/ui/services/personalizationService";
 import { recordBannerClick } from "@/ui/components/admin/AdminMarketingView";
@@ -1209,7 +1210,7 @@ export default function HomePage() {
         <div className="grid grid-cols-12 gap-3.5 items-stretch">
 
           {/* 1.1 CỘT TRÁI: MENU DANH MỤC DỌC (Hiện trên Desktop lg+) */}
-          <div className="hidden lg:flex lg:col-span-3 flex-col bg-white rounded-2xl border border-[#E8E5DF] p-3 shadow-2xs justify-between">
+          <div className="hidden lg:flex lg:col-span-3 flex-col bg-white rounded-2xl border border-[#E8E5DF] p-3 shadow-2xs justify-between min-h-[320px]">
             <div className="space-y-0.5">
               <div className="px-3 py-2 text-[11px] font-bold text-gray-500 uppercase tracking-wider border-b border-gray-100 mb-1">
                 Danh Mục Sách
@@ -1218,7 +1219,7 @@ export default function HomePage() {
                 isLoadingBooks ? (
                   <div className="space-y-1.5 py-1 px-1">
                     {[...Array(6)].map((_, i) => (
-                      <div key={i} className="h-7 bg-gray-100/80 rounded-lg animate-pulse" />
+                      <div key={i} className="h-8 bg-gray-100/80 rounded-xl animate-pulse" />
                     ))}
                   </div>
                 ) : (
@@ -1233,6 +1234,7 @@ export default function HomePage() {
                     <Link
                       key={idx}
                       href={cat.to}
+                      rel={cat.to.includes('?') ? 'nofollow' : undefined}
                       className="flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold text-gray-700 hover:text-[#003B2B] hover:bg-[#003B2B]/5 transition-all group"
                     >
                       <span className="line-clamp-1">{cat.name}</span>
@@ -1243,10 +1245,11 @@ export default function HomePage() {
                   ))
                 )
               ) : (
-                categoriesMenu.map((cat, idx) => (
+                categoriesMenu.slice(0, 6).map((cat, idx) => (
                   <Link
                     key={idx}
                     href={cat.to}
+                    rel={cat.to.includes('?') ? 'nofollow' : undefined}
                     className="flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold text-gray-700 hover:text-[#003B2B] hover:bg-[#003B2B]/5 transition-all group"
                   >
                     <span className="line-clamp-1">{cat.name}</span>
@@ -1263,7 +1266,7 @@ export default function HomePage() {
                 href="/books"
                 className="flex items-center justify-center py-2 px-3 rounded-xl bg-gray-50 hover:bg-[#003B2B]/10 text-[#003B2B] text-xs font-bold transition-all text-center"
               >
-                <span>Xem Tất Cả Sách →</span>
+                <span>Khám Phá Kho Sách →</span>
               </Link>
             </div>
           </div>
@@ -1299,10 +1302,12 @@ export default function HomePage() {
                   />
                 ) : (
                   <div className="w-full h-full bg-[#003B2B] flex items-center justify-center p-6">
-                    <img
-                      src="/images/huki-logo-mint.png"
-                      alt="HUKI EBOOK"
-                      className="h-14 sm:h-20 w-auto object-contain opacity-95"
+                    <HukiLogo
+                      variant="mint"
+                      priority={idx === 0}
+                      fetchPriority={idx === 0 ? "high" : "low"}
+                      sizes="(max-width: 640px) 260px, 420px"
+                      className="h-14 sm:h-20 w-auto opacity-95"
                     />
                   </div>
                 )}
@@ -1362,6 +1367,7 @@ export default function HomePage() {
           <div className="col-span-12 lg:col-span-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-2.5">
             <Link
               href={subTopBanner?.link || "/books?sort=bestseller"}
+              rel={(subTopBanner?.link || "/books?sort=bestseller").includes('?') ? 'nofollow' : undefined}
               aria-label={subTopBanner?.title || "Banner sách bán chạy"}
               title={subTopBanner?.title || "Tuyển tập bán chạy"}
               onClick={() => {
@@ -1371,17 +1377,17 @@ export default function HomePage() {
             >
               {subTopBanner?.bgImage ? (
                 <img
-                  src={sanitizeImageUrl(subTopBanner.bgImage) || ''}
+                  src={sanitizeImageUrl(subTopBanner.bgImage, 600) || ''}
                   alt={subTopBanner?.title || "Tuyển Tập Được Đọc Nhiều Nhất"}
                   referrerPolicy="no-referrer"
                   className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.02]"
                 />
               ) : (
                 <div className="w-full h-full bg-[#003B2B] flex items-center justify-center p-4">
-                  <img
-                    src="/images/huki-logo-mint.png"
-                    alt="HUKI EBOOK"
-                    className="h-10 sm:h-12 w-auto object-contain opacity-95"
+                  <HukiLogo
+                    variant="mint"
+                    sizes="200px"
+                    className="h-10 sm:h-12 w-auto opacity-95"
                   />
                 </div>
               )}
@@ -1389,6 +1395,7 @@ export default function HomePage() {
 
             <Link
               href={subBottomBanner?.link || "/books?format=ebook"}
+              rel={(subBottomBanner?.link || "/books?format=ebook").includes('?') ? 'nofollow' : undefined}
               aria-label={subBottomBanner?.title || "Banner Ebook bản quyền"}
               title={subBottomBanner?.title || "Ebook DRM Bản Quyền"}
               onClick={() => {
@@ -1398,17 +1405,17 @@ export default function HomePage() {
             >
               {subBottomBanner?.bgImage ? (
                 <img
-                  src={sanitizeImageUrl(subBottomBanner.bgImage) || ''}
+                  src={sanitizeImageUrl(subBottomBanner.bgImage, 600) || ''}
                   alt={subBottomBanner?.title || "Sách Điện Tử DRM Bản Quyền"}
                   referrerPolicy="no-referrer"
                   className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.02]"
                 />
               ) : (
                 <div className="w-full h-full bg-[#003B2B] flex items-center justify-center p-4">
-                  <img
-                    src="/images/huki-logo-mint.png"
-                    alt="HUKI EBOOK"
-                    className="h-10 sm:h-12 w-auto object-contain opacity-95"
+                  <HukiLogo
+                    variant="mint"
+                    sizes="200px"
+                    className="h-10 sm:h-12 w-auto opacity-95"
                   />
                 </div>
               )}
@@ -1602,7 +1609,7 @@ export default function HomePage() {
               href="/flash-sale"
               className="group text-[#003B2B] font-bold text-xs flex items-center gap-0.5"
             >
-              <span className="group-hover:underline">Xem Tất Cả</span>
+              <span className="group-hover:underline">Xem toàn bộ Flash Sale</span>
               <span className="material-symbols-outlined text-sm">
                 chevron_right
               </span>
@@ -1658,14 +1665,19 @@ export default function HomePage() {
             </div>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 sm:gap-2.5">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 sm:gap-2.5 min-h-[300px]">
             {isLoadingBooks && realBooks.length === 0
               ? Array.from({ length: 6 }).map((_, idx) => (
-                <div key={idx} className="bg-white rounded-xl p-2.5 border border-gray-100 flex flex-col gap-2 animate-pulse">
-                  <div className="bg-gray-200 rounded-lg aspect-[3/4] w-full" />
-                  <div className="h-3.5 bg-gray-200 rounded w-4/5 mt-1" />
-                  <div className="h-3 bg-gray-100 rounded w-1/2" />
-                  <div className="h-4 bg-emerald-100 rounded w-2/3 mt-2" />
+                <div key={idx} className="bg-white rounded-lg border border-slate-200/80 flex flex-col justify-between overflow-hidden animate-pulse">
+                  <div className="bg-slate-200/80 aspect-square w-full" />
+                  <div className="p-3 sm:p-3.5 flex flex-col gap-2">
+                    <div className="min-h-[34px] space-y-1.5">
+                      <div className="h-3.5 bg-slate-200 rounded w-11/12" />
+                      <div className="h-3.5 bg-slate-200 rounded w-2/3" />
+                    </div>
+                    <div className="h-3 bg-slate-100 rounded w-1/2 mt-1" />
+                    <div className="h-9 bg-emerald-100/80 rounded-xl w-full mt-2.5" />
+                  </div>
                 </div>
               ))
               : filteredBestsellers.slice(0, 6).map((book) => (
@@ -1692,7 +1704,7 @@ export default function HomePage() {
               href="/books"
               className="group text-[#003B2B] font-bold text-xs flex items-center gap-0.5"
             >
-              <span className="group-hover:underline">Xem Tất Cả Sách</span>
+              <span className="group-hover:underline">Xem tất cả NXB &amp; ấn phẩm</span>
               <span className="material-symbols-outlined text-sm">
                 chevron_right
               </span>
@@ -1704,6 +1716,7 @@ export default function HomePage() {
               <Link
                 key={store.id}
                 href={`/books?publisher=${encodeURIComponent(store.slug || store.name || '')}`}
+                rel="nofollow"
                 className="bg-white rounded-xl p-2.5 border border-gray-200/80 hover:border-[#003B2B]/40 transition-all flex flex-col items-center text-center shadow-2xs group"
               >
                 <div className="w-10 h-10 rounded-xl flex items-center justify-center font-bold text-xs shadow-xs mb-1.5 group-hover:scale-105 transition-transform overflow-hidden bg-white border border-gray-100 text-[#003B2B]">
@@ -1760,9 +1773,10 @@ export default function HomePage() {
 
             <Link
               href={currentCategoryTabInfo.url}
+              rel={currentCategoryTabInfo.url.includes('?') ? 'nofollow' : undefined}
               className="group text-[#003B2B] font-bold text-xs flex items-center gap-0.5 self-end sm:self-auto"
             >
-              <span className="group-hover:underline">Xem Tất Cả</span>
+              <span className="group-hover:underline">Xem thêm {currentCategoryTabInfo.label}</span>
               <span className="material-symbols-outlined text-sm">
                 chevron_right
               </span>
@@ -1937,17 +1951,22 @@ export default function HomePage() {
                   >
                     <Link
                       href={`/books?search=${encodeURIComponent(author.name)}`}
+                      rel="nofollow"
+                      aria-label={`Xem sách của ${author.name}`}
                       className="w-14 h-14 rounded-full overflow-hidden border-2 border-emerald-100 mb-2 p-0.5 group-hover:border-[#003B2B] transition-colors"
                     >
                       <img
                         src={author.avatar}
                         alt={author.name}
+                        width={56}
+                        height={56}
                         className="w-full h-full object-cover rounded-full group-hover:scale-105 transition-transform"
                       />
                     </Link>
 
                     <Link
                       href={`/books?search=${encodeURIComponent(author.name)}`}
+                      rel="nofollow"
                       className="font-bold text-[12.5px] text-gray-900 group-hover:text-[#003B2B] transition-colors line-clamp-1"
                     >
                       {author.name}
