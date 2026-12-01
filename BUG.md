@@ -2955,3 +2955,11 @@ Nhằm ngăn ngừa xung đột lợi ích, tự trục lợi hoa hồng và cá
 - **Kiểm chứng (sau chỉnh sửa cuối):**
   - `npm --prefix platform run build:gateway` & `build:commerce`: **PASS (0 errors)**.
   - `npm --prefix web run typecheck`: **PASS (0 errors)**.
+
+#### `BUG-75`: Nút Đăng xuất ở Kênh Người Bán (`/seller`) lúc có lúc mất (bị khuất khi cuộn Sidebar hoặc thiếu ở `SellerHeader` trên trang onboarding)
+- **Who (Role):** `BUSINESS` / `BUSINESS_STAFF` (Seller).
+- **Where (Route / Screen):** [`SellerSidebar.tsx:690-700`](file:///e:/HuKi/web/src/ui/components/layout/SellerSidebar.tsx#L690-L700), [`SellerHeader.tsx`](file:///e:/HuKi/web/src/ui/components/layout/SellerHeader.tsx), các trang `/seller/stores/setup`, `/seller/pending`.
+- **Phân tích 4 Tầng & Môi trường:**
+  - Đây là **lỗi code Frontend thuần**, xảy ra ở **cả Local, UAT và Production** (không phải lỗi riêng Production).
+  - Nút Đăng xuất hiện chỉ đặt ở đáy `SellerSidebar` (khi mở nhiều nhóm menu làm sidebar dài hơn viewport, nút bị đẩy khuất xuống dưới phải cuộn mới thấy) và không có trên `SellerHeader` (nên các trang như `/seller/stores/setup` hoặc khi thu gọn/cuộn dễ tưởng bị mất nút).
+- **Trạng thái:** `[ĐÃ GHI NHẬN & PHÂN TÍCH — CHỜ XỬ LÝ THEO LỘ TRÌNH]`
