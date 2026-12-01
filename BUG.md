@@ -2542,3 +2542,187 @@ Nhằm ngăn ngừa xung đột lợi ích, tự trục lợi hoa hồng và cá
 - **Gate 3 (Backend TypeScript Builds):** `build:shared`, `build:identity`, `build:business`, `build:commerce`, `build:community`, `build:promotion` **PASS 100% (0 errors)**.
 - **Gate 4 (Frontend Quality & Production Build):** `web run typecheck` (**0 errors**), `web run lint` (**0 errors**), `web run build` (Next.js 16.3.3 Turbopack — **144/144 routes PASS**).
 - **Trạng thái:** Sẵn sàng sang **Bước 7 (Push CI/CD & Kiểm chứng UAT)**.
+
+
+---
+
+## ĐỢT XỬ LÝ LỖI 01/12/2026 (Nhánh `fix/bug-local-dec`)
+
+### Bước 1: Thu Thập & Chuẩn Hóa Hồ Sơ Lỗi (5W1H)
+
+#### `BUG-56`: Lệch trường và mất dữ liệu khi Tạo / Cập nhật sách của Seller (`create-ebook` vs `[id]/edit` vs `books.service.ts`)
+- **Who (Role):** `BUSINESS` (Seller).
+- **Where (Route / Screen):**
+  - `/seller/product/create-ebook` ([`SellerCreateProductView.tsx`](file:///e:/HuKi/web/src/ui/components/seller/SellerCreateProductView.tsx))
+  - `/seller/product/[id]/edit` ([`SellerEditProductView.tsx`](file:///e:/HuKi/web/src/ui/components/seller/SellerEditProductView.tsx))
+  - `/seller/stores/setup` ([`setup/page.tsx`](file:///e:/HuKi/web/src/app/seller/stores/setup/page.tsx))
+  - Backend: [`books.service.ts`](file:///e:/HuKi/platform/apps/commerce-service/src/modules/books/books.service.ts)
+- **What (Expected vs Actual):**
+  - **Expected:** Toàn bộ các trường Seller nhập khi Tạo sách (`pageCount`, `originalPrice`, `priceEbook`, `length/width/height`, `categoryId`, `authorId`...) phải được lưu đầy đủ vào DB qua `POST /books`, hiển thị lại chính xác khi mở trang Cập nhật (`GET /books/:id`), và cập nhật đồng bộ qua `PATCH /books/:id`.
+  - **Actual:**
+    1. Với sách `DIGITAL`, `booksService.create` không tạo `physicalBookDetails`, làm mất `pageCount`, `originalPrice`, `priceEbook` ngay từ lúc tạo.
+    2. Với sách `PHYSICAL`/`BOTH`, `booksService.create` chưa ghép `length x width x height` vào `dimensions` (chỉ `update` mới ghép).
+    3. Một số ô trên UI (`teaser`, `tags`, `sku`, `edition`, `publishDate`, `allowOnlineRead`, `allowDownload`, `drmEnabled`) không có cột lưu tương ứng trong DB nên mở trang Cập nhật bị trống hoặc tự chế dữ liệu giả.
+    4. Trang `/seller/stores/setup` hiển thị nhầm thông báo `"Máy chủ Doanh Nghiệp tạm thời không phản hồi (502/500)"` khi `GET /businesses/me` trả về `404 BUSINESS_NOT_FOUND`.
+- **Evidence (Bằng chứng):** Đối chiếu trực tiếp [`books.service.ts`](file:///e:/HuKi/platform/apps/commerce-service/src/modules/books/books.service.ts#L420-L453), [`SellerCreateProductView.tsx`](file:///e:/HuKi/web/src/ui/components/seller/SellerCreateProductView.tsx#L825-L865), [`SellerEditProductView.tsx`](file:///e:/HuKi/web/src/ui/components/seller/SellerEditProductView.tsx#L317-L512) và kiểm thử thực tế trên `https://hukiebook.duckdns.org`.
+- **Trạng thái:** `[CHỜ BỔ SUNG THÊM BUG TRONG ĐỢT — BƯỚC 1]`
+
+#### `BUG-57`: Thống kê GMV và số đơn hàng tính cả đơn chưa thanh toán / chưa hoàn thành (bắt sự kiện tạo đơn thay vì mốc thanh toán/hoàn tất)
+- **Who (Role):** `PLATFORM_ADMIN` / `BUSINESS` (Seller).
+- **Where (Route / Screen):**
+  - Biểu đồ `"Diễn Biến Tổng GMV Hoàn Tất"` / `"Diễn Biến Số Lượng Đơn Hàng"` ([`GMVChart.tsx`](file:///e:/HuKi/web/src/ui/components/analytics/GMVChart.tsx#L160)) tại trang Báo cáo & Phân tích (`/admin/reports`, `/seller/analytics`, v.v.).
+  - Phạm vi rà soát mở rộng: Toàn bộ các API & Event Consumer thống kê đơn hàng, GMV, dòng tiền (`analytics-service`, `commerce-service`, `web/` Admin & Seller).
+- **What (Expected vs Actual):**
+  - **Expected:** Số liệu thống kê đơn hàng hoàn tất, GMV và dòng tiền chỉ được ghi nhận tại các mốc nghiệp vụ đã xác thực (đơn đã thanh toán thành công / đã giao hoàn tất / hết hạn đổi trả, và loại trừ hoặc hoàn trừ khi đơn bị hủy/hoàn tiền), tuyệt đối không ghi nhận doanh thu/đơn hoàn tất chỉ dựa vào sự kiện tạo đơn mới (`order.created`).
+  - **Actual:** Đơn hàng chưa thanh toán đã bị thống kê vào biểu đồ GMV / số đơn hàng hoàn tất.
+- **Evidence (Bằng chứng):** Ảnh chụp biểu đồ `"Diễn Biến Tổng GMV Hoàn Tất"` do người dùng cung cấp (`01/12/2026`).
+- **Trạng thái:** `[CHỜ BỔ SUNG THÊM BUG TRONG ĐỢT — BƯỚC 1]`
+
+#### `BUG-58`: Chi tiết duyệt doanh nghiệp (Admin) hiển thị dữ liệu mock/tự điền, thiếu trường và không lấy chuẩn dữ liệu người dùng nhập từ DB
+- **Who (Role):** `PLATFORM_ADMIN` (duyệt hồ sơ từ `BUSINESS` / `USER` đăng ký tại `/seller/register`).
+- **Where (Route / Screen):**
+  - `/admin/businesses` / `/admin/business-requests` ([`AdminBusinessesView.tsx`](file:///e:/HuKi/web/src/ui/components/admin/AdminBusinessesView.tsx))
+  - Trang đăng ký doanh nghiệp: `/seller/register` và `business-service`.
+- **What (Expected vs Actual):**
+  - **Expected:** Khi Admin bấm xem chi tiết hồ sơ duyệt doanh nghiệp, modal/chi tiết phải chờ tải và hiển thị đầy đủ, chính xác 100% các trường thông tin do người dùng đã nhập từ cơ sở dữ liệu (`business-service`), không dùng dữ liệu mock hay tự điền đè lên thông tin thật.
+  - **Actual:** Chi tiết duyệt doanh nghiệp bị hiển thị dữ liệu mock, thiếu một số trường người dùng đã nhập, hoặc render/tự điền trước khi dữ liệu chi tiết từ API trả về kịp.
+- **Evidence (Bằng chứng):** Phản ánh trực tiếp từ người dùng khi kiểm tra màn hình chi tiết duyệt doanh nghiệp phía Admin (`01/12/2026`).
+- **Trạng thái:** `[CHỜ BỔ SUNG THÊM BUG TRONG ĐỢT — BƯỚC 1]`
+
+#### `BUG-59`: Duyệt doanh nghiệp xong hệ thống đẩy thẳng sang `/seller` khi chưa thiết lập ngân hàng & kiểm tra lại luồng OTP
+- **Who (Role):** `BUSINESS` (Seller sau khi được `PLATFORM_ADMIN` duyệt).
+- **Where (Route / Screen):**
+  - `/seller/pending`, `/seller/stores/setup`, `/seller/dashboard` (và `SellerLayout` / `AuthContext`).
+  - Các luồng liên quan OTP khi thiết lập ngân hàng / mã PIN ví (`wallet-security` / `business-service`).
+- **What (Expected vs Actual):**
+  - **Expected:** Sau khi doanh nghiệp được duyệt (`APPROVED`), nếu chưa hoàn tất thiết lập ngân hàng / gian hàng / mã PIN bảo mật thì phải giữ/điều hướng sang `/seller/stores/setup` (hoặc `/seller/wallet`) để hoàn tất trước khi vào `/seller/dashboard`; đồng thời kiểm tra luồng gửi/xác thực OTP hoạt động ổn định.
+  - **Actual:** Duyệt xong hệ thống đẩy thẳng qua `/seller` dù chưa thiết lập thông tin ngân hàng.
+- **Evidence (Bằng chứng):** Phản ánh trực tiếp từ người dùng khi kiểm thử luồng sau duyệt doanh nghiệp (`01/12/2026`).
+- **Trạng thái:** `[CHỜ BỔ SUNG THÊM BUG TRONG ĐỢT — BƯỚC 1]`
+
+#### `BUG-60`: Tạo nhân viên Seller con (Staff) bị ghim cứng / điền sẵn mật khẩu ở Frontend khi đăng nhập lần đầu
+- **Who (Role):** `BUSINESS` (chủ gian hàng tạo nhân viên) & `BUSINESS_STAFF` (Seller con đăng nhập lần đầu).
+- **Where (Route / Screen):**
+  - `/seller/staff` ([`SellerStaffView.tsx`](file:///e:/HuKi/web/src/ui/components/seller/SellerStaffView.tsx)) và trang đăng nhập / đổi mật khẩu lần đầu của Seller con.
+- **What (Expected vs Actual):**
+  - **Expected:** Không ghim cứng hoặc tự động điền sẵn mật khẩu mặc định vào ô nhập liệu trên Frontend khi tạo hoặc khi Seller con đăng nhập lần đầu.
+  - **Actual:** Frontend đang ghim cứng / điền sẵn password cho Seller con.
+- **Evidence (Bằng chứng):** Phản ánh trực tiếp từ người dùng khi kiểm thử tạo & đăng nhập Seller con (`01/12/2026`).
+- **Trạng thái:** `[CHỜ BỔ SUNG THÊM BUG TRONG ĐỢT — BƯỚC 1]`
+
+#### `BUG-61`: Hệ thống Thông báo Admin (`/admin/notifications`): hiển thị thông báo ghim/không ghim cho tài khoản mới, thống kê lượt đọc chưa chuẩn (`đã đọc / tổng`) và thiếu chọn/bắt buộc đích đến tránh 404
+- **Who (Role):** `PLATFORM_ADMIN` (tạo & thống kê thông báo) và `USER` / `BUSINESS` / `DELIVERY_STAFF` (người nhận).
+- **Where (Route / Screen):**
+  - `/admin/notifications` ([`AdminNotificationsView.tsx`](file:///e:/HuKi/web/src/ui/components/admin/AdminNotificationsView.tsx))
+  - Chuông thông báo / trang thông báo phía người dùng & `community-service` (`notifications` / `broadcast_notifications`).
+- **What (Expected vs Actual):**
+  - **Expected:**
+    1. Tài khoản mới tạo hoặc người dùng thuộc nhóm mục tiêu vẫn nhận/xem được thông báo hợp lệ (không bị phụ thuộc cứng vào trạng thái ghim mới thấy).
+    2. Thống kê lượt đọc hiển thị rõ theo tỷ lệ `số người đọc duy nhất / tổng số người thuộc đối tượng` (ví dụ: `X / 10 shop`), mỗi người đọc 1 hay nhiều lần chỉ tính 1 lượt (`unique`).
+    3. Popup tạo thông báo cho phép chọn đường dẫn nhanh (tương tự Banner) hoặc mở popup chi tiết chứa đầy đủ nội dung thông báo; **bắt buộc** mọi thông báo đều phải có đích đến / popup xem chi tiết hợp lệ, không cho tạo nếu thiếu để tránh bấm vào bị 404.
+  - **Actual:** Chỉ thông báo ghim mới thấy khi tạo tài khoản mới; lượt đọc chưa thống kê rõ theo tỷ lệ `đã đọc / tổng`; popup tạo thông báo chưa có bộ chọn đường dẫn tiện lợi / chưa bắt buộc đích đến nên dễ phát sinh 404.
+- **Evidence (Bằng chứng):** Phản ánh trực tiếp từ người dùng khi kiểm tra `/admin/notifications` trên Production (`01/12/2026`).
+- **Trạng thái:** `[CHỜ BỔ SUNG THÊM BUG TRONG ĐỢT — BƯỚC 1]`
+
+#### `BUG-62`: Trang quản lý tài khoản Admin (`/admin/users`) chưa đồng bộ/hiển thị ngay các trường thông tin người dùng đã nhập (ví dụ: Số điện thoại)
+- **Who (Role):** `PLATFORM_ADMIN` (quản lý danh sách/chi tiết tài khoản) & `USER` (người dùng cập nhật hồ sơ).
+- **Where (Route / Screen):**
+  - `/admin/users` ([`AdminUsersView.tsx`](file:///e:/HuKi/web/src/ui/components/admin/AdminUsersView.tsx))
+  - `identity-service` (User profile / Admin users API).
+- **What (Expected vs Actual):**
+  - **Expected:** Khi người dùng cập nhật hoặc có sẵn thông tin trong hồ sơ (như số điện thoại, họ tên, địa chỉ...), màn hình `/admin/users` phải lắng nghe/đồng bộ và hiển thị đúng đầy đủ ngay trên các ô/cột tương ứng.
+  - **Actual:** Một số trường người dùng đã nhập (như SĐT) chưa được điền/hiển thị đầy đủ hoặc chưa đồng bộ kịp ở `/admin/users`.
+- **Evidence (Bằng chứng):** Phản ánh trực tiếp từ người dùng khi kiểm tra `/admin/users` trên Production (`01/12/2026`).
+- **Trạng thái:** `[CHỜ BỔ SUNG THÊM BUG TRONG ĐỢT — BƯỚC 1]`
+
+#### `BUG-63`: Không thể bật Bảo trì Khẩn cấp (Blackout) tại `/admin/maintenance` — lỗi "Cấu hình chưa được lưu vào máy chủ"
+- **Who (Role):** `PLATFORM_ADMIN`.
+- **Where (Route / Screen):**
+  - `/admin/maintenance` ([`AdminMaintenanceView.tsx`](file:///e:/HuKi/web/src/ui/components/admin/AdminMaintenanceView.tsx) & [`maintenanceService.ts`](file:///e:/HuKi/web/src/ui/services/maintenanceService.ts))
+  - `identity-service` (`maintenance.controller.ts`, `maintenance.service.ts`).
+- **What (Expected vs Actual):**
+  - **Expected:** Khi Admin bấm `"Kích Hoạt Blackout Ngay"`, cấu hình bảo trì khẩn cấp phải được lưu thành công xuống máy chủ (`identity-service` / Redis / DB) và kích hoạt trạng thái bảo trì.
+  - **Actual:** Hệ thống báo toast lỗi `"Không thể cập nhật hệ thống — Không thể bật bảo trì. Cấu hình chưa được lưu vào máy chủ."`.
+- **Evidence (Bằng chứng):** Ảnh chụp màn hình modal `"XÁC NHẬN BẬT BẢO TRÌ KHẨN CẤP (BLACKOUT)"` kèm toast lỗi trên Production (`01/12/2026`).
+- **Trạng thái:** `[CHỜ BỔ SUNG THÊM BUG TRONG ĐỢT — BƯỚC 1]`
+
+#### `BUG-58`: Chi tiết duyệt doanh nghiệp (Admin) hiển thị dữ liệu mock/tự điền, thiếu trường và không lấy chuẩn dữ liệu người dùng nhập từ DB
+- **Who (Role):** `PLATFORM_ADMIN` (duyệt hồ sơ từ `BUSINESS` / `USER` đăng ký tại `/seller/register`).
+- **Where (Route / Screen):**
+  - `/admin/businesses` / `/admin/business-requests` ([`AdminBusinessesView.tsx`](file:///e:/HuKi/web/src/ui/components/admin/AdminBusinessesView.tsx))
+  - Trang đăng ký doanh nghiệp: `/seller/register` và `business-service`.
+- **What (Expected vs Actual):**
+  - **Expected:** Khi Admin bấm xem chi tiết hồ sơ duyệt doanh nghiệp, modal/chi tiết phải chờ tải và hiển thị đầy đủ, chính xác 100% các trường thông tin do người dùng đã nhập từ cơ sở dữ liệu (`business-service`), không dùng dữ liệu mock hay tự điền đè lên thông tin thật.
+  - **Actual:** Chi tiết duyệt doanh nghiệp bị hiển thị dữ liệu mock, thiếu một số trường người dùng đã nhập, hoặc render/tự điền trước khi dữ liệu chi tiết từ API trả về kịp.
+- **Evidence (Bằng chứng):** Phản ánh trực tiếp từ người dùng khi kiểm tra màn hình chi tiết duyệt doanh nghiệp phía Admin (`01/12/2026`).
+- **Trạng thái:** `[CHỜ BỔ SUNG THÊM BUG TRONG ĐỢT — BƯỚC 1]`
+
+#### `BUG-59`: Duyệt doanh nghiệp xong hệ thống đẩy thẳng sang `/seller` khi chưa thiết lập ngân hàng & kiểm tra lại luồng OTP
+- **Who (Role):** `BUSINESS` (Seller sau khi được `PLATFORM_ADMIN` duyệt).
+- **Where (Route / Screen):**
+  - `/seller/pending`, `/seller/stores/setup`, `/seller/dashboard` (và `SellerLayout` / `AuthContext`).
+  - Các luồng liên quan OTP khi thiết lập ngân hàng / mã PIN ví (`wallet-security` / `business-service`).
+- **What (Expected vs Actual):**
+  - **Expected:** Sau khi doanh nghiệp được duyệt (`APPROVED`), nếu chưa hoàn tất thiết lập ngân hàng / gian hàng / mã PIN bảo mật thì phải giữ/điều hướng sang `/seller/stores/setup` (hoặc `/seller/wallet`) để hoàn tất trước khi vào `/seller/dashboard`; đồng thời kiểm tra luồng gửi/xác thực OTP hoạt động ổn định.
+  - **Actual:** Duyệt xong hệ thống đẩy thẳng qua `/seller` dù chưa thiết lập thông tin ngân hàng.
+- **Evidence (Bằng chứng):** Phản ánh trực tiếp từ người dùng khi kiểm thử luồng sau duyệt doanh nghiệp (`01/12/2026`).
+- **Trạng thái:** `[CHỜ BỔ SUNG THÊM BUG TRONG ĐỢT — BƯỚC 1]`
+
+#### `BUG-60`: Tạo nhân viên Seller con (Staff) bị ghim cứng / điền sẵn mật khẩu ở Frontend khi đăng nhập lần đầu
+- **Who (Role):** `BUSINESS` (chủ gian hàng tạo nhân viên) & `BUSINESS_STAFF` (Seller con đăng nhập lần đầu).
+- **Where (Route / Screen):**
+  - `/seller/staff` ([`SellerStaffView.tsx`](file:///e:/HuKi/web/src/ui/components/seller/SellerStaffView.tsx)) và trang đăng nhập / đổi mật khẩu lần đầu của Seller con.
+- **What (Expected vs Actual):**
+  - **Expected:** Không ghim cứng hoặc tự động điền sẵn mật khẩu mặc định vào ô nhập liệu trên Frontend khi tạo hoặc khi Seller con đăng nhập lần đầu.
+  - **Actual:** Frontend đang ghim cứng / điền sẵn password cho Seller con.
+- **Evidence (Bằng chứng):** Phản ánh trực tiếp từ người dùng khi kiểm thử tạo & đăng nhập Seller con (`01/12/2026`).
+- **Trạng thái:** `[CHỜ BỔ SUNG THÊM BUG TRONG ĐỢT — BƯỚC 1]`
+
+#### `BUG-61`: Hệ thống Thông báo Admin (`/admin/notifications`): hiển thị thông báo ghim/không ghim cho tài khoản mới, thống kê lượt đọc chưa chuẩn (`đã đọc / tổng`) và thiếu chọn/bắt buộc đích đến tránh 404
+- **Who (Role):** `PLATFORM_ADMIN` (tạo & thống kê thông báo) và `USER` / `BUSINESS` / `DELIVERY_STAFF` (người nhận).
+- **Where (Route / Screen):**
+  - `/admin/notifications` ([`AdminNotificationsView.tsx`](file:///e:/HuKi/web/src/ui/components/admin/AdminNotificationsView.tsx))
+  - Chuông thông báo / trang thông báo phía người dùng & `community-service` (`notifications` / `broadcast_notifications`).
+- **What (Expected vs Actual):**
+  - **Expected:**
+    1. Tài khoản mới tạo hoặc người dùng thuộc nhóm mục tiêu vẫn nhận/xem được thông báo hợp lệ (không bị phụ thuộc cứng vào trạng thái ghim mới thấy).
+    2. Thống kê lượt đọc hiển thị rõ theo tỷ lệ `số người đọc duy nhất / tổng số người thuộc đối tượng` (ví dụ: `X / 10 shop`), mỗi người đọc 1 hay nhiều lần chỉ tính 1 lượt (`unique`).
+    3. Popup tạo thông báo cho phép chọn đường dẫn nhanh (tương tự Banner) hoặc mở popup chi tiết chứa đầy đủ nội dung thông báo; **bắt buộc** mọi thông báo đều phải có đích đến / popup xem chi tiết hợp lệ, không cho tạo nếu thiếu để tránh bấm vào bị 404.
+  - **Actual:** Chỉ thông báo ghim mới thấy khi tạo tài khoản mới; lượt đọc chưa thống kê rõ theo tỷ lệ `đã đọc / tổng`; popup tạo thông báo chưa có bộ chọn đường dẫn tiện lợi / chưa bắt buộc đích đến nên dễ phát sinh 404.
+- **Evidence (Bằng chứng):** Phản ánh trực tiếp từ người dùng khi kiểm tra `/admin/notifications` trên Production (`01/12/2026`).
+- **Trạng thái:** `[CHỜ BỔ SUNG THÊM BUG TRONG ĐỢT — BƯỚC 1]`
+
+#### `BUG-62`: Trang quản lý tài khoản Admin (`/admin/users`) chưa đồng bộ/hiển thị ngay các trường thông tin người dùng đã nhập (ví dụ: Số điện thoại)
+- **Who (Role):** `PLATFORM_ADMIN` (quản lý danh sách/chi tiết tài khoản) & `USER` (người dùng cập nhật hồ sơ).
+- **Where (Route / Screen):**
+  - `/admin/users` ([`AdminUsersView.tsx`](file:///e:/HuKi/web/src/ui/components/admin/AdminUsersView.tsx))
+  - `identity-service` (User profile / Admin users API).
+- **What (Expected vs Actual):**
+  - **Expected:** Khi người dùng cập nhật hoặc có sẵn thông tin trong hồ sơ (như số điện thoại, họ tên, địa chỉ...), màn hình `/admin/users` phải lắng nghe/đồng bộ và hiển thị đúng đầy đủ ngay trên các ô/cột tương ứng.
+  - **Actual:** Một số trường người dùng đã nhập (như SĐT) chưa được điền/hiển thị đầy đủ hoặc chưa đồng bộ kịp ở `/admin/users`.
+- **Evidence (Bằng chứng):** Phản ánh trực tiếp từ người dùng khi kiểm tra `/admin/users` trên Production (`01/12/2026`).
+- **Trạng thái:** `[CHỜ BỔ SUNG THÊM BUG TRONG ĐỢT — BƯỚC 1]`
+
+#### `BUG-63`: Không thể bật Bảo trì Khẩn cấp (Blackout) tại `/admin/maintenance` — lỗi "Cấu hình chưa được lưu vào máy chủ"
+- **Who (Role):** `PLATFORM_ADMIN`.
+- **Where (Route / Screen):**
+  - `/admin/maintenance` ([`AdminMaintenanceView.tsx`](file:///e:/HuKi/web/src/ui/components/admin/AdminMaintenanceView.tsx) & [`maintenanceService.ts`](file:///e:/HuKi/web/src/ui/services/maintenanceService.ts))
+  - `identity-service` (`maintenance.controller.ts`, `maintenance.service.ts`).
+- **What (Expected vs Actual):**
+  - **Expected:** Khi Admin bấm `"Kích Hoạt Blackout Ngay"`, cấu hình bảo trì khẩn cấp phải được lưu thành công xuống máy chủ (`identity-service` / Redis / DB) và kích hoạt trạng thái bảo trì.
+  - **Actual:** Hệ thống báo toast lỗi `"Không thể cập nhật hệ thống — Không thể bật bảo trì. Cấu hình chưa được lưu vào máy chủ."`.
+- **Evidence (Bằng chứng):** Ảnh chụp màn hình modal `"XÁC NHẬN BẬT BẢO TRÌ KHẨN CẤP (BLACKOUT)"` kèm toast lỗi trên Production (`01/12/2026`).
+- **Trạng thái:** `[CHỜ BỔ SUNG THÊM BUG TRONG ĐỢT — BƯỚC 1]`
+
+#### `BUG-64`: Giỏ hàng (`/cart`) bị mất dữ liệu khi chuyển tab qua lại, lỗi trạng thái chọn sách (checkbox) và chưa chặn tài khoản Seller thêm vào giỏ kèm thông báo
+- **Who (Role):** `USER` (Người mua), Guest, và `BUSINESS` / `BUSINESS_STAFF` (Seller).
+- **Where (Route / Screen):**
+  - `/cart` (`web/src/app/cart/page.tsx`), [`CartContext.tsx`](file:///e:/HuKi/web/src/ui/context/CartContext.tsx), [`cartApi.ts`](file:///e:/HuKi/web/src/ui/api/cartApi.ts), nút `"Thêm vào giỏ"` / `"Mua ngay"`.
+  - `commerce-service` (`Cart`, `CartItem`, `cart.controller.ts` / `cart.service.ts`).
+- **What (Expected vs Actual):**
+  - **Expected:**
+    1. Khi đã đăng nhập, giỏ hàng phải lấy DB (`huki_commerce`) làm nguồn chân lý duy nhất, đồng bộ mượt mà khi chuyển tab qua lại và giữ đúng trạng thái chọn sách (checkbox).
+    2. Tài khoản Seller không được phép mua hàng / thêm sản phẩm vào giỏ (chặn ở cả Backend lẫn Frontend) và phải hiển thị thông báo rõ ràng khi thao tác.
+  - **Actual:** Khi chuyển tab qua lại, giỏ hàng bị mất/lệch trạng thái (`localStorage` vs DB), thao tác chọn sách bị lỗi, và tài khoản Seller khi thêm vào giỏ chưa bị chặn dứt điểm kèm thông báo (thêm xong bị mất).
+- **Evidence (Bằng chứng):** Phản ánh trực tiếp từ người dùng (`01/12/2026`) và cấu trúc lưu trữ trong [`CartContext.tsx`](file:///e:/HuKi/web/src/ui/context/CartContext.tsx).
+- **Trạng thái:** `[CHỜ BỔ SUNG THÊM BUG TRONG ĐỢT — BƯỚC 1]`
