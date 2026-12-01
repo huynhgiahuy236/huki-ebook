@@ -2759,3 +2759,35 @@ Nhằm ngăn ngừa xung đột lợi ích, tự trục lợi hoa hồng và cá
 - **Tầng 4 (Frontend Client):**
   - [`AdminBusinessesView.tsx`](file:///e:/HuKi/web/src/ui/components/admin/AdminBusinessesView.tsx#L76-L136): Hàm `buildFullEnterpriseProfile(biz)` **hardcode mock toàn bộ** các trường thiếu (như `rep_full_name: 'Huỳnh Gia Huy'`, `rep_id_card_number: '079098012345'`, `issue_date: '2021-04-15'`, 4 link ảnh `unsplash.com`) thay vì đọc từ dữ liệu người dùng nhập; đồng thời `useEffect` (dòng 524-539) chạy ngay trên object `selectedBiz` từ danh sách mà không đợi fetch chi tiết đầy đủ từ API (`getBusinessById`), gây cảm giác tự điền đè thông tin người dùng.
 - **Ma trận Rủi ro Domino:** Cần kiểm tra form đăng ký `/seller/register` đang gửi những trường nào lên `POST /businesses` để quyết định đồng bộ lưu thêm các trường thật vào DB `huki_business` (hoặc metadata JSON) và gỡ bỏ 100% dữ liệu mock tại `AdminBusinessesView.tsx` (không ảnh hưởng luồng duyệt `approve`/`reject`, nhưng sẽ ảnh hưởng dữ liệu hiển thị cho các doanh nghiệp cũ đã tạo trước đó nếu thiếu trường).
+
+---
+
+### Bước 2 — Giai đoạn 2 (`BUG-59`, `BUG-60`, `BUG-61`): Phân tích Nguyên nhân Gốc rễ 4 Tầng & Ma trận Domino
+
+#### 4. `BUG-59`: Duyệt doanh nghiệp xong đẩy qua `/seller` khi chưa thiết lập ngân hàng & kiểm tra OTP
+- **Tầng 1 & 2 (DB `huki_business` & `business-service`, `commerce-service`):**
+  - `Business` lưu `bankName`, `bankAccountNumber`, `bankAccountHolderName`, `bankBranch`; `WalletSecurity` lưu mã PIN ví (`setupPin`).
+  - Luồng OTP (ví dụ tại `/auth/change-password` hoặc `wallet-security` 2FA) phụ thuộc cấu hình `GMAIL_USER` & `GMAIL_APP_PASSWORD` trong `.env`.
+- **Tầng 3 (Gateway & Realtime):** Không có lỗi routing; sự kiện `BUSINESS_APPROVED` được phát bình thường.
+- **Tầng 4 (Frontend Client):**
+  - [`web/src/app/seller/layout.tsx`](file:///e:/HuKi/web/src/app/seller/layout.tsx#L56-L90): Đã tính biến `isSetupCompleted` (kiểm tra `bankAccountNumber && bankName` hoặc `localStorage`), **nhưng ở khối `if (isApprovedSeller)` (dòng 85–90) lại bỏ qua `isSetupCompleted` và `router.replace('/seller/dashboard')` thẳng luôn** khi ở `/seller`, `/seller/register`, `/seller/pending`.
+  - Đồng thời điều kiện `((user?.business as any)?.stores && (user?.business as any).stores.length > 0)` có thể trả về `true` nếu có Store nhưng **chưa có thông tin ngân hàng** (`bankAccountNumber`, `bankName`).
+- **Ma trận Rủi ro Domino:** Khi siết điều kiện ở `seller/layout.tsx` (`isApprovedSeller && !isSetupCompleted` → giữ/điều hướng sang `/seller/stores/setup`), phải đảm bảo các tài khoản Seller đã có ngân hàng từ trước không bị kẹt vòng lặp redirect.
+
+#### 5. `BUG-60`: Tạo và đăng nhập lần đầu Seller con (`Staff`) bị ghim cứng password ở Frontend
+- **Tầng 1 & 2 (DB `huki_identity` & `identity-service` / `business-service`):** Backend nhận `initialPassword` từ payload tạo nhân viên và đánh dấu `mustChangePassword = true` để ép đổi mật khẩu ở lần đăng nhập đầu.
+- **Tầng 3 (Gateway & Proxy):** Không liên quan.
+- **Tầng 4 (Frontend Client):**
+  - [`SellerStaffView.tsx`](file:///e:/HuKi/web/src/ui/components/seller/SellerStaffView.tsx#L44-L52): `initialForm` hardcode sẵn `initialPassword: 'StaffPassword123!'`, `initialPin: '123456'`; đồng thời state reset mật khẩu (dòng 110, 648) hardcode `'NewStaffPassword123!'`.
+  - [`web/src/app/auth/change-password/page.tsx`](file:///e:/HuKi/web/src/app/auth/change-password/page.tsx#L25): Ô mật khẩu hiện tại khi Seller con đăng nhập lần đầu bị điền sẵn `useState('StaffPassword123!')`.
+- **Ma trận Rủi ro Domino:** Xóa giá trị mặc định điền sẵn ở cả `SellerStaffView.tsx` và `change-password/page.tsx` (để chuỗi rỗng `''` kèm `placeholder` hướng dẫn) là thay đổi thuần Frontend, không ảnh hưởng API Backend hay dữ liệu DB hiện có.
+
+#### 6. `BUG-61`: Hệ thống Thông báo Admin (`/admin/notifications`): hiển thị cho tài khoản mới, thống kê lượt đọc `đã đọc / tổng` và bắt buộc đích đến tránh 404
+- **Tầng 1 & 2 (DB `community-service` & API `/broadcast-notifications`):**
+  - `AdminBroadcastNotification` lưu mảng `readByBusinessIds` (nhưng chưa tách thống kê `đã đọc duy nhất / tổng số đối tượng mục tiêu` theo `targetRole`: Buyer/Seller/Shipper/All).
+  - Thông báo tạo mới gọi `/api/v1/notifications/dispatch` (chỉ phát tới user hiện có tại thời điểm đó) và `/api/v1/broadcast-notifications`; tài khoản mới tạo sau thời điểm phát không nhận được các thông báo thường không ghim nếu client chỉ lọc theo `isPinnedTop` hoặc chỉ đọc từ danh sách mặc định.
+- **Tầng 3 (Gateway & WebSocket):** `NotificationGateway` phát qua `broadcast_channel`.
+- **Tầng 4 (Frontend Client):**
+  - [`AdminNotificationsView.tsx`](file:///e:/HuKi/web/src/ui/components/admin/AdminNotificationsView.tsx#L366-L478): Cột lượt đọc chỉ hiển thị `{readCount} shop` thay vì `số người đọc unique / tổng số người thuộc đối tượng` (ví dụ `X / 10 shop`).
+  - Popup tạo thông báo (Composer): `actionUrl` đang là input text tự do không bắt buộc (`actionUrl.trim() || undefined`), chưa có bộ chọn đường dẫn preset giống Banner, và khi người nhận bấm vào thông báo thiếu `actionUrl` hoặc không có modal xem chi tiết đầy đủ rất dễ dẫn tới trang 404.
+- **Ma trận Rủi ro Domino:** Chuẩn hóa `/broadcast-notifications` và `AdminNotificationsView.tsx` (tính unique `readByIds` trên tổng `totalTargetCount` theo role/store, bắt buộc chọn đường dẫn preset hoặc chế độ "Mở popup chi tiết thông báo", và trả về đủ thông báo `ACTIVE` cho cả tài khoản mới tạo) sẽ đồng bộ cả màn hình Admin lẫn chuông thông báo phía Seller/Buyer/Shipper.
