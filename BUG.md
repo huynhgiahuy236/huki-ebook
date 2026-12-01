@@ -2868,3 +2868,39 @@ Nhằm ngăn ngừa xung đột lợi ích, tự trục lợi hoa hồng và cá
   - `npm --prefix web run typecheck`: **PASS (0 errors)**.
   - Jest unit tests (`books.service.spec.ts`, `business.service.spec.ts`): **27/27 PASS (2 suites)**.
   - *Lưu ý triển khai:* Khi đưa lên UAT/Production cần chạy `npx prisma db push --schema apps/business-service/prisma/schema.prisma` để bổ sung cột `legal_profile` vào bảng `businesses`.
+
+---
+
+### Bổ sung Bước 1 & Bước 2 — Giai đoạn 5 (`BUG-67`, `BUG-68`, `BUG-69`, `BUG-70`)
+
+#### `BUG-67`: Sidebar Seller & Admin thiếu số đếm (badge) realtime cho toàn bộ các mục nghiệp vụ cần xử lý
+- **Who (Role):** `BUSINESS` (Seller) & `PLATFORM_ADMIN`.
+- **Where (Route / Screen):** `SellerSidebar.tsx` / `SellerLayout`, `AdminLayout.tsx`, các API đếm số lượng chờ xử lý (`orders`, `returns`, `disputes`, `chat`, `notifications`, `businesses`, `books`, `withdrawals`).
+- **Phân tích 4 Tầng & Đề xuất nguồn dữ liệu chuẩn:**
+  - Hiện tại Seller Sidebar mới hiển thị badge ở một số mục (như Thông báo `2`), còn các mục Đơn hàng, Đổi trả, Khiếu nại, Tin nhắn, Duyệt doanh nghiệp, Duyệt sách, Rút tiền chưa đồng bộ đếm số realtime từ DB.
+  - **Đề xuất nguồn lấy số chuẩn (Single Source of Truth từ DB + WebSocket):**
+    - *Phía Seller:* `Đơn chờ xác nhận` (`SellerOrder.status = PENDING / CONFIRMED` và đã thanh toán nếu online), `Yêu cầu đổi trả` (`ReturnRequest.status = PENDING`), `Khiếu nại` (`Dispute.status = OPEN`), `Tin nhắn chưa đọc` (`Conversation.unreadCount`), `Thông báo chưa đọc` (`Notification.isRead = false`).
+    - *Phía Admin:* `Doanh nghiệp chờ duyệt` (`Business.status = PENDING_APPROVAL`), `Sách chờ kiểm duyệt` (`BookModeration.status = PENDING`), `Yêu cầu rút tiền chờ duyệt` (`Withdrawal.status = PENDING`), `Khiếu nại/Đổi trả cần phân xử` (`Dispute/Return = ESCALATED / ADMIN_REVIEW`), `Báo cáo bình luận chờ xử lý`.
+    - Cập nhật realtime qua `NotificationGateway` + `realtimeSyncBus` mỗi khi có sự kiện mới hoặc xử lý xong, không polling spam 1s.
+
+#### `BUG-68`: Trang chủ Production: Skeleton "Danh Mục Sách" trống, bấm lọc danh mục bị mất sách, và sách `DIGITAL` hiển thị nhầm badge `Combo` + ưu tiên hiển thị theo số lượng/loại
+- **Who (Role):** `USER` / Guest trên trang chủ (`/`).
+- **Where (Route / Screen):** `web/src/app/page.tsx`, `BookCard.tsx` (dòng 225, 532), `commerce-service` (`categories`, `books`).
+- **Phân tích 4 Tầng & Nguyên nhân gốc rễ:**
+  - **Skeleton "Danh Mục Sách" trống trên Production:** DB `huki_commerce` trên Production chưa có bản ghi `categories` (lúc tạo sách test `GET /categories` cũng trả về rỗng) hoặc khi danh sách rỗng UI vẫn giữ skeleton loading/khung trống mà chưa lắng nghe cập nhật danh mục mới.
+  - **Bấm lọc danh mục bị mất sách:** Do sách chưa gắn `categoryId` hoặc API lọc danh mục không khớp `slug`/`id` giữa preset pill tĩnh ở Frontend (`Văn Học & Tiểu Thuyết`, `Kinh Doanh & Đầu Tư`...) với DB thật.
+  - **Badge `Combo` sai trên sách `DIGITAL`:** Trong [`BookCard.tsx:225`](file:///e:/HuKi/web/src/ui/components/common/BookCard.tsx#L225), logic hiển thị `format` và `formatType` fallback sang `hybrid` (`Combo`) khi `hasEbook` / `hasPaper` không được map đúng từ `book.format === 'DIGITAL'`. Đồng thời cần quy tắc ưu tiên hiển thị khi một đầu sách/danh sách có nhiều định dạng (ưu tiên loại chính hoặc loại có số lượng/giá trị phổ biến).
+
+#### `BUG-69`: Bộ lọc đánh giá theo số sao (`Rating Filter`) chưa hoạt động
+- **Who (Role):** `USER` / Guest tìm kiếm & lọc sách.
+- **Where (Route / Screen):** Trang danh sách sách (`/books`, `/catalog`), `books.service.ts` ([dòng 1498](file:///e:/HuKi/platform/apps/commerce-service/src/modules/books/books.service.ts#L1498)), `reviews.service.ts` (`community-service`).
+- **Phân tích 4 Tầng & Nguyên nhân gốc rễ:**
+  - Trong [`books.service.ts:1498`](file:///e:/HuKi/platform/apps/commerce-service/src/modules/books/books.service.ts#L1498), `serializeBook()` đang **hardcode `rating: 0`** cho toàn bộ sách trả về!
+  - Backend chưa tổng hợp/lưu `averageRating` từ `community-service` (hoặc truy vấn lọc `minRating` trong `BookQueryDto` chưa nối dữ liệu đánh giá thật), khiến lọc theo số sao ở Frontend/Backend không ra kết quả chính xác.
+
+#### `BUG-70`: Lỗ hổng phân tách dữ liệu Seller trên Production — tài khoản Seller mới (`leduckien`, không có sách) thấy được đơn hàng của `business@huki.com`
+- **Who (Role):** `BUSINESS` (tài khoản Seller mới tạo `leduckien`).
+- **Where (Route / Screen):** `/seller/orders` ([`web/src/app/seller/orders/page.tsx:221-240`](file:///e:/HuKi/web/src/app/seller/orders/page.tsx#L221-L240)), `AuthContext` (`activeBusinessId`), `orders.service.ts` (`sellerList`), `internal-seller-scope.controller.ts`.
+- **Phân tích 4 Tầng & Nguyên nhân gốc rễ (cần kiểm tra đối chiếu DB Production ngay):**
+  - `orders.service.ts:143-146` lọc `where.OR = [{ storeId: { in: scope.storeIds } }, { ownerUserId: { in: scope.ownerUserIds } }]`.
+  - Nếu tài khoản mới trên cùng trình duyệt kế thừa `activeBusinessId` trong `localStorage` từ phiên đăng nhập `business@huki.com` trước đó (chưa clear khi logout), hoặc trong DB `huki_business` tài khoản mới bị gắn vào `Member` của `Alpha Books Official`, hoặc `BookWriteGuard` / `getSellerScope` trả nhầm `storeIds` → dẫn tới xem chéo đơn hàng của shop khác.
