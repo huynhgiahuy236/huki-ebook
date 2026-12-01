@@ -2791,3 +2791,31 @@ Nhằm ngăn ngừa xung đột lợi ích, tự trục lợi hoa hồng và cá
   - [`AdminNotificationsView.tsx`](file:///e:/HuKi/web/src/ui/components/admin/AdminNotificationsView.tsx#L366-L478): Cột lượt đọc chỉ hiển thị `{readCount} shop` thay vì `số người đọc unique / tổng số người thuộc đối tượng` (ví dụ `X / 10 shop`).
   - Popup tạo thông báo (Composer): `actionUrl` đang là input text tự do không bắt buộc (`actionUrl.trim() || undefined`), chưa có bộ chọn đường dẫn preset giống Banner, và khi người nhận bấm vào thông báo thiếu `actionUrl` hoặc không có modal xem chi tiết đầy đủ rất dễ dẫn tới trang 404.
 - **Ma trận Rủi ro Domino:** Chuẩn hóa `/broadcast-notifications` và `AdminNotificationsView.tsx` (tính unique `readByIds` trên tổng `totalTargetCount` theo role/store, bắt buộc chọn đường dẫn preset hoặc chế độ "Mở popup chi tiết thông báo", và trả về đủ thông báo `ACTIVE` cho cả tài khoản mới tạo) sẽ đồng bộ cả màn hình Admin lẫn chuông thông báo phía Seller/Buyer/Shipper.
+
+---
+
+### Bước 2 — Giai đoạn 3 (`BUG-62`, `BUG-63`, `BUG-64`): Phân tích Nguyên nhân Gốc rễ 4 Tầng & Ma trận Domino
+
+#### 7. `BUG-62`: Trang quản lý tài khoản Admin (`/admin/users`) chưa đồng bộ/hiển thị ngay các trường người dùng đã nhập (như SĐT)
+- **Tầng 1 & 2 (DB `huki_identity` & `identity-service`):** Bảng `users` lưu `phone`, `fullName`, `email`, `avatar`. Cần kiểm tra API lấy danh sách `GET /users` / `GET /admin/users` có trả đầy đủ `phone` và các trường hồ sơ mới nhất hay đang cache/lọc thiếu.
+- **Tầng 3 (Gateway & Realtime):** Không có sự kiện đồng bộ realtime khi User cập nhật hồ sơ tại `/account/profile` sang trang `/admin/users` đang mở.
+- **Tầng 4 (Frontend Client):**
+  - [`AdminUsersView.tsx`](file:///e:/HuKi/web/src/ui/components/admin/AdminUsersView.tsx#L192): Chỉ map `phone: u.phone || 'Chưa cập nhật'` 1 lần lúc mount; không có cơ chế lắng nghe cập nhật hồ sơ hoặc refetch khi quay lại/mở chi tiết `inspectingUser`, đồng thời `AdminUsersView` mới chỉ có modal Tạo user và modal Xem chi tiết, chưa có form cho Admin cập nhật/đồng bộ trực tiếp thông tin user.
+- **Ma trận Rủi ro Domino:** Chuẩn hóa API trả đủ `phone` + refetch chi tiết khi mở `inspectingUser` và lắng nghe sự kiện đồng bộ profile là thay đổi an toàn, không ảnh hưởng luồng đăng nhập/RBAC.
+
+#### 8. `BUG-63`: Không thể bật Bảo trì Khẩn cấp (Blackout) tại `/admin/maintenance`
+- **Tầng 1 & 2 (DB/Redis `huki_identity` & `identity-service`):**
+  - `POST /api/system/maintenance` trên Next.js ([`web/src/app/api/system/maintenance/route.ts`](file:///e:/HuKi/web/src/app/api/system/maintenance/route.ts)) forward sang `POST /api/v1/system/maintenance` của `identity-service`.
+  - Khi bấm `"Kích Hoạt Blackout Ngay"`, `maintenanceService.updateConfig()` ([`maintenanceService.ts:231`](file:///e:/HuKi/web/src/ui/services/maintenanceService.ts#L231)) gửi toàn bộ `dtoPayload` (chứa cả `updatedBy`, `updatedAt`, `mode`, `drainStartedAt`, `masterBypassKey`...) lên Backend; nếu bất kỳ trường nào lệch `ValidationPipe` (`forbidNonWhitelisted`) hoặc thiếu quyền/token/Redis trên VPS thì `identity-service` trả lỗi non-2xx và UI hiển thị `"Không thể bật bảo trì. Cấu hình chưa được lưu vào máy chủ."`.
+- **Tầng 3 (Hạ tầng & `.env` Production):** [`docker-compose.prod.yml:467`](file:///e:/HuKi/docker-compose.prod.yml#L467) để `MAINTENANCE_BYPASS_KEY: ${MAINTENANCE_BYPASS_KEY:-}` (có thể rỗng trên Production).
+- **Tầng 4 (Frontend Client):** [`AdminMaintenanceView.tsx:141`](file:///e:/HuKi/web/src/ui/components/admin/AdminMaintenanceView.tsx#L141) nuốt chi tiết mã lỗi HTTP / `error.message` từ server và chỉ hiện câu thông báo chung, gây khó truy vết nguyên nhân thực tế (`400` vs `401` vs `500`).
+- **Ma trận Rủi ro Domino:** Sửa `MaintenanceDto` + `maintenanceService.ts` chỉ gửi đúng các trường hợp lệ và cấu hình đủ `MAINTENANCE_BYPASS_KEY` trên Production sẽ giúp cả 3 chế độ (Cập nhật cấu hình, Xả êm dịu, Blackout tức thì) lưu xuống server đồng bộ.
+
+#### 9. `BUG-64`: Giỏ hàng (`/cart`) mất dữ liệu khi chuyển tab, lỗi chọn sách và chưa chặn Seller mua hàng
+- **Tầng 1 & 2 (DB `huki_commerce` & `commerce-service`):**
+  - [`cart.service.ts`](file:///e:/HuKi/platform/apps/commerce-service/src/modules/cart/cart.service.ts#L373): Chỉ chặn Seller mua sách của **chính gian hàng mình**, chưa có quy tắc chặn tài khoản vai trò `BUSINESS` / `BUSINESS_STAFF` thêm vào giỏ hàng toàn sàn (`403 Forbidden`).
+- **Tầng 3 (Gateway & Realtime):** Không có lỗi proxy; `useFlashSaleRealtimeSync` & `visibilitychange` kích hoạt gọi lại `fetchServerCart()`.
+- **Tầng 4 (Frontend Client):**
+  - [`CartContext.tsx`](file:///e:/HuKi/web/src/ui/context/CartContext.tsx): Vừa dùng DB server cart vừa cache `localStorage` (`huki.cart.user_*`) và merge guest cart; khi chuyển tab quay lại ([`web/src/app/cart/page.tsx:74-89`](file:///e:/HuKi/web/src/app/cart/page.tsx#L74-L89)), `syncOnFocus` gọi `fetchServerCart()` có thể gây race condition với state đang chọn (`selectedItems`) hoặc bị fallback sang cache cũ nếu token/request chưa kịp đồng bộ.
+  - Hàm `addItem` / `addToCart` trong `CartContext.tsx` **chưa kiểm tra role Seller (`BUSINESS` / `BUSINESS_STAFF`)** để chặn và hiện Toast thông báo ngay khi bấm `"Thêm vào giỏ"` / `"Mua ngay"`.
+- **Ma trận Rủi ro Domino:** Chặn `BUSINESS` / `BUSINESS_STAFF` ở cả `CartService` (Backend) và `CartContext` (Frontend), lấy DB làm nguồn chân lý duy nhất khi đã đăng nhập, và bảo toàn danh sách `checkedIds` khi `fetchServerCart` cập nhật sẽ xử lý triệt để cả 3 hiện tượng mà không ảnh hưởng luồng Guest hay Checkout của `USER`.
