@@ -3078,6 +3078,58 @@ Nhằm ngăn ngừa xung đột lợi ích, tự trục lợi hoa hồng và cá
 
 ---
 
+### Bổ sung Backlog Đợt 01/12/2026 (Tối — `BUG-89` → `BUG-93`)
+
+#### `BUG-89`: `/admin/businesses` Cụm 4 tài liệu PDF/ảnh cũ không xem được & cần phân biệt rõ bản mẫu/hết hạn
+- **Who (Role):** `PLATFORM_ADMIN`.
+- **Where (Route / Screen):** `AdminBusinessesView.tsx` (Cụm 4 + modal phóng to).
+- **What (Expected vs Actual):** Khi tài liệu là `.pdf` (data URL hoặc URL thật), modal phóng to đang dùng `<img>` nên không xem được PDF; nếu là URL mẫu/chết (`cdn.hukiebook.vn` hoặc `blob:`), cần báo rõ trạng thái thay vì hiện `"Đã tải lên"` gây hiểu nhầm.
+- **Evidence:** Ảnh chụp màn hình (`01/12/2026`).
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 12]`
+
+#### `BUG-90`: `/account/messages` chưa lấy được avatar thật của Seller
+- **Who (Role):** `USER` (Người mua).
+- **Where (Route / Screen):** `web/src/app/account/messages/page.tsx`, `platform/apps/community-service/src/modules/chat/chat.service.ts`.
+- **What (Expected vs Actual):** Avatar của Seller trong danh sách hội thoại và header chat phải lấy đúng ảnh từ DB của store/business (`avatar` / `logo` / `avatarUrl` / `logoUrl`), không fallback về ảnh Unsplash cứng.
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 12]`
+
+#### `BUG-91`: `/seller/followers` chưa cập nhật realtime khi khách Follow hoặc Unfollow
+- **Who (Role):** `BUSINESS` (Người bán).
+- **Where (Route / Screen):** `useRealtimeNotifications.ts`, `seller/followers/page.tsx`, `notification-event.consumer.ts`.
+- **What (Expected vs Actual):** Khi Buyer bấm Theo dõi hoặc Bỏ theo dõi ở trình duyệt khác, WebSocket event `business:follower_updated` phải được bridge sang `realtimeSyncBus` (`BUSINESS_FOLLOWER_UPDATED`) để `/seller/followers` tự động cập nhật danh sách & bộ đếm ngay lập tức không cần F5.
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 12]`
+
+#### `BUG-92`: `/admin/businesses` bỏ 2 tab `Gian Hàng Chính Hãng` & `Lịch Sử Quản Trị` và sửa lỗi dữ liệu thiếu
+- **Who (Role):** `PLATFORM_ADMIN`.
+- **Where (Route / Screen):** `AdminBusinessesView.tsx`.
+- **What (Expected vs Actual):** Gỡ bỏ 2 tab `Gian Hàng Chính Hãng` và `Lịch Sử Quản Trị` trong trang chi tiết doanh nghiệp theo yêu cầu, chỉ giữ view thẩm định `Hồ Sơ Doanh Nghiệp` đầy đủ dữ liệu (không còn `undefined` thời gian hay thiếu trường).
+- **Evidence:** 3 ảnh chụp màn hình (`01/12/2026`).
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 13]`
+
+#### `BUG-93`: `/admin/businesses` bổ sung hiển thị Ngày giờ phê duyệt
+- **Who (Role):** `PLATFORM_ADMIN`.
+- **Where (Route / Screen):** `AdminBusinessesView.tsx` (bảng danh sách & khối mở rộng hồ sơ).
+- **What (Expected vs Actual):** Hiển thị rõ ngày giờ phê duyệt (`approvedAt` / `reviewedAt`, định dạng `dd/MM/yyyy HH:mm`) ở danh sách và chi tiết doanh nghiệp đã duyệt.
+- **Evidence:** Ảnh chụp màn hình (`01/12/2026`).
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 13]`
+
+---
+
+### Bước 3 & Bước 4 — Giai đoạn 12 (`BUG-89`, `BUG-90`, `BUG-91`): Khắc phục Mã nguồn & Kiểm chứng (01/12/2026)
+
+- **`BUG-89` (Đã sửa — `/admin/businesses` Cụm 4 xem PDF & nhận diện URL chết):**
+  - [`AdminBusinessesView.tsx:1163-1188, 1802-1835`](file:///e:/HuKi/web/src/ui/components/admin/AdminBusinessesView.tsx#L1163-L1188): Nhận diện URL mẫu/hết hạn (`cdn.hukiebook.vn` / `blob:`) gắn nhãn `"Tệp mẫu/hết hạn"` thay vì `"Đã tải lên"`; modal phóng to hỗ trợ xem trực tiếp PDF qua `<iframe>` kèm nút `"Mở tab mới"`.
+- **`BUG-90` (Đã sửa — `/account/messages` lấy avatar thật của Seller):**
+  - [`chat.service.ts:80-136`](file:///e:/HuKi/platform/apps/community-service/src/modules/chat/chat.service.ts#L80-L136): Bổ sung `enrichStoreAvatars()` gọi `business-service` lấy `logo`/`avatar` thật của Store khi `conversation.participants` chưa lưu sẵn ảnh.
+  - [`account/messages/page.tsx:216, 316, 369, 1137`](file:///e:/HuKi/web/src/app/account/messages/page.tsx#L216): Gỡ bỏ toàn bộ URL Unsplash cứng để `<StoreLogoImg>` hiển thị ảnh thật hoặc fallback chữ cái đầu tên Shop.
+- **`BUG-91` (Đã sửa — `/seller/followers` realtime Follow & Unfollow):**
+  - [`useRealtimeNotifications.ts:418-420`](file:///e:/HuKi/web/src/ui/hooks/useRealtimeNotifications.ts#L418-L420): Lắng nghe sự kiện WebSocket `business:follower_updated` và bridge sang `realtimeSyncBus.publish('BUSINESS_FOLLOWER_UPDATED', evt)` để `/seller/followers` tự động cập nhật tức thì cả Follow và Unfollow từ khác trình duyệt.
+- **Kiểm chứng (sau chỉnh sửa cuối):**
+  - `npm --prefix platform run build:community`: **PASS (0 errors)**.
+  - `npm --prefix web run typecheck`: **PASS (0 errors)**.
+
+---
+
 ### Bước 3 & Bước 4 — Giai đoạn 10 (`BUG-80` bổ sung `/account/messages`, `BUG-83`, `BUG-84`, `BUG-85`): Khắc phục Mã nguồn & Kiểm chứng (01/12/2026)
 
 - **`BUG-80` (Bổ sung `/account/messages`):**
@@ -3108,6 +3160,210 @@ Nhằm ngăn ngừa xung đột lợi ích, tự trục lợi hoa hồng và cá
   - [`checkout/payment/[orderId]/page.tsx:586`](file:///e:/HuKi/web/src/app/checkout/payment/%5BorderId%5D/page.tsx#L586), [`order-success/page.tsx:518`](file:///e:/HuKi/web/src/app/order-success/page.tsx#L518), [`orders/[id]/review/page.tsx:403, 426`](file:///e:/HuKi/web/src/app/orders/%5Bid%5D/review/page.tsx#L403), [`orders/page.tsx:687`](file:///e:/HuKi/web/src/app/orders/page.tsx#L687): Hiển thị rõ `Combo (Giấy + Ebook)` cho sản phẩm `BOTH`.
   - [`seller/orders/page.tsx:812-825, 1344`](file:///e:/HuKi/web/src/app/seller/orders/page.tsx#L812-L825): Hiển thị badge `COMBO` màu tím cho sản phẩm `BOTH` và bổ sung `<option value="BOTH">Combo (Giấy + Ebook)</option>` vào bộ lọc định dạng đơn hàng Seller.
 - **Kiểm chứng (sau chỉnh sửa cuối):**
+  - `npm --prefix web run typecheck`: **PASS (0 errors)**.
+
+---
+
+### Bổ sung Backlog Đợt 01/12/2026 (Tối — `BUG-89` → `BUG-93`)
+
+#### `BUG-89`: `/admin/businesses` Cụm 4 tài liệu PDF/ảnh cũ không xem được & cần phân biệt rõ bản mẫu/hết hạn
+- **Who (Role):** `PLATFORM_ADMIN`.
+- **Where (Route / Screen):** `AdminBusinessesView.tsx` (Cụm 4 + modal phóng to).
+- **What (Expected vs Actual):** Khi tài liệu là `.pdf` (data URL hoặc URL thật), modal phóng to đang dùng `<img>` nên không xem được PDF; nếu là URL mẫu/chết (`cdn.hukiebook.vn` hoặc `blob:`), cần báo rõ trạng thái thay vì hiện `"Đã tải lên"` gây hiểu nhầm.
+- **Evidence:** Ảnh chụp màn hình (`01/12/2026`).
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 12]`
+
+#### `BUG-90`: `/account/messages` chưa lấy được avatar thật của Seller
+- **Who (Role):** `USER` (Người mua).
+- **Where (Route / Screen):** `web/src/app/account/messages/page.tsx`, `platform/apps/community-service/src/modules/chat/chat.service.ts`.
+- **What (Expected vs Actual):** Avatar của Seller trong danh sách hội thoại và header chat phải lấy đúng ảnh từ DB của store/business (`avatar` / `logo` / `avatarUrl` / `logoUrl`), không fallback về ảnh Unsplash cứng.
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 12]`
+
+#### `BUG-91`: `/seller/followers` chưa cập nhật realtime khi khách Follow hoặc Unfollow
+- **Who (Role):** `BUSINESS` (Người bán).
+- **Where (Route / Screen):** `useRealtimeNotifications.ts`, `seller/followers/page.tsx`, `notification-event.consumer.ts`.
+- **What (Expected vs Actual):** Khi Buyer bấm Theo dõi hoặc Bỏ theo dõi ở trình duyệt khác, WebSocket event `business:follower_updated` phải được bridge sang `realtimeSyncBus` (`BUSINESS_FOLLOWER_UPDATED`) để `/seller/followers` tự động cập nhật danh sách & bộ đếm ngay lập tức không cần F5.
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 12]`
+
+#### `BUG-92`: `/admin/businesses` bỏ 2 tab `Gian Hàng Chính Hãng` & `Lịch Sử Quản Trị` và sửa lỗi dữ liệu thiếu
+- **Who (Role):** `PLATFORM_ADMIN`.
+- **Where (Route / Screen):** `AdminBusinessesView.tsx`.
+- **What (Expected vs Actual):** Gỡ bỏ 2 tab `Gian Hàng Chính Hãng` và `Lịch Sử Quản Trị` trong trang chi tiết doanh nghiệp theo yêu cầu, chỉ giữ view thẩm định `Hồ Sơ Doanh Nghiệp` đầy đủ dữ liệu (không còn `undefined` thời gian hay thiếu trường).
+- **Evidence:** 3 ảnh chụp màn hình (`01/12/2026`).
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 13]`
+
+#### `BUG-93`: `/admin/businesses` bổ sung hiển thị Ngày giờ phê duyệt
+- **Who (Role):** `PLATFORM_ADMIN`.
+- **Where (Route / Screen):** `AdminBusinessesView.tsx` (bảng danh sách & khối mở rộng hồ sơ).
+- **What (Expected vs Actual):** Hiển thị rõ ngày giờ phê duyệt (`approvedAt` / `reviewedAt`, định dạng `dd/MM/yyyy HH:mm`) ở danh sách và chi tiết doanh nghiệp đã duyệt.
+- **Evidence:** Ảnh chụp màn hình (`01/12/2026`).
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 13]`
+
+---
+
+### Bước 3 & Bước 4 — Giai đoạn 12 (`BUG-89`, `BUG-90`, `BUG-91`): Khắc phục Mã nguồn & Kiểm chứng (01/12/2026)
+
+- **`BUG-89` (Đã sửa — `/admin/businesses` Cụm 4 xem PDF & nhận diện URL chết):**
+  - [`AdminBusinessesView.tsx:1163-1188, 1802-1835`](file:///e:/HuKi/web/src/ui/components/admin/AdminBusinessesView.tsx#L1163-L1188): Nhận diện URL mẫu/hết hạn (`cdn.hukiebook.vn` / `blob:`) gắn nhãn `"Tệp mẫu/hết hạn"` thay vì `"Đã tải lên"`; modal phóng to hỗ trợ xem trực tiếp PDF qua `<iframe>` kèm nút `"Mở tab mới"`.
+- **`BUG-90` (Đã sửa — `/account/messages` lấy avatar thật của Seller):**
+  - [`chat.service.ts:80-136`](file:///e:/HuKi/platform/apps/community-service/src/modules/chat/chat.service.ts#L80-L136): Bổ sung `enrichStoreAvatars()` gọi `business-service` lấy `logo`/`avatar` thật của Store khi `conversation.participants` chưa lưu sẵn ảnh.
+  - [`account/messages/page.tsx:216, 316, 369, 1137`](file:///e:/HuKi/web/src/app/account/messages/page.tsx#L216): Gỡ bỏ toàn bộ URL Unsplash cứng để `<StoreLogoImg>` hiển thị ảnh thật hoặc fallback chữ cái đầu tên Shop.
+- **`BUG-91` (Đã sửa — `/seller/followers` realtime Follow & Unfollow):**
+  - [`useRealtimeNotifications.ts:418-420`](file:///e:/HuKi/web/src/ui/hooks/useRealtimeNotifications.ts#L418-L420): Lắng nghe sự kiện WebSocket `business:follower_updated` và bridge sang `realtimeSyncBus.publish('BUSINESS_FOLLOWER_UPDATED', evt)` để `/seller/followers` tự động cập nhật tức thì cả Follow và Unfollow từ khác trình duyệt.
+- **Kiểm chứng (sau chỉnh sửa cuối):**
+  - `npm --prefix platform run build:community`: **PASS (0 errors)**.
+  - `npm --prefix web run typecheck`: **PASS (0 errors)**.
+
+---
+
+### Bước 3 & Bước 4 — Giai đoạn 9 (`BUG-80`, `BUG-81`, `BUG-82`): Khắc phục Mã nguồn & Kiểm chứng (01/12/2026)
+
+- **`BUG-80` (Đã sửa — Chat Seller load ảnh ổn định):**
+  - [`SellerChatView.tsx:178-215, 1334-1435`](file:///e:/HuKi/web/src/ui/components/seller/SellerChatView.tsx#L178-L215): Chuẩn hóa `attachments` (hỗ trợ `type` không phân biệt hoa/thường, fallback `metadata.mediaUrl`/`imageUrl`, resolve URL tương đối) và bổ sung fallback `onError` từ `thumbnail` sang `url` gốc thay vì vỡ ảnh.
+- **`BUG-81` (Đã sửa — Tự điền danh mục sách khi sửa & đồng bộ cây danh mục):**
+  - [`SellerEditProductView.tsx:298-365`](file:///e:/HuKi/web/src/ui/components/seller/SellerEditProductView.tsx#L298-L365) & [`SellerCreateProductView.tsx:156-168`](file:///e:/HuKi/web/src/ui/components/seller/SellerCreateProductView.tsx#L156-L168): Làm phẳng cây danh mục (`/categories/tree`) gồm cả danh mục con để `categoryId` luôn khớp và tự động điền khi mở Sửa sách (có fallback giữ nguyên `categoryId` hiện tại nếu chưa có trong danh sách); xác nhận `Số Giấy Phép Xuất Bản` và `Số Trang` đều có mặt và lưu đồng bộ ở cả Tạo & Sửa.
+- **`BUG-82` (Đã sửa — Ảnh minh chứng & Thông tin kho trong Duyệt Doanh Nghiệp Admin):**
+  - [`SellerRegisterView.tsx:191-225, 985-1565`](file:///e:/HuKi/web/src/ui/components/seller/SellerRegisterView.tsx#L191-L225): Thay `URL.createObjectURL(file)` (chết ngay khi đổi phiên/trình duyệt) bằng `FileReader.readAsDataURL` lưu thẳng vào `legalProfile` và thay link mẫu chết `cdn.hukiebook.vn` bằng bản mẫu SVG nội bộ.
+  - [`AdminBusinessesView.tsx:1159-1215, 1515-1530`](file:///e:/HuKi/web/src/ui/components/admin/AdminBusinessesView.tsx#L1159-L1215): Xử lý trạng thái trống/`blob:`/PDF/`onError` sạch sẽ trong `renderDocAuditCard` và bổ sung hiển thị cụm **Thông Tin Kho Hàng & Đầu Mối Giao Nhận** (`warehouse_address`, `warehouse_contact_name`, `warehouse_contact_phone`).
+- **Kiểm chứng (sau chỉnh sửa cuối):**
+  - `npm --prefix web run typecheck`: **PASS (0 errors)**.
+
+---
+
+### Bổ sung Backlog Đợt 01/12/2026 (Tối — `BUG-89` → `BUG-93`)
+
+#### `BUG-89`: `/admin/businesses` Cụm 4 tài liệu PDF/ảnh cũ không xem được & cần phân biệt rõ bản mẫu/hết hạn
+- **Who (Role):** `PLATFORM_ADMIN`.
+- **Where (Route / Screen):** `AdminBusinessesView.tsx` (Cụm 4 + modal phóng to).
+- **What (Expected vs Actual):** Khi tài liệu là `.pdf` (data URL hoặc URL thật), modal phóng to đang dùng `<img>` nên không xem được PDF; nếu là URL mẫu/chết (`cdn.hukiebook.vn` hoặc `blob:`), cần báo rõ trạng thái thay vì hiện `"Đã tải lên"` gây hiểu nhầm.
+- **Evidence:** Ảnh chụp màn hình (`01/12/2026`).
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 12]`
+
+#### `BUG-90`: `/account/messages` chưa lấy được avatar thật của Seller
+- **Who (Role):** `USER` (Người mua).
+- **Where (Route / Screen):** `web/src/app/account/messages/page.tsx`, `platform/apps/community-service/src/modules/chat/chat.service.ts`.
+- **What (Expected vs Actual):** Avatar của Seller trong danh sách hội thoại và header chat phải lấy đúng ảnh từ DB của store/business (`avatar` / `logo` / `avatarUrl` / `logoUrl`), không fallback về ảnh Unsplash cứng.
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 12]`
+
+#### `BUG-91`: `/seller/followers` chưa cập nhật realtime khi khách Follow hoặc Unfollow
+- **Who (Role):** `BUSINESS` (Người bán).
+- **Where (Route / Screen):** `useRealtimeNotifications.ts`, `seller/followers/page.tsx`, `notification-event.consumer.ts`.
+- **What (Expected vs Actual):** Khi Buyer bấm Theo dõi hoặc Bỏ theo dõi ở trình duyệt khác, WebSocket event `business:follower_updated` phải được bridge sang `realtimeSyncBus` (`BUSINESS_FOLLOWER_UPDATED`) để `/seller/followers` tự động cập nhật danh sách & bộ đếm ngay lập tức không cần F5.
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 12]`
+
+#### `BUG-92`: `/admin/businesses` bỏ 2 tab `Gian Hàng Chính Hãng` & `Lịch Sử Quản Trị` và sửa lỗi dữ liệu thiếu
+- **Who (Role):** `PLATFORM_ADMIN`.
+- **Where (Route / Screen):** `AdminBusinessesView.tsx`.
+- **What (Expected vs Actual):** Gỡ bỏ 2 tab `Gian Hàng Chính Hãng` và `Lịch Sử Quản Trị` trong trang chi tiết doanh nghiệp theo yêu cầu, chỉ giữ view thẩm định `Hồ Sơ Doanh Nghiệp` đầy đủ dữ liệu (không còn `undefined` thời gian hay thiếu trường).
+- **Evidence:** 3 ảnh chụp màn hình (`01/12/2026`).
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 13]`
+
+#### `BUG-93`: `/admin/businesses` bổ sung hiển thị Ngày giờ phê duyệt
+- **Who (Role):** `PLATFORM_ADMIN`.
+- **Where (Route / Screen):** `AdminBusinessesView.tsx` (bảng danh sách & khối mở rộng hồ sơ).
+- **What (Expected vs Actual):** Hiển thị rõ ngày giờ phê duyệt (`approvedAt` / `reviewedAt`, định dạng `dd/MM/yyyy HH:mm`) ở danh sách và chi tiết doanh nghiệp đã duyệt.
+- **Evidence:** Ảnh chụp màn hình (`01/12/2026`).
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 13]`
+
+---
+
+### Bước 3 & Bước 4 — Giai đoạn 12 (`BUG-89`, `BUG-90`, `BUG-91`): Khắc phục Mã nguồn & Kiểm chứng (01/12/2026)
+
+- **`BUG-89` (Đã sửa — `/admin/businesses` Cụm 4 xem PDF & nhận diện URL chết):**
+  - [`AdminBusinessesView.tsx:1163-1188, 1802-1835`](file:///e:/HuKi/web/src/ui/components/admin/AdminBusinessesView.tsx#L1163-L1188): Nhận diện URL mẫu/hết hạn (`cdn.hukiebook.vn` / `blob:`) gắn nhãn `"Tệp mẫu/hết hạn"` thay vì `"Đã tải lên"`; modal phóng to hỗ trợ xem trực tiếp PDF qua `<iframe>` kèm nút `"Mở tab mới"`.
+- **`BUG-90` (Đã sửa — `/account/messages` lấy avatar thật của Seller):**
+  - [`chat.service.ts:80-136`](file:///e:/HuKi/platform/apps/community-service/src/modules/chat/chat.service.ts#L80-L136): Bổ sung `enrichStoreAvatars()` gọi `business-service` lấy `logo`/`avatar` thật của Store khi `conversation.participants` chưa lưu sẵn ảnh.
+  - [`account/messages/page.tsx:216, 316, 369, 1137`](file:///e:/HuKi/web/src/app/account/messages/page.tsx#L216): Gỡ bỏ toàn bộ URL Unsplash cứng để `<StoreLogoImg>` hiển thị ảnh thật hoặc fallback chữ cái đầu tên Shop.
+- **`BUG-91` (Đã sửa — `/seller/followers` realtime Follow & Unfollow):**
+  - [`useRealtimeNotifications.ts:418-420`](file:///e:/HuKi/web/src/ui/hooks/useRealtimeNotifications.ts#L418-L420): Lắng nghe sự kiện WebSocket `business:follower_updated` và bridge sang `realtimeSyncBus.publish('BUSINESS_FOLLOWER_UPDATED', evt)` để `/seller/followers` tự động cập nhật tức thì cả Follow và Unfollow từ khác trình duyệt.
+- **Kiểm chứng (sau chỉnh sửa cuối):**
+  - `npm --prefix platform run build:community`: **PASS (0 errors)**.
+  - `npm --prefix web run typecheck`: **PASS (0 errors)**.
+
+---
+
+### Bước 3 & Bước 4 — Giai đoạn 10 (`BUG-80` bổ sung `/account/messages`, `BUG-83`, `BUG-84`, `BUG-85`): Khắc phục Mã nguồn & Kiểm chứng (01/12/2026)
+
+- **`BUG-80` (Bổ sung `/account/messages`):**
+  - [`account/messages/page.tsx:573-600, 1329-1415`](file:///e:/HuKi/web/src/app/account/messages/page.tsx#L573-L600): Chuẩn hóa `attachments` (hỗ trợ `type` không phân biệt hoa/thường, resolve URL tương đối) và thêm fallback `onError` từ `thumbnail` sang `url` gốc.
+- **`BUG-83` (Đã sửa — Tự động điền & đồng bộ SĐT từ DB người dùng):**
+  - [`SellerRegisterView.tsx:130-156`](file:///e:/HuKi/web/src/ui/components/seller/SellerRegisterView.tsx#L130-L156): Đồng bộ `operator_phone`, `warehouse_contact_phone`, `operator_email`, `rep_full_name` từ `user` (kể cả khi `user` hydrate sau mount) thay vì để trống.
+- **`BUG-84` (Đã sửa — Follow/Unfollow gian hàng đồng bộ DB & UI):**
+  - [`business.service.ts:624-705`](file:///e:/HuKi/platform/apps/business-service/src/modules/business/business.service.ts#L624-L705): Hỗ trợ tìm `Store` theo cả `id` và `slug` khi gọi `followBusiness()` / `unfollowBusiness()`.
+  - [`shop/[id]/page.tsx:65-135`](file:///e:/HuKi/web/src/app/shop/%5Bid%5D/page.tsx#L65-L135) & [`book/[id]/page.tsx:790-805`](file:///e:/HuKi/web/src/app/book/%5Bid%5D/page.tsx#L790-L805): Kiểm tra khớp cả `businessId`, `storeId`, `slug` khi xác định trạng thái đã theo dõi và cập nhật `followerCount` ngay theo `res.data.totalFollowers` từ server.
+- **`BUG-85` (Đã sửa — Khóa SL = 1 cho Ebook & Combo trong giỏ + chặn thêm trùng):**
+  - [`cart.service.ts:125-130, 203-218, 264-270`](file:///e:/HuKi/platform/apps/commerce-service/src/modules/cart/cart.service.ts#L203-L218): Áp dụng giới hạn `quantity = 1` và chặn thêm trùng (`CART_DIGITAL_ALREADY_OWNED`) / chặn sửa số lượng (`CART_QUANTITY_INVALID`) cho cả `CartItemFormat.DIGITAL` và `CartItemFormat.BOTH`.
+  - [`CartContext.tsx:636-670, 745-765`](file:///e:/HuKi/web/src/ui/context/CartContext.tsx#L636-L670) & [`cart/page.tsx:410-435`](file:///e:/HuKi/web/src/app/cart/page.tsx#L410-L435): Khóa SL = 1 cho Ebook & Combo (ẩn nút `+/-`, hiển thị nhãn `SL: 1`).
+  - [`book/[id]/page.tsx:1339-1355, 1895-1905`](file:///e:/HuKi/web/src/app/book/%5Bid%5D/page.tsx#L1339-L1355) & [`BookCard.tsx:265-278, 475-492, 596-605`](file:///e:/HuKi/web/src/ui/components/common/BookCard.tsx#L265-L278): Chặn & disable các nút "Thêm vào giỏ" khi Ebook hoặc Combo đã có trong giỏ hàng.
+- **Kiểm chứng (sau chỉnh sửa cuối):**
+  - `npm --prefix platform run build:business` & `build:commerce`: **PASS (0 errors)**.
+  - `npm --prefix web run typecheck`: **PASS (0 errors)**.
+
+---
+
+### Bước 3 & Bước 4 — Giai đoạn 11 (`BUG-86`, `BUG-87`, `BUG-88`): Khắc phục Mã nguồn & Kiểm chứng (01/12/2026)
+
+- **`BUG-86` (Đã sửa — Chặn kẹt `redirect=/admin/users` sai role khi đăng nhập):**
+  - [`AdminLayout.tsx:33`](file:///e:/HuKi/web/src/ui/components/layout/AdminLayout.tsx#L33): Redirect về `/auth/login` sạch thay vì gắn `?redirect=/admin/...`.
+  - [`login/page.tsx:19-27, 177-184`](file:///e:/HuKi/web/src/app/auth/login/page.tsx#L19-L27): Loại bỏ các route phân quyền (`/admin`, `/seller`, `/shipper`) và hệ thống (`/maintenance`, `/auth/`) khỏi `redirectTarget` (kể cả Google OAuth) khi không đúng role, nhưng vẫn bảo toàn nguyên vẹn `redirect` cho luồng mua hàng/tài khoản (`/cart`, `/checkout`, `/book/*`, `/orders/*`).
+- **`BUG-87` (Đã sửa — Ép cứng kích thước ảnh bìa thumbnail ở `/checkout`):**
+  - [`checkout/page.tsx:2281-2288`](file:///e:/HuKi/web/src/app/checkout/page.tsx#L2281-L2288): Khóa cứng `style={{ width: '48px', height: '64px', minWidth: '48px', maxWidth: '48px', maxHeight: '64px' }}` cho khung ảnh bìa trong tóm tắt đơn hàng.
+- **`BUG-88` (Đã sửa — Chuẩn hóa nhãn `Combo` đồng nhất & bổ sung bộ lọc `Combo` ở Seller Orders):**
+  - [`checkout/payment/[orderId]/page.tsx:586`](file:///e:/HuKi/web/src/app/checkout/payment/%5BorderId%5D/page.tsx#L586), [`order-success/page.tsx:518`](file:///e:/HuKi/web/src/app/order-success/page.tsx#L518), [`orders/[id]/review/page.tsx:403, 426`](file:///e:/HuKi/web/src/app/orders/%5Bid%5D/review/page.tsx#L403), [`orders/page.tsx:687`](file:///e:/HuKi/web/src/app/orders/page.tsx#L687): Hiển thị rõ `Combo (Giấy + Ebook)` cho sản phẩm `BOTH`.
+  - [`seller/orders/page.tsx:812-825, 1344`](file:///e:/HuKi/web/src/app/seller/orders/page.tsx#L812-L825): Hiển thị badge `COMBO` màu tím cho sản phẩm `BOTH` và bổ sung `<option value="BOTH">Combo (Giấy + Ebook)</option>` vào bộ lọc định dạng đơn hàng Seller.
+- **Kiểm chứng (sau chỉnh sửa cuối):**
+  - `npm --prefix web run typecheck`: **PASS (0 errors)**.
+
+---
+
+### Bổ sung Backlog Đợt 01/12/2026 (Tối — `BUG-89` → `BUG-93`)
+
+#### `BUG-89`: `/admin/businesses` Cụm 4 tài liệu PDF/ảnh cũ không xem được & cần phân biệt rõ bản mẫu/hết hạn
+- **Who (Role):** `PLATFORM_ADMIN`.
+- **Where (Route / Screen):** `AdminBusinessesView.tsx` (Cụm 4 + modal phóng to).
+- **What (Expected vs Actual):** Khi tài liệu là `.pdf` (data URL hoặc URL thật), modal phóng to đang dùng `<img>` nên không xem được PDF; nếu là URL mẫu/chết (`cdn.hukiebook.vn` hoặc `blob:`), cần báo rõ trạng thái thay vì hiện `"Đã tải lên"` gây hiểu nhầm.
+- **Evidence:** Ảnh chụp màn hình (`01/12/2026`).
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 12]`
+
+#### `BUG-90`: `/account/messages` chưa lấy được avatar thật của Seller
+- **Who (Role):** `USER` (Người mua).
+- **Where (Route / Screen):** `web/src/app/account/messages/page.tsx`, `platform/apps/community-service/src/modules/chat/chat.service.ts`.
+- **What (Expected vs Actual):** Avatar của Seller trong danh sách hội thoại và header chat phải lấy đúng ảnh từ DB của store/business (`avatar` / `logo` / `avatarUrl` / `logoUrl`), không fallback về ảnh Unsplash cứng.
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 12]`
+
+#### `BUG-91`: `/seller/followers` chưa cập nhật realtime khi khách Follow hoặc Unfollow
+- **Who (Role):** `BUSINESS` (Người bán).
+- **Where (Route / Screen):** `useRealtimeNotifications.ts`, `seller/followers/page.tsx`, `notification-event.consumer.ts`.
+- **What (Expected vs Actual):** Khi Buyer bấm Theo dõi hoặc Bỏ theo dõi ở trình duyệt khác, WebSocket event `business:follower_updated` phải được bridge sang `realtimeSyncBus` (`BUSINESS_FOLLOWER_UPDATED`) để `/seller/followers` tự động cập nhật danh sách & bộ đếm ngay lập tức không cần F5.
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 12]`
+
+#### `BUG-92`: `/admin/businesses` bỏ 2 tab `Gian Hàng Chính Hãng` & `Lịch Sử Quản Trị` và sửa lỗi dữ liệu thiếu
+- **Who (Role):** `PLATFORM_ADMIN`.
+- **Where (Route / Screen):** `AdminBusinessesView.tsx`.
+- **What (Expected vs Actual):** Gỡ bỏ 2 tab `Gian Hàng Chính Hãng` và `Lịch Sử Quản Trị` trong trang chi tiết doanh nghiệp theo yêu cầu, chỉ giữ view thẩm định `Hồ Sơ Doanh Nghiệp` đầy đủ dữ liệu (không còn `undefined` thời gian hay thiếu trường).
+- **Evidence:** 3 ảnh chụp màn hình (`01/12/2026`).
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 13]`
+
+#### `BUG-93`: `/admin/businesses` bổ sung hiển thị Ngày giờ phê duyệt
+- **Who (Role):** `PLATFORM_ADMIN`.
+- **Where (Route / Screen):** `AdminBusinessesView.tsx` (bảng danh sách & khối mở rộng hồ sơ).
+- **What (Expected vs Actual):** Hiển thị rõ ngày giờ phê duyệt (`approvedAt` / `reviewedAt`, định dạng `dd/MM/yyyy HH:mm`) ở danh sách và chi tiết doanh nghiệp đã duyệt.
+- **Evidence:** Ảnh chụp màn hình (`01/12/2026`).
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 13]`
+
+---
+
+### Bước 3 & Bước 4 — Giai đoạn 12 (`BUG-89`, `BUG-90`, `BUG-91`): Khắc phục Mã nguồn & Kiểm chứng (01/12/2026)
+
+- **`BUG-89` (Đã sửa — `/admin/businesses` Cụm 4 xem PDF & nhận diện URL chết):**
+  - [`AdminBusinessesView.tsx:1163-1188, 1802-1835`](file:///e:/HuKi/web/src/ui/components/admin/AdminBusinessesView.tsx#L1163-L1188): Nhận diện URL mẫu/hết hạn (`cdn.hukiebook.vn` / `blob:`) gắn nhãn `"Tệp mẫu/hết hạn"` thay vì `"Đã tải lên"`; modal phóng to hỗ trợ xem trực tiếp PDF qua `<iframe>` kèm nút `"Mở tab mới"`.
+- **`BUG-90` (Đã sửa — `/account/messages` lấy avatar thật của Seller):**
+  - [`chat.service.ts:80-136`](file:///e:/HuKi/platform/apps/community-service/src/modules/chat/chat.service.ts#L80-L136): Bổ sung `enrichStoreAvatars()` gọi `business-service` lấy `logo`/`avatar` thật của Store khi `conversation.participants` chưa lưu sẵn ảnh.
+  - [`account/messages/page.tsx:216, 316, 369, 1137`](file:///e:/HuKi/web/src/app/account/messages/page.tsx#L216): Gỡ bỏ toàn bộ URL Unsplash cứng để `<StoreLogoImg>` hiển thị ảnh thật hoặc fallback chữ cái đầu tên Shop.
+- **`BUG-91` (Đã sửa — `/seller/followers` realtime Follow & Unfollow):**
+  - [`useRealtimeNotifications.ts:418-420`](file:///e:/HuKi/web/src/ui/hooks/useRealtimeNotifications.ts#L418-L420): Lắng nghe sự kiện WebSocket `business:follower_updated` và bridge sang `realtimeSyncBus.publish('BUSINESS_FOLLOWER_UPDATED', evt)` để `/seller/followers` tự động cập nhật tức thì cả Follow và Unfollow từ khác trình duyệt.
+- **Kiểm chứng (sau chỉnh sửa cuối):**
+  - `npm --prefix platform run build:community`: **PASS (0 errors)**.
   - `npm --prefix web run typecheck`: **PASS (0 errors)**.
 
 ---
@@ -3190,6 +3446,58 @@ Nhằm ngăn ngừa xung đột lợi ích, tự trục lợi hoa hồng và cá
 
 ---
 
+### Bổ sung Backlog Đợt 01/12/2026 (Tối — `BUG-89` → `BUG-93`)
+
+#### `BUG-89`: `/admin/businesses` Cụm 4 tài liệu PDF/ảnh cũ không xem được & cần phân biệt rõ bản mẫu/hết hạn
+- **Who (Role):** `PLATFORM_ADMIN`.
+- **Where (Route / Screen):** `AdminBusinessesView.tsx` (Cụm 4 + modal phóng to).
+- **What (Expected vs Actual):** Khi tài liệu là `.pdf` (data URL hoặc URL thật), modal phóng to đang dùng `<img>` nên không xem được PDF; nếu là URL mẫu/chết (`cdn.hukiebook.vn` hoặc `blob:`), cần báo rõ trạng thái thay vì hiện `"Đã tải lên"` gây hiểu nhầm.
+- **Evidence:** Ảnh chụp màn hình (`01/12/2026`).
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 12]`
+
+#### `BUG-90`: `/account/messages` chưa lấy được avatar thật của Seller
+- **Who (Role):** `USER` (Người mua).
+- **Where (Route / Screen):** `web/src/app/account/messages/page.tsx`, `platform/apps/community-service/src/modules/chat/chat.service.ts`.
+- **What (Expected vs Actual):** Avatar của Seller trong danh sách hội thoại và header chat phải lấy đúng ảnh từ DB của store/business (`avatar` / `logo` / `avatarUrl` / `logoUrl`), không fallback về ảnh Unsplash cứng.
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 12]`
+
+#### `BUG-91`: `/seller/followers` chưa cập nhật realtime khi khách Follow hoặc Unfollow
+- **Who (Role):** `BUSINESS` (Người bán).
+- **Where (Route / Screen):** `useRealtimeNotifications.ts`, `seller/followers/page.tsx`, `notification-event.consumer.ts`.
+- **What (Expected vs Actual):** Khi Buyer bấm Theo dõi hoặc Bỏ theo dõi ở trình duyệt khác, WebSocket event `business:follower_updated` phải được bridge sang `realtimeSyncBus` (`BUSINESS_FOLLOWER_UPDATED`) để `/seller/followers` tự động cập nhật danh sách & bộ đếm ngay lập tức không cần F5.
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 12]`
+
+#### `BUG-92`: `/admin/businesses` bỏ 2 tab `Gian Hàng Chính Hãng` & `Lịch Sử Quản Trị` và sửa lỗi dữ liệu thiếu
+- **Who (Role):** `PLATFORM_ADMIN`.
+- **Where (Route / Screen):** `AdminBusinessesView.tsx`.
+- **What (Expected vs Actual):** Gỡ bỏ 2 tab `Gian Hàng Chính Hãng` và `Lịch Sử Quản Trị` trong trang chi tiết doanh nghiệp theo yêu cầu, chỉ giữ view thẩm định `Hồ Sơ Doanh Nghiệp` đầy đủ dữ liệu (không còn `undefined` thời gian hay thiếu trường).
+- **Evidence:** 3 ảnh chụp màn hình (`01/12/2026`).
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 13]`
+
+#### `BUG-93`: `/admin/businesses` bổ sung hiển thị Ngày giờ phê duyệt
+- **Who (Role):** `PLATFORM_ADMIN`.
+- **Where (Route / Screen):** `AdminBusinessesView.tsx` (bảng danh sách & khối mở rộng hồ sơ).
+- **What (Expected vs Actual):** Hiển thị rõ ngày giờ phê duyệt (`approvedAt` / `reviewedAt`, định dạng `dd/MM/yyyy HH:mm`) ở danh sách và chi tiết doanh nghiệp đã duyệt.
+- **Evidence:** Ảnh chụp màn hình (`01/12/2026`).
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 13]`
+
+---
+
+### Bước 3 & Bước 4 — Giai đoạn 12 (`BUG-89`, `BUG-90`, `BUG-91`): Khắc phục Mã nguồn & Kiểm chứng (01/12/2026)
+
+- **`BUG-89` (Đã sửa — `/admin/businesses` Cụm 4 xem PDF & nhận diện URL chết):**
+  - [`AdminBusinessesView.tsx:1163-1188, 1802-1835`](file:///e:/HuKi/web/src/ui/components/admin/AdminBusinessesView.tsx#L1163-L1188): Nhận diện URL mẫu/hết hạn (`cdn.hukiebook.vn` / `blob:`) gắn nhãn `"Tệp mẫu/hết hạn"` thay vì `"Đã tải lên"`; modal phóng to hỗ trợ xem trực tiếp PDF qua `<iframe>` kèm nút `"Mở tab mới"`.
+- **`BUG-90` (Đã sửa — `/account/messages` lấy avatar thật của Seller):**
+  - [`chat.service.ts:80-136`](file:///e:/HuKi/platform/apps/community-service/src/modules/chat/chat.service.ts#L80-L136): Bổ sung `enrichStoreAvatars()` gọi `business-service` lấy `logo`/`avatar` thật của Store khi `conversation.participants` chưa lưu sẵn ảnh.
+  - [`account/messages/page.tsx:216, 316, 369, 1137`](file:///e:/HuKi/web/src/app/account/messages/page.tsx#L216): Gỡ bỏ toàn bộ URL Unsplash cứng để `<StoreLogoImg>` hiển thị ảnh thật hoặc fallback chữ cái đầu tên Shop.
+- **`BUG-91` (Đã sửa — `/seller/followers` realtime Follow & Unfollow):**
+  - [`useRealtimeNotifications.ts:418-420`](file:///e:/HuKi/web/src/ui/hooks/useRealtimeNotifications.ts#L418-L420): Lắng nghe sự kiện WebSocket `business:follower_updated` và bridge sang `realtimeSyncBus.publish('BUSINESS_FOLLOWER_UPDATED', evt)` để `/seller/followers` tự động cập nhật tức thì cả Follow và Unfollow từ khác trình duyệt.
+- **Kiểm chứng (sau chỉnh sửa cuối):**
+  - `npm --prefix platform run build:community`: **PASS (0 errors)**.
+  - `npm --prefix web run typecheck`: **PASS (0 errors)**.
+
+---
+
 ### Bước 3 & Bước 4 — Giai đoạn 10 (`BUG-80` bổ sung `/account/messages`, `BUG-83`, `BUG-84`, `BUG-85`): Khắc phục Mã nguồn & Kiểm chứng (01/12/2026)
 
 - **`BUG-80` (Bổ sung `/account/messages`):**
@@ -3220,6 +3528,144 @@ Nhằm ngăn ngừa xung đột lợi ích, tự trục lợi hoa hồng và cá
   - [`checkout/payment/[orderId]/page.tsx:586`](file:///e:/HuKi/web/src/app/checkout/payment/%5BorderId%5D/page.tsx#L586), [`order-success/page.tsx:518`](file:///e:/HuKi/web/src/app/order-success/page.tsx#L518), [`orders/[id]/review/page.tsx:403, 426`](file:///e:/HuKi/web/src/app/orders/%5Bid%5D/review/page.tsx#L403), [`orders/page.tsx:687`](file:///e:/HuKi/web/src/app/orders/page.tsx#L687): Hiển thị rõ `Combo (Giấy + Ebook)` cho sản phẩm `BOTH`.
   - [`seller/orders/page.tsx:812-825, 1344`](file:///e:/HuKi/web/src/app/seller/orders/page.tsx#L812-L825): Hiển thị badge `COMBO` màu tím cho sản phẩm `BOTH` và bổ sung `<option value="BOTH">Combo (Giấy + Ebook)</option>` vào bộ lọc định dạng đơn hàng Seller.
 - **Kiểm chứng (sau chỉnh sửa cuối):**
+  - `npm --prefix web run typecheck`: **PASS (0 errors)**.
+
+---
+
+### Bổ sung Backlog Đợt 01/12/2026 (Tối — `BUG-89` → `BUG-93`)
+
+#### `BUG-89`: `/admin/businesses` Cụm 4 tài liệu PDF/ảnh cũ không xem được & cần phân biệt rõ bản mẫu/hết hạn
+- **Who (Role):** `PLATFORM_ADMIN`.
+- **Where (Route / Screen):** `AdminBusinessesView.tsx` (Cụm 4 + modal phóng to).
+- **What (Expected vs Actual):** Khi tài liệu là `.pdf` (data URL hoặc URL thật), modal phóng to đang dùng `<img>` nên không xem được PDF; nếu là URL mẫu/chết (`cdn.hukiebook.vn` hoặc `blob:`), cần báo rõ trạng thái thay vì hiện `"Đã tải lên"` gây hiểu nhầm.
+- **Evidence:** Ảnh chụp màn hình (`01/12/2026`).
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 12]`
+
+#### `BUG-90`: `/account/messages` chưa lấy được avatar thật của Seller
+- **Who (Role):** `USER` (Người mua).
+- **Where (Route / Screen):** `web/src/app/account/messages/page.tsx`, `platform/apps/community-service/src/modules/chat/chat.service.ts`.
+- **What (Expected vs Actual):** Avatar của Seller trong danh sách hội thoại và header chat phải lấy đúng ảnh từ DB của store/business (`avatar` / `logo` / `avatarUrl` / `logoUrl`), không fallback về ảnh Unsplash cứng.
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 12]`
+
+#### `BUG-91`: `/seller/followers` chưa cập nhật realtime khi khách Follow hoặc Unfollow
+- **Who (Role):** `BUSINESS` (Người bán).
+- **Where (Route / Screen):** `useRealtimeNotifications.ts`, `seller/followers/page.tsx`, `notification-event.consumer.ts`.
+- **What (Expected vs Actual):** Khi Buyer bấm Theo dõi hoặc Bỏ theo dõi ở trình duyệt khác, WebSocket event `business:follower_updated` phải được bridge sang `realtimeSyncBus` (`BUSINESS_FOLLOWER_UPDATED`) để `/seller/followers` tự động cập nhật danh sách & bộ đếm ngay lập tức không cần F5.
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 12]`
+
+#### `BUG-92`: `/admin/businesses` bỏ 2 tab `Gian Hàng Chính Hãng` & `Lịch Sử Quản Trị` và sửa lỗi dữ liệu thiếu
+- **Who (Role):** `PLATFORM_ADMIN`.
+- **Where (Route / Screen):** `AdminBusinessesView.tsx`.
+- **What (Expected vs Actual):** Gỡ bỏ 2 tab `Gian Hàng Chính Hãng` và `Lịch Sử Quản Trị` trong trang chi tiết doanh nghiệp theo yêu cầu, chỉ giữ view thẩm định `Hồ Sơ Doanh Nghiệp` đầy đủ dữ liệu (không còn `undefined` thời gian hay thiếu trường).
+- **Evidence:** 3 ảnh chụp màn hình (`01/12/2026`).
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 13]`
+
+#### `BUG-93`: `/admin/businesses` bổ sung hiển thị Ngày giờ phê duyệt
+- **Who (Role):** `PLATFORM_ADMIN`.
+- **Where (Route / Screen):** `AdminBusinessesView.tsx` (bảng danh sách & khối mở rộng hồ sơ).
+- **What (Expected vs Actual):** Hiển thị rõ ngày giờ phê duyệt (`approvedAt` / `reviewedAt`, định dạng `dd/MM/yyyy HH:mm`) ở danh sách và chi tiết doanh nghiệp đã duyệt.
+- **Evidence:** Ảnh chụp màn hình (`01/12/2026`).
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 13]`
+
+---
+
+### Bước 3 & Bước 4 — Giai đoạn 12 (`BUG-89`, `BUG-90`, `BUG-91`): Khắc phục Mã nguồn & Kiểm chứng (01/12/2026)
+
+- **`BUG-89` (Đã sửa — `/admin/businesses` Cụm 4 xem PDF & nhận diện URL chết):**
+  - [`AdminBusinessesView.tsx:1163-1188, 1802-1835`](file:///e:/HuKi/web/src/ui/components/admin/AdminBusinessesView.tsx#L1163-L1188): Nhận diện URL mẫu/hết hạn (`cdn.hukiebook.vn` / `blob:`) gắn nhãn `"Tệp mẫu/hết hạn"` thay vì `"Đã tải lên"`; modal phóng to hỗ trợ xem trực tiếp PDF qua `<iframe>` kèm nút `"Mở tab mới"`.
+- **`BUG-90` (Đã sửa — `/account/messages` lấy avatar thật của Seller):**
+  - [`chat.service.ts:80-136`](file:///e:/HuKi/platform/apps/community-service/src/modules/chat/chat.service.ts#L80-L136): Bổ sung `enrichStoreAvatars()` gọi `business-service` lấy `logo`/`avatar` thật của Store khi `conversation.participants` chưa lưu sẵn ảnh.
+  - [`account/messages/page.tsx:216, 316, 369, 1137`](file:///e:/HuKi/web/src/app/account/messages/page.tsx#L216): Gỡ bỏ toàn bộ URL Unsplash cứng để `<StoreLogoImg>` hiển thị ảnh thật hoặc fallback chữ cái đầu tên Shop.
+- **`BUG-91` (Đã sửa — `/seller/followers` realtime Follow & Unfollow):**
+  - [`useRealtimeNotifications.ts:418-420`](file:///e:/HuKi/web/src/ui/hooks/useRealtimeNotifications.ts#L418-L420): Lắng nghe sự kiện WebSocket `business:follower_updated` và bridge sang `realtimeSyncBus.publish('BUSINESS_FOLLOWER_UPDATED', evt)` để `/seller/followers` tự động cập nhật tức thì cả Follow và Unfollow từ khác trình duyệt.
+- **Kiểm chứng (sau chỉnh sửa cuối):**
+  - `npm --prefix platform run build:community`: **PASS (0 errors)**.
+  - `npm --prefix web run typecheck`: **PASS (0 errors)**.
+
+---
+
+### Bước 3 & Bước 4 — Giai đoạn 10 (`BUG-80` bổ sung `/account/messages`, `BUG-83`, `BUG-84`, `BUG-85`): Khắc phục Mã nguồn & Kiểm chứng (01/12/2026)
+
+- **`BUG-80` (Bổ sung `/account/messages`):**
+  - [`account/messages/page.tsx:573-600, 1329-1415`](file:///e:/HuKi/web/src/app/account/messages/page.tsx#L573-L600): Chuẩn hóa `attachments` (hỗ trợ `type` không phân biệt hoa/thường, resolve URL tương đối) và thêm fallback `onError` từ `thumbnail` sang `url` gốc.
+- **`BUG-83` (Đã sửa — Tự động điền & đồng bộ SĐT từ DB người dùng):**
+  - [`SellerRegisterView.tsx:130-156`](file:///e:/HuKi/web/src/ui/components/seller/SellerRegisterView.tsx#L130-L156): Đồng bộ `operator_phone`, `warehouse_contact_phone`, `operator_email`, `rep_full_name` từ `user` (kể cả khi `user` hydrate sau mount) thay vì để trống.
+- **`BUG-84` (Đã sửa — Follow/Unfollow gian hàng đồng bộ DB & UI):**
+  - [`business.service.ts:624-705`](file:///e:/HuKi/platform/apps/business-service/src/modules/business/business.service.ts#L624-L705): Hỗ trợ tìm `Store` theo cả `id` và `slug` khi gọi `followBusiness()` / `unfollowBusiness()`.
+  - [`shop/[id]/page.tsx:65-135`](file:///e:/HuKi/web/src/app/shop/%5Bid%5D/page.tsx#L65-L135) & [`book/[id]/page.tsx:790-805`](file:///e:/HuKi/web/src/app/book/%5Bid%5D/page.tsx#L790-L805): Kiểm tra khớp cả `businessId`, `storeId`, `slug` khi xác định trạng thái đã theo dõi và cập nhật `followerCount` ngay theo `res.data.totalFollowers` từ server.
+- **`BUG-85` (Đã sửa — Khóa SL = 1 cho Ebook & Combo trong giỏ + chặn thêm trùng):**
+  - [`cart.service.ts:125-130, 203-218, 264-270`](file:///e:/HuKi/platform/apps/commerce-service/src/modules/cart/cart.service.ts#L203-L218): Áp dụng giới hạn `quantity = 1` và chặn thêm trùng (`CART_DIGITAL_ALREADY_OWNED`) / chặn sửa số lượng (`CART_QUANTITY_INVALID`) cho cả `CartItemFormat.DIGITAL` và `CartItemFormat.BOTH`.
+  - [`CartContext.tsx:636-670, 745-765`](file:///e:/HuKi/web/src/ui/context/CartContext.tsx#L636-L670) & [`cart/page.tsx:410-435`](file:///e:/HuKi/web/src/app/cart/page.tsx#L410-L435): Khóa SL = 1 cho Ebook & Combo (ẩn nút `+/-`, hiển thị nhãn `SL: 1`).
+  - [`book/[id]/page.tsx:1339-1355, 1895-1905`](file:///e:/HuKi/web/src/app/book/%5Bid%5D/page.tsx#L1339-L1355) & [`BookCard.tsx:265-278, 475-492, 596-605`](file:///e:/HuKi/web/src/ui/components/common/BookCard.tsx#L265-L278): Chặn & disable các nút "Thêm vào giỏ" khi Ebook hoặc Combo đã có trong giỏ hàng.
+- **Kiểm chứng (sau chỉnh sửa cuối):**
+  - `npm --prefix platform run build:business` & `build:commerce`: **PASS (0 errors)**.
+  - `npm --prefix web run typecheck`: **PASS (0 errors)**.
+
+---
+
+### Bước 3 & Bước 4 — Giai đoạn 11 (`BUG-86`, `BUG-87`, `BUG-88`): Khắc phục Mã nguồn & Kiểm chứng (01/12/2026)
+
+- **`BUG-86` (Đã sửa — Chặn kẹt `redirect=/admin/users` sai role khi đăng nhập):**
+  - [`AdminLayout.tsx:33`](file:///e:/HuKi/web/src/ui/components/layout/AdminLayout.tsx#L33): Redirect về `/auth/login` sạch thay vì gắn `?redirect=/admin/...`.
+  - [`login/page.tsx:19-27, 177-184`](file:///e:/HuKi/web/src/app/auth/login/page.tsx#L19-L27): Loại bỏ các route phân quyền (`/admin`, `/seller`, `/shipper`) và hệ thống (`/maintenance`, `/auth/`) khỏi `redirectTarget` (kể cả Google OAuth) khi không đúng role, nhưng vẫn bảo toàn nguyên vẹn `redirect` cho luồng mua hàng/tài khoản (`/cart`, `/checkout`, `/book/*`, `/orders/*`).
+- **`BUG-87` (Đã sửa — Ép cứng kích thước ảnh bìa thumbnail ở `/checkout`):**
+  - [`checkout/page.tsx:2281-2288`](file:///e:/HuKi/web/src/app/checkout/page.tsx#L2281-L2288): Khóa cứng `style={{ width: '48px', height: '64px', minWidth: '48px', maxWidth: '48px', maxHeight: '64px' }}` cho khung ảnh bìa trong tóm tắt đơn hàng.
+- **`BUG-88` (Đã sửa — Chuẩn hóa nhãn `Combo` đồng nhất & bổ sung bộ lọc `Combo` ở Seller Orders):**
+  - [`checkout/payment/[orderId]/page.tsx:586`](file:///e:/HuKi/web/src/app/checkout/payment/%5BorderId%5D/page.tsx#L586), [`order-success/page.tsx:518`](file:///e:/HuKi/web/src/app/order-success/page.tsx#L518), [`orders/[id]/review/page.tsx:403, 426`](file:///e:/HuKi/web/src/app/orders/%5Bid%5D/review/page.tsx#L403), [`orders/page.tsx:687`](file:///e:/HuKi/web/src/app/orders/page.tsx#L687): Hiển thị rõ `Combo (Giấy + Ebook)` cho sản phẩm `BOTH`.
+  - [`seller/orders/page.tsx:812-825, 1344`](file:///e:/HuKi/web/src/app/seller/orders/page.tsx#L812-L825): Hiển thị badge `COMBO` màu tím cho sản phẩm `BOTH` và bổ sung `<option value="BOTH">Combo (Giấy + Ebook)</option>` vào bộ lọc định dạng đơn hàng Seller.
+- **Kiểm chứng (sau chỉnh sửa cuối):**
+  - `npm --prefix web run typecheck`: **PASS (0 errors)**.
+
+---
+
+### Bổ sung Backlog Đợt 01/12/2026 (Tối — `BUG-89` → `BUG-93`)
+
+#### `BUG-89`: `/admin/businesses` Cụm 4 tài liệu PDF/ảnh cũ không xem được & cần phân biệt rõ bản mẫu/hết hạn
+- **Who (Role):** `PLATFORM_ADMIN`.
+- **Where (Route / Screen):** `AdminBusinessesView.tsx` (Cụm 4 + modal phóng to).
+- **What (Expected vs Actual):** Khi tài liệu là `.pdf` (data URL hoặc URL thật), modal phóng to đang dùng `<img>` nên không xem được PDF; nếu là URL mẫu/chết (`cdn.hukiebook.vn` hoặc `blob:`), cần báo rõ trạng thái thay vì hiện `"Đã tải lên"` gây hiểu nhầm.
+- **Evidence:** Ảnh chụp màn hình (`01/12/2026`).
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 12]`
+
+#### `BUG-90`: `/account/messages` chưa lấy được avatar thật của Seller
+- **Who (Role):** `USER` (Người mua).
+- **Where (Route / Screen):** `web/src/app/account/messages/page.tsx`, `platform/apps/community-service/src/modules/chat/chat.service.ts`.
+- **What (Expected vs Actual):** Avatar của Seller trong danh sách hội thoại và header chat phải lấy đúng ảnh từ DB của store/business (`avatar` / `logo` / `avatarUrl` / `logoUrl`), không fallback về ảnh Unsplash cứng.
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 12]`
+
+#### `BUG-91`: `/seller/followers` chưa cập nhật realtime khi khách Follow hoặc Unfollow
+- **Who (Role):** `BUSINESS` (Người bán).
+- **Where (Route / Screen):** `useRealtimeNotifications.ts`, `seller/followers/page.tsx`, `notification-event.consumer.ts`.
+- **What (Expected vs Actual):** Khi Buyer bấm Theo dõi hoặc Bỏ theo dõi ở trình duyệt khác, WebSocket event `business:follower_updated` phải được bridge sang `realtimeSyncBus` (`BUSINESS_FOLLOWER_UPDATED`) để `/seller/followers` tự động cập nhật danh sách & bộ đếm ngay lập tức không cần F5.
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 12]`
+
+#### `BUG-92`: `/admin/businesses` bỏ 2 tab `Gian Hàng Chính Hãng` & `Lịch Sử Quản Trị` và sửa lỗi dữ liệu thiếu
+- **Who (Role):** `PLATFORM_ADMIN`.
+- **Where (Route / Screen):** `AdminBusinessesView.tsx`.
+- **What (Expected vs Actual):** Gỡ bỏ 2 tab `Gian Hàng Chính Hãng` và `Lịch Sử Quản Trị` trong trang chi tiết doanh nghiệp theo yêu cầu, chỉ giữ view thẩm định `Hồ Sơ Doanh Nghiệp` đầy đủ dữ liệu (không còn `undefined` thời gian hay thiếu trường).
+- **Evidence:** 3 ảnh chụp màn hình (`01/12/2026`).
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 13]`
+
+#### `BUG-93`: `/admin/businesses` bổ sung hiển thị Ngày giờ phê duyệt
+- **Who (Role):** `PLATFORM_ADMIN`.
+- **Where (Route / Screen):** `AdminBusinessesView.tsx` (bảng danh sách & khối mở rộng hồ sơ).
+- **What (Expected vs Actual):** Hiển thị rõ ngày giờ phê duyệt (`approvedAt` / `reviewedAt`, định dạng `dd/MM/yyyy HH:mm`) ở danh sách và chi tiết doanh nghiệp đã duyệt.
+- **Evidence:** Ảnh chụp màn hình (`01/12/2026`).
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 13]`
+
+---
+
+### Bước 3 & Bước 4 — Giai đoạn 12 (`BUG-89`, `BUG-90`, `BUG-91`): Khắc phục Mã nguồn & Kiểm chứng (01/12/2026)
+
+- **`BUG-89` (Đã sửa — `/admin/businesses` Cụm 4 xem PDF & nhận diện URL chết):**
+  - [`AdminBusinessesView.tsx:1163-1188, 1802-1835`](file:///e:/HuKi/web/src/ui/components/admin/AdminBusinessesView.tsx#L1163-L1188): Nhận diện URL mẫu/hết hạn (`cdn.hukiebook.vn` / `blob:`) gắn nhãn `"Tệp mẫu/hết hạn"` thay vì `"Đã tải lên"`; modal phóng to hỗ trợ xem trực tiếp PDF qua `<iframe>` kèm nút `"Mở tab mới"`.
+- **`BUG-90` (Đã sửa — `/account/messages` lấy avatar thật của Seller):**
+  - [`chat.service.ts:80-136`](file:///e:/HuKi/platform/apps/community-service/src/modules/chat/chat.service.ts#L80-L136): Bổ sung `enrichStoreAvatars()` gọi `business-service` lấy `logo`/`avatar` thật của Store khi `conversation.participants` chưa lưu sẵn ảnh.
+  - [`account/messages/page.tsx:216, 316, 369, 1137`](file:///e:/HuKi/web/src/app/account/messages/page.tsx#L216): Gỡ bỏ toàn bộ URL Unsplash cứng để `<StoreLogoImg>` hiển thị ảnh thật hoặc fallback chữ cái đầu tên Shop.
+- **`BUG-91` (Đã sửa — `/seller/followers` realtime Follow & Unfollow):**
+  - [`useRealtimeNotifications.ts:418-420`](file:///e:/HuKi/web/src/ui/hooks/useRealtimeNotifications.ts#L418-L420): Lắng nghe sự kiện WebSocket `business:follower_updated` và bridge sang `realtimeSyncBus.publish('BUSINESS_FOLLOWER_UPDATED', evt)` để `/seller/followers` tự động cập nhật tức thì cả Follow và Unfollow từ khác trình duyệt.
+- **Kiểm chứng (sau chỉnh sửa cuối):**
+  - `npm --prefix platform run build:community`: **PASS (0 errors)**.
   - `npm --prefix web run typecheck`: **PASS (0 errors)**.
 
 ---
@@ -3334,6 +3780,58 @@ Nhằm ngăn ngừa xung đột lợi ích, tự trục lợi hoa hồng và cá
 
 ---
 
+### Bổ sung Backlog Đợt 01/12/2026 (Tối — `BUG-89` → `BUG-93`)
+
+#### `BUG-89`: `/admin/businesses` Cụm 4 tài liệu PDF/ảnh cũ không xem được & cần phân biệt rõ bản mẫu/hết hạn
+- **Who (Role):** `PLATFORM_ADMIN`.
+- **Where (Route / Screen):** `AdminBusinessesView.tsx` (Cụm 4 + modal phóng to).
+- **What (Expected vs Actual):** Khi tài liệu là `.pdf` (data URL hoặc URL thật), modal phóng to đang dùng `<img>` nên không xem được PDF; nếu là URL mẫu/chết (`cdn.hukiebook.vn` hoặc `blob:`), cần báo rõ trạng thái thay vì hiện `"Đã tải lên"` gây hiểu nhầm.
+- **Evidence:** Ảnh chụp màn hình (`01/12/2026`).
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 12]`
+
+#### `BUG-90`: `/account/messages` chưa lấy được avatar thật của Seller
+- **Who (Role):** `USER` (Người mua).
+- **Where (Route / Screen):** `web/src/app/account/messages/page.tsx`, `platform/apps/community-service/src/modules/chat/chat.service.ts`.
+- **What (Expected vs Actual):** Avatar của Seller trong danh sách hội thoại và header chat phải lấy đúng ảnh từ DB của store/business (`avatar` / `logo` / `avatarUrl` / `logoUrl`), không fallback về ảnh Unsplash cứng.
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 12]`
+
+#### `BUG-91`: `/seller/followers` chưa cập nhật realtime khi khách Follow hoặc Unfollow
+- **Who (Role):** `BUSINESS` (Người bán).
+- **Where (Route / Screen):** `useRealtimeNotifications.ts`, `seller/followers/page.tsx`, `notification-event.consumer.ts`.
+- **What (Expected vs Actual):** Khi Buyer bấm Theo dõi hoặc Bỏ theo dõi ở trình duyệt khác, WebSocket event `business:follower_updated` phải được bridge sang `realtimeSyncBus` (`BUSINESS_FOLLOWER_UPDATED`) để `/seller/followers` tự động cập nhật danh sách & bộ đếm ngay lập tức không cần F5.
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 12]`
+
+#### `BUG-92`: `/admin/businesses` bỏ 2 tab `Gian Hàng Chính Hãng` & `Lịch Sử Quản Trị` và sửa lỗi dữ liệu thiếu
+- **Who (Role):** `PLATFORM_ADMIN`.
+- **Where (Route / Screen):** `AdminBusinessesView.tsx`.
+- **What (Expected vs Actual):** Gỡ bỏ 2 tab `Gian Hàng Chính Hãng` và `Lịch Sử Quản Trị` trong trang chi tiết doanh nghiệp theo yêu cầu, chỉ giữ view thẩm định `Hồ Sơ Doanh Nghiệp` đầy đủ dữ liệu (không còn `undefined` thời gian hay thiếu trường).
+- **Evidence:** 3 ảnh chụp màn hình (`01/12/2026`).
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 13]`
+
+#### `BUG-93`: `/admin/businesses` bổ sung hiển thị Ngày giờ phê duyệt
+- **Who (Role):** `PLATFORM_ADMIN`.
+- **Where (Route / Screen):** `AdminBusinessesView.tsx` (bảng danh sách & khối mở rộng hồ sơ).
+- **What (Expected vs Actual):** Hiển thị rõ ngày giờ phê duyệt (`approvedAt` / `reviewedAt`, định dạng `dd/MM/yyyy HH:mm`) ở danh sách và chi tiết doanh nghiệp đã duyệt.
+- **Evidence:** Ảnh chụp màn hình (`01/12/2026`).
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 13]`
+
+---
+
+### Bước 3 & Bước 4 — Giai đoạn 12 (`BUG-89`, `BUG-90`, `BUG-91`): Khắc phục Mã nguồn & Kiểm chứng (01/12/2026)
+
+- **`BUG-89` (Đã sửa — `/admin/businesses` Cụm 4 xem PDF & nhận diện URL chết):**
+  - [`AdminBusinessesView.tsx:1163-1188, 1802-1835`](file:///e:/HuKi/web/src/ui/components/admin/AdminBusinessesView.tsx#L1163-L1188): Nhận diện URL mẫu/hết hạn (`cdn.hukiebook.vn` / `blob:`) gắn nhãn `"Tệp mẫu/hết hạn"` thay vì `"Đã tải lên"`; modal phóng to hỗ trợ xem trực tiếp PDF qua `<iframe>` kèm nút `"Mở tab mới"`.
+- **`BUG-90` (Đã sửa — `/account/messages` lấy avatar thật của Seller):**
+  - [`chat.service.ts:80-136`](file:///e:/HuKi/platform/apps/community-service/src/modules/chat/chat.service.ts#L80-L136): Bổ sung `enrichStoreAvatars()` gọi `business-service` lấy `logo`/`avatar` thật của Store khi `conversation.participants` chưa lưu sẵn ảnh.
+  - [`account/messages/page.tsx:216, 316, 369, 1137`](file:///e:/HuKi/web/src/app/account/messages/page.tsx#L216): Gỡ bỏ toàn bộ URL Unsplash cứng để `<StoreLogoImg>` hiển thị ảnh thật hoặc fallback chữ cái đầu tên Shop.
+- **`BUG-91` (Đã sửa — `/seller/followers` realtime Follow & Unfollow):**
+  - [`useRealtimeNotifications.ts:418-420`](file:///e:/HuKi/web/src/ui/hooks/useRealtimeNotifications.ts#L418-L420): Lắng nghe sự kiện WebSocket `business:follower_updated` và bridge sang `realtimeSyncBus.publish('BUSINESS_FOLLOWER_UPDATED', evt)` để `/seller/followers` tự động cập nhật tức thì cả Follow và Unfollow từ khác trình duyệt.
+- **Kiểm chứng (sau chỉnh sửa cuối):**
+  - `npm --prefix platform run build:community`: **PASS (0 errors)**.
+  - `npm --prefix web run typecheck`: **PASS (0 errors)**.
+
+---
+
 ### Bước 3 & Bước 4 — Giai đoạn 10 (`BUG-80` bổ sung `/account/messages`, `BUG-83`, `BUG-84`, `BUG-85`): Khắc phục Mã nguồn & Kiểm chứng (01/12/2026)
 
 - **`BUG-80` (Bổ sung `/account/messages`):**
@@ -3364,4 +3862,208 @@ Nhằm ngăn ngừa xung đột lợi ích, tự trục lợi hoa hồng và cá
   - [`checkout/payment/[orderId]/page.tsx:586`](file:///e:/HuKi/web/src/app/checkout/payment/%5BorderId%5D/page.tsx#L586), [`order-success/page.tsx:518`](file:///e:/HuKi/web/src/app/order-success/page.tsx#L518), [`orders/[id]/review/page.tsx:403, 426`](file:///e:/HuKi/web/src/app/orders/%5Bid%5D/review/page.tsx#L403), [`orders/page.tsx:687`](file:///e:/HuKi/web/src/app/orders/page.tsx#L687): Hiển thị rõ `Combo (Giấy + Ebook)` cho sản phẩm `BOTH`.
   - [`seller/orders/page.tsx:812-825, 1344`](file:///e:/HuKi/web/src/app/seller/orders/page.tsx#L812-L825): Hiển thị badge `COMBO` màu tím cho sản phẩm `BOTH` và bổ sung `<option value="BOTH">Combo (Giấy + Ebook)</option>` vào bộ lọc định dạng đơn hàng Seller.
 - **Kiểm chứng (sau chỉnh sửa cuối):**
+  - `npm --prefix web run typecheck`: **PASS (0 errors)**.
+
+---
+
+### Bổ sung Backlog Đợt 01/12/2026 (Tối — `BUG-89` → `BUG-93`)
+
+#### `BUG-89`: `/admin/businesses` Cụm 4 tài liệu PDF/ảnh cũ không xem được & cần phân biệt rõ bản mẫu/hết hạn
+- **Who (Role):** `PLATFORM_ADMIN`.
+- **Where (Route / Screen):** `AdminBusinessesView.tsx` (Cụm 4 + modal phóng to).
+- **What (Expected vs Actual):** Khi tài liệu là `.pdf` (data URL hoặc URL thật), modal phóng to đang dùng `<img>` nên không xem được PDF; nếu là URL mẫu/chết (`cdn.hukiebook.vn` hoặc `blob:`), cần báo rõ trạng thái thay vì hiện `"Đã tải lên"` gây hiểu nhầm.
+- **Evidence:** Ảnh chụp màn hình (`01/12/2026`).
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 12]`
+
+#### `BUG-90`: `/account/messages` chưa lấy được avatar thật của Seller
+- **Who (Role):** `USER` (Người mua).
+- **Where (Route / Screen):** `web/src/app/account/messages/page.tsx`, `platform/apps/community-service/src/modules/chat/chat.service.ts`.
+- **What (Expected vs Actual):** Avatar của Seller trong danh sách hội thoại và header chat phải lấy đúng ảnh từ DB của store/business (`avatar` / `logo` / `avatarUrl` / `logoUrl`), không fallback về ảnh Unsplash cứng.
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 12]`
+
+#### `BUG-91`: `/seller/followers` chưa cập nhật realtime khi khách Follow hoặc Unfollow
+- **Who (Role):** `BUSINESS` (Người bán).
+- **Where (Route / Screen):** `useRealtimeNotifications.ts`, `seller/followers/page.tsx`, `notification-event.consumer.ts`.
+- **What (Expected vs Actual):** Khi Buyer bấm Theo dõi hoặc Bỏ theo dõi ở trình duyệt khác, WebSocket event `business:follower_updated` phải được bridge sang `realtimeSyncBus` (`BUSINESS_FOLLOWER_UPDATED`) để `/seller/followers` tự động cập nhật danh sách & bộ đếm ngay lập tức không cần F5.
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 12]`
+
+#### `BUG-92`: `/admin/businesses` bỏ 2 tab `Gian Hàng Chính Hãng` & `Lịch Sử Quản Trị` và sửa lỗi dữ liệu thiếu
+- **Who (Role):** `PLATFORM_ADMIN`.
+- **Where (Route / Screen):** `AdminBusinessesView.tsx`.
+- **What (Expected vs Actual):** Gỡ bỏ 2 tab `Gian Hàng Chính Hãng` và `Lịch Sử Quản Trị` trong trang chi tiết doanh nghiệp theo yêu cầu, chỉ giữ view thẩm định `Hồ Sơ Doanh Nghiệp` đầy đủ dữ liệu (không còn `undefined` thời gian hay thiếu trường).
+- **Evidence:** 3 ảnh chụp màn hình (`01/12/2026`).
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 13]`
+
+#### `BUG-93`: `/admin/businesses` bổ sung hiển thị Ngày giờ phê duyệt
+- **Who (Role):** `PLATFORM_ADMIN`.
+- **Where (Route / Screen):** `AdminBusinessesView.tsx` (bảng danh sách & khối mở rộng hồ sơ).
+- **What (Expected vs Actual):** Hiển thị rõ ngày giờ phê duyệt (`approvedAt` / `reviewedAt`, định dạng `dd/MM/yyyy HH:mm`) ở danh sách và chi tiết doanh nghiệp đã duyệt.
+- **Evidence:** Ảnh chụp màn hình (`01/12/2026`).
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 13]`
+
+---
+
+### Bước 3 & Bước 4 — Giai đoạn 12 (`BUG-89`, `BUG-90`, `BUG-91`): Khắc phục Mã nguồn & Kiểm chứng (01/12/2026)
+
+- **`BUG-89` (Đã sửa — `/admin/businesses` Cụm 4 xem PDF & nhận diện URL chết):**
+  - [`AdminBusinessesView.tsx:1163-1188, 1802-1835`](file:///e:/HuKi/web/src/ui/components/admin/AdminBusinessesView.tsx#L1163-L1188): Nhận diện URL mẫu/hết hạn (`cdn.hukiebook.vn` / `blob:`) gắn nhãn `"Tệp mẫu/hết hạn"` thay vì `"Đã tải lên"`; modal phóng to hỗ trợ xem trực tiếp PDF qua `<iframe>` kèm nút `"Mở tab mới"`.
+- **`BUG-90` (Đã sửa — `/account/messages` lấy avatar thật của Seller):**
+  - [`chat.service.ts:80-136`](file:///e:/HuKi/platform/apps/community-service/src/modules/chat/chat.service.ts#L80-L136): Bổ sung `enrichStoreAvatars()` gọi `business-service` lấy `logo`/`avatar` thật của Store khi `conversation.participants` chưa lưu sẵn ảnh.
+  - [`account/messages/page.tsx:216, 316, 369, 1137`](file:///e:/HuKi/web/src/app/account/messages/page.tsx#L216): Gỡ bỏ toàn bộ URL Unsplash cứng để `<StoreLogoImg>` hiển thị ảnh thật hoặc fallback chữ cái đầu tên Shop.
+- **`BUG-91` (Đã sửa — `/seller/followers` realtime Follow & Unfollow):**
+  - [`useRealtimeNotifications.ts:418-420`](file:///e:/HuKi/web/src/ui/hooks/useRealtimeNotifications.ts#L418-L420): Lắng nghe sự kiện WebSocket `business:follower_updated` và bridge sang `realtimeSyncBus.publish('BUSINESS_FOLLOWER_UPDATED', evt)` để `/seller/followers` tự động cập nhật tức thì cả Follow và Unfollow từ khác trình duyệt.
+- **Kiểm chứng (sau chỉnh sửa cuối):**
+  - `npm --prefix platform run build:community`: **PASS (0 errors)**.
+  - `npm --prefix web run typecheck`: **PASS (0 errors)**.
+
+---
+
+### Bước 3 & Bước 4 — Giai đoạn 9 (`BUG-80`, `BUG-81`, `BUG-82`): Khắc phục Mã nguồn & Kiểm chứng (01/12/2026)
+
+- **`BUG-80` (Đã sửa — Chat Seller load ảnh ổn định):**
+  - [`SellerChatView.tsx:178-215, 1334-1435`](file:///e:/HuKi/web/src/ui/components/seller/SellerChatView.tsx#L178-L215): Chuẩn hóa `attachments` (hỗ trợ `type` không phân biệt hoa/thường, fallback `metadata.mediaUrl`/`imageUrl`, resolve URL tương đối) và bổ sung fallback `onError` từ `thumbnail` sang `url` gốc thay vì vỡ ảnh.
+- **`BUG-81` (Đã sửa — Tự điền danh mục sách khi sửa & đồng bộ cây danh mục):**
+  - [`SellerEditProductView.tsx:298-365`](file:///e:/HuKi/web/src/ui/components/seller/SellerEditProductView.tsx#L298-L365) & [`SellerCreateProductView.tsx:156-168`](file:///e:/HuKi/web/src/ui/components/seller/SellerCreateProductView.tsx#L156-L168): Làm phẳng cây danh mục (`/categories/tree`) gồm cả danh mục con để `categoryId` luôn khớp và tự động điền khi mở Sửa sách (có fallback giữ nguyên `categoryId` hiện tại nếu chưa có trong danh sách); xác nhận `Số Giấy Phép Xuất Bản` và `Số Trang` đều có mặt và lưu đồng bộ ở cả Tạo & Sửa.
+- **`BUG-82` (Đã sửa — Ảnh minh chứng & Thông tin kho trong Duyệt Doanh Nghiệp Admin):**
+  - [`SellerRegisterView.tsx:191-225, 985-1565`](file:///e:/HuKi/web/src/ui/components/seller/SellerRegisterView.tsx#L191-L225): Thay `URL.createObjectURL(file)` (chết ngay khi đổi phiên/trình duyệt) bằng `FileReader.readAsDataURL` lưu thẳng vào `legalProfile` và thay link mẫu chết `cdn.hukiebook.vn` bằng bản mẫu SVG nội bộ.
+  - [`AdminBusinessesView.tsx:1159-1215, 1515-1530`](file:///e:/HuKi/web/src/ui/components/admin/AdminBusinessesView.tsx#L1159-L1215): Xử lý trạng thái trống/`blob:`/PDF/`onError` sạch sẽ trong `renderDocAuditCard` và bổ sung hiển thị cụm **Thông Tin Kho Hàng & Đầu Mối Giao Nhận** (`warehouse_address`, `warehouse_contact_name`, `warehouse_contact_phone`).
+- **Kiểm chứng (sau chỉnh sửa cuối):**
+  - `npm --prefix web run typecheck`: **PASS (0 errors)**.
+
+---
+
+### Bổ sung Backlog Đợt 01/12/2026 (Tối — `BUG-89` → `BUG-93`)
+
+#### `BUG-89`: `/admin/businesses` Cụm 4 tài liệu PDF/ảnh cũ không xem được & cần phân biệt rõ bản mẫu/hết hạn
+- **Who (Role):** `PLATFORM_ADMIN`.
+- **Where (Route / Screen):** `AdminBusinessesView.tsx` (Cụm 4 + modal phóng to).
+- **What (Expected vs Actual):** Khi tài liệu là `.pdf` (data URL hoặc URL thật), modal phóng to đang dùng `<img>` nên không xem được PDF; nếu là URL mẫu/chết (`cdn.hukiebook.vn` hoặc `blob:`), cần báo rõ trạng thái thay vì hiện `"Đã tải lên"` gây hiểu nhầm.
+- **Evidence:** Ảnh chụp màn hình (`01/12/2026`).
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 12]`
+
+#### `BUG-90`: `/account/messages` chưa lấy được avatar thật của Seller
+- **Who (Role):** `USER` (Người mua).
+- **Where (Route / Screen):** `web/src/app/account/messages/page.tsx`, `platform/apps/community-service/src/modules/chat/chat.service.ts`.
+- **What (Expected vs Actual):** Avatar của Seller trong danh sách hội thoại và header chat phải lấy đúng ảnh từ DB của store/business (`avatar` / `logo` / `avatarUrl` / `logoUrl`), không fallback về ảnh Unsplash cứng.
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 12]`
+
+#### `BUG-91`: `/seller/followers` chưa cập nhật realtime khi khách Follow hoặc Unfollow
+- **Who (Role):** `BUSINESS` (Người bán).
+- **Where (Route / Screen):** `useRealtimeNotifications.ts`, `seller/followers/page.tsx`, `notification-event.consumer.ts`.
+- **What (Expected vs Actual):** Khi Buyer bấm Theo dõi hoặc Bỏ theo dõi ở trình duyệt khác, WebSocket event `business:follower_updated` phải được bridge sang `realtimeSyncBus` (`BUSINESS_FOLLOWER_UPDATED`) để `/seller/followers` tự động cập nhật danh sách & bộ đếm ngay lập tức không cần F5.
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 12]`
+
+#### `BUG-92`: `/admin/businesses` bỏ 2 tab `Gian Hàng Chính Hãng` & `Lịch Sử Quản Trị` và sửa lỗi dữ liệu thiếu
+- **Who (Role):** `PLATFORM_ADMIN`.
+- **Where (Route / Screen):** `AdminBusinessesView.tsx`.
+- **What (Expected vs Actual):** Gỡ bỏ 2 tab `Gian Hàng Chính Hãng` và `Lịch Sử Quản Trị` trong trang chi tiết doanh nghiệp theo yêu cầu, chỉ giữ view thẩm định `Hồ Sơ Doanh Nghiệp` đầy đủ dữ liệu (không còn `undefined` thời gian hay thiếu trường).
+- **Evidence:** 3 ảnh chụp màn hình (`01/12/2026`).
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 13]`
+
+#### `BUG-93`: `/admin/businesses` bổ sung hiển thị Ngày giờ phê duyệt
+- **Who (Role):** `PLATFORM_ADMIN`.
+- **Where (Route / Screen):** `AdminBusinessesView.tsx` (bảng danh sách & khối mở rộng hồ sơ).
+- **What (Expected vs Actual):** Hiển thị rõ ngày giờ phê duyệt (`approvedAt` / `reviewedAt`, định dạng `dd/MM/yyyy HH:mm`) ở danh sách và chi tiết doanh nghiệp đã duyệt.
+- **Evidence:** Ảnh chụp màn hình (`01/12/2026`).
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 13]`
+
+---
+
+### Bước 3 & Bước 4 — Giai đoạn 12 (`BUG-89`, `BUG-90`, `BUG-91`): Khắc phục Mã nguồn & Kiểm chứng (01/12/2026)
+
+- **`BUG-89` (Đã sửa — `/admin/businesses` Cụm 4 xem PDF & nhận diện URL chết):**
+  - [`AdminBusinessesView.tsx:1163-1188, 1802-1835`](file:///e:/HuKi/web/src/ui/components/admin/AdminBusinessesView.tsx#L1163-L1188): Nhận diện URL mẫu/hết hạn (`cdn.hukiebook.vn` / `blob:`) gắn nhãn `"Tệp mẫu/hết hạn"` thay vì `"Đã tải lên"`; modal phóng to hỗ trợ xem trực tiếp PDF qua `<iframe>` kèm nút `"Mở tab mới"`.
+- **`BUG-90` (Đã sửa — `/account/messages` lấy avatar thật của Seller):**
+  - [`chat.service.ts:80-136`](file:///e:/HuKi/platform/apps/community-service/src/modules/chat/chat.service.ts#L80-L136): Bổ sung `enrichStoreAvatars()` gọi `business-service` lấy `logo`/`avatar` thật của Store khi `conversation.participants` chưa lưu sẵn ảnh.
+  - [`account/messages/page.tsx:216, 316, 369, 1137`](file:///e:/HuKi/web/src/app/account/messages/page.tsx#L216): Gỡ bỏ toàn bộ URL Unsplash cứng để `<StoreLogoImg>` hiển thị ảnh thật hoặc fallback chữ cái đầu tên Shop.
+- **`BUG-91` (Đã sửa — `/seller/followers` realtime Follow & Unfollow):**
+  - [`useRealtimeNotifications.ts:418-420`](file:///e:/HuKi/web/src/ui/hooks/useRealtimeNotifications.ts#L418-L420): Lắng nghe sự kiện WebSocket `business:follower_updated` và bridge sang `realtimeSyncBus.publish('BUSINESS_FOLLOWER_UPDATED', evt)` để `/seller/followers` tự động cập nhật tức thì cả Follow và Unfollow từ khác trình duyệt.
+- **Kiểm chứng (sau chỉnh sửa cuối):**
+  - `npm --prefix platform run build:community`: **PASS (0 errors)**.
+  - `npm --prefix web run typecheck`: **PASS (0 errors)**.
+
+---
+
+### Bước 3 & Bước 4 — Giai đoạn 10 (`BUG-80` bổ sung `/account/messages`, `BUG-83`, `BUG-84`, `BUG-85`): Khắc phục Mã nguồn & Kiểm chứng (01/12/2026)
+
+- **`BUG-80` (Bổ sung `/account/messages`):**
+  - [`account/messages/page.tsx:573-600, 1329-1415`](file:///e:/HuKi/web/src/app/account/messages/page.tsx#L573-L600): Chuẩn hóa `attachments` (hỗ trợ `type` không phân biệt hoa/thường, resolve URL tương đối) và thêm fallback `onError` từ `thumbnail` sang `url` gốc.
+- **`BUG-83` (Đã sửa — Tự động điền & đồng bộ SĐT từ DB người dùng):**
+  - [`SellerRegisterView.tsx:130-156`](file:///e:/HuKi/web/src/ui/components/seller/SellerRegisterView.tsx#L130-L156): Đồng bộ `operator_phone`, `warehouse_contact_phone`, `operator_email`, `rep_full_name` từ `user` (kể cả khi `user` hydrate sau mount) thay vì để trống.
+- **`BUG-84` (Đã sửa — Follow/Unfollow gian hàng đồng bộ DB & UI):**
+  - [`business.service.ts:624-705`](file:///e:/HuKi/platform/apps/business-service/src/modules/business/business.service.ts#L624-L705): Hỗ trợ tìm `Store` theo cả `id` và `slug` khi gọi `followBusiness()` / `unfollowBusiness()`.
+  - [`shop/[id]/page.tsx:65-135`](file:///e:/HuKi/web/src/app/shop/%5Bid%5D/page.tsx#L65-L135) & [`book/[id]/page.tsx:790-805`](file:///e:/HuKi/web/src/app/book/%5Bid%5D/page.tsx#L790-L805): Kiểm tra khớp cả `businessId`, `storeId`, `slug` khi xác định trạng thái đã theo dõi và cập nhật `followerCount` ngay theo `res.data.totalFollowers` từ server.
+- **`BUG-85` (Đã sửa — Khóa SL = 1 cho Ebook & Combo trong giỏ + chặn thêm trùng):**
+  - [`cart.service.ts:125-130, 203-218, 264-270`](file:///e:/HuKi/platform/apps/commerce-service/src/modules/cart/cart.service.ts#L203-L218): Áp dụng giới hạn `quantity = 1` và chặn thêm trùng (`CART_DIGITAL_ALREADY_OWNED`) / chặn sửa số lượng (`CART_QUANTITY_INVALID`) cho cả `CartItemFormat.DIGITAL` và `CartItemFormat.BOTH`.
+  - [`CartContext.tsx:636-670, 745-765`](file:///e:/HuKi/web/src/ui/context/CartContext.tsx#L636-L670) & [`cart/page.tsx:410-435`](file:///e:/HuKi/web/src/app/cart/page.tsx#L410-L435): Khóa SL = 1 cho Ebook & Combo (ẩn nút `+/-`, hiển thị nhãn `SL: 1`).
+  - [`book/[id]/page.tsx:1339-1355, 1895-1905`](file:///e:/HuKi/web/src/app/book/%5Bid%5D/page.tsx#L1339-L1355) & [`BookCard.tsx:265-278, 475-492, 596-605`](file:///e:/HuKi/web/src/ui/components/common/BookCard.tsx#L265-L278): Chặn & disable các nút "Thêm vào giỏ" khi Ebook hoặc Combo đã có trong giỏ hàng.
+- **Kiểm chứng (sau chỉnh sửa cuối):**
+  - `npm --prefix platform run build:business` & `build:commerce`: **PASS (0 errors)**.
+  - `npm --prefix web run typecheck`: **PASS (0 errors)**.
+
+---
+
+### Bước 3 & Bước 4 — Giai đoạn 11 (`BUG-86`, `BUG-87`, `BUG-88`): Khắc phục Mã nguồn & Kiểm chứng (01/12/2026)
+
+- **`BUG-86` (Đã sửa — Chặn kẹt `redirect=/admin/users` sai role khi đăng nhập):**
+  - [`AdminLayout.tsx:33`](file:///e:/HuKi/web/src/ui/components/layout/AdminLayout.tsx#L33): Redirect về `/auth/login` sạch thay vì gắn `?redirect=/admin/...`.
+  - [`login/page.tsx:19-27, 177-184`](file:///e:/HuKi/web/src/app/auth/login/page.tsx#L19-L27): Loại bỏ các route phân quyền (`/admin`, `/seller`, `/shipper`) và hệ thống (`/maintenance`, `/auth/`) khỏi `redirectTarget` (kể cả Google OAuth) khi không đúng role, nhưng vẫn bảo toàn nguyên vẹn `redirect` cho luồng mua hàng/tài khoản (`/cart`, `/checkout`, `/book/*`, `/orders/*`).
+- **`BUG-87` (Đã sửa — Ép cứng kích thước ảnh bìa thumbnail ở `/checkout`):**
+  - [`checkout/page.tsx:2281-2288`](file:///e:/HuKi/web/src/app/checkout/page.tsx#L2281-L2288): Khóa cứng `style={{ width: '48px', height: '64px', minWidth: '48px', maxWidth: '48px', maxHeight: '64px' }}` cho khung ảnh bìa trong tóm tắt đơn hàng.
+- **`BUG-88` (Đã sửa — Chuẩn hóa nhãn `Combo` đồng nhất & bổ sung bộ lọc `Combo` ở Seller Orders):**
+  - [`checkout/payment/[orderId]/page.tsx:586`](file:///e:/HuKi/web/src/app/checkout/payment/%5BorderId%5D/page.tsx#L586), [`order-success/page.tsx:518`](file:///e:/HuKi/web/src/app/order-success/page.tsx#L518), [`orders/[id]/review/page.tsx:403, 426`](file:///e:/HuKi/web/src/app/orders/%5Bid%5D/review/page.tsx#L403), [`orders/page.tsx:687`](file:///e:/HuKi/web/src/app/orders/page.tsx#L687): Hiển thị rõ `Combo (Giấy + Ebook)` cho sản phẩm `BOTH`.
+  - [`seller/orders/page.tsx:812-825, 1344`](file:///e:/HuKi/web/src/app/seller/orders/page.tsx#L812-L825): Hiển thị badge `COMBO` màu tím cho sản phẩm `BOTH` và bổ sung `<option value="BOTH">Combo (Giấy + Ebook)</option>` vào bộ lọc định dạng đơn hàng Seller.
+- **Kiểm chứng (sau chỉnh sửa cuối):**
+  - `npm --prefix web run typecheck`: **PASS (0 errors)**.
+
+---
+
+### Bổ sung Backlog Đợt 01/12/2026 (Tối — `BUG-89` → `BUG-93`)
+
+#### `BUG-89`: `/admin/businesses` Cụm 4 tài liệu PDF/ảnh cũ không xem được & cần phân biệt rõ bản mẫu/hết hạn
+- **Who (Role):** `PLATFORM_ADMIN`.
+- **Where (Route / Screen):** `AdminBusinessesView.tsx` (Cụm 4 + modal phóng to).
+- **What (Expected vs Actual):** Khi tài liệu là `.pdf` (data URL hoặc URL thật), modal phóng to đang dùng `<img>` nên không xem được PDF; nếu là URL mẫu/chết (`cdn.hukiebook.vn` hoặc `blob:`), cần báo rõ trạng thái thay vì hiện `"Đã tải lên"` gây hiểu nhầm.
+- **Evidence:** Ảnh chụp màn hình (`01/12/2026`).
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 12]`
+
+#### `BUG-90`: `/account/messages` chưa lấy được avatar thật của Seller
+- **Who (Role):** `USER` (Người mua).
+- **Where (Route / Screen):** `web/src/app/account/messages/page.tsx`, `platform/apps/community-service/src/modules/chat/chat.service.ts`.
+- **What (Expected vs Actual):** Avatar của Seller trong danh sách hội thoại và header chat phải lấy đúng ảnh từ DB của store/business (`avatar` / `logo` / `avatarUrl` / `logoUrl`), không fallback về ảnh Unsplash cứng.
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 12]`
+
+#### `BUG-91`: `/seller/followers` chưa cập nhật realtime khi khách Follow hoặc Unfollow
+- **Who (Role):** `BUSINESS` (Người bán).
+- **Where (Route / Screen):** `useRealtimeNotifications.ts`, `seller/followers/page.tsx`, `notification-event.consumer.ts`.
+- **What (Expected vs Actual):** Khi Buyer bấm Theo dõi hoặc Bỏ theo dõi ở trình duyệt khác, WebSocket event `business:follower_updated` phải được bridge sang `realtimeSyncBus` (`BUSINESS_FOLLOWER_UPDATED`) để `/seller/followers` tự động cập nhật danh sách & bộ đếm ngay lập tức không cần F5.
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 12]`
+
+#### `BUG-92`: `/admin/businesses` bỏ 2 tab `Gian Hàng Chính Hãng` & `Lịch Sử Quản Trị` và sửa lỗi dữ liệu thiếu
+- **Who (Role):** `PLATFORM_ADMIN`.
+- **Where (Route / Screen):** `AdminBusinessesView.tsx`.
+- **What (Expected vs Actual):** Gỡ bỏ 2 tab `Gian Hàng Chính Hãng` và `Lịch Sử Quản Trị` trong trang chi tiết doanh nghiệp theo yêu cầu, chỉ giữ view thẩm định `Hồ Sơ Doanh Nghiệp` đầy đủ dữ liệu (không còn `undefined` thời gian hay thiếu trường).
+- **Evidence:** 3 ảnh chụp màn hình (`01/12/2026`).
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 13]`
+
+#### `BUG-93`: `/admin/businesses` bổ sung hiển thị Ngày giờ phê duyệt
+- **Who (Role):** `PLATFORM_ADMIN`.
+- **Where (Route / Screen):** `AdminBusinessesView.tsx` (bảng danh sách & khối mở rộng hồ sơ).
+- **What (Expected vs Actual):** Hiển thị rõ ngày giờ phê duyệt (`approvedAt` / `reviewedAt`, định dạng `dd/MM/yyyy HH:mm`) ở danh sách và chi tiết doanh nghiệp đã duyệt.
+- **Evidence:** Ảnh chụp màn hình (`01/12/2026`).
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 13]`
+
+---
+
+### Bước 3 & Bước 4 — Giai đoạn 12 (`BUG-89`, `BUG-90`, `BUG-91`): Khắc phục Mã nguồn & Kiểm chứng (01/12/2026)
+
+- **`BUG-89` (Đã sửa — `/admin/businesses` Cụm 4 xem PDF & nhận diện URL chết):**
+  - [`AdminBusinessesView.tsx:1163-1188, 1802-1835`](file:///e:/HuKi/web/src/ui/components/admin/AdminBusinessesView.tsx#L1163-L1188): Nhận diện URL mẫu/hết hạn (`cdn.hukiebook.vn` / `blob:`) gắn nhãn `"Tệp mẫu/hết hạn"` thay vì `"Đã tải lên"`; modal phóng to hỗ trợ xem trực tiếp PDF qua `<iframe>` kèm nút `"Mở tab mới"`.
+- **`BUG-90` (Đã sửa — `/account/messages` lấy avatar thật của Seller):**
+  - [`chat.service.ts:80-136`](file:///e:/HuKi/platform/apps/community-service/src/modules/chat/chat.service.ts#L80-L136): Bổ sung `enrichStoreAvatars()` gọi `business-service` lấy `logo`/`avatar` thật của Store khi `conversation.participants` chưa lưu sẵn ảnh.
+  - [`account/messages/page.tsx:216, 316, 369, 1137`](file:///e:/HuKi/web/src/app/account/messages/page.tsx#L216): Gỡ bỏ toàn bộ URL Unsplash cứng để `<StoreLogoImg>` hiển thị ảnh thật hoặc fallback chữ cái đầu tên Shop.
+- **`BUG-91` (Đã sửa — `/seller/followers` realtime Follow & Unfollow):**
+  - [`useRealtimeNotifications.ts:418-420`](file:///e:/HuKi/web/src/ui/hooks/useRealtimeNotifications.ts#L418-L420): Lắng nghe sự kiện WebSocket `business:follower_updated` và bridge sang `realtimeSyncBus.publish('BUSINESS_FOLLOWER_UPDATED', evt)` để `/seller/followers` tự động cập nhật tức thì cả Follow và Unfollow từ khác trình duyệt.
+- **Kiểm chứng (sau chỉnh sửa cuối):**
+  - `npm --prefix platform run build:community`: **PASS (0 errors)**.
   - `npm --prefix web run typecheck`: **PASS (0 errors)**.

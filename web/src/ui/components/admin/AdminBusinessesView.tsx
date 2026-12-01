@@ -1160,7 +1160,12 @@ export function AdminBusinessesView() {
     const review = fieldReviews[docKey];
     const isFlagged = review?.status === 'FLAGGED';
     const flagNote = review?.note;
-    const isValidUrl = Boolean(imgUrl && !imgUrl.startsWith('blob:'));
+    const isDeadUrl = Boolean(
+      !imgUrl ||
+      imgUrl.startsWith('blob:') ||
+      imgUrl.includes('cdn.hukiebook.vn'),
+    );
+    const isValidUrl = Boolean(imgUrl && !isDeadUrl);
     const isPdf = isValidUrl && (imgUrl.toLowerCase().endsWith('.pdf') || imgUrl.startsWith('data:application/pdf'));
 
     return (
@@ -1182,7 +1187,7 @@ export function AdminBusinessesView() {
                     : 'bg-amber-50 text-amber-800 border border-amber-200'
               }`}
             >
-              {isFlagged ? 'Cần tải lại' : isValidUrl ? 'Đã tải lên' : 'Chưa có ảnh'}
+              {isFlagged ? 'Cần tải lại' : isValidUrl ? 'Đã tải lên' : imgUrl ? 'Tệp mẫu/hết hạn' : 'Chưa có ảnh'}
             </span>
 
             {isFlagged ? (
@@ -1795,20 +1800,39 @@ export function AdminBusinessesView() {
                 </button>
               </div>
               <div className="flex-1 overflow-auto p-4 bg-gray-100 flex items-center justify-center">
-                <img
-                  src={previewImageUrl}
-                  alt={previewImageTitle}
-                  className="max-w-full max-h-[70vh] object-contain rounded-lg shadow-md border border-gray-300"
-                />
+                {String(previewImageUrl).toLowerCase().endsWith('.pdf') ||
+                String(previewImageUrl).startsWith('data:application/pdf') ? (
+                  <iframe
+                    src={previewImageUrl}
+                    title={previewImageTitle}
+                    className="w-full h-[70vh] rounded-lg shadow-md border border-gray-300 bg-white"
+                  />
+                ) : (
+                  <img
+                    src={previewImageUrl}
+                    alt={previewImageTitle}
+                    className="max-w-full max-h-[70vh] object-contain rounded-lg shadow-md border border-gray-300"
+                  />
+                )}
               </div>
               <div className="p-3 bg-white border-t border-gray-200 flex items-center justify-between text-xs text-gray-500">
                 <span>Chế độ soi chứng từ chất lượng cao</span>
-                <button
-                  onClick={() => setPreviewImageUrl(null)}
-                  className="px-4 py-1.5 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-800 font-bold text-xs"
-                >
-                  Đóng
-                </button>
+                <div className="flex items-center gap-2">
+                  <a
+                    href={previewImageUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-3 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-[#003B2B] font-semibold text-xs"
+                  >
+                    Mở tab mới
+                  </a>
+                  <button
+                    onClick={() => setPreviewImageUrl(null)}
+                    className="px-4 py-1.5 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-800 font-bold text-xs"
+                  >
+                    Đóng
+                  </button>
+                </div>
               </div>
             </div>
           </div>

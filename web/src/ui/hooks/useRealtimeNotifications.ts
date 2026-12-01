@@ -415,6 +415,10 @@ export function useRealtimeNotifications(options: UseRealtimeNotificationsOption
       realtimeSyncBus.publish('MODERATION_UPDATED' as any, evt);
     });
 
+    socket.on('business:follower_updated', (evt: any) => {
+      realtimeSyncBus.publish('BUSINESS_FOLLOWER_UPDATED', evt);
+    });
+
     socket.on('notification:revoked', (payload: { id?: string }) => {
       const revokedId = payload?.id;
       if (!revokedId) return;

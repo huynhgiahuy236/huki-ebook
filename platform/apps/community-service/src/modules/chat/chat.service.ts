@@ -78,9 +78,62 @@ export class ChatService {
       .exec();
 
     const effectiveId = storeIds[0] || actor.sub;
-    return {
-      data: conversations.map((item) => this.conversationView(item, effectiveId, storeIds)),
-    };
+    const mapped = conversations.map((item) => this.conversationView(item, effectiveId, storeIds));
+    await this.enrichStoreAvatars(mapped);
+    return { data: mapped };
+  }
+
+  private async enrichStoreAvatars(conversations: Array<{ store: { id: string; name: string; logo?: string | null } | null }>) {
+    const missingIds = Array.from(
+      new Set(
+        conversations
+          .map((c) => c.store)
+          .filter((s): s is { id: string; name: string; logo?: string | null } => Boolean(s?.id && !s.logo))
+          .map((s) => s.id),
+      ),
+    );
+    if (missingIds.length === 0) return;
+
+    const businessBase = (
+      process.env.BUSINESS_SERVICE_URL ||
+      `http://localhost:${process.env.BUSINESS_SERVICE_PORT || 3002}`
+    ).replace(/\/$/, '');
+
+    const logoMap = new Map<string, string>();
+    await Promise.all(
+      missingIds.slice(0, 15).map(async (id) => {
+        try {
+          const controller = new AbortController();
+          const timeoutId = setTimeout(() => controller.abort(), 1200);
+          const res = await fetch(`${businessBase}/api/v1/stores/${encodeURIComponent(id)}`, {
+            signal: controller.signal,
+          });
+          clearTimeout(timeoutId);
+          if (res.ok) {
+            const json: any = await res.json();
+            const storeData = json?.data ?? json;
+            const logo =
+              storeData?.logo ||
+              storeData?.logoUrl ||
+              storeData?.avatar ||
+              storeData?.avatarUrl ||
+              storeData?.business?.logo ||
+              storeData?.business?.avatar;
+            if (typeof logo === 'string' && logo.trim()) {
+              logoMap.set(id, logo.trim());
+            }
+          }
+        } catch {
+          // non-blocking
+        }
+      }),
+    );
+
+    for (const c of conversations) {
+      if (c.store && !c.store.logo && logoMap.has(c.store.id)) {
+        c.store.logo = logoMap.get(c.store.id)!;
+      }
+    }
   }
 
   async getConversation(

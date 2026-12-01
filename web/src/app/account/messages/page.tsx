@@ -213,7 +213,7 @@ function MessengerContent() {
             type: 'store',
             typeLabel: 'Nhà Xuất Bản',
             verified: true,
-            avatar: sanitizeImageUrl(conv.store?.logo || conv.store?.avatar) || 'https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?w=160&q=80',
+            avatar: sanitizeImageUrl(conv.store?.logo || conv.store?.avatar) || '',
             isOnline: true,
             lastMsg: conv.lastMessage?.content || 'Chưa có tin nhắn',
             lastTime: conv.lastMessage?.createdAt
@@ -313,7 +313,7 @@ function MessengerContent() {
                 type: 'store',
                 typeLabel: 'Nhà Xuất Bản',
                 verified: true,
-                avatar: sanitizeImageUrl(newConv.store?.logo || newConv.store?.avatar) || 'https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?w=160&q=80',
+                avatar: sanitizeImageUrl(newConv.store?.logo || newConv.store?.avatar) || '',
                 isOnline: true,
                 lastMsg: 'Bắt đầu cuộc trò chuyện',
                 lastTime: 'Vừa xong',
@@ -366,7 +366,7 @@ function MessengerContent() {
             type: 'store',
             typeLabel: 'Nhà Xuất Bản',
             verified: true,
-            avatar: 'https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?w=160&q=80',
+            avatar: '',
             isOnline: true,
             lastMsg: 'Chưa có tin nhắn',
             lastTime: 'Vừa xong',
@@ -1136,7 +1136,6 @@ function MessengerContent() {
                     <div className="w-12 h-12 rounded-full overflow-hidden border border-gray-200 bg-white">
                       <StoreLogoImg
                         src={c.avatar}
-                        fallbackSrc="https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?w=160&q=80"
                         alt={c.name}
                         fallbackText={c.name}
                         className="w-full h-full object-cover"
