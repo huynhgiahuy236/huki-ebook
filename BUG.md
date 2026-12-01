@@ -3015,3 +3015,21 @@ Nhằm ngăn ngừa xung đột lợi ích, tự trục lợi hoa hồng và cá
 - **Kiểm chứng (sau chỉnh sửa cuối):**
   - `npm --prefix platform run build:business` & `build:community`: **PASS (0 errors)**.
   - `npm --prefix web run typecheck`: **PASS (0 errors)**.
+
+#### `BUG-78`: Trang Thanh toán (`/checkout`) hiển thị ảnh bìa sản phẩm quá to trong tóm tắt đơn hàng
+- **Who (Role):** `USER` (Người mua).
+- **Where (Route / Screen):** `web/src/app/checkout/page.tsx` (khối tóm tắt `"Đơn Hàng (X ấn phẩm)"`).
+- **What (Expected vs Actual):**
+  - **Expected:** Ảnh bìa sách trong danh sách tóm tắt đơn hàng hiển thị kích thước thumbnail gọn gàng (`w-12 h-16` / `w-14 h-20`, `shrink-0`), đủ không gian cho tên sách, định dạng, số lượng và giá tiền.
+  - **Actual:** Ảnh bìa hiển thị quá to, ép cột thông tin giá/số lượng sang lề phải.
+- **Evidence:** Ảnh chụp màn hình `/checkout` (`01/12/2026`).
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ THEO LỘ TRÌNH]`
+
+#### `BUG-79`: Giỏ hàng (`/cart`) bỏ dropdown đổi định dạng sách, chuyển thành nhãn cứng theo loại đã thêm (cộng dồn khi trùng loại, giữ logic ưu đãi Flash Sale)
+- **Who (Role):** `USER` (Người mua).
+- **Where (Route / Screen):** `web/src/app/cart/page.tsx`, `CartContext.tsx`.
+- **What (Expected vs Actual):**
+  - **Expected:** Bỏ dropdown `<select>` đổi định dạng trên từng dòng giỏ hàng; hiển thị nhãn cứng (badge) đúng theo định dạng người dùng đã chọn khi thêm vào giỏ (`Sách giấy`, `Ebook`, `Combo Giấy + Ebook`). Nếu thêm cùng sách & cùng loại thì cộng dồn số lượng, khác loại thì tách dòng riêng; vẫn giữ nguyên logic tính & hiển thị ưu đãi Flash Sale theo từng loại.
+  - **Actual:** Đang hiển thị dropdown cho đổi loại trực tiếp trong giỏ hàng.
+- **Evidence:** Ảnh chụp màn hình `/cart` (`01/12/2026`).
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ THEO LỘ TRÌNH]`
