@@ -54,6 +54,7 @@ describe('BooksService (Prisma)', () => {
           id: 'book-no-pdf',
           slug: 'sach-khong-co-pdf',
           title: 'Sách Không Có PDF',
+          ownerUserId: 'owner-1',
           digitalDetails: null,
         }),
       },
@@ -65,7 +66,7 @@ describe('BooksService (Prisma)', () => {
       setHeader: jest.fn(),
     };
 
-    await svc.streamPdf('sach-khong-co-pdf', { headers: {} }, res);
+    await svc.streamPdf('sach-khong-co-pdf', { headers: {} }, res, { sub: 'owner-1', role: 'BUSINESS' });
 
     expect(res.status).toHaveBeenCalledWith(404);
     expect(res.json).toHaveBeenCalledWith(
@@ -92,6 +93,7 @@ describe('BooksService (Prisma)', () => {
           id: 'book-with-pdf',
           slug: 'sach-co-pdf',
           title: 'Sách Có PDF',
+          ownerUserId: 'owner-1',
           digitalDetails: { pdfKey: 'stores/s1/books/b1/pdf-1.pdf' },
         }),
       },
@@ -103,7 +105,7 @@ describe('BooksService (Prisma)', () => {
       setHeader: jest.fn(),
     };
 
-    await svc.streamPdf('sach-co-pdf', { headers: {} }, res);
+    await svc.streamPdf('sach-co-pdf', { headers: {} }, res, { sub: 'owner-1', role: 'BUSINESS' });
 
     expect(ebookStorage.getStream).toHaveBeenCalledWith('stores/s1/books/b1/pdf-1.pdf', undefined);
     expect(res.setHeader).toHaveBeenCalledWith('Content-Type', 'application/pdf');
@@ -194,6 +196,7 @@ describe('BooksService (Prisma)', () => {
           id: 'book-r2-err',
           slug: 'sach-loi-r2',
           title: 'Sách Lỗi R2',
+          ownerUserId: 'owner-1',
           digitalDetails: { pdfKey: 'stores/s1/books/b1/pdf-1.pdf' },
         }),
       },
@@ -205,7 +208,7 @@ describe('BooksService (Prisma)', () => {
       setHeader: jest.fn(),
     };
 
-    await svc.streamPdf('sach-loi-r2', { headers: {} }, res);
+    await svc.streamPdf('sach-loi-r2', { headers: {} }, res, { sub: 'owner-1', role: 'BUSINESS' });
 
     expect(res.status).toHaveBeenCalledWith(503);
     expect(res.json).toHaveBeenCalledWith(
@@ -270,6 +273,7 @@ describe('BooksService (Prisma)', () => {
           id: 'book-diag-1',
           slug: 'sach-diag',
           title: 'Diag Book',
+          ownerUserId: 'owner-1',
           digitalDetails: { pdfKey: 'stores/s1/books/b1/pdf-1.pdf' },
         }),
       },
@@ -281,7 +285,7 @@ describe('BooksService (Prisma)', () => {
       setHeader: jest.fn(),
     };
 
-    await svc.streamPdf('sach-diag', { headers: {} }, res);
+    await svc.streamPdf('sach-diag', { headers: {} }, res, { sub: 'owner-1', role: 'BUSINESS' });
 
     expect(res.status).toHaveBeenCalledWith(503);
     expect(res.json).toHaveBeenCalledWith(
@@ -361,5 +365,64 @@ describe('BooksService (Prisma)', () => {
     expect(related).toHaveLength(1);
     expect(related[0].id).toBe('book-rel-cat');
     expect(related[0].matchReason).toBe('SAME_CATEGORY');
+  });
+
+  it('blocks unauthenticated requests (401) and non-owners without ACTIVE bookAccess (403) on full streamPdf', async () => {
+    const ebookStorage = {
+      upload: jest.fn(),
+      delete: jest.fn(),
+      getStream: jest.fn().mockResolvedValue({
+        stream: { pipe: jest.fn() },
+        contentLength: 1024,
+        contentType: 'application/pdf',
+      }),
+    };
+    const prismaAuth = {
+      ...prisma,
+      book: {
+        ...prisma.book,
+        findFirst: jest.fn().mockResolvedValue({
+          id: 'book-drm-1',
+          slug: 'sach-drm',
+          ownerUserId: 'seller-owner',
+          digitalDetails: { pdfKey: 'stores/s1/books/full.pdf', previewPdfKey: 'stores/s1/books/preview.pdf' },
+        }),
+      },
+      bookAccess: {
+        findUnique: jest.fn(),
+      },
+    };
+    const svc = new BooksService(prismaAuth as any, undefined, undefined, ebookStorage as any);
+
+    // 1. No auth -> 401
+    const resUnauth = { status: jest.fn().mockReturnThis(), json: jest.fn().mockReturnThis(), setHeader: jest.fn() };
+    await svc.streamPdf('sach-drm', { headers: {}, query: {} }, resUnauth);
+    expect(resUnauth.status).toHaveBeenCalledWith(401);
+    expect(resUnauth.json).toHaveBeenCalledWith(expect.objectContaining({ code: 'AUTH_TOKEN_MISSING' }));
+
+    // 2. Logged-in buyer without purchase -> 403 ACCESS_DENIED
+    prismaAuth.bookAccess.findUnique.mockResolvedValueOnce(null);
+    const resDenied = { status: jest.fn().mockReturnThis(), json: jest.fn().mockReturnThis(), setHeader: jest.fn() };
+    await svc.streamPdf('sach-drm', { headers: {}, query: {} }, resDenied, { sub: 'buyer-1', role: 'USER' });
+    expect(resDenied.status).toHaveBeenCalledWith(403);
+    expect(resDenied.json).toHaveBeenCalledWith(expect.objectContaining({ code: 'ACCESS_DENIED' }));
+
+    // 3. Logged-in buyer with REVOKED access -> 403 ACCESS_REVOKED
+    prismaAuth.bookAccess.findUnique.mockResolvedValueOnce({ status: 'REVOKED' });
+    const resRevoked = { status: jest.fn().mockReturnThis(), json: jest.fn().mockReturnThis(), setHeader: jest.fn() };
+    await svc.streamPdf('sach-drm', { headers: {}, query: {} }, resRevoked, { sub: 'buyer-1', role: 'USER' });
+    expect(resRevoked.status).toHaveBeenCalledWith(403);
+    expect(resRevoked.json).toHaveBeenCalledWith(expect.objectContaining({ code: 'ACCESS_REVOKED' }));
+
+    // 4. Logged-in buyer with ACTIVE access -> 200 stream
+    prismaAuth.bookAccess.findUnique.mockResolvedValueOnce({ status: 'ACTIVE' });
+    const resOk = { status: jest.fn().mockReturnThis(), json: jest.fn().mockReturnThis(), setHeader: jest.fn() };
+    await svc.streamPdf('sach-drm', { headers: {}, query: {} }, resOk, { sub: 'buyer-1', role: 'USER' });
+    expect(ebookStorage.getStream).toHaveBeenCalledWith('stores/s1/books/full.pdf', undefined);
+
+    // 5. Public preview (?preview=1) -> streams previewPdfKey without auth
+    const resPreview = { status: jest.fn().mockReturnThis(), json: jest.fn().mockReturnThis(), setHeader: jest.fn() };
+    await svc.streamPdf('sach-drm', { headers: {}, query: { preview: '1' } }, resPreview);
+    expect(ebookStorage.getStream).toHaveBeenCalledWith('stores/s1/books/preview.pdf', undefined);
   });
 });

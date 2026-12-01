@@ -1,5 +1,7 @@
+import { plainToInstance } from 'class-transformer';
+import { validate } from 'class-validator';
 import { BannersService } from './banners.service';
-import { BannerScope } from './dto/banner.dto';
+import { BannerQueryDto, BannerScope } from './dto/banner.dto';
 
 describe('BannersService', () => {
   const mockPrisma = {
@@ -217,6 +219,21 @@ describe('BannersService', () => {
           endDate: '2026-11-19T10:00:00Z',
         }),
       ).rejects.toThrow();
+    });
+  });
+
+  describe('BannerQueryDto validation', () => {
+    it('transforms string query params page, limit, and isActive cleanly', async () => {
+      const dto = plainToInstance(BannerQueryDto, {
+        page: '1',
+        limit: '20',
+        isActive: 'true',
+      });
+      const errors = await validate(dto);
+      expect(errors).toHaveLength(0);
+      expect(dto.page).toBe(1);
+      expect(dto.limit).toBe(20);
+      expect(dto.isActive).toBe(true);
     });
   });
 });

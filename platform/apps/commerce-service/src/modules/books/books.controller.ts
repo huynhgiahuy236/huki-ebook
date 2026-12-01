@@ -128,15 +128,18 @@ export class BooksController {
   }
 
   @Get(':id/pdf')
-  @ApiOperation({ summary: 'Stream public preview / full ebook PDF from R2 storage' })
+  @UseGuards(OptionalBookAuthGuard)
+  @ApiBearerAuth('JWT-auth')
+  @ApiOperation({ summary: 'Stream public preview / authenticated full ebook PDF from R2 storage' })
   @ApiSuccessResponse(undefined, { description: 'PDF binary stream' })
   @ApiStandardErrors(401, 403, 404)
   async streamPdf(
     @Param('id') id: string,
     @Req() req: any,
     @Res() res: any,
+    @CurrentBookActor() actor?: BookActor,
   ) {
-    await this.booksService.streamPdf(id, req, res);
+    await this.booksService.streamPdf(id, req, res, actor);
   }
 
   @Get(':id')

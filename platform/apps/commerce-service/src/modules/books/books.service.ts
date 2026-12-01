@@ -1633,7 +1633,7 @@ export class BooksService implements OnModuleInit {
     };
   }
 
-  async streamPdf(idOrSlug: string, req: any, res: any) {
+  async streamPdf(idOrSlug: string, req: any, res: any, actor?: BookActor) {
     const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(idOrSlug);
     let book: any = await this.prisma.book.findFirst({
       where: isUuid ? { id: idOrSlug } : { slug: idOrSlug },
@@ -1662,11 +1662,55 @@ export class BooksService implements OnModuleInit {
       return;
     }
 
-    const mappedSlugKey = REAL_EBOOK_MAPPINGS[book.slug];
-    const pdfKey =
-      book.digitalDetails?.pdfKey ||
-      book.digitalDetails?.previewPdfKey ||
-      mappedSlugKey;
+    const previewParam = String(req?.query?.preview || '').toLowerCase();
+    const isPreviewRequested = previewParam === '1' || previewParam === 'true';
+
+    if (!isPreviewRequested) {
+      const resolvedActor = actor || req?.user;
+      if (!resolvedActor?.sub) {
+        res.status(HttpStatus.UNAUTHORIZED).json({
+          statusCode: HttpStatus.UNAUTHORIZED,
+          code: 'AUTH_TOKEN_MISSING',
+          message: 'Vui lòng đăng nhập để đọc Ebook.',
+        });
+        return;
+      }
+
+      const role = String(resolvedActor.role || '').toUpperCase();
+      const isAdmin = role === 'PLATFORM_ADMIN' || role === 'ADMIN';
+      const isOwner = Boolean(book.ownerUserId && book.ownerUserId === resolvedActor.sub);
+
+      if (!isAdmin && !isOwner && typeof this.prisma.bookAccess?.findUnique === 'function') {
+        const directAccess = await this.prisma.bookAccess.findUnique({
+          where: {
+            userId_bookId: { userId: resolvedActor.sub, bookId: book.id },
+          },
+        });
+        if (directAccess?.status === 'REVOKED') {
+          res.status(HttpStatus.FORBIDDEN).json({
+            statusCode: HttpStatus.FORBIDDEN,
+            code: 'ACCESS_REVOKED',
+            message: 'Quyền truy cập Ebook đã bị thu hồi.',
+          });
+          return;
+        }
+        if (directAccess?.status !== 'ACTIVE') {
+          res.status(HttpStatus.FORBIDDEN).json({
+            statusCode: HttpStatus.FORBIDDEN,
+            code: 'ACCESS_DENIED',
+            message: 'Bạn chưa sở hữu bản quyền đọc Ebook này.',
+          });
+          return;
+        }
+      }
+    }
+
+    const mappedSlugKey = isPreviewRequested ? undefined : REAL_EBOOK_MAPPINGS[book.slug];
+    const pdfKey = isPreviewRequested
+      ? book.digitalDetails?.previewPdfKey
+      : book.digitalDetails?.pdfKey ||
+        book.digitalDetails?.previewPdfKey ||
+        mappedSlugKey;
 
     if (!pdfKey) {
       res.status(HttpStatus.NOT_FOUND).json({
@@ -1685,7 +1729,7 @@ export class BooksService implements OnModuleInit {
       res.setHeader('Content-Type', 'application/pdf');
       res.setHeader('Accept-Ranges', 'bytes');
       res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(book.slug || book.id)}.pdf"`);
-      res.setHeader('Cache-Control', 'public, max-age=3600');
+      res.setHeader('Cache-Control', isPreviewRequested ? 'public, max-age=3600' : 'private, no-store');
 
       if (range) {
         const parts = range.replace(/bytes=/, '').split('-');
@@ -1812,7 +1856,7 @@ export class BooksService implements OnModuleInit {
           res.setHeader('Content-Type', fileData.contentType || 'application/pdf');
           res.setHeader('Accept-Ranges', 'bytes');
           res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(book.slug || book.id)}.pdf"`);
-          res.setHeader('Cache-Control', 'public, max-age=3600');
+          res.setHeader('Cache-Control', isPreviewRequested ? 'public, max-age=3600' : 'private, no-store');
 
           if (rangeHeader && fileData.contentRange) {
             res.status(HttpStatus.PARTIAL_CONTENT);

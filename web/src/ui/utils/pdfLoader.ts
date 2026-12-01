@@ -1,3 +1,5 @@
+import { tokenStorage } from '../api/tokenStorage';
+
 let pdfjsLib: any = null;
 
 export async function getPdfLib() {
@@ -24,6 +26,18 @@ export async function loadPdfDocument(urlOrData: string | ArrayBuffer) {
   try {
     const lib = await getPdfLib();
     if (!lib) throw new Error('PDF.js can only run in the browser.');
+    if (typeof urlOrData === 'string') {
+      const accessToken = tokenStorage.getAccessToken();
+      const source = accessToken
+        ? {
+            url: urlOrData,
+            httpHeaders: { Authorization: `Bearer ${accessToken}` },
+            withCredentials: true,
+          }
+        : urlOrData;
+      const loadingTask = lib.getDocument(source);
+      return await loadingTask.promise;
+    }
     const loadingTask = lib.getDocument(urlOrData);
     const pdfDoc = await loadingTask.promise;
     return pdfDoc;

@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState, useCallback } from 'react';
 import Link from 'next/link';
 import { useReader } from '../../context/ReaderContext';
 import { loadPdfDocument } from '../../utils/pdfLoader';
+import { tokenStorage } from '../../api/tokenStorage';
 import WatermarkOverlay from './WatermarkOverlay';
 
 export interface PdfCanvasViewerProps {
@@ -79,14 +80,26 @@ export default function PdfCanvasViewer({
         let msg = 'Tác phẩm này hiện chưa có bản đọc số điện tử.';
         let retryable = false;
         try {
-          const checkRes = await fetch(pdfUrl, { method: 'GET' });
+          const accessToken = tokenStorage.getAccessToken();
+          const checkRes = await fetch(pdfUrl, {
+            method: 'GET',
+            credentials: 'include',
+            headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : undefined,
+          });
           let errJson: any = null;
           try {
             errJson = await checkRes.clone().json();
           } catch {
             // non-json error response
           }
-          if (checkRes.status >= 500) {
+          if (checkRes.status === 401 || checkRes.status === 403) {
+            retryable = false;
+            msg =
+              errJson?.message ||
+              (checkRes.status === 401
+                ? 'Vui lòng đăng nhập để đọc tác phẩm bản quyền này.'
+                : 'Bạn chưa sở hữu bản quyền đọc Ebook này.');
+          } else if (checkRes.status >= 500) {
             retryable = true;
             msg =
               errJson?.message ||

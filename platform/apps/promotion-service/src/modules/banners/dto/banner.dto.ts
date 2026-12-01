@@ -9,7 +9,7 @@ import {
   MaxLength,
   ValidateIf,
 } from 'class-validator';
-import { Transform } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 const normalizeOptionalDate = ({ value }: { value: unknown }) => {
@@ -112,16 +112,19 @@ export class UpdateBannerDto {
 
 export class BannerQueryDto {
   @ApiPropertyOptional({ default: 1 })
+  @Type(() => Number)
   @IsNumber()
   @IsOptional()
   page?: number = 1;
 
   @ApiPropertyOptional({ default: 20 })
+  @Type(() => Number)
   @IsNumber()
   @IsOptional()
   limit?: number = 20;
 
   @ApiPropertyOptional()
+  @Transform(({ value }) => (value === 'true' ? true : value === 'false' ? false : value))
   @IsBoolean()
   @IsOptional()
   isActive?: boolean;
