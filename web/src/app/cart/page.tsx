@@ -379,18 +379,28 @@ export default function CartPage() {
                               )}
                             </div>
                           </div>
-                          {/* Center-right Format Selector */}
+                          {/* Center-right Fixed Format Badge (BUG-79) */}
                           <div className="pl-6 sm:pl-0 shrink-0">
-                            <select
-                              aria-label="Chọn loại sách"
-                              value={item.type === 'ebook' ? 'DIGITAL' : String(item.format || '').toLowerCase().includes('combo') ? 'BOTH' : 'PHYSICAL'}
-                              onChange={(e) => changeItemFormat?.(item.id, e.target.value as 'PHYSICAL' | 'DIGITAL' | 'BOTH')}
-                              className="px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-white text-slate-700 border border-slate-200 hover:border-slate-300 cursor-pointer outline-none focus:border-[#003B2B] transition-colors"
-                            >
-                              <option value="PHYSICAL">Sách giấy</option>
-                              <option value="DIGITAL">Ebook</option>
-                              <option value="BOTH">Combo Giấy + Ebook</option>
-                            </select>
+                            {(() => {
+                              const rawFmt = String(item.apiFormat || item.format || '').toUpperCase();
+                              const isEbookFmt = item.type === 'ebook' || rawFmt === 'DIGITAL';
+                              const isComboFmt = rawFmt === 'BOTH' || rawFmt.includes('COMBO') || rawFmt.includes('HYBRID');
+                              const badgeLabel = isEbookFmt
+                                ? 'Ebook'
+                                : isComboFmt
+                                  ? 'Combo Giấy + Ebook'
+                                  : 'Sách giấy';
+                              const badgeClass = isEbookFmt
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                : isComboFmt
+                                  ? 'bg-purple-50 text-purple-700 border-purple-200'
+                                  : 'bg-slate-100 text-slate-700 border-slate-200';
+                              return (
+                                <span className={`inline-flex items-center px-2.5 py-1 rounded-lg text-[11px] font-semibold border whitespace-nowrap ${badgeClass}`}>
+                                  {badgeLabel}
+                                </span>
+                              );
+                            })()}
                           </div>
                           <div className="flex items-center justify-between sm:justify-end gap-3.5 pl-6 sm:pl-0 shrink-0">
                             <div className="text-left sm:text-right min-w-[75px]">

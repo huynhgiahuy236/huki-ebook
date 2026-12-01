@@ -327,7 +327,7 @@ model CartItem {
   cart Cart @relation(fields: [cartId], references: [id], onDelete: Cascade)
   book Book @relation(fields: [bookId], references: [id])
 
-  @@unique([cartId, bookId])
+  @@unique([cartId, bookId, format])
   @@map("cart_items")
 }
 

@@ -3094,3 +3094,18 @@ Nhằm ngăn ngừa xung đột lợi ích, tự trục lợi hoa hồng và cá
   - `npm --prefix platform run build:commerce` & `build:community`: **PASS (0 errors)**.
   - `npx jest apps/commerce-service/src/modules/orders/checkout.service.spec.ts --runInBand`: **PASS (4/4 tests)**.
   - `npm --prefix web run typecheck`: **PASS (0 errors)**.
+
+---
+
+### Bước 3 & Bước 4 — Giai đoạn 8 (`BUG-78`, `BUG-79`): Khắc phục Mã nguồn & Kiểm chứng (01/12/2026)
+
+- **`BUG-78` (Đã sửa — `/checkout` thu gọn ảnh bìa trong tóm tắt đơn hàng):**
+  - [`web/src/app/checkout/page.tsx:2281-2288`](file:///e:/HuKi/web/src/app/checkout/page.tsx#L2281-L2288): Bọc `<BookCover>` trong khung cố định `w-12 h-16 shrink-0 rounded-lg overflow-hidden` với `w-full h-full object-cover`, đảm bảo ảnh bìa gọn gàng và không ép cột giá/số lượng sang lề phải.
+- **`BUG-79` (Đã sửa — `/cart` bỏ dropdown đổi loại, dùng badge cứng theo loại & cộng dồn trùng loại):**
+  - [`schema.prisma:330`](file:///e:/HuKi/platform/apps/commerce-service/prisma/schema.prisma#L330): Đổi unique constraint từ `@@unique([cartId, bookId])` sang `@@unique([cartId, bookId, format])` (đã đồng bộ DB via `prisma db push --accept-data-loss`) để cùng 1 sách nhưng khác định dạng được tách dòng riêng, còn trùng sách + trùng định dạng sẽ cộng dồn số lượng.
+  - [`cart.service.ts:118-120, 196-198`](file:///e:/HuKi/platform/apps/commerce-service/src/modules/cart/cart.service.ts#L118-L120): Truy vấn `cartItem.findFirst` theo `{ cartId, bookId, format }` ở cả `add()` và `merge()`, giữ nguyên logic tính giá Flash Sale theo `dto.format`.
+  - [`web/src/app/cart/page.tsx:382-403`](file:///e:/HuKi/web/src/app/cart/page.tsx#L382-L403): Thay dropdown `<select>` thành badge cứng (`Sách giấy`, `Ebook`, `Combo Giấy + Ebook`), giữ nguyên logic hiển thị ưu đãi Flash Sale trên từng dòng & bảng tóm tắt.
+- **Kiểm chứng (sau chỉnh sửa cuối):**
+  - `npx prisma db push --schema apps/commerce-service/prisma/schema.prisma --accept-data-loss`: **PASS (DB in sync)**.
+  - `npm --prefix platform run build:commerce`: **PASS (0 errors)**.
+  - `npm --prefix web run typecheck`: **PASS (0 errors)**.

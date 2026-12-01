@@ -116,7 +116,7 @@ export class CartService {
           }
 
           const existing = await tx.cartItem.findFirst({
-            where: { cartId: cart.id, bookId: guestItem.bookId },
+            where: { cartId: cart.id, bookId: guestItem.bookId, format: guestItem.format },
           });
 
           const basePrice = this.resolveFormatBasePrice(book, guestItem.format);
@@ -192,9 +192,9 @@ export class CartService {
 
       this.validateAvailability(book, dto.format, dto.quantity);
 
-      // Check existing item (unique per cartId + bookId)
+      // Check existing item (unique per cartId + bookId + format)
       const existing = await tx.cartItem.findFirst({
-        where: { cartId: cart!.id, bookId: dto.bookId },
+        where: { cartId: cart!.id, bookId: dto.bookId, format: dto.format },
       });
 
       if (existing?.format === CartItemFormat.DIGITAL && dto.format === CartItemFormat.DIGITAL) {
