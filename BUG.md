@@ -2840,3 +2840,15 @@ Nhằm ngăn ngừa xung đột lợi ích, tự trục lợi hoa hồng và cá
   - **Tầng 1–3:** Backend `/auth/login` trả về bình thường.
   - **Tầng 4 (Frontend Client):** Tại `login/page.tsx` dòng 137 và 171–172, `rawTarget` đọc `searchParams.get('redirect')` (có thể mang giá trị `/maintenance` từ lúc bảo trì trước đó). Biến `isRestricted` chỉ chặn `/seller` và `/admin`, **không loại trừ `/maintenance` (và `/auth/*`)**, đồng thời không kiểm tra trạng thái bảo trì hiện tại trước khi `router.push(rawTarget)`.
 - **Ma trận Rủi ro Domino:** Loại bỏ `/maintenance` và `/auth/*` khỏi `rawTarget` (hoặc kiểm tra nếu không còn bảo trì thì chuyển về `/`) là thay đổi an toàn tại `login/page.tsx` (và `useGoogleAuth`), không ảnh hưởng các redirect hợp lệ khác như `/checkout` hay `/books/...`.
+
+---
+
+### Bước 3 — Giai đoạn 1: Phương án Kiến trúc Đã Duyệt & Tiêu chuẩn Nghiệm thu (`BUG-56`, `BUG-58`; `BUG-57` tạm hoãn)
+
+- **`BUG-56` (Đã duyệt — Chuẩn Shopee):**
+  - *Giải pháp:* Giữ nguyên schema DB `huki_commerce`. Sửa `booksService.create()` để ghép `length x width x height` thành `dimensions` và luôn lưu `physicalBookDetails` (`physicalEnabled: false, stock: 0` nếu `format === DIGITAL`) khi có `pageCount`, `originalPrice`, `priceEbook`. Đồng bộ `SellerCreateProductView.tsx` & `SellerEditProductView.tsx` khớp 100% field thật từ DB (bỏ dữ liệu giả `edition`, `sku`, `publishDate`).
+  - *AC (Gherkin):* Given Seller tạo sách `DIGITAL` hoặc `BOTH` có `pageCount`, `originalPrice`, `priceEbook`, `length/width/height`, When gọi `POST /books` rồi `GET /books/:id` và mở `/seller/product/[id]/edit`, Then toàn bộ các trường này hiển thị chính xác 100% từ DB và `PATCH /books/:id` lưu chuẩn.
+- **`BUG-57` (Tạm hoãn theo chỉ đạo PM):** Khoan fix trong GĐ1; sẽ trao đổi làm rõ thêm sau khi hoàn thành `BUG-56` và `BUG-58`.
+- **`BUG-58` (Đã duyệt — Chuẩn Shopee):**
+  - *Giải pháp:* Gỡ bỏ 100% dữ liệu mock/ảnh Unsplash trong `AdminBusinessesView.tsx`; mở rộng bảng `businesses` (`legalProfile Json?` / các cột cần thiết) và `CreateBusinessDto` để lưu thật toàn bộ hồ sơ người dùng nhập từ `/seller/register`; Admin chỉ hiển thị và chạy audit sau khi fetch đầy đủ chi tiết doanh nghiệp từ API (`GET /admin/businesses/:id` / `businesses/:id`).
+  - *AC (Gherkin):* Given User đăng ký doanh nghiệp tại `/seller/register` với đầy đủ thông tin đại diện & giấy tờ, When Admin mở chi tiết duyệt tại `/admin/businesses`, Then toàn bộ dữ liệu hiển thị khớp 100% dữ liệu người dùng đã nhập trong DB, 0 dữ liệu mock.
