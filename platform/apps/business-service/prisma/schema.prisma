@@ -38,6 +38,9 @@ model Business {
   rejectedBy      String?   @map("rejected_by")
   rejectionReason String?   @map("rejection_reason")
 
+  // Full enterprise registration profile submitted by user
+  legalProfile    Json?     @map("legal_profile")
+
   // Owner ID (reference to identity_db)
   ownerId String @map("owner_id")
 

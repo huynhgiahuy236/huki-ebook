@@ -2852,3 +2852,19 @@ Nhằm ngăn ngừa xung đột lợi ích, tự trục lợi hoa hồng và cá
 - **`BUG-58` (Đã duyệt — Chuẩn Shopee):**
   - *Giải pháp:* Gỡ bỏ 100% dữ liệu mock/ảnh Unsplash trong `AdminBusinessesView.tsx`; mở rộng bảng `businesses` (`legalProfile Json?` / các cột cần thiết) và `CreateBusinessDto` để lưu thật toàn bộ hồ sơ người dùng nhập từ `/seller/register`; Admin chỉ hiển thị và chạy audit sau khi fetch đầy đủ chi tiết doanh nghiệp từ API (`GET /admin/businesses/:id` / `businesses/:id`).
   - *AC (Gherkin):* Given User đăng ký doanh nghiệp tại `/seller/register` với đầy đủ thông tin đại diện & giấy tờ, When Admin mở chi tiết duyệt tại `/admin/businesses`, Then toàn bộ dữ liệu hiển thị khớp 100% dữ liệu người dùng đã nhập trong DB, 0 dữ liệu mock.
+
+---
+
+### Bước 4 — Giai đoạn 1 (`BUG-56`, `BUG-58`): Khắc phục Mã nguồn & Kiểm chứng (01/12/2026)
+
+- **`BUG-56` (Đã sửa):**
+  - [`books.service.ts`](file:///e:/HuKi/platform/apps/commerce-service/src/modules/books/books.service.ts#L419-L453): `create()` đã ghép `length x width x height` thành `dimensions` và luôn tạo `physicalBookDetails` (`physicalEnabled: false, stock: 0`) cho sách `DIGITAL` có truyền `pageCount` / `originalPrice` / `priceEbook` để không bị mất dữ liệu.
+  - [`catalogApi.ts`](file:///e:/HuKi/web/src/ui/api/catalogApi.ts), [`SellerCreateProductView.tsx`](file:///e:/HuKi/web/src/ui/components/seller/SellerCreateProductView.tsx), [`SellerEditProductView.tsx`](file:///e:/HuKi/web/src/ui/components/seller/SellerEditProductView.tsx), [`setup/page.tsx`](file:///e:/HuKi/web/src/app/seller/stores/setup/page.tsx): Đồng bộ `originalPrice`, bỏ ID giả (`auth-...`, `cat-...`, `pub-...`) và giá trị giả (`Tác giả HUKI`, `Tái bản lần 1`, `HUKI-...`), đọc đủ trường phẳng từ `GET /books/:id` và bắt đúng `BUSINESS_NOT_FOUND` tại `/seller/stores/setup`.
+- **`BUG-58` (Đã sửa):**
+  - [`business-service/prisma/schema.prisma`](file:///e:/HuKi/platform/apps/business-service/prisma/schema.prisma#L41), [`business.dto.ts`](file:///e:/HuKi/platform/apps/business-service/src/modules/business/dto/business.dto.ts#L89-L92), [`business.service.ts`](file:///e:/HuKi/platform/apps/business-service/src/modules/business/business.service.ts#L79): Thêm cột `legal_profile` (`Json?`) lưu toàn bộ hồ sơ đăng ký thật của người dùng vào DB.
+  - [`businessApi.ts`](file:///e:/HuKi/web/src/ui/api/businessApi.ts), [`SellerRegisterView.tsx`](file:///e:/HuKi/web/src/ui/components/seller/SellerRegisterView.tsx), [`AdminBusinessesView.tsx`](file:///e:/HuKi/web/src/ui/components/admin/AdminBusinessesView.tsx): Gửi `legalProfile` lên server khi đăng ký, gỡ 100% ảnh `unsplash.com` & dữ liệu mock (`Huỳnh Gia Huy`, `079098012345`...) khỏi Admin, và đợi `businessApi.getBusinessById(bizId)` tải xong dữ liệu thật mới chạy audit.
+- **Kiểm chứng (sau chỉnh sửa cuối):**
+  - `npm --prefix platform run build:commerce` & `build:business`: **PASS (0 errors)**.
+  - `npm --prefix web run typecheck`: **PASS (0 errors)**.
+  - Jest unit tests (`books.service.spec.ts`, `business.service.spec.ts`): **27/27 PASS (2 suites)**.
+  - *Lưu ý triển khai:* Khi đưa lên UAT/Production cần chạy `npx prisma db push --schema apps/business-service/prisma/schema.prisma` để bổ sung cột `legal_profile` vào bảng `businesses`.

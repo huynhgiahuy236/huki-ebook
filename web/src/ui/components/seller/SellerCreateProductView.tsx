@@ -829,6 +829,7 @@ function SellerCreateProductContent({ initialFormat = 'BOTH' }: SellerCreateProd
         language: form.language?.trim() || 'Tiếng Việt',
         description: form.description?.trim() || form.teaser?.trim(),
         price: Number(sellingPrice),
+        originalPrice: form.originalPrice ? Number(form.originalPrice) : undefined,
         pricePaper: hasPhysical && form.physicalPrice ? Number(form.physicalPrice) : undefined,
         priceEbook: hasDigital && form.ebookPrice ? Number(form.ebookPrice) : undefined,
         priceCombo: selectedFormat === 'BOTH' && form.comboPrice ? Number(form.comboPrice) : undefined,

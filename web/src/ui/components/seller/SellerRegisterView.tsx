@@ -443,13 +443,15 @@ export function SellerRegisterView() {
       license_issue_date: formData.compliance_issue_date || '2024-01-01',
       estimated_book_count: 100,
       main_genres: ['Kinh Tế', 'Văn Học', 'Kỹ Năng Sống', 'Công Nghệ'],
-      document_business_license: formData.license_document_url || 'https://images.unsplash.com/photo-1554224155-6726b3ff858f?auto=format&fit=crop&w=800&q=80',
-      document_id_front: formData.rep_id_card_front_url || 'https://images.unsplash.com/photo-1589829545856-d10d557cf95f?auto=format&fit=crop&w=800&q=80',
-      document_id_back: formData.rep_id_card_back_url || 'https://images.unsplash.com/photo-1568602471122-7832951cc4c5?auto=format&fit=crop&w=800&q=80',
-      document_publishing_permit: formData.compliance_document_url || 'https://images.unsplash.com/photo-1450133064473-71024230f91b?auto=format&fit=crop&w=800&q=80',
+      document_business_license: formData.license_document_url || '',
+      document_id_front: formData.rep_id_card_front_url || '',
+      document_id_back: formData.rep_id_card_back_url || '',
+      document_publishing_permit: formData.compliance_document_url || '',
       terms_accepted: formData.agreedTerms,
       copyright_commitment: formData.agreedDrmTerms,
     };
+
+    payload.legalProfile = fullProfile;
 
     try {
       localStorage.setItem(`huki_enterprise_profile_${formData.tax_code.trim()}`, JSON.stringify(fullProfile));

@@ -1,4 +1,4 @@
-import { IsString, IsOptional, IsEnum, IsEmail, MinLength, MaxLength } from 'class-validator';
+import { IsString, IsOptional, IsEnum, IsEmail, MinLength, MaxLength, IsObject } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { BusinessType, BusinessStatus } from '../../../../prisma/generated/client';
 
@@ -85,6 +85,11 @@ export class CreateBusinessDto {
   @IsOptional()
   @IsString()
   bankBranch?: string;
+
+  @ApiPropertyOptional({ description: 'Full enterprise legal & representative profile JSON submitted during registration' })
+  @IsOptional()
+  @IsObject()
+  legalProfile?: Record<string, any>;
 }
 
 export class UpdateBusinessDto {

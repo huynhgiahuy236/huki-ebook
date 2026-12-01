@@ -2,6 +2,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import Link from 'next/link';
 import { adminApi } from '../../api/adminApi';
+import { businessApi } from '../../api/businessApi';
 import { useToast } from '../../context/ToastContext';
 import {
   taxRegistryService,
@@ -73,65 +74,62 @@ function buildFullEnterpriseProfile(biz: any) {
     // fallback
   }
 
-  // Profile mẫu chuẩn tương ứng theo MST hoặc tên
-  const tax = biz.taxCode || '0318926410';
-  const name = biz.name || 'CÔNG TY TNHH PHÁT HÀNH SÁCH VÀ NỘI DUNG SỐ TRÍ TUỆ VIỆT';
-
-  // Fallback demo docs
-  const sampleDocGPKD = 'https://images.unsplash.com/photo-1554224155-6726b3ff858f?auto=format&fit=crop&w=800&q=80';
-  const sampleDocCCCDFront = 'https://images.unsplash.com/photo-1589829545856-d10d557cf95f?auto=format&fit=crop&w=800&q=80';
-  const sampleDocCCCDBack = 'https://images.unsplash.com/photo-1568602471122-7832951cc4c5?auto=format&fit=crop&w=800&q=80';
-  const sampleDocPublishing = 'https://images.unsplash.com/photo-1450133064473-71024230f91b?auto=format&fit=crop&w=800&q=80';
+  const lp = (biz.legalProfile && typeof biz.legalProfile === 'object') ? biz.legalProfile : {};
+  const tax = biz.taxCode || lp.tax_code || '';
+  const name = biz.name || lp.company_name || '';
 
   return {
     id: biz.id,
     status: biz.status,
     createdAt: biz.createdAt,
 
-    // FORM 1: DOANH NGHIỆP & PHÁP LÝ (12 trường)
+    // FORM 1: DOANH NGHIỆP & PHÁP LÝ
     tax_code: tax,
     company_name: name,
-    international_name: biz.internationalName || (name.includes('KIM ĐỒNG') ? 'KIM DONG PUBLISHING HOUSE' : 'VIET INTELLECT DIGITAL CONTENT AND BOOK PUBLISHING CO., LTD'),
-    short_name: biz.shortName || (name.includes('KIM ĐỒNG') ? 'NXB KIM ĐỒNG' : name.includes('NHÃ NAM') ? 'NHÃ NAM BOOKS' : 'TRÍ TUỆ VIỆT BOOKS'),
-    business_license_number: tax,
-    issue_date: '2021-04-15',
-    issue_place: 'Sở Kế hoạch và Đầu tư TP. Hồ Chí Minh',
-    business_type: name.includes('CỔ PHẦN') ? 'CORPORATION' : 'LLC',
-    registered_address: biz.address || 'Tầng 6, Tòa nhà Văn phòng Tri Thức, 45 Lê Duẩn, Phường Bến Nghé, Quận 1, TP. Hồ Chí Minh',
-    email: biz.email || 'contact@trituevietbooks.vn',
-    phone: biz.phone || '0908123456',
-    website: 'https://trituevietbooks.vn',
+    international_name: lp.international_name || biz.internationalName || '',
+    short_name: lp.short_name || biz.shortName || '',
+    business_license_number: lp.business_license_number || tax,
+    issue_date: lp.issue_date || '',
+    issue_place: lp.issue_place || '',
+    business_type: biz.businessType || lp.business_type || '',
+    registered_address: biz.address || lp.registered_address || '',
+    email: biz.email || lp.email || '',
+    phone: biz.phone || lp.phone || '',
+    website: lp.website || biz.website || '',
 
-    // FORM 2: NGƯỜI ĐẠI DIỆN PHÁP LUẬT (8 trường)
-    rep_full_name: name.includes('KIM ĐỒNG') ? 'Bùi Tuấn Nghĩa' : 'Huỳnh Gia Huy',
-    rep_position: 'Giám đốc Điều hành',
-    rep_id_card_number: '079098012345',
-    rep_id_card_issue_date: '2022-08-10',
-    rep_id_card_issue_place: 'Cục Cảnh sát QLHC về TTXH',
-    rep_phone: '0908123456',
-    rep_email: 'rep.huy@trituevietbooks.vn',
-    rep_permanent_address: 'Số 123 Đường Sách, Phường Bến Nghé, Quận 1, TP. Hồ Chí Minh',
+    // FORM 2: NGƯỜI ĐẠI DIỆN PHÁP LUẬT
+    rep_full_name: lp.rep_full_name || '',
+    rep_position: lp.rep_position || '',
+    rep_id_card_number: lp.rep_id_card_number || '',
+    rep_id_card_issue_date: lp.rep_id_card_issue_date || '',
+    rep_id_card_issue_place: lp.rep_id_card_issue_place || '',
+    rep_phone: lp.rep_phone || '',
+    rep_email: lp.rep_email || '',
+    rep_permanent_address: lp.rep_permanent_address || '',
 
-    // TÀI KHOẢN NGÂN HÀNG (Seller tự thiết lập sau khi duyệt)
+    // KHO & TÀI KHOẢN NGÂN HÀNG
+    warehouse_address: lp.warehouse_address || '',
+    warehouse_contact_name: lp.warehouse_contact_name || '',
+    warehouse_contact_phone: lp.warehouse_contact_phone || '',
     bank_name: biz.bankName || '',
     bank_branch: biz.bankBranch || '',
     bank_account_number: biz.bankAccountNumber || '',
     bank_account_holder_name: biz.bankAccountHolderName || biz.name || '',
 
-    // FORM 4: HỒ SƠ NĂNG LỰC & XUẤT BẢN (5 trường)
-    partner_type: name.includes('KIM ĐỒNG') ? 'PUBLISHER' : 'DISTRIBUTOR',
-    publishing_license_number: 'GP-XB/2021-8899/CXB',
-    license_issue_date: '2021-05-20',
-    estimated_book_count: 250,
-    main_genres: ['Kinh Tế - Khởi Nghiệp', 'Văn Học - Tiểu Thuyết', 'Công Nghệ Thông Tin', 'Kỹ Năng Sống'],
+    // FORM 4: HỒ SƠ NĂNG LỰC & XUẤT BẢN
+    partner_type: lp.partner_type || '',
+    publishing_license_number: lp.publishing_license_number || '',
+    license_issue_date: lp.license_issue_date || '',
+    estimated_book_count: lp.estimated_book_count ?? 0,
+    main_genres: Array.isArray(lp.main_genres) ? lp.main_genres : [],
 
-    // FORM 5: TÀI LIỆU MINH CHỨNG & CAM KẾT (4 tài liệu)
-    document_business_license: sampleDocGPKD,
-    document_id_front: sampleDocCCCDFront,
-    document_id_back: sampleDocCCCDBack,
-    document_publishing_permit: sampleDocPublishing,
-    terms_accepted: true,
-    copyright_commitment: true,
+    // FORM 5: TÀI LIỆU MINH CHỨNG & CAM KẾT (Chỉ dùng URL thật từ DB)
+    document_business_license: lp.document_business_license || '',
+    document_id_front: lp.document_id_front || '',
+    document_id_back: lp.document_id_back || '',
+    document_publishing_permit: lp.document_publishing_permit || '',
+    terms_accepted: Boolean(lp.terms_accepted),
+    copyright_commitment: Boolean(lp.copyright_commitment),
   };
 }
 
@@ -520,23 +518,41 @@ export function AdminBusinessesView() {
     fetchBusinesses();
   }, [fetchBusinesses]);
 
-  // Khi chọn xem chi tiết một doanh nghiệp, tự động chạy bộ máy đối chiếu CSDL 33 trường
+  // Khi chọn xem chi tiết một doanh nghiệp, đợi fetch đầy đủ dữ liệu thật từ DB trước khi chạy audit
   useEffect(() => {
-    if (!selectedBiz) {
+    const bizId = selectedBiz?.id;
+    if (!bizId) {
       setAuditResult(null);
       return;
     }
 
+    let cancelled = false;
     const runAudit = async () => {
       setIsAuditing(true);
-      const fullProfile = buildFullEnterpriseProfile(selectedBiz);
+      let sourceBiz = selectedBiz;
+      try {
+        const detailRes = await businessApi.getBusinessById(bizId);
+        if (!cancelled && detailRes.success && detailRes.data) {
+          sourceBiz = { ...selectedBiz, ...detailRes.data };
+          setSelectedBiz(sourceBiz);
+        }
+      } catch {
+        // Fallback to list item if detail endpoint fails
+      }
+      if (cancelled) return;
+      const fullProfile = buildFullEnterpriseProfile(sourceBiz);
       const res = await taxRegistryService.evaluateEnterpriseProfile(fullProfile);
-      setAuditResult(res);
-      setIsAuditing(false);
+      if (!cancelled) {
+        setAuditResult(res);
+        setIsAuditing(false);
+      }
     };
 
     runAudit();
-  }, [selectedBiz]);
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedBiz?.id]);
 
   // Bộ lọc danh sách (sử dụng debouncedSearch & dateFilter)
   const filteredBusinesses = useMemo(() => {

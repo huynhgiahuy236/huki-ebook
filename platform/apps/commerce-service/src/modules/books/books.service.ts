@@ -416,12 +416,22 @@ export class BooksService implements OnModuleInit {
         },
       });
 
-      // Create physical details
+      // Create physical details (or metadata record for DIGITAL books carrying pageCount/pricing metadata)
       const resolvedPageCount = dto.physicalDetails?.pageCount ?? dto.pageCount ?? null;
-      if (dto.physicalDetails || format === BookFormat.PHYSICAL || format === BookFormat.BOTH) {
+      const isPhysicalFormat = format === BookFormat.PHYSICAL || format === BookFormat.BOTH;
+      const hasDigitalPricingOrPageMeta =
+        resolvedPageCount !== null ||
+        dto.originalPrice !== undefined ||
+        dto.pricePaper !== undefined ||
+        dto.priceEbook !== undefined ||
+        dto.priceCombo !== undefined;
+
+      if (dto.physicalDetails || isPhysicalFormat || hasDigitalPricingOrPageMeta) {
         const dimObj: Record<string, any> = {};
         if (dto.physicalDetails && (dto.physicalDetails as any).dimensions) {
           dimObj.dimensions = (dto.physicalDetails as any).dimensions;
+        } else if (dto.physicalDetails?.length && dto.physicalDetails?.width && dto.physicalDetails?.height) {
+          dimObj.dimensions = `${dto.physicalDetails.length}x${dto.physicalDetails.width}x${dto.physicalDetails.height}`;
         }
         if (dto.pricePaper !== undefined) dimObj.pricePaper = dto.pricePaper;
         if (dto.priceEbook !== undefined) dimObj.priceEbook = dto.priceEbook;
@@ -432,11 +442,11 @@ export class BooksService implements OnModuleInit {
         await tx.physicalBookDetails.create({
           data: {
             bookId: created.id,
-            stock: dto.physicalDetails?.stock ?? 100,
+            stock: isPhysicalFormat ? (dto.physicalDetails?.stock ?? 100) : 0,
             reserved: 0,
-            weight: dto.physicalDetails?.weight ?? 300,
+            weight: isPhysicalFormat ? (dto.physicalDetails?.weight ?? 300) : null,
             pageCount: resolvedPageCount,
-            physicalEnabled: dto.physicalDetails?.physicalEnabled ?? true,
+            physicalEnabled: isPhysicalFormat ? (dto.physicalDetails?.physicalEnabled ?? true) : false,
             dimensions: dimensionsStr,
           },
         });

@@ -91,6 +91,7 @@ export interface CreateBusinessPayload {
   bankAccountHolderName?: string;
   bank_branch?: string;
   bankBranch?: string;
+  legalProfile?: Record<string, any>;
 }
 
 export interface CreateStorePayload {

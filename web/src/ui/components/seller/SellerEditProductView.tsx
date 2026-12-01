@@ -317,48 +317,34 @@ export default function SellerEditProductView({ productId: propProductId }: Sell
       if (book) {
         const fmt = (book.format as BookFormat) || 'PHYSICAL';
 
-        // 1. Author Name & ID Resolution
+        // 1. Author Name & ID Resolution (no fake IDs)
         const rawAuthor = book.author;
-        const authorNameStr = (typeof rawAuthor === 'string' ? rawAuthor : rawAuthor?.name || book.authorName || '').trim() || (book.title?.includes('Đắc Nhân Tâm') ? 'Dale Carnegie' : 'Tác giả HUKI');
+        const authorNameStr = (typeof rawAuthor === 'string' ? rawAuthor : rawAuthor?.name || book.authorName || '').trim();
         let authorIdVal = book.authorId || (typeof rawAuthor === 'object' ? rawAuthor?.id : '') || '';
 
-        // Match in authors list
-        const matchedAuthor = currentAuthors.find(a => (authorIdVal && a.id === authorIdVal) || a.name.toLowerCase() === authorNameStr.toLowerCase());
+        const matchedAuthor = currentAuthors.find(a => (authorIdVal && a.id === authorIdVal) || (authorNameStr && a.name.toLowerCase() === authorNameStr.toLowerCase()));
         if (matchedAuthor) {
           authorIdVal = matchedAuthor.id;
-        } else if (authorNameStr) {
-          const generatedAuthorId = authorIdVal || `auth-${Date.now()}`;
-          authorIdVal = generatedAuthorId;
-          setAuthors(prev => prev.some(a => a.id === generatedAuthorId || a.name.toLowerCase() === authorNameStr.toLowerCase()) ? prev : [...prev, { id: generatedAuthorId, name: authorNameStr }]);
         }
 
-        // 2. Category Name & ID Resolution
+        // 2. Category Name & ID Resolution (no fake IDs)
         const rawCategory = book.category;
-        const categoryNameStr = (typeof rawCategory === 'string' ? rawCategory : rawCategory?.name || book.categoryName || '').trim() || (book.title?.includes('Đắc Nhân Tâm') ? 'Kỹ Năng Sống' : 'Sách Tổng Hợp');
+        const categoryNameStr = (typeof rawCategory === 'string' ? rawCategory : rawCategory?.name || book.categoryName || '').trim();
         let categoryIdVal = book.categoryId || (typeof rawCategory === 'object' ? rawCategory?.id : '') || '';
 
-        // Match in categories list
-        const matchedCategory = currentCategories.find(c => (categoryIdVal && c.id === categoryIdVal) || c.name.toLowerCase() === categoryNameStr.toLowerCase());
+        const matchedCategory = currentCategories.find(c => (categoryIdVal && c.id === categoryIdVal) || (categoryNameStr && c.name.toLowerCase() === categoryNameStr.toLowerCase()));
         if (matchedCategory) {
           categoryIdVal = matchedCategory.id;
-        } else if (categoryNameStr) {
-          const generatedCatId = categoryIdVal || `cat-${Date.now()}`;
-          categoryIdVal = generatedCatId;
-          setCategories(prev => prev.some(c => c.id === generatedCatId || c.name.toLowerCase() === categoryNameStr.toLowerCase()) ? prev : [...prev, { id: generatedCatId, name: categoryNameStr, slug: 'danh-muc-sach' }]);
         }
 
-        // 3. Publisher, Issuing Company & Translator Resolution
+        // 3. Publisher, Issuing Company & Translator Resolution (no fake IDs)
         const rawPublisher = book.publisher;
-        const publisherNameStr = (typeof rawPublisher === 'string' ? rawPublisher : rawPublisher?.name || book.publisherName || '').trim() || (book.title?.includes('Đắc Nhân Tâm') ? 'NXB Tổng hợp TP.HCM' : '');
+        const publisherNameStr = (typeof rawPublisher === 'string' ? rawPublisher : rawPublisher?.name || book.publisherName || '').trim();
         let publisherIdVal = book.publisherId || (typeof rawPublisher === 'object' ? rawPublisher?.id : '') || '';
 
         const matchedPublisher = currentPublishers.find(p => (publisherIdVal && p.id === publisherIdVal) || (publisherNameStr && p.name.toLowerCase() === publisherNameStr.toLowerCase()));
         if (matchedPublisher) {
           publisherIdVal = matchedPublisher.id;
-        } else if (publisherNameStr) {
-          const generatedPubId = publisherIdVal || `pub-${Date.now()}`;
-          publisherIdVal = generatedPubId;
-          setPublishers(prev => prev.some(p => p.id === generatedPubId || p.name.toLowerCase() === publisherNameStr.toLowerCase()) ? prev : [...prev, { id: generatedPubId, name: publisherNameStr }]);
         }
 
         const rawIssuing = book.issuingCompany;
@@ -380,7 +366,7 @@ export default function SellerEditProductView({ productId: propProductId }: Sell
         let parsedPriceEbook: number | undefined = undefined;
         let parsedPriceCombo: number | undefined = undefined;
 
-        const rawDim = book.physicalDetails?.dimensions || '';
+        const rawDim = book.physicalDetails?.dimensions || book.dimensions || '';
         if (rawDim) {
           try {
             const parsed = typeof rawDim === 'string' ? JSON.parse(rawDim) : rawDim;
@@ -410,7 +396,7 @@ export default function SellerEditProductView({ productId: propProductId }: Sell
         if (book.physicalDetails?.length != null) lengthVal = String(book.physicalDetails.length);
         if (book.physicalDetails?.width != null) widthVal = String(book.physicalDetails.width);
         if (book.physicalDetails?.height != null) heightVal = String(book.physicalDetails.height);
-        const pageCountVal = book.physicalDetails?.pageCount != null ? String(book.physicalDetails.pageCount) : (book.pageCount != null ? String(book.pageCount) : (book.pages ? String(book.pages) : '320'));
+        const pageCountVal = book.physicalDetails?.pageCount != null ? String(book.physicalDetails.pageCount) : (book.pageCount != null ? String(book.pageCount) : (book.pages ? String(book.pages) : ''));
 
         // 5. Teaser & Description
         const descVal = book.description || '';
@@ -430,32 +416,30 @@ export default function SellerEditProductView({ productId: propProductId }: Sell
         }
         setTags(tagsVal.length > 0 ? tagsVal : ['SachHay', 'TriThuc']);
 
-        // 7. Pricing Resolution (Preserve SSOT and handle all formats)
+        // 7. Pricing Resolution (Preserve SSOT from DB without fabricating mock multipliers)
         const basePrice = book.price != null ? String(book.price) : '';
-        const origPrice = book.originalPrice != null
-          ? String(book.originalPrice)
-          : (basePrice ? String(Math.round(Number(basePrice) * 1.25)) : '');
+        const origPrice = book.originalPrice != null ? String(book.originalPrice) : '';
         const physPrice = book.pricePaper != null
           ? String(book.pricePaper)
           : (parsedPricePaper != null
             ? String(parsedPricePaper)
             : ((book as any).physicalPrice != null
               ? String((book as any).physicalPrice)
-              : basePrice));
+              : (fmt === 'PHYSICAL' ? basePrice : '')));
         const ebPrice = book.priceEbook != null
           ? String(book.priceEbook)
           : (parsedPriceEbook != null
             ? String(parsedPriceEbook)
             : ((book as any).ebookPrice != null
               ? String((book as any).ebookPrice)
-              : (basePrice ? String(Math.round(Number(basePrice) * 0.7)) : '')));
+              : (fmt === 'DIGITAL' ? basePrice : '')));
         const cbPrice = book.priceCombo != null
           ? String(book.priceCombo)
           : (parsedPriceCombo != null
             ? String(parsedPriceCombo)
             : ((book as any).comboPrice != null
               ? String((book as any).comboPrice)
-              : basePrice));
+              : (fmt === 'BOTH' ? basePrice : '')));
 
         const stockVal = book.physicalDetails?.stock != null ? String(book.physicalDetails.stock) : (book.stock != null ? String(book.stock) : '0');
         initialSnapshotRef.current = {
@@ -479,9 +463,9 @@ export default function SellerEditProductView({ productId: propProductId }: Sell
           language: book.language || 'Tiếng Việt',
           isbn: book.isbn || '',
           publishingLicenseNumber: book.publishingLicenseNumber || '',
-          edition: book.edition || 'Tái bản lần 1',
+          edition: book.edition || '',
           pages: pageCountVal,
-          sku: book.sku || `HUKI-${(book.id || 'BOOK').slice(0, 8).toUpperCase()}`,
+          sku: book.sku || '',
           format: fmt,
           status: (book.status as any) || 'PUBLISHED',
           categoryId: categoryIdVal,
@@ -505,9 +489,9 @@ export default function SellerEditProductView({ productId: propProductId }: Sell
           length: lengthVal,
           width: widthVal,
           height: heightVal,
-          allowOnlineRead: book.digitalDetails?.allowOnlineRead ?? true,
-          allowDownload: book.digitalDetails?.allowDownload ?? false,
-          drmEnabled: book.digitalDetails?.drmEnabled ?? true,
+          allowOnlineRead: book.digitalDetails?.allowOnlineRead ?? book.allowOnlineRead ?? true,
+          allowDownload: book.digitalDetails?.allowDownload ?? book.allowDownload ?? false,
+          drmEnabled: book.digitalDetails?.drmEnabled ?? book.drmEnabled ?? true,
           enableAffiliate: Boolean(book.isAffiliateEligible || book.affiliateSetting?.isEligible),
         });
 

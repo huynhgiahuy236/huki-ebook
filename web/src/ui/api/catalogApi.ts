@@ -33,6 +33,7 @@ export interface PhysicalDetails {
   height?: number;
   pageCount?: number | null;
   physicalEnabled?: boolean;
+  lowStockThreshold?: number;
 }
 
 export interface DigitalDetails {
@@ -125,7 +126,6 @@ export interface CreateBookPayload {
   physicalDetails?: PhysicalDetails;
   digitalDetails?: DigitalDetails;
   enableAffiliate?: boolean;
-  status?: 'DRAFT' | 'PUBLISHED' | 'HIDDEN' | 'ARCHIVED' | 'SUSPENDED';
 }
 
 function isUuid(val: unknown): boolean {
@@ -324,7 +324,10 @@ export const catalogApi = {
   /**
    * Cập nhật thông tin sách
    */
-  async updateBook(id: string, payload: Partial<CreateBookPayload>): Promise<ApiResponse<BookData>> {
+  async updateBook(
+    id: string,
+    payload: Partial<CreateBookPayload> & { status?: BookData['status'] },
+  ): Promise<ApiResponse<BookData>> {
     const cleanPayload = sanitizeBookPayload(payload);
     return apiClient<BookData>(`/books/${id}`, {
       method: 'PATCH',

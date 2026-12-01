@@ -149,8 +149,9 @@ export default function SellerSetupStorePage() {
           }
         }
       } else {
-        // Nếu lỗi 404 hoặc thực sự chưa có business thì mới về register
-        if ((bizRes as any)?.statusCode === 404 || (!bizRes.data && user?.role !== 'BUSINESS')) {
+        // Nếu lỗi 404 (BUSINESS_NOT_FOUND) hoặc thực sự chưa có business thì mới về register
+        const errCode = (bizRes as any)?.error?.code || (bizRes as any)?.code;
+        if ((bizRes as any)?.statusCode === 404 || errCode === 'BUSINESS_NOT_FOUND' || (!bizRes.data && user?.role !== 'BUSINESS')) {
           if (!isRedirectingRef.current) {
             isRedirectingRef.current = true;
             router.replace('/seller/register');

@@ -76,6 +76,7 @@ export class BusinessService {
           bankAccountNumber: (dto.account_number || dto.bankAccountNumber)?.trim() || null,
           bankAccountHolderName: (dto.account_holder_name || dto.bankAccountHolderName || dto.name)?.trim() || null,
           bankBranch: (dto.bank_branch || dto.bankBranch)?.trim() || null,
+          legalProfile: dto.legalProfile ?? undefined,
         },
       });
     } catch (err: any) {
