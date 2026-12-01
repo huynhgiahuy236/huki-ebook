@@ -2963,3 +2963,21 @@ Nhằm ngăn ngừa xung đột lợi ích, tự trục lợi hoa hồng và cá
   - Đây là **lỗi code Frontend thuần**, xảy ra ở **cả Local, UAT và Production** (không phải lỗi riêng Production).
   - Nút Đăng xuất hiện chỉ đặt ở đáy `SellerSidebar` (khi mở nhiều nhóm menu làm sidebar dài hơn viewport, nút bị đẩy khuất xuống dưới phải cuộn mới thấy) và không có trên `SellerHeader` (nên các trang như `/seller/stores/setup` hoặc khi thu gọn/cuộn dễ tưởng bị mất nút).
 - **Trạng thái:** `[ĐÃ GHI NHẬN & PHÂN TÍCH — CHỜ XỬ LÝ THEO LỘ TRÌNH]`
+
+#### `BUG-76`: Mới vào trang chờ quét QR PayOS (`/checkout/payment/[id]`) đã hiển thị thông báo `"Đặt hàng thành công"` gây hiểu nhầm
+- **Who (Role):** `USER` (Người mua thanh toán PayOS VietQR).
+- **Where (Route / Screen):** `/checkout` & `/checkout/payment/[id]`.
+- **What (Expected vs Actual):**
+  - **Expected:** Khi đang ở bước chờ quét mã QR PayOS (`Bước 2: Thanh toán PayOS VietQR`), chỉ hiển thị trạng thái chờ thanh toán (`"Đã tạo đơn chờ thanh toán, vui lòng quét mã QR"`), **chỉ** báo `"Đặt hàng / Thanh toán thành công"` sau khi Webhook PayOS xác nhận đã nhận tiền thành công.
+  - **Actual:** Vừa chuyển sang trang QR PayOS đã bật toast `"Đặt hàng thành công"`.
+- **Evidence:** Ảnh chụp màn hình `/checkout/payment/38e0fd92-...` (`01/12/2026`).
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ THEO LỘ TRÌNH]`
+
+#### `BUG-77`: Đơn hàng mua sách Combo (`BOTH` = Sách In + Ebook) bị xử lý như thuần Ebook, bỏ qua giao hàng sách giấy và hiển thị lẫn lộn trên `/seller/orders`
+- **Who (Role):** `USER` (Người mua) & `BUSINESS` (Seller) & `DELIVERY_STAFF` (Shipper).
+- **Where (Route / Screen):** `checkout.service.ts`, `payments.service.ts` (luồng hoàn tất sau thanh toán PayOS), `web/src/app/seller/orders/page.tsx`.
+- **What (Expected vs Actual):**
+  - **Expected:** Khi mua sách Combo (`BOTH` = Sách In + Ebook) hoặc đơn hỗn hợp, hệ thống phải: (1) Kích hoạt quyền đọc Ebook DRM ngay khi thanh toán thành công, **VÀ** (2) Vẫn giữ trạng thái đơn hàng đi qua quy trình giao nhận sách in (`CONFIRMED` → `PREPARING` → `SHIPPING` → `DELIVERED`) để Seller đóng gói & Shipper giao sách giấy, không tự nhảy thẳng sang `COMPLETED` (`Hoàn Tất`). Giao diện `/seller/orders` phải hiển thị rõ cả phần giao sách in lẫn phần Ebook.
+  - **Actual:** Đơn Combo sau thanh toán tự nhảy thẳng sang `Hoàn Tất`, bỏ qua khâu giao sách giấy; dòng bảng `/seller/orders` hiện badge `SÁCH IN` nhưng phần mở rộng lại hiện `TÀI KHOẢN & NGƯỜI NHẬN EBOOK` (coi như đơn thuần số).
+- **Evidence:** Ảnh chụp màn hình đơn `#ORD-MX4DG02X-2BB253B9-S1` trên `/seller/orders` (`01/12/2026`).
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ THEO LỘ TRÌNH]`
