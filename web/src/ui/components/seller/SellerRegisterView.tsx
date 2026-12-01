@@ -188,6 +188,37 @@ export function SellerRegisterView() {
     }
   };
 
+  const handleDocFileUpload = (
+    field: 'license_document_url' | 'rep_id_card_front_url' | 'rep_id_card_back_url' | 'compliance_document_url',
+    file: File,
+    label: string,
+  ) => {
+    if (file.size > 5 * 1024 * 1024) {
+      notify({
+        title: 'Tệp quá lớn',
+        message: 'Vui lòng chọn ảnh hoặc PDF dưới 5MB để đảm bảo lưu trữ.',
+        type: 'warning',
+      });
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string' && reader.result.length > 0) {
+        handleChange(field, reader.result);
+        notify({ title: 'Đã tải lên tệp', message: label || file.name, type: 'success' });
+      }
+    };
+    reader.onerror = () => {
+      notify({ title: 'Lỗi đọc tệp', message: 'Không thể đọc tệp vừa chọn.', type: 'error' });
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const buildSampleDocDataUrl = (docTitle: string) => {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="360" viewBox="0 0 600 360"><rect width="600" height="360" fill="#f8fafc" stroke="#003B2B" stroke-width="4"/><text x="300" y="150" font-family="Arial,sans-serif" font-size="22" font-weight="bold" fill="#003B2B" text-anchor="middle">HUKI EBOOK — BẢN MẪU CHỨNG TỪ</text><text x="300" y="195" font-family="Arial,sans-serif" font-size="18" fill="#334155" text-anchor="middle">${docTitle}</text><text x="300" y="245" font-family="Arial,sans-serif" font-size="14" fill="#059669" text-anchor="middle">Hồ sơ đối tác xác thực điện tử</text></svg>`;
+    return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+  };
+
   // Tra cứu tự động từ CSDL Doanh nghiệp
   const handleLookupTaxCode = async (codeToLookup?: string) => {
     const targetCode = codeToLookup || formData.tax_code;
@@ -985,8 +1016,7 @@ export function SellerRegisterView() {
                           onChange={(e) => {
                             const file = e.target.files?.[0];
                             if (file) {
-                              handleChange('license_document_url', URL.createObjectURL(file));
-                              notify({ title: 'Đã tải lên tệp', message: file.name, type: 'success' });
+                              handleDocFileUpload('license_document_url', file, file.name);
                             }
                           }}
                         />
@@ -995,8 +1025,11 @@ export function SellerRegisterView() {
                       <button
                         type="button"
                         onClick={() => {
-                          handleChange('license_document_url', 'https://cdn.hukiebook.vn/licenses/gpkd-sample-2026.pdf');
-                          notify({ title: 'Đã chọn tệp mẫu', message: isHousehold ? 'GCN_Ho_Kinh_Doanh_Sample.pdf' : 'Giấy_Phep_DKKD_Sample_2026.pdf', type: 'info' });
+                          handleChange(
+                            'license_document_url',
+                            buildSampleDocDataUrl(isHousehold ? 'GCN Đăng Ký Hộ Kinh Doanh' : 'Giấy Phép ĐKKD'),
+                          );
+                          notify({ title: 'Đã chọn tệp mẫu', message: isHousehold ? 'GCN_Ho_Kinh_Doanh_Sample' : 'Giấy_Phep_DKKD_Sample', type: 'info' });
                         }}
                         className="h-9 px-2.5 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-lg text-xs font-medium cursor-pointer"
                       >
@@ -1162,8 +1195,7 @@ export function SellerRegisterView() {
                           onChange={(e) => {
                             const file = e.target.files?.[0];
                             if (file) {
-                              handleChange('rep_id_card_front_url', URL.createObjectURL(file));
-                              notify({ title: 'Đã tải lên ảnh', message: 'Mặt trước CCCD', type: 'success' });
+                              handleDocFileUpload('rep_id_card_front_url', file, 'Mặt trước CCCD');
                             }
                           }}
                         />
@@ -1184,8 +1216,7 @@ export function SellerRegisterView() {
                           onChange={(e) => {
                             const file = e.target.files?.[0];
                             if (file) {
-                              handleChange('rep_id_card_back_url', URL.createObjectURL(file));
-                              notify({ title: 'Đã tải lên ảnh', message: 'Mặt sau CCCD', type: 'success' });
+                              handleDocFileUpload('rep_id_card_back_url', file, 'Mặt sau CCCD');
                             }
                           }}
                         />
@@ -1407,8 +1438,7 @@ export function SellerRegisterView() {
                               onChange={(e) => {
                                 const file = e.target.files?.[0];
                                 if (file) {
-                                  handleChange('compliance_document_url', URL.createObjectURL(file));
-                                  notify({ title: 'Đã tải lên tệp', message: file.name, type: 'success' });
+                                  handleDocFileUpload('compliance_document_url', file, file.name);
                                 }
                               }}
                             />
@@ -1417,8 +1447,8 @@ export function SellerRegisterView() {
                           <button
                             type="button"
                             onClick={() => {
-                              handleChange('compliance_document_url', 'https://cdn.hukiebook.vn/permits/hkd-sample-2026.pdf');
-                              notify({ title: 'Đã chọn tệp mẫu', message: 'Giay_Phep_HKD_Sample_2026.pdf', type: 'info' });
+                              handleChange('compliance_document_url', buildSampleDocDataUrl('Giấy Phép / Hóa Đơn Nguồn Sách HKD'));
+                              notify({ title: 'Đã chọn tệp mẫu', message: 'Giay_Phep_HKD_Sample', type: 'info' });
                             }}
                             className="h-9 px-2.5 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-lg text-xs font-medium cursor-pointer"
                           >
@@ -1545,8 +1575,7 @@ export function SellerRegisterView() {
                               onChange={(e) => {
                                 const file = e.target.files?.[0];
                                 if (file) {
-                                  handleChange('compliance_document_url', URL.createObjectURL(file));
-                                  notify({ title: 'Đã tải lên tệp', message: file.name, type: 'success' });
+                                  handleDocFileUpload('compliance_document_url', file, file.name);
                                 }
                               }}
                             />
@@ -1555,8 +1584,8 @@ export function SellerRegisterView() {
                           <button
                             type="button"
                             onClick={() => {
-                              handleChange('compliance_document_url', 'https://cdn.hukiebook.vn/permits/xuatban-sample-2026.pdf');
-                              notify({ title: 'Đã chọn tệp mẫu', message: 'Giay_Phep_Xuat_Ban_Sample_2026.pdf', type: 'info' });
+                              handleChange('compliance_document_url', buildSampleDocDataUrl('Giấy Phép Xuất Bản / Ủy Quyền'));
+                              notify({ title: 'Đã chọn tệp mẫu', message: 'Giay_Phep_Xuat_Ban_Sample', type: 'info' });
                             }}
                             className="h-9 px-2.5 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-lg text-xs font-medium cursor-pointer"
                           >

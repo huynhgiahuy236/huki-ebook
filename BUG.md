@@ -3001,6 +3001,83 @@ Nhằm ngăn ngừa xung đột lợi ích, tự trục lợi hoa hồng và cá
 
 ---
 
+### Bổ sung Backlog Đợt 01/12/2026 (Chiều — `BUG-80` → `BUG-88`)
+
+#### `BUG-80`: Trong Chat Seller (`/seller/chat`) chưa load được ảnh
+- **Who (Role):** `BUSINESS` (Người bán).
+- **Where (Route / Screen):** `web/src/app/seller/chat/page.tsx`, `chatService.ts`.
+- **What (Expected vs Actual):** Ảnh đính kèm trong tin nhắn chat phía Seller không hiển thị được (lỗi URL/relative path hoặc `sanitizeImageUrl` / bucket URL).
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 9]`
+
+#### `BUG-81`: Tạo sách thiếu trường so với Sửa sách & Danh mục sách không tự điền khi sửa
+- **Who (Role):** `BUSINESS` (Người bán).
+- **Where (Route / Screen):** `SellerCreateProductView.tsx`, `SellerEditProductView.tsx`.
+- **What (Expected vs Actual):** Form tạo sách thiếu `Số Giấy Phép Xuất Bản` & `Số Trang` (hoặc lệch trường giữa Tạo & Sửa), và khi mở Sửa sách thì dropdown `Danh mục sách` không tự chọn giá trị hiện tại của sách từ DB.
+- **Evidence:** Ảnh chụp màn hình (`01/12/2026`).
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 9]`
+
+#### `BUG-82`: Duyệt hồ sơ doanh nghiệp phía Admin (`AdminBusinessesView.tsx`) không load được ảnh tài liệu minh chứng & thiếu thông tin kho
+- **Who (Role):** `PLATFORM_ADMIN`.
+- **Where (Route / Screen):** `AdminBusinessesView.tsx` (Cụm 4: Tài liệu minh chứng — `Scan GPKD`, `CCCD Mặt Trước`, `CCCD Mặt Sau`, `Giấy Phép Xuất Bản` & thông tin kho).
+- **What (Expected vs Actual):** Cả 4 khung ảnh minh chứng đều bị broken image và thiếu thông tin kho.
+- **Evidence:** Ảnh chụp màn hình (`01/12/2026`).
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 9]`
+
+#### `BUG-83`: Quét lại toàn bộ nơi nhập/hiển thị Số Điện Thoại đồng bộ với DB người dùng
+- **Who (Role):** `USER`, `BUSINESS`, `PLATFORM_ADMIN`.
+- **Where (Route / Screen):** Các form có nhập SĐT đưa về DB người dùng (Đăng ký Seller, Profile/Security, Địa chỉ/Checkout, Admin Users/Businesses).
+- **What (Expected vs Actual):** Mọi chỗ có trường SĐT đưa về DB người dùng phải đọc/lưu đồng bộ từ DB người dùng thay vì bị lệch hoặc rỗng.
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 10]`
+
+#### `BUG-84`: Theo dõi / Bỏ theo dõi gian hàng (`Follow / Unfollow`) vẫn chưa hoạt động đúng
+- **Who (Role):** `USER`, `BUSINESS`.
+- **Where (Route / Screen):** `businessApi.ts`, trang Shop/Book detail, `seller/followers/page.tsx`.
+- **What (Expected vs Actual):** Bấm Theo dõi / Bỏ theo dõi gian hàng phải cập nhật đúng trạng thái & số follower từ DB và đồng bộ tức thì.
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 10]`
+
+#### `BUG-85`: Ebook và Combo trong giỏ hàng (`/cart`) vẫn cho tăng số lượng & chưa chặn nút thêm giỏ hàng trùng
+- **Who (Role):** `USER` (Người mua).
+- **Where (Route / Screen):** `web/src/app/cart/page.tsx`, `CartContext.tsx`, `cart.service.ts`, các nút "Thêm vào giỏ" (`BookCard.tsx`, `/book/[id]`).
+- **What (Expected vs Actual):** Ebook và Combo chỉ được phép số lượng = `1` trong giỏ hàng (khóa nút `+`/`-`), đồng thời chặn/disable các nút "Thêm vào giỏ" khi người dùng đã có Ebook/Combo đó trong giỏ hàng (hoặc đã sở hữu Ebook).
+- **Evidence:** Ảnh chụp màn hình `/cart` hiển thị Ebook SL `11` (`01/12/2026`).
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 10]`
+
+#### `BUG-86`: Đăng nhập bị dính `redirect=%2Fadmin%2Fusers` sai role
+- **Who (Role):** `USER`, `BUSINESS`, `PLATFORM_ADMIN`.
+- **Where (Route / Screen):** `web/src/app/auth/login/page.tsx`, `AdminLayout.tsx`, `seller/layout.tsx`, `ShipperLayout.tsx`.
+- **What (Expected vs Actual):** Khi đăng nhập với `redirect` trỏ vào vùng phân quyền không khớp role (`/admin/*`, `/seller/*`, `/shipper/*`), phải bỏ qua `redirect` sai role đó và đưa về trang chủ/dashboard đúng role; vẫn bảo toàn `redirect` cho luồng mua hàng (`/cart`, `/checkout`, `/book/*`, `/orders/*`).
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 11]`
+
+#### `BUG-87`: Ảnh bìa sách ở `/checkout` vẫn hiển thị quá to
+- **Who (Role):** `USER` (Người mua).
+- **Where (Route / Screen):** `web/src/app/checkout/page.tsx` (khối `"Đơn Hàng (1 ấn phẩm)"`).
+- **What (Expected vs Actual):** Ảnh bìa sách trong tóm tắt đơn hàng `/checkout` phải hiển thị kích thước thumbnail nhỏ gọn (`w-12 h-16`).
+- **Evidence:** Ảnh chụp màn hình `/checkout` (`01/12/2026`).
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 11]`
+
+#### `BUG-88`: Sách Combo (`BOTH`) phải hiển thị nhãn `Combo` đồng nhất & bổ sung bộ lọc `Combo` ở Seller Orders
+- **Who (Role):** `USER`, `BUSINESS`.
+- **Where (Route / Screen):** `/checkout/payment/[orderId]`, `/order-success`, `/orders/[id]`, `/orders`, `/seller/orders`, `/seller/orders/[id]`, `SellerHeader.tsx` / `SellerLayout.tsx` (nổ đơn), đánh giá đơn hàng.
+- **What (Expected vs Actual):** Đơn/sản phẩm thuộc loại Combo (`BOTH`) phải hiển thị rõ là **Combo** (thay vì ghi `Sách In` / `Sách giấy vật lý` / `SÁCH IN`), kể cả trong chi tiết đơn, đánh giá và thông báo nổ đơn Seller; bộ lọc định dạng ở `/seller/orders` phải có thêm tùy chọn `Combo (Giấy + Ebook)`.
+- **Evidence:** 4 ảnh chụp màn hình (`01/12/2026`).
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 11]`
+
+---
+
+### Bước 3 & Bước 4 — Giai đoạn 9 (`BUG-80`, `BUG-81`, `BUG-82`): Khắc phục Mã nguồn & Kiểm chứng (01/12/2026)
+
+- **`BUG-80` (Đã sửa — Chat Seller load ảnh ổn định):**
+  - [`SellerChatView.tsx:178-215, 1334-1435`](file:///e:/HuKi/web/src/ui/components/seller/SellerChatView.tsx#L178-L215): Chuẩn hóa `attachments` (hỗ trợ `type` không phân biệt hoa/thường, fallback `metadata.mediaUrl`/`imageUrl`, resolve URL tương đối) và bổ sung fallback `onError` từ `thumbnail` sang `url` gốc thay vì vỡ ảnh.
+- **`BUG-81` (Đã sửa — Tự điền danh mục sách khi sửa & đồng bộ cây danh mục):**
+  - [`SellerEditProductView.tsx:298-365`](file:///e:/HuKi/web/src/ui/components/seller/SellerEditProductView.tsx#L298-L365) & [`SellerCreateProductView.tsx:156-168`](file:///e:/HuKi/web/src/ui/components/seller/SellerCreateProductView.tsx#L156-L168): Làm phẳng cây danh mục (`/categories/tree`) gồm cả danh mục con để `categoryId` luôn khớp và tự động điền khi mở Sửa sách (có fallback giữ nguyên `categoryId` hiện tại nếu chưa có trong danh sách); xác nhận `Số Giấy Phép Xuất Bản` và `Số Trang` đều có mặt và lưu đồng bộ ở cả Tạo & Sửa.
+- **`BUG-82` (Đã sửa — Ảnh minh chứng & Thông tin kho trong Duyệt Doanh Nghiệp Admin):**
+  - [`SellerRegisterView.tsx:191-225, 985-1565`](file:///e:/HuKi/web/src/ui/components/seller/SellerRegisterView.tsx#L191-L225): Thay `URL.createObjectURL(file)` (chết ngay khi đổi phiên/trình duyệt) bằng `FileReader.readAsDataURL` lưu thẳng vào `legalProfile` và thay link mẫu chết `cdn.hukiebook.vn` bằng bản mẫu SVG nội bộ.
+  - [`AdminBusinessesView.tsx:1159-1215, 1515-1530`](file:///e:/HuKi/web/src/ui/components/admin/AdminBusinessesView.tsx#L1159-L1215): Xử lý trạng thái trống/`blob:`/PDF/`onError` sạch sẽ trong `renderDocAuditCard` và bổ sung hiển thị cụm **Thông Tin Kho Hàng & Đầu Mối Giao Nhận** (`warehouse_address`, `warehouse_contact_name`, `warehouse_contact_phone`).
+- **Kiểm chứng (sau chỉnh sửa cuối):**
+  - `npm --prefix web run typecheck`: **PASS (0 errors)**.
+
+---
+
 ### Bước 3 & Bước 4 — Giai đoạn 4 (`BUG-65`, `BUG-66`, `BUG-67`): Khắc phục Mã nguồn & Kiểm chứng (01/12/2026)
 
 - **`BUG-65` (Đã sửa — Follow/Unfollow realtime):**
@@ -3108,4 +3185,81 @@ Nhằm ngăn ngừa xung đột lợi ích, tự trục lợi hoa hồng và cá
 - **Kiểm chứng (sau chỉnh sửa cuối):**
   - `npx prisma db push --schema apps/commerce-service/prisma/schema.prisma --accept-data-loss`: **PASS (DB in sync)**.
   - `npm --prefix platform run build:commerce`: **PASS (0 errors)**.
+  - `npm --prefix web run typecheck`: **PASS (0 errors)**.
+
+---
+
+### Bổ sung Backlog Đợt 01/12/2026 (Chiều — `BUG-80` → `BUG-88`)
+
+#### `BUG-80`: Trong Chat Seller (`/seller/chat`) chưa load được ảnh
+- **Who (Role):** `BUSINESS` (Người bán).
+- **Where (Route / Screen):** `web/src/app/seller/chat/page.tsx`, `chatService.ts`.
+- **What (Expected vs Actual):** Ảnh đính kèm trong tin nhắn chat phía Seller không hiển thị được (lỗi URL/relative path hoặc `sanitizeImageUrl` / bucket URL).
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 9]`
+
+#### `BUG-81`: Tạo sách thiếu trường so với Sửa sách & Danh mục sách không tự điền khi sửa
+- **Who (Role):** `BUSINESS` (Người bán).
+- **Where (Route / Screen):** `SellerCreateProductView.tsx`, `SellerEditProductView.tsx`.
+- **What (Expected vs Actual):** Form tạo sách thiếu `Số Giấy Phép Xuất Bản` & `Số Trang` (hoặc lệch trường giữa Tạo & Sửa), và khi mở Sửa sách thì dropdown `Danh mục sách` không tự chọn giá trị hiện tại của sách từ DB.
+- **Evidence:** Ảnh chụp màn hình (`01/12/2026`).
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 9]`
+
+#### `BUG-82`: Duyệt hồ sơ doanh nghiệp phía Admin (`AdminBusinessesView.tsx`) không load được ảnh tài liệu minh chứng & thiếu thông tin kho
+- **Who (Role):** `PLATFORM_ADMIN`.
+- **Where (Route / Screen):** `AdminBusinessesView.tsx` (Cụm 4: Tài liệu minh chứng — `Scan GPKD`, `CCCD Mặt Trước`, `CCCD Mặt Sau`, `Giấy Phép Xuất Bản` & thông tin kho).
+- **What (Expected vs Actual):** Cả 4 khung ảnh minh chứng đều bị broken image và thiếu thông tin kho.
+- **Evidence:** Ảnh chụp màn hình (`01/12/2026`).
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 9]`
+
+#### `BUG-83`: Quét lại toàn bộ nơi nhập/hiển thị Số Điện Thoại đồng bộ với DB người dùng
+- **Who (Role):** `USER`, `BUSINESS`, `PLATFORM_ADMIN`.
+- **Where (Route / Screen):** Các form có nhập SĐT đưa về DB người dùng (Đăng ký Seller, Profile/Security, Địa chỉ/Checkout, Admin Users/Businesses).
+- **What (Expected vs Actual):** Mọi chỗ có trường SĐT đưa về DB người dùng phải đọc/lưu đồng bộ từ DB người dùng thay vì bị lệch hoặc rỗng.
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 10]`
+
+#### `BUG-84`: Theo dõi / Bỏ theo dõi gian hàng (`Follow / Unfollow`) vẫn chưa hoạt động đúng
+- **Who (Role):** `USER`, `BUSINESS`.
+- **Where (Route / Screen):** `businessApi.ts`, trang Shop/Book detail, `seller/followers/page.tsx`.
+- **What (Expected vs Actual):** Bấm Theo dõi / Bỏ theo dõi gian hàng phải cập nhật đúng trạng thái & số follower từ DB và đồng bộ tức thì.
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 10]`
+
+#### `BUG-85`: Ebook và Combo trong giỏ hàng (`/cart`) vẫn cho tăng số lượng & chưa chặn nút thêm giỏ hàng trùng
+- **Who (Role):** `USER` (Người mua).
+- **Where (Route / Screen):** `web/src/app/cart/page.tsx`, `CartContext.tsx`, `cart.service.ts`, các nút "Thêm vào giỏ" (`BookCard.tsx`, `/book/[id]`).
+- **What (Expected vs Actual):** Ebook và Combo chỉ được phép số lượng = `1` trong giỏ hàng (khóa nút `+`/`-`), đồng thời chặn/disable các nút "Thêm vào giỏ" khi người dùng đã có Ebook/Combo đó trong giỏ hàng (hoặc đã sở hữu Ebook).
+- **Evidence:** Ảnh chụp màn hình `/cart` hiển thị Ebook SL `11` (`01/12/2026`).
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 10]`
+
+#### `BUG-86`: Đăng nhập bị dính `redirect=%2Fadmin%2Fusers` sai role
+- **Who (Role):** `USER`, `BUSINESS`, `PLATFORM_ADMIN`.
+- **Where (Route / Screen):** `web/src/app/auth/login/page.tsx`, `AdminLayout.tsx`, `seller/layout.tsx`, `ShipperLayout.tsx`.
+- **What (Expected vs Actual):** Khi đăng nhập với `redirect` trỏ vào vùng phân quyền không khớp role (`/admin/*`, `/seller/*`, `/shipper/*`), phải bỏ qua `redirect` sai role đó và đưa về trang chủ/dashboard đúng role; vẫn bảo toàn `redirect` cho luồng mua hàng (`/cart`, `/checkout`, `/book/*`, `/orders/*`).
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 11]`
+
+#### `BUG-87`: Ảnh bìa sách ở `/checkout` vẫn hiển thị quá to
+- **Who (Role):** `USER` (Người mua).
+- **Where (Route / Screen):** `web/src/app/checkout/page.tsx` (khối `"Đơn Hàng (1 ấn phẩm)"`).
+- **What (Expected vs Actual):** Ảnh bìa sách trong tóm tắt đơn hàng `/checkout` phải hiển thị kích thước thumbnail nhỏ gọn (`w-12 h-16`).
+- **Evidence:** Ảnh chụp màn hình `/checkout` (`01/12/2026`).
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 11]`
+
+#### `BUG-88`: Sách Combo (`BOTH`) phải hiển thị nhãn `Combo` đồng nhất & bổ sung bộ lọc `Combo` ở Seller Orders
+- **Who (Role):** `USER`, `BUSINESS`.
+- **Where (Route / Screen):** `/checkout/payment/[orderId]`, `/order-success`, `/orders/[id]`, `/orders`, `/seller/orders`, `/seller/orders/[id]`, `SellerHeader.tsx` / `SellerLayout.tsx` (nổ đơn), đánh giá đơn hàng.
+- **What (Expected vs Actual):** Đơn/sản phẩm thuộc loại Combo (`BOTH`) phải hiển thị rõ là **Combo** (thay vì ghi `Sách In` / `Sách giấy vật lý` / `SÁCH IN`), kể cả trong chi tiết đơn, đánh giá và thông báo nổ đơn Seller; bộ lọc định dạng ở `/seller/orders` phải có thêm tùy chọn `Combo (Giấy + Ebook)`.
+- **Evidence:** 4 ảnh chụp màn hình (`01/12/2026`).
+- **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ GIAI ĐOẠN 11]`
+
+---
+
+### Bước 3 & Bước 4 — Giai đoạn 9 (`BUG-80`, `BUG-81`, `BUG-82`): Khắc phục Mã nguồn & Kiểm chứng (01/12/2026)
+
+- **`BUG-80` (Đã sửa — Chat Seller load ảnh ổn định):**
+  - [`SellerChatView.tsx:178-215, 1334-1435`](file:///e:/HuKi/web/src/ui/components/seller/SellerChatView.tsx#L178-L215): Chuẩn hóa `attachments` (hỗ trợ `type` không phân biệt hoa/thường, fallback `metadata.mediaUrl`/`imageUrl`, resolve URL tương đối) và bổ sung fallback `onError` từ `thumbnail` sang `url` gốc thay vì vỡ ảnh.
+- **`BUG-81` (Đã sửa — Tự điền danh mục sách khi sửa & đồng bộ cây danh mục):**
+  - [`SellerEditProductView.tsx:298-365`](file:///e:/HuKi/web/src/ui/components/seller/SellerEditProductView.tsx#L298-L365) & [`SellerCreateProductView.tsx:156-168`](file:///e:/HuKi/web/src/ui/components/seller/SellerCreateProductView.tsx#L156-L168): Làm phẳng cây danh mục (`/categories/tree`) gồm cả danh mục con để `categoryId` luôn khớp và tự động điền khi mở Sửa sách (có fallback giữ nguyên `categoryId` hiện tại nếu chưa có trong danh sách); xác nhận `Số Giấy Phép Xuất Bản` và `Số Trang` đều có mặt và lưu đồng bộ ở cả Tạo & Sửa.
+- **`BUG-82` (Đã sửa — Ảnh minh chứng & Thông tin kho trong Duyệt Doanh Nghiệp Admin):**
+  - [`SellerRegisterView.tsx:191-225, 985-1565`](file:///e:/HuKi/web/src/ui/components/seller/SellerRegisterView.tsx#L191-L225): Thay `URL.createObjectURL(file)` (chết ngay khi đổi phiên/trình duyệt) bằng `FileReader.readAsDataURL` lưu thẳng vào `legalProfile` và thay link mẫu chết `cdn.hukiebook.vn` bằng bản mẫu SVG nội bộ.
+  - [`AdminBusinessesView.tsx:1159-1215, 1515-1530`](file:///e:/HuKi/web/src/ui/components/admin/AdminBusinessesView.tsx#L1159-L1215): Xử lý trạng thái trống/`blob:`/PDF/`onError` sạch sẽ trong `renderDocAuditCard` và bổ sung hiển thị cụm **Thông Tin Kho Hàng & Đầu Mối Giao Nhận** (`warehouse_address`, `warehouse_contact_name`, `warehouse_contact_phone`).
+- **Kiểm chứng (sau chỉnh sửa cuối):**
   - `npm --prefix web run typecheck`: **PASS (0 errors)**.

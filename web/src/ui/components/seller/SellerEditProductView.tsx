@@ -296,8 +296,20 @@ export default function SellerEditProductView({ productId: propProductId }: Sell
             catalogApi.getIssuingCompanies(),
           ]);
           if (catRes.success && Array.isArray(catRes.data)) {
-            currentCategories = catRes.data;
-            setCategories(catRes.data);
+            const flatCats: CategoryData[] = [];
+            const walkCats = (nodes: any[], prefix = '') => {
+              for (const n of nodes) {
+                if (!n) continue;
+                const label = prefix ? `${prefix} › ${n.name}` : n.name;
+                flatCats.push({ ...n, name: label });
+                if (Array.isArray(n.children) && n.children.length > 0) {
+                  walkCats(n.children, label);
+                }
+              }
+            };
+            walkCats(catRes.data);
+            currentCategories = flatCats;
+            setCategories(flatCats);
           }
           if (authRes.success && Array.isArray(authRes.data)) {
             currentAuthors = authRes.data;
@@ -332,9 +344,22 @@ export default function SellerEditProductView({ productId: propProductId }: Sell
         const categoryNameStr = (typeof rawCategory === 'string' ? rawCategory : rawCategory?.name || book.categoryName || '').trim();
         let categoryIdVal = book.categoryId || (typeof rawCategory === 'object' ? rawCategory?.id : '') || '';
 
-        const matchedCategory = currentCategories.find(c => (categoryIdVal && c.id === categoryIdVal) || (categoryNameStr && c.name.toLowerCase() === categoryNameStr.toLowerCase()));
+        const matchedCategory = currentCategories.find(
+          (c) =>
+            (categoryIdVal && c.id === categoryIdVal) ||
+            (categoryNameStr &&
+              (c.name.toLowerCase() === categoryNameStr.toLowerCase() ||
+                c.name.toLowerCase().endsWith(`› ${categoryNameStr.toLowerCase()}`))),
+        );
         if (matchedCategory) {
           categoryIdVal = matchedCategory.id;
+        } else if (categoryIdVal) {
+          const fallbackCat = {
+            id: categoryIdVal,
+            name: categoryNameStr || 'Danh mục hiện tại',
+          } as CategoryData;
+          currentCategories = [fallbackCat, ...currentCategories];
+          setCategories(currentCategories);
         }
 
         // 3. Publisher, Issuing Company & Translator Resolution (no fake IDs)

@@ -153,7 +153,19 @@ function SellerCreateProductContent({ initialFormat = 'BOTH' }: SellerCreateProd
           catalogApi.getIssuingCompanies(),
           aiAudioService.getPlans().catch(() => []),
         ]);
-        const categoryData = categoryRes.success && Array.isArray(categoryRes.data) ? categoryRes.data : [];
+        const rawCategories = categoryRes.success && Array.isArray(categoryRes.data) ? categoryRes.data : [];
+        const categoryData: CategoryData[] = [];
+        const walkCats = (nodes: any[], prefix = '') => {
+          for (const n of nodes) {
+            if (!n) continue;
+            const label = prefix ? `${prefix} › ${n.name}` : n.name;
+            categoryData.push({ ...n, name: label });
+            if (Array.isArray(n.children) && n.children.length > 0) {
+              walkCats(n.children, label);
+            }
+          }
+        };
+        walkCats(rawCategories);
         const authorData = authorRes.success && Array.isArray(authorRes.data) ? authorRes.data : [];
         const publisherData = publisherRes.success && Array.isArray(publisherRes.data) ? publisherRes.data : [];
         const issuingData = issuingRes.success && Array.isArray(issuingRes.data) ? issuingRes.data : [];

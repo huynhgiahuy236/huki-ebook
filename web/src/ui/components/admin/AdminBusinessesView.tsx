@@ -1160,6 +1160,8 @@ export function AdminBusinessesView() {
     const review = fieldReviews[docKey];
     const isFlagged = review?.status === 'FLAGGED';
     const flagNote = review?.note;
+    const isValidUrl = Boolean(imgUrl && !imgUrl.startsWith('blob:'));
+    const isPdf = isValidUrl && (imgUrl.toLowerCase().endsWith('.pdf') || imgUrl.startsWith('data:application/pdf'));
 
     return (
       <div
@@ -1173,10 +1175,14 @@ export function AdminBusinessesView() {
           <div className="flex items-center gap-1.5">
             <span
               className={`text-[10px] font-bold px-2 py-0.5 rounded ${
-                isFlagged ? 'bg-rose-100 text-rose-800 border border-rose-300' : 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                isFlagged
+                  ? 'bg-rose-100 text-rose-800 border border-rose-300'
+                  : isValidUrl
+                    ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                    : 'bg-amber-50 text-amber-800 border border-amber-200'
               }`}
             >
-              {isFlagged ? 'Cần tải lại' : 'Đã tải lên'}
+              {isFlagged ? 'Cần tải lại' : isValidUrl ? 'Đã tải lên' : 'Chưa có ảnh'}
             </span>
 
             {isFlagged ? (
@@ -1208,19 +1214,48 @@ export function AdminBusinessesView() {
 
         <div
           onClick={() => {
+            if (!isValidUrl) return;
             setPreviewImageUrl(imgUrl);
             setPreviewImageTitle(title);
           }}
-          className="relative h-40 rounded-xl overflow-hidden bg-slate-100 cursor-pointer border border-slate-200 group flex items-center justify-center"
+          className={`relative h-40 rounded-xl overflow-hidden bg-slate-100 border border-slate-200 group flex items-center justify-center ${
+            isValidUrl ? 'cursor-pointer' : 'cursor-default'
+          }`}
         >
-          <img
-            src={imgUrl}
-            alt={title}
-            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-          />
-          <div className="absolute inset-0 bg-black/30 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white gap-1 font-semibold text-xs">
-            <span>Phóng to xem</span>
+          {!isValidUrl ? (
+            <div className="flex flex-col items-center justify-center text-slate-400 px-3 text-center gap-1">
+              <span className="material-symbols-outlined text-2xl">hide_image</span>
+              <span className="text-[11px] font-medium">
+                {imgUrl?.startsWith('blob:') ? 'Ảnh tạm trình duyệt đã hết hạn' : 'Chưa tải lên bản scan'}
+              </span>
+            </div>
+          ) : isPdf ? (
+            <div className="flex flex-col items-center justify-center text-emerald-800 px-3 text-center gap-1.5">
+              <span className="material-symbols-outlined text-3xl text-rose-600">picture_as_pdf</span>
+              <span className="text-[11px] font-semibold">Tài liệu PDF đính kèm</span>
+            </div>
+          ) : (
+            <img
+              src={imgUrl}
+              alt={title}
+              onError={(e) => {
+                const el = e.currentTarget;
+                el.style.display = 'none';
+                const fallback = el.nextElementSibling as HTMLElement | null;
+                if (fallback) fallback.classList.remove('hidden');
+              }}
+              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+            />
+          )}
+          <div className="hidden flex-col items-center justify-center text-slate-400 px-3 text-center gap-1">
+            <span className="material-symbols-outlined text-2xl">broken_image</span>
+            <span className="text-[11px] font-medium">Không tải được ảnh minh chứng</span>
           </div>
+          {isValidUrl && (
+            <div className="absolute inset-0 bg-black/30 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white gap-1 font-semibold text-xs">
+              <span>Phóng to xem</span>
+            </div>
+          )}
         </div>
 
         <p className="text-[11px] text-slate-500 leading-tight">
@@ -1484,6 +1519,18 @@ export function AdminBusinessesView() {
             {renderFieldAuditCard('estimated_book_count', 'Số lượng đầu sách', fullProfile.estimated_book_count)}
             <div className="md:col-span-2">
               {renderFieldAuditCard('main_genres', 'Thể loại sách chính', fullProfile.main_genres)}
+            </div>
+          </div>
+
+          <div className="pt-2 border-t border-slate-100">
+            <h4 className="text-xs font-bold text-slate-700 mb-2.5 flex items-center gap-1.5">
+              <span className="material-symbols-outlined text-[15px] text-emerald-700">warehouse</span>
+              <span>Thông Tin Kho Hàng &amp; Đầu Mối Giao Nhận</span>
+            </h4>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+              {renderFieldAuditCard('warehouse_address', 'Địa chỉ kho lấy hàng', fullProfile.warehouse_address)}
+              {renderFieldAuditCard('warehouse_contact_name', 'Người phụ trách kho', fullProfile.warehouse_contact_name)}
+              {renderFieldAuditCard('warehouse_contact_phone', 'SĐT liên hệ kho', fullProfile.warehouse_contact_phone)}
             </div>
           </div>
         </div>
