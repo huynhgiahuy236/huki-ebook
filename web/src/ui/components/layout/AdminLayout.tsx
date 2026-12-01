@@ -67,7 +67,7 @@ export function AdminLayout({ children }: AdminLayoutProps) {
       const [res, reqRes, returnsRes, disputesRes] = await Promise.all([
         adminApi.getAdminStats().catch(() => null),
         businessApi.getAllUpdateRequests({ limit: 100 }).catch(() => null),
-        adminApi.getReturnRequests({ status: 'PENDING' }).catch(() => null),
+        adminApi.getReturnRequests({ status: 'PENDING_REVIEW' }).catch(() => null),
         adminApi.getDisputes({ status: 'OPEN' as any }).catch(() => null),
       ]);
 

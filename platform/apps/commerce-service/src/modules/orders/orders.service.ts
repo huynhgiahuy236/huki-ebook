@@ -3586,8 +3586,15 @@ export class OrdersService {
 
     const where: any = {};
     if (query?.status && query.status !== 'ALL') {
-      const dbStatus = query.status === 'WAITING_FORWARD' ? ReturnRequestStatus.PENDING_REVIEW : query.status;
-      where.status = dbStatus as ReturnRequestStatus;
+      const normalized = query.status.trim().toUpperCase();
+      const dbStatus =
+        normalized === 'WAITING_FORWARD' || normalized === 'PENDING'
+          ? ReturnRequestStatus.PENDING_REVIEW
+          : (normalized as ReturnRequestStatus);
+      if (!Object.values(ReturnRequestStatus).includes(dbStatus)) {
+        return [];
+      }
+      where.status = dbStatus;
     }
 
     if (query?.search) {
@@ -3651,7 +3658,14 @@ export class OrdersService {
     }
 
     if (query?.status && query.status !== 'ALL') {
-      const dbStatus = query.status as ReturnRequestStatus;
+      const normalized = query.status.trim().toUpperCase();
+      const dbStatus =
+        normalized === 'PENDING'
+          ? ReturnRequestStatus.FORWARDED_TO_SELLER
+          : (normalized as ReturnRequestStatus);
+      if (!Object.values(ReturnRequestStatus).includes(dbStatus)) {
+        return [];
+      }
       if (!scope.isPlatformAdmin && dbStatus === ReturnRequestStatus.PENDING_REVIEW) {
         return [];
       }

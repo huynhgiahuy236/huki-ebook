@@ -109,7 +109,7 @@ export default function SellerSidebar({ isCollapsed, toggleSidebar: _toggleSideb
         }
       } catch { /* ignore */ }
       try {
-        const returnsRes = await orderApi.getSellerReturnRequests({ status: 'PENDING' });
+        const returnsRes = await orderApi.getSellerReturnRequests({ status: 'FORWARDED_TO_SELLER' });
         if (returnsRes.success && Array.isArray(returnsRes.data)) {
           counts.pendingReturns = returnsRes.data.length;
         }
