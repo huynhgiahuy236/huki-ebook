@@ -16,7 +16,11 @@ function LoginForm() {
   const { login, loginWithGoogle, user, isLoggedIn } = useAuth();
   const { showToast } = useToast();
 
-  const redirectTarget = searchParams.get('redirect') || searchParams.get('from') || '/';
+  const rawParamRedirect = searchParams.get('redirect') || searchParams.get('from') || '/';
+  const redirectTarget =
+    rawParamRedirect.startsWith('/maintenance') || rawParamRedirect.startsWith('/auth/')
+      ? '/'
+      : rawParamRedirect;
   const { triggerGoogleLogin, isGoogleLoading } = useGoogleAuth(redirectTarget);
 
   // BUG-022: Handle Mobile Google OAuth redirect return (from URL hash / query)
@@ -167,8 +171,12 @@ function LoginForm() {
         return;
       }
 
-      // Ưu tiên 5: Redirect bình thường
-      const isRestricted = rawTarget.startsWith('/seller') || rawTarget.startsWith('/admin');
+      // Ưu tiên 5: Redirect bình thường (loại bỏ /maintenance và /auth/* để tránh kẹt vòng lặp khi hết bảo trì)
+      const isRestricted =
+        rawTarget.startsWith('/seller') ||
+        rawTarget.startsWith('/admin') ||
+        rawTarget.startsWith('/maintenance') ||
+        rawTarget.startsWith('/auth/');
       router.push(isRestricted ? '/' : rawTarget);
     } else {
       const isNotFound = res.code === 'USER_NOT_FOUND' || res.error?.includes('chưa tồn tại') || res.error?.includes('không tồn tại');

@@ -50,6 +50,8 @@ export class NotificationEventConsumer implements OnApplicationBootstrap {
     "business.update_requested",
     "business.update_approved",
     "business.update_rejected",
+    "business.followed",
+    "business.unfollowed",
     "AFFILIATE_COMMISSION_AVAILABLE",
     "AFFILIATE_COMMISSION_CREATED",
   ];
@@ -572,6 +574,27 @@ export class NotificationEventConsumer implements OnApplicationBootstrap {
             title: "Hồ sơ doanh nghiệp đã được phê duyệt",
             message: `Yêu cầu cập nhật hồ sơ "${shopName}" của bạn đã được Admin phê duyệt và áp dụng.`,
             actionUrl: "/seller/business/notifications",
+          });
+        }
+        break;
+      }
+      case "business.followed":
+      case "business.unfollowed": {
+        const bizId = payload.businessId ? String(payload.businessId) : "";
+        if (bizId) {
+          this.gateway?.sendToRoom?.(`business:${bizId}`, {
+            event: "business:follower_updated",
+            businessId: bizId,
+            userId: payload.userId,
+            followed: event.eventType === "business.followed",
+            totalFollowers: payload.totalFollowers ?? 0,
+          });
+          this.gateway?.broadcast?.({
+            event: "business:follower_updated",
+            businessId: bizId,
+            userId: payload.userId,
+            followed: event.eventType === "business.followed",
+            totalFollowers: payload.totalFollowers ?? 0,
           });
         }
         break;

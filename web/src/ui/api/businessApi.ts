@@ -398,18 +398,40 @@ export const businessApi = {
    * Theo dõi một Doanh nghiệp/NXB
    */
   async followBusiness(businessId: string): Promise<ApiResponse<{ followed: boolean; businessId: string; totalFollowers: number }>> {
-    return apiClient<{ followed: boolean; businessId: string; totalFollowers: number }>(`/businesses/${businessId}/follow`, {
+    const res = await apiClient<{ followed: boolean; businessId: string; totalFollowers: number }>(`/businesses/${businessId}/follow`, {
       method: 'POST',
     });
+    if (res.success && typeof window !== 'undefined') {
+      try {
+        const { realtimeSyncBus } = await import('../services/realtimeSyncBus');
+        realtimeSyncBus.publish('BUSINESS_FOLLOWER_UPDATED', {
+          businessId,
+          followed: true,
+          totalFollowers: res.data?.totalFollowers,
+        });
+      } catch { /* ignore */ }
+    }
+    return res;
   },
 
   /**
    * Bỏ theo dõi một Doanh nghiệp/NXB
    */
   async unfollowBusiness(businessId: string): Promise<ApiResponse<{ followed: boolean; businessId: string; totalFollowers: number }>> {
-    return apiClient<{ followed: boolean; businessId: string; totalFollowers: number }>(`/businesses/${businessId}/follow`, {
+    const res = await apiClient<{ followed: boolean; businessId: string; totalFollowers: number }>(`/businesses/${businessId}/follow`, {
       method: 'DELETE',
     });
+    if (res.success && typeof window !== 'undefined') {
+      try {
+        const { realtimeSyncBus } = await import('../services/realtimeSyncBus');
+        realtimeSyncBus.publish('BUSINESS_FOLLOWER_UPDATED', {
+          businessId,
+          followed: false,
+          totalFollowers: res.data?.totalFollowers,
+        });
+      } catch { /* ignore */ }
+    }
+    return res;
   },
 
   /**

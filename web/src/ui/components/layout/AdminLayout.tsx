@@ -57,14 +57,18 @@ export function AdminLayout({ children }: AdminLayoutProps) {
     totalBooks: 0,
     activeBooks: 0,
     suspendedBooks: 0,
+    pendingReturns: 0,
+    pendingDisputes: 0,
     healthStatus: 'ok',
   });
 
   const fetchNavStats = useCallback(async () => {
     try {
-      const [res, reqRes] = await Promise.all([
+      const [res, reqRes, returnsRes, disputesRes] = await Promise.all([
         adminApi.getAdminStats().catch(() => null),
         businessApi.getAllUpdateRequests({ limit: 100 }).catch(() => null),
+        adminApi.getReturnRequests({ status: 'PENDING' }).catch(() => null),
+        adminApi.getDisputes({ status: 'OPEN' as any }).catch(() => null),
       ]);
 
       let readMap: Record<string, boolean> = {};
@@ -79,15 +83,28 @@ export function AdminLayout({ children }: AdminLayoutProps) {
         pendingUpdatesCount = list.filter((r: any) => r.status === 'PENDING' && !readMap[r.id]).length;
       }
 
+      const pendingReturnsCount =
+        returnsRes && returnsRes.success && Array.isArray(returnsRes.data)
+          ? returnsRes.data.length
+          : 0;
+      const pendingDisputesCount =
+        disputesRes && disputesRes.success && disputesRes.data
+          ? Number((disputesRes.data as any).total ?? (Array.isArray((disputesRes.data as any).data) ? (disputesRes.data as any).data.length : 0))
+          : 0;
+
       if (res && res.success && res.data) {
         setStats({
           ...(res.data as any),
           pendingUpdates: pendingUpdatesCount,
+          pendingReturns: pendingReturnsCount,
+          pendingDisputes: pendingDisputesCount,
         });
       } else {
         setStats((prev) => ({
           ...prev,
           pendingUpdates: pendingUpdatesCount,
+          pendingReturns: pendingReturnsCount,
+          pendingDisputes: pendingDisputesCount,
         }));
       }
     } catch (err) {
@@ -108,6 +125,15 @@ export function AdminLayout({ children }: AdminLayoutProps) {
     window.addEventListener('storage', handleAdminSync);
 
     const unsubscribe = realtimeSyncBus.subscribe((event) => {
+      if (
+        event.type.startsWith('ORDER_') ||
+        event.type.startsWith('RETURN_') ||
+        event.type.startsWith('DISPUTE_') ||
+        event.type.startsWith('BUSINESS_') ||
+        event.type === 'BOOK_UPDATED'
+      ) {
+        fetchNavStats();
+      }
       if (event.type === 'BOOK_REPORTED') {
         fetchNavStats();
         // Nếu không đang ở trang kiểm duyệt sách thì phát thông báo toast toàn sàn
@@ -286,8 +312,20 @@ export function AdminLayout({ children }: AdminLayoutProps) {
       group: 'HẬU MÃI & TRỌNG TÀI',
       icon: 'gavel',
       items: [
-        { label: 'Yêu Cầu Đổi Trả', to: '/admin/return-requests', icon: 'assignment_return' },
-        { label: 'Trọng Tài Khiếu Nại', to: '/admin/disputes', icon: 'gavel' },
+        {
+          label: 'Yêu Cầu Đổi Trả',
+          to: '/admin/return-requests',
+          icon: 'assignment_return',
+          count: stats.pendingReturns > 0 ? String(stats.pendingReturns) : undefined,
+          badgeColor: 'bg-amber-500 text-white font-bold',
+        },
+        {
+          label: 'Trọng Tài Khiếu Nại',
+          to: '/admin/disputes',
+          icon: 'gavel',
+          count: stats.pendingDisputes > 0 ? String(stats.pendingDisputes) : undefined,
+          badgeColor: 'bg-rose-500 text-white font-bold',
+        },
         { label: 'Kiểm Duyệt Nội Dung', to: '/admin/moderation', icon: 'shield_person' },
       ],
     },

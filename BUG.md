@@ -2998,3 +2998,20 @@ Nhằm ngăn ngừa xung đột lợi ích, tự trục lợi hoa hồng và cá
 - **Kiểm chứng (sau chỉnh sửa cuối):**
   - `npm --prefix platform run build:commerce`: **PASS (0 errors)**.
   - `npm --prefix web run typecheck`: **PASS (0 errors)**.
+
+---
+
+### Bước 3 & Bước 4 — Giai đoạn 4 (`BUG-65`, `BUG-66`, `BUG-67`): Khắc phục Mã nguồn & Kiểm chứng (01/12/2026)
+
+- **`BUG-65` (Đã sửa — Follow/Unfollow realtime):**
+  - [`business.service.ts:660-725`](file:///e:/HuKi/platform/apps/business-service/src/modules/business/business.service.ts#L660-L725): Phát sự kiện `business.followed` và `business.unfollowed` qua `BusinessOutboxService`.
+  - [`notification-event.consumer.ts:50-54, 581-601`](file:///e:/HuKi/platform/apps/community-service/src/modules/notifications/notification-event.consumer.ts#L50-L54): Lắng nghe `business.followed`/`business.unfollowed` và đẩy WebSocket `business:follower_updated` về room `business:<id>` & `broadcast_channel`.
+  - [`businessApi.ts:400-436`](file:///e:/HuKi/web/src/ui/api/businessApi.ts#L400-L436), [`realtimeSyncBus.ts:51`](file:///e:/HuKi/web/src/ui/services/realtimeSyncBus.ts#L51), [`seller/followers/page.tsx:142-154`](file:///e:/HuKi/web/src/app/seller/followers/page.tsx#L142-L154): Phát và lắng nghe `BUSINESS_FOLLOWER_UPDATED` qua `realtimeSyncBus` để trang `/seller/followers` tự động cập nhật không cần F5.
+- **`BUG-66` (Đã sửa — Login không kẹt `/maintenance`):**
+  - [`web/src/app/auth/login/page.tsx:19-23, 174-180`](file:///e:/HuKi/web/src/app/auth/login/page.tsx#L19-L23): Loại trừ `/maintenance` và `/auth/` khỏi `redirectTarget` và `rawTarget` sau khi đăng nhập thành công để đưa về `/` (hoặc dashboard theo role).
+- **`BUG-67` (Đã sửa — Badge số đếm realtime Sidebar):**
+  - [`SellerSidebar.tsx`](file:///e:/HuKi/web/src/ui/components/layout/SellerSidebar.tsx#L50-L280): Bổ sung đếm `pendingReturns` (`orderApi.getSellerReturnRequests({ status: 'PENDING' })`) gắn lên mục `Yêu Cầu Đổi Trả`, lắng nghe thêm `RETURN_*`, `BOOK_*`, `BUSINESS_FOLLOWER_UPDATED` qua `realtimeSyncBus`.
+  - [`AdminLayout.tsx`](file:///e:/HuKi/web/src/ui/components/layout/AdminLayout.tsx#L58-L145): Bổ sung đếm `pendingReturns`, `pendingDisputes` từ DB gắn badge lên `Yêu Cầu Đổi Trả` & `Trọng Tài Khiếu Nại`, và lắng nghe `ORDER_*`, `RETURN_*`, `DISPUTE_*`, `BUSINESS_*`, `BOOK_UPDATED` qua `realtimeSyncBus`.
+- **Kiểm chứng (sau chỉnh sửa cuối):**
+  - `npm --prefix platform run build:business` & `build:community`: **PASS (0 errors)**.
+  - `npm --prefix web run typecheck`: **PASS (0 errors)**.

@@ -660,6 +660,18 @@ export class BusinessService {
       where: { businessId: targetBizId },
     });
 
+    try {
+      await this.outboxService?.addToOutbox('business.followed', targetBizId, {
+        businessId: targetBizId,
+        userId,
+        followed: true,
+        totalFollowers,
+        occurredAt: new Date().toISOString(),
+      });
+    } catch {
+      // non-blocking outbox
+    }
+
     return {
       followed: true,
       businessId: targetBizId,
@@ -697,6 +709,18 @@ export class BusinessService {
     const totalFollowers = await (this.prisma as any).businessFollower.count({
       where: { businessId: targetBizId },
     });
+
+    try {
+      await this.outboxService?.addToOutbox('business.unfollowed', targetBizId, {
+        businessId: targetBizId,
+        userId,
+        followed: false,
+        totalFollowers,
+        occurredAt: new Date().toISOString(),
+      });
+    } catch {
+      // non-blocking outbox
+    }
 
     return {
       followed: false,

@@ -48,9 +48,10 @@ export default function SellerSidebar({ isCollapsed, toggleSidebar: _toggleSideb
     products: number;
     orders: number;
     pendingOrders: number;
+    pendingReturns: number;
     businessUpdates: number;
     unreadChat: number;
-  }>({ stores: 0, products: 0, orders: 0, pendingOrders: 0, businessUpdates: 0, unreadChat: 0 });
+  }>({ stores: 0, products: 0, orders: 0, pendingOrders: 0, pendingReturns: 0, businessUpdates: 0, unreadChat: 0 });
 
   useEffect(() => {
     let cancelled = false;
@@ -67,7 +68,7 @@ export default function SellerSidebar({ isCollapsed, toggleSidebar: _toggleSideb
       }
       if (!bizId || cancelled) return;
 
-      const counts = { stores: 0, products: 0, orders: 0, pendingOrders: 0, businessUpdates: 0, unreadChat: 0 };
+      const counts = { stores: 0, products: 0, orders: 0, pendingOrders: 0, pendingReturns: 0, businessUpdates: 0, unreadChat: 0 };
       try {
         const storesRes = await businessApi.getMyStores(bizId);
         if (storesRes.success && Array.isArray(storesRes.data)) counts.stores = storesRes.data.length;
@@ -105,6 +106,12 @@ export default function SellerSidebar({ isCollapsed, toggleSidebar: _toggleSideb
           const pending = validOrders.filter((o) => o.status === 'PENDING_CONFIRMATION').length;
           counts.orders = validOrders.length;
           counts.pendingOrders = pending;
+        }
+      } catch { /* ignore */ }
+      try {
+        const returnsRes = await orderApi.getSellerReturnRequests({ status: 'PENDING' });
+        if (returnsRes.success && Array.isArray(returnsRes.data)) {
+          counts.pendingReturns = returnsRes.data.length;
         }
       } catch { /* ignore */ }
       try {
@@ -166,7 +173,12 @@ export default function SellerSidebar({ isCollapsed, toggleSidebar: _toggleSideb
       if (eventType === 'ADMIN_NOTIFICATIONS_UPDATED' || eventType === 'NOTIFICATION_READ') {
         syncAdminNotifs();
       }
-      if (eventType.startsWith('ORDER_')) {
+      if (
+        eventType.startsWith('ORDER_') ||
+        eventType.startsWith('RETURN_') ||
+        eventType.startsWith('BOOK_') ||
+        eventType === 'BUSINESS_FOLLOWER_UPDATED'
+      ) {
         fetchBadges();
       }
       if (eventType === 'CHAT_MESSAGE_RECEIVED' || eventType === 'CHAT_UNREAD_COUNT_CHANGED') {
@@ -262,6 +274,8 @@ export default function SellerSidebar({ isCollapsed, toggleSidebar: _toggleSideb
           to: '/seller/returns', 
           icon: 'assignment_return', 
           label: 'Yêu Cầu Đổi Trả', 
+          badge: badges.pendingReturns || null,
+          badgeColor: 'bg-amber-600',
           permission: PERMISSIONS.ORDER_VIEW,
           featureFlag: 'RETURNS_MANAGEMENT',
         },

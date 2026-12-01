@@ -143,6 +143,18 @@ function SellerFollowersContent() {
     fetchFollowers();
   }, [fetchFollowers]);
 
+  useEffect(() => {
+    let unsub: (() => void) | undefined;
+    import('@/ui/services/realtimeSyncBus').then(({ realtimeSyncBus }) => {
+      unsub = realtimeSyncBus.subscribe((msg: any) => {
+        if (msg?.type === 'BUSINESS_FOLLOWER_UPDATED') {
+          fetchFollowers();
+        }
+      });
+    });
+    return () => unsub?.();
+  }, [fetchFollowers]);
+
   return (
     <div className="flex flex-col gap-6 w-full max-w-[1600px] mx-auto font-sans animate-in fade-in duration-200">
       {/* Breadcrumb & Title Header Card */}
