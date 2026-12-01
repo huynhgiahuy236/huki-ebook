@@ -3097,6 +3097,21 @@ Nhằm ngăn ngừa xung đột lợi ích, tự trục lợi hoa hồng và cá
 
 ---
 
+### Bước 3 & Bước 4 — Giai đoạn 11 (`BUG-86`, `BUG-87`, `BUG-88`): Khắc phục Mã nguồn & Kiểm chứng (01/12/2026)
+
+- **`BUG-86` (Đã sửa — Chặn kẹt `redirect=/admin/users` sai role khi đăng nhập):**
+  - [`AdminLayout.tsx:33`](file:///e:/HuKi/web/src/ui/components/layout/AdminLayout.tsx#L33): Redirect về `/auth/login` sạch thay vì gắn `?redirect=/admin/...`.
+  - [`login/page.tsx:19-27, 177-184`](file:///e:/HuKi/web/src/app/auth/login/page.tsx#L19-L27): Loại bỏ các route phân quyền (`/admin`, `/seller`, `/shipper`) và hệ thống (`/maintenance`, `/auth/`) khỏi `redirectTarget` (kể cả Google OAuth) khi không đúng role, nhưng vẫn bảo toàn nguyên vẹn `redirect` cho luồng mua hàng/tài khoản (`/cart`, `/checkout`, `/book/*`, `/orders/*`).
+- **`BUG-87` (Đã sửa — Ép cứng kích thước ảnh bìa thumbnail ở `/checkout`):**
+  - [`checkout/page.tsx:2281-2288`](file:///e:/HuKi/web/src/app/checkout/page.tsx#L2281-L2288): Khóa cứng `style={{ width: '48px', height: '64px', minWidth: '48px', maxWidth: '48px', maxHeight: '64px' }}` cho khung ảnh bìa trong tóm tắt đơn hàng.
+- **`BUG-88` (Đã sửa — Chuẩn hóa nhãn `Combo` đồng nhất & bổ sung bộ lọc `Combo` ở Seller Orders):**
+  - [`checkout/payment/[orderId]/page.tsx:586`](file:///e:/HuKi/web/src/app/checkout/payment/%5BorderId%5D/page.tsx#L586), [`order-success/page.tsx:518`](file:///e:/HuKi/web/src/app/order-success/page.tsx#L518), [`orders/[id]/review/page.tsx:403, 426`](file:///e:/HuKi/web/src/app/orders/%5Bid%5D/review/page.tsx#L403), [`orders/page.tsx:687`](file:///e:/HuKi/web/src/app/orders/page.tsx#L687): Hiển thị rõ `Combo (Giấy + Ebook)` cho sản phẩm `BOTH`.
+  - [`seller/orders/page.tsx:812-825, 1344`](file:///e:/HuKi/web/src/app/seller/orders/page.tsx#L812-L825): Hiển thị badge `COMBO` màu tím cho sản phẩm `BOTH` và bổ sung `<option value="BOTH">Combo (Giấy + Ebook)</option>` vào bộ lọc định dạng đơn hàng Seller.
+- **Kiểm chứng (sau chỉnh sửa cuối):**
+  - `npm --prefix web run typecheck`: **PASS (0 errors)**.
+
+---
+
 ### Bước 3 & Bước 4 — Giai đoạn 4 (`BUG-65`, `BUG-66`, `BUG-67`): Khắc phục Mã nguồn & Kiểm chứng (01/12/2026)
 
 - **`BUG-65` (Đã sửa — Follow/Unfollow realtime):**
@@ -3190,6 +3205,21 @@ Nhằm ngăn ngừa xung đột lợi ích, tự trục lợi hoa hồng và cá
   - [`book/[id]/page.tsx:1339-1355, 1895-1905`](file:///e:/HuKi/web/src/app/book/%5Bid%5D/page.tsx#L1339-L1355) & [`BookCard.tsx:265-278, 475-492, 596-605`](file:///e:/HuKi/web/src/ui/components/common/BookCard.tsx#L265-L278): Chặn & disable các nút "Thêm vào giỏ" khi Ebook hoặc Combo đã có trong giỏ hàng.
 - **Kiểm chứng (sau chỉnh sửa cuối):**
   - `npm --prefix platform run build:business` & `build:commerce`: **PASS (0 errors)**.
+  - `npm --prefix web run typecheck`: **PASS (0 errors)**.
+
+---
+
+### Bước 3 & Bước 4 — Giai đoạn 11 (`BUG-86`, `BUG-87`, `BUG-88`): Khắc phục Mã nguồn & Kiểm chứng (01/12/2026)
+
+- **`BUG-86` (Đã sửa — Chặn kẹt `redirect=/admin/users` sai role khi đăng nhập):**
+  - [`AdminLayout.tsx:33`](file:///e:/HuKi/web/src/ui/components/layout/AdminLayout.tsx#L33): Redirect về `/auth/login` sạch thay vì gắn `?redirect=/admin/...`.
+  - [`login/page.tsx:19-27, 177-184`](file:///e:/HuKi/web/src/app/auth/login/page.tsx#L19-L27): Loại bỏ các route phân quyền (`/admin`, `/seller`, `/shipper`) và hệ thống (`/maintenance`, `/auth/`) khỏi `redirectTarget` (kể cả Google OAuth) khi không đúng role, nhưng vẫn bảo toàn nguyên vẹn `redirect` cho luồng mua hàng/tài khoản (`/cart`, `/checkout`, `/book/*`, `/orders/*`).
+- **`BUG-87` (Đã sửa — Ép cứng kích thước ảnh bìa thumbnail ở `/checkout`):**
+  - [`checkout/page.tsx:2281-2288`](file:///e:/HuKi/web/src/app/checkout/page.tsx#L2281-L2288): Khóa cứng `style={{ width: '48px', height: '64px', minWidth: '48px', maxWidth: '48px', maxHeight: '64px' }}` cho khung ảnh bìa trong tóm tắt đơn hàng.
+- **`BUG-88` (Đã sửa — Chuẩn hóa nhãn `Combo` đồng nhất & bổ sung bộ lọc `Combo` ở Seller Orders):**
+  - [`checkout/payment/[orderId]/page.tsx:586`](file:///e:/HuKi/web/src/app/checkout/payment/%5BorderId%5D/page.tsx#L586), [`order-success/page.tsx:518`](file:///e:/HuKi/web/src/app/order-success/page.tsx#L518), [`orders/[id]/review/page.tsx:403, 426`](file:///e:/HuKi/web/src/app/orders/%5Bid%5D/review/page.tsx#L403), [`orders/page.tsx:687`](file:///e:/HuKi/web/src/app/orders/page.tsx#L687): Hiển thị rõ `Combo (Giấy + Ebook)` cho sản phẩm `BOTH`.
+  - [`seller/orders/page.tsx:812-825, 1344`](file:///e:/HuKi/web/src/app/seller/orders/page.tsx#L812-L825): Hiển thị badge `COMBO` màu tím cho sản phẩm `BOTH` và bổ sung `<option value="BOTH">Combo (Giấy + Ebook)</option>` vào bộ lọc định dạng đơn hàng Seller.
+- **Kiểm chứng (sau chỉnh sửa cuối):**
   - `npm --prefix web run typecheck`: **PASS (0 errors)**.
 
 ---
@@ -3319,4 +3349,19 @@ Nhằm ngăn ngừa xung đột lợi ích, tự trục lợi hoa hồng và cá
   - [`book/[id]/page.tsx:1339-1355, 1895-1905`](file:///e:/HuKi/web/src/app/book/%5Bid%5D/page.tsx#L1339-L1355) & [`BookCard.tsx:265-278, 475-492, 596-605`](file:///e:/HuKi/web/src/ui/components/common/BookCard.tsx#L265-L278): Chặn & disable các nút "Thêm vào giỏ" khi Ebook hoặc Combo đã có trong giỏ hàng.
 - **Kiểm chứng (sau chỉnh sửa cuối):**
   - `npm --prefix platform run build:business` & `build:commerce`: **PASS (0 errors)**.
+  - `npm --prefix web run typecheck`: **PASS (0 errors)**.
+
+---
+
+### Bước 3 & Bước 4 — Giai đoạn 11 (`BUG-86`, `BUG-87`, `BUG-88`): Khắc phục Mã nguồn & Kiểm chứng (01/12/2026)
+
+- **`BUG-86` (Đã sửa — Chặn kẹt `redirect=/admin/users` sai role khi đăng nhập):**
+  - [`AdminLayout.tsx:33`](file:///e:/HuKi/web/src/ui/components/layout/AdminLayout.tsx#L33): Redirect về `/auth/login` sạch thay vì gắn `?redirect=/admin/...`.
+  - [`login/page.tsx:19-27, 177-184`](file:///e:/HuKi/web/src/app/auth/login/page.tsx#L19-L27): Loại bỏ các route phân quyền (`/admin`, `/seller`, `/shipper`) và hệ thống (`/maintenance`, `/auth/`) khỏi `redirectTarget` (kể cả Google OAuth) khi không đúng role, nhưng vẫn bảo toàn nguyên vẹn `redirect` cho luồng mua hàng/tài khoản (`/cart`, `/checkout`, `/book/*`, `/orders/*`).
+- **`BUG-87` (Đã sửa — Ép cứng kích thước ảnh bìa thumbnail ở `/checkout`):**
+  - [`checkout/page.tsx:2281-2288`](file:///e:/HuKi/web/src/app/checkout/page.tsx#L2281-L2288): Khóa cứng `style={{ width: '48px', height: '64px', minWidth: '48px', maxWidth: '48px', maxHeight: '64px' }}` cho khung ảnh bìa trong tóm tắt đơn hàng.
+- **`BUG-88` (Đã sửa — Chuẩn hóa nhãn `Combo` đồng nhất & bổ sung bộ lọc `Combo` ở Seller Orders):**
+  - [`checkout/payment/[orderId]/page.tsx:586`](file:///e:/HuKi/web/src/app/checkout/payment/%5BorderId%5D/page.tsx#L586), [`order-success/page.tsx:518`](file:///e:/HuKi/web/src/app/order-success/page.tsx#L518), [`orders/[id]/review/page.tsx:403, 426`](file:///e:/HuKi/web/src/app/orders/%5Bid%5D/review/page.tsx#L403), [`orders/page.tsx:687`](file:///e:/HuKi/web/src/app/orders/page.tsx#L687): Hiển thị rõ `Combo (Giấy + Ebook)` cho sản phẩm `BOTH`.
+  - [`seller/orders/page.tsx:812-825, 1344`](file:///e:/HuKi/web/src/app/seller/orders/page.tsx#L812-L825): Hiển thị badge `COMBO` màu tím cho sản phẩm `BOTH` và bổ sung `<option value="BOTH">Combo (Giấy + Ebook)</option>` vào bộ lọc định dạng đơn hàng Seller.
+- **Kiểm chứng (sau chỉnh sửa cuối):**
   - `npm --prefix web run typecheck`: **PASS (0 errors)**.

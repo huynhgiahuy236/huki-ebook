@@ -2279,7 +2279,10 @@ export default function CheckoutPage() {
                             className="flex items-center justify-between gap-3 text-xs p-2 rounded-lg hover:bg-white transition-all group cursor-pointer border border-transparent hover:border-slate-200/60"
                           >
                             <div className="flex items-center gap-3 min-w-0">
-                              <div className="w-12 h-16 shrink-0 rounded-lg overflow-hidden border border-slate-200/80 shadow-2xs bg-slate-100">
+                              <div
+                                className="w-12 h-16 shrink-0 rounded-lg overflow-hidden border border-slate-200/80 shadow-2xs bg-slate-100"
+                                style={{ width: '48px', height: '64px', minWidth: '48px', maxWidth: '48px', maxHeight: '64px' }}
+                              >
                                 <BookCover
                                   className="w-full h-full object-cover"
                                   title={item.title}

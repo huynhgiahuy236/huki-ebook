@@ -17,10 +17,13 @@ function LoginForm() {
   const { showToast } = useToast();
 
   const rawParamRedirect = searchParams.get('redirect') || searchParams.get('from') || '/';
-  const redirectTarget =
-    rawParamRedirect.startsWith('/maintenance') || rawParamRedirect.startsWith('/auth/')
-      ? '/'
-      : rawParamRedirect;
+  const isRoleOrSystemRoute = (path: string) =>
+    path.startsWith('/admin') ||
+    path.startsWith('/seller') ||
+    path.startsWith('/shipper') ||
+    path.startsWith('/maintenance') ||
+    path.startsWith('/auth/');
+  const redirectTarget = isRoleOrSystemRoute(rawParamRedirect) ? '/' : rawParamRedirect;
   const { triggerGoogleLogin, isGoogleLoading } = useGoogleAuth(redirectTarget);
 
   // BUG-022: Handle Mobile Google OAuth redirect return (from URL hash / query)
@@ -171,10 +174,11 @@ function LoginForm() {
         return;
       }
 
-      // Ưu tiên 5: Redirect bình thường (loại bỏ /maintenance và /auth/* để tránh kẹt vòng lặp khi hết bảo trì)
+      // Ưu tiên 5: Redirect bình thường (bảo toàn luồng mua hàng/tài khoản, loại bỏ route phân quyền/hệ thống)
       const isRestricted =
         rawTarget.startsWith('/seller') ||
         rawTarget.startsWith('/admin') ||
+        rawTarget.startsWith('/shipper') ||
         rawTarget.startsWith('/maintenance') ||
         rawTarget.startsWith('/auth/');
       router.push(isRestricted ? '/' : rawTarget);

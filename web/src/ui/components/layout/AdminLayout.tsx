@@ -30,7 +30,7 @@ export function AdminLayout({ children }: AdminLayoutProps) {
   useEffect(() => {
     if (!isLoading) {
       if (!isLoggedIn || user?.role !== 'PLATFORM_ADMIN') {
-        router.replace('/auth/login?redirect=' + encodeURIComponent(pathname));
+        router.replace('/auth/login');
       }
     }
   }, [isLoading, isLoggedIn, user, pathname, router]);

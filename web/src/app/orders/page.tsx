@@ -684,7 +684,12 @@ export default function OrdersPage() {
                           {allItems.map((item: any, idx: number) => {
                             const coverSrc = item.bookCoverUrl || item.coverUrl || item.cover || '/images/book-placeholder.png';
                             const title = item.bookTitle || item.title || 'Tựa Sách HUKI';
-                            const formatLabel = item.format === 'DIGITAL' || item.format === 'EBOOK' ? 'Sách Điện Tử (Ebook DRM)' : 'Sách In Bìa Cứng';
+                            const formatLabel =
+                              item.format === 'DIGITAL' || item.format === 'EBOOK'
+                                ? 'Sách Điện Tử (Ebook DRM)'
+                                : item.format === 'BOTH'
+                                  ? 'Combo (Giấy + Ebook)'
+                                  : 'Sách In Bìa Cứng';
                             const itemPrice = Number(item.price || item.unitPrice || 0);
                             const originalItemPrice = item.originalPrice ? Number(item.originalPrice) : (itemPrice > 0 ? Math.round(itemPrice * 1.3) : 0);
 

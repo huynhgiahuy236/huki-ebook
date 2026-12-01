@@ -810,7 +810,11 @@ function SellerOrdersContent() {
                     </div>
                     <div className="flex flex-col min-w-0">
                       <div className="flex items-center gap-1">
-                        {isEbook ? (
+                        {item.format === 'BOTH' || String(item.format || '').toUpperCase().includes('COMBO') ? (
+                          <span className="px-1 py-0.2 rounded text-[9px] font-semibold bg-purple-50 text-purple-700 border border-purple-200 shrink-0">
+                            COMBO
+                          </span>
+                        ) : isEbook ? (
                           <span className="px-1 py-0.2 rounded text-[9px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-100 shrink-0">
                             EBOOK
                           </span>
@@ -1340,6 +1344,7 @@ function SellerOrdersContent() {
             <option value="ALL">Mọi Định Dạng</option>
             <option value="PHYSICAL">Sách In (Giấy)</option>
             <option value="DIGITAL">Ebook (Bản Quyền)</option>
+            <option value="BOTH">Combo (Giấy + Ebook)</option>
           </select>
         }
         bulkActionGroups={orderBulkActionGroups}

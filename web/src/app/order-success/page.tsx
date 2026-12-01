@@ -515,7 +515,11 @@ function OrderSuccessContent() {
                           <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs">
                             <div className="flex items-center gap-2">
                               <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-[11px] font-medium">
-                                {item.format === "DIGITAL" ? "Ebook số" : "Sách giấy vật lý"}
+                                {item.format === "DIGITAL"
+                                  ? "Ebook số"
+                                  : item.format === "BOTH"
+                                    ? "Combo (Giấy + Ebook)"
+                                    : "Sách giấy vật lý"}
                               </span>
                               <span className="text-slate-500">Số lượng: x{qty}</span>
                             </div>
