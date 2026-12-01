@@ -2819,3 +2819,24 @@ Nhằm ngăn ngừa xung đột lợi ích, tự trục lợi hoa hồng và cá
   - [`CartContext.tsx`](file:///e:/HuKi/web/src/ui/context/CartContext.tsx): Vừa dùng DB server cart vừa cache `localStorage` (`huki.cart.user_*`) và merge guest cart; khi chuyển tab quay lại ([`web/src/app/cart/page.tsx:74-89`](file:///e:/HuKi/web/src/app/cart/page.tsx#L74-L89)), `syncOnFocus` gọi `fetchServerCart()` có thể gây race condition với state đang chọn (`selectedItems`) hoặc bị fallback sang cache cũ nếu token/request chưa kịp đồng bộ.
   - Hàm `addItem` / `addToCart` trong `CartContext.tsx` **chưa kiểm tra role Seller (`BUSINESS` / `BUSINESS_STAFF`)** để chặn và hiện Toast thông báo ngay khi bấm `"Thêm vào giỏ"` / `"Mua ngay"`.
 - **Ma trận Rủi ro Domino:** Chặn `BUSINESS` / `BUSINESS_STAFF` ở cả `CartService` (Backend) và `CartContext` (Frontend), lấy DB làm nguồn chân lý duy nhất khi đã đăng nhập, và bảo toàn danh sách `checkedIds` khi `fetchServerCart` cập nhật sẽ xử lý triệt để cả 3 hiện tượng mà không ảnh hưởng luồng Guest hay Checkout của `USER`.
+
+---
+
+### Bổ sung Bước 1 & Bước 2 — Giai đoạn 4 (`BUG-65`, `BUG-66`)
+
+#### `BUG-65`: Theo dõi và Bỏ theo dõi gian hàng (`Follow` / `Unfollow`) không cập nhật realtime
+- **Who (Role):** `USER` (Người mua) & `BUSINESS` (Seller xem `/seller/followers`).
+- **Where (Route / Screen):** Trang chi tiết sách/gian hàng (`web/`), `/seller/followers`, [`business.service.ts`](file:///e:/HuKi/platform/apps/business-service/src/modules/business/business.service.ts#L623-L690), `community-service` (`NotificationGateway` / `notification-event.consumer.ts`).
+- **Phân tích 4 Tầng & Nguyên nhân gốc rễ:**
+  - **Tầng 1 & 2 (`business-service`):** `followBusiness()` và `unfollowBusiness()` chỉ `upsert` / `delete` trong bảng `business_followers` và trả kết quả HTTP cho người gọi, **không phát sự kiện RabbitMQ** (`business.followed` / `business.unfollowed`).
+  - **Tầng 3 (WebSocket / Event Consumer):** `community-service` chưa nhận sự kiện follow/unfollow để đẩy realtime về room của Seller (`store:<id>` / `business:<id>`) và `broadcast_channel` / `realtimeSyncBus`.
+  - **Tầng 4 (Frontend Client):** Các tab/component khác (như `/seller/followers`, header/store badge) không nhận được tín hiệu cập nhật số lượng follower và trạng thái theo dõi tức thì mà phải F5.
+- **Ma trận Rủi ro Domino:** Bổ sung phát event non-blocking (hoặc Outbox) trong `business.service.ts` + đẩy WebSocket event qua `NotificationGateway` và lắng nghe ở `realtimeSyncBus` sẽ làm Seller và các tab mở cùng lúc đồng bộ tức thì mà không ảnh hưởng luồng HTTP API hiện tại.
+
+#### `BUG-66`: Đăng nhập (`/auth/login`) khi URL dính `redirect=/maintenance` (sau khi đã hết bảo trì) vẫn đẩy về `/maintenance` gây lỗi/kẹt trang
+- **Who (Role):** `USER` (và tất cả role sau khi kết thúc bảo trì).
+- **Where (Route / Screen):** [`web/src/app/auth/login/page.tsx`](file:///e:/HuKi/web/src/app/auth/login/page.tsx#L136-L173), `/maintenance`, `web/src/middleware.ts`.
+- **Phân tích 4 Tầng & Nguyên nhân gốc rễ:**
+  - **Tầng 1–3:** Backend `/auth/login` trả về bình thường.
+  - **Tầng 4 (Frontend Client):** Tại `login/page.tsx` dòng 137 và 171–172, `rawTarget` đọc `searchParams.get('redirect')` (có thể mang giá trị `/maintenance` từ lúc bảo trì trước đó). Biến `isRestricted` chỉ chặn `/seller` và `/admin`, **không loại trừ `/maintenance` (và `/auth/*`)**, đồng thời không kiểm tra trạng thái bảo trì hiện tại trước khi `router.push(rawTarget)`.
+- **Ma trận Rủi ro Domino:** Loại bỏ `/maintenance` và `/auth/*` khỏi `rawTarget` (hoặc kiểm tra nếu không còn bảo trì thì chuyển về `/`) là thay đổi an toàn tại `login/page.tsx` (và `useGoogleAuth`), không ảnh hưởng các redirect hợp lệ khác như `/checkout` hay `/books/...`.
