@@ -371,12 +371,9 @@ function CatalogPageContent() {
         const minRating = Number(selectedRating);
         if (!isNaN(minRating)) {
           const threshold = minRating >= 5 ? 4.5 : minRating >= 4 ? 4.0 : minRating >= 3 ? 3.0 : minRating;
-          const bookRating = book.rating;
-          if (typeof bookRating === 'number' && bookRating > 0) {
-            if (bookRating < threshold) return false;
-          } else {
-            // Unrated books retain editorial inclusion if filtering standard 5 stars
-            if (minRating > 5) return false;
+          const bookRating = Number(book.rating ?? 0);
+          if (!Number.isFinite(bookRating) || bookRating < threshold) {
+            return false;
           }
         }
       }

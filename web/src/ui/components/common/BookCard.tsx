@@ -220,10 +220,24 @@ export default function BookCard({
   const publisher = (typeof book.publisher === 'object' && book.publisher !== null)
     ? (book.publisher.displayName || book.publisher.name || 'HUKI Publisher')
     : (book.publisher ?? book.shop ?? 'HUKI Publisher');
+  const rawFmt = typeof book.format === 'string' ? book.format.toUpperCase() : '';
   const format = (typeof book.format === 'object' && book.format !== null)
     ? (book.format.name || '')
-    : (book.format ?? (book.hasEbook && book.hasPaper ? 'Combo' : book.hasEbook ? 'Ebook' : 'Sách giấy'));
-  const formatType = book.formatType ?? (book.hasEbook && !book.hasPaper ? 'ebook' : book.hasPaper && !book.hasEbook ? 'physical' : 'hybrid');
+    : (rawFmt === 'DIGITAL'
+        ? 'Ebook'
+        : rawFmt === 'PHYSICAL'
+          ? 'Sách giấy'
+          : rawFmt === 'BOTH'
+            ? 'Combo'
+            : (book.format ?? (book.hasEbook && book.hasPaper ? 'Combo' : book.hasEbook ? 'Ebook' : 'Sách giấy')));
+  const formatType =
+    rawFmt === 'DIGITAL'
+      ? 'ebook'
+      : rawFmt === 'PHYSICAL'
+        ? 'physical'
+        : rawFmt === 'BOTH'
+          ? 'hybrid'
+          : (book.formatType ?? (book.hasEbook && !book.hasPaper ? 'ebook' : book.hasPaper && !book.hasEbook ? 'physical' : 'hybrid'));
   const authorName = (typeof book.author === 'object' && book.author !== null)
     ? (book.author.name || 'Tác giả')
     : (book.author || book.authorName || 'Tác giả');

@@ -520,7 +520,10 @@ export class BooksService implements OnModuleInit {
       return this.serializeBook(book!, canAccess, undefined, 0, Boolean(mappedKey));
     }
 
-    const discountsMap = await this.getDiscountsMap([book!.id]);
+    const [discountsMap, reviewSummariesMap] = await Promise.all([
+      this.getDiscountsMap([book!.id]),
+      this.getReviewSummariesMap([book!.id]),
+    ]);
     const sales = await this.prisma.orderItem.aggregate({
       _sum: { quantity: true },
       where: {
@@ -534,7 +537,14 @@ export class BooksService implements OnModuleInit {
     const soldCount = sales._sum.quantity || 0;
     const hasPdf = await this.hasReadablePdfKey(mappedKey, book!.slug);
     return {
-      ...this.serializeBook(book!, canAccess, discountsMap.get(book!.id), soldCount, hasPdf),
+      ...this.serializeBook(
+        book!,
+        canAccess,
+        discountsMap.get(book!.id),
+        soldCount,
+        hasPdf,
+        reviewSummariesMap.get(book!.id),
+      ),
     };
   }
 
@@ -745,7 +755,10 @@ export class BooksService implements OnModuleInit {
     ]);
 
     const bookIds = books.map(b => b.id);
-    const discountsMap = await this.getDiscountsMap(bookIds);
+    const [discountsMap, reviewSummariesMap] = await Promise.all([
+      this.getDiscountsMap(bookIds),
+      this.getReviewSummariesMap(bookIds),
+    ]);
 
     const salesMap = new Map<string, number>();
     if (bookIds.length > 0) {
@@ -764,7 +777,21 @@ export class BooksService implements OnModuleInit {
       } catch (err) { /* graceful fallback */ }
     }
 
-    return paginate(books.map(b => this.serializeBook(b, false, discountsMap.get(b.id), salesMap.get(b.id) || 0)), total, query.page, query.limit);
+    return paginate(
+      books.map(b =>
+        this.serializeBook(
+          b,
+          false,
+          discountsMap.get(b.id),
+          salesMap.get(b.id) || 0,
+          undefined,
+          reviewSummariesMap.get(b.id),
+        ),
+      ),
+      total,
+      query.page,
+      query.limit,
+    );
   }
 
   async findOwned(query: BookListQueryDto, actor: BookActor) {
@@ -1413,12 +1440,52 @@ export class BooksService implements OnModuleInit {
     return map;
   }
 
+  private async getReviewSummariesMap(
+    bookIds: string[],
+  ): Promise<Map<string, { averageRating: number; totalReviews: number }>> {
+    const map = new Map<string, { averageRating: number; totalReviews: number }>();
+    const cleanIds = Array.from(new Set(bookIds.filter(Boolean)));
+    if (!cleanIds.length) return map;
+
+    const communityUrl =
+      process.env.COMMUNITY_SERVICE_URL ||
+      `http://localhost:${process.env.COMMUNITY_SERVICE_PORT || 3005}`;
+
+    try {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 1500);
+      const res = await fetch(
+        `${communityUrl}/api/v1/reviews/batch-summary?targetType=BOOK&ids=${encodeURIComponent(cleanIds.join(','))}`,
+        { signal: controller.signal },
+      );
+      clearTimeout(timeoutId);
+      if (res.ok) {
+        const json: any = await res.json();
+        const data = json?.data ?? json;
+        if (data && typeof data === 'object') {
+          for (const [bookId, summary] of Object.entries<any>(data)) {
+            if (summary && typeof summary === 'object') {
+              map.set(bookId, {
+                averageRating: Number(summary.averageRating || 0),
+                totalReviews: Number(summary.totalReviews || 0),
+              });
+            }
+          }
+        }
+      }
+    } catch {
+      // Ignore community service unreachable in testing
+    }
+    return map;
+  }
+
   private serializeBook(
     book: any,
     isPrivate: boolean,
     discount?: any,
     soldCount: number = 0,
     resolvedHasPdf?: boolean,
+    reviewSummary?: { averageRating: number; totalReviews: number },
   ) {
     const physical = book.physicalDetails;
     const digital = book.digitalDetails;
@@ -1495,7 +1562,8 @@ export class BooksService implements OnModuleInit {
       priceCombo,
       soldCount: Number(soldCount || 0),
       sales: Number(soldCount || 0),
-      rating: 0,
+      rating: Number(reviewSummary?.averageRating || 0),
+      reviewCount: Number(reviewSummary?.totalReviews || 0),
       categoryId: book.categoryId ?? book.category?.id ?? null,
       category: book.category,
       author: book.author,

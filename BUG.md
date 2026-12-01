@@ -3033,3 +3033,20 @@ Nhằm ngăn ngừa xung đột lợi ích, tự trục lợi hoa hồng và cá
   - **Actual:** Đang hiển thị dropdown cho đổi loại trực tiếp trong giỏ hàng.
 - **Evidence:** Ảnh chụp màn hình `/cart` (`01/12/2026`).
 - **Trạng thái:** `[ĐÃ GHI NHẬN — CHỜ XỬ LÝ THEO LỘ TRÌNH]`
+
+---
+
+### Bước 3 & Bước 4 — Giai đoạn 5 (`BUG-68`, `BUG-69`, `BUG-71`): Khắc phục Mã nguồn & Kiểm chứng (01/12/2026)
+
+- **`BUG-68` (Đã sửa — Trang chủ Danh mục, Section 6 & Badge định dạng `BookCard`):**
+  - [`web/src/app/page.tsx:1217-1244, 1742-1812`](file:///e:/HuKi/web/src/app/page.tsx#L1217-L1244): Chỉ hiển thị skeleton khi `isLoadingBooks` đang tải; nếu `categoriesMenu` rỗng sau khi tải xong thì fallback danh mục mặc định. Section 6 (`TẤT CẢ`) luôn hiển thị thanh tab danh mục khi `realBooks.length > 0`, kèm trạng thái trống + nút "Xem lại Tất Cả" khi danh mục đang chọn chưa có sách.
+  - [`BookCard.tsx:215-248`](file:///e:/HuKi/web/src/ui/components/common/BookCard.tsx#L215-L248): Ưu tiên kiểm tra `book.format` (`DIGITAL` -> `'Ebook'`, `PHYSICAL` -> `'Sách giấy'`, `BOTH` -> `'Combo'`) trước các trường legacy để badge hiển thị đúng định dạng thực tế của sách.
+- **`BUG-69` (Đã sửa — Rating thật từ `community-service` & Lọc theo sao):**
+  - [`books.service.ts:523-547, 747-783, 1441-1565`](file:///e:/HuKi/platform/apps/commerce-service/src/modules/books/books.service.ts#L1441-L1565): Bổ sung `getReviewSummariesMap(bookIds)` gọi `GET /api/v1/reviews/batch-summary?targetType=BOOK&ids=...` (timeout 1500ms, non-blocking) từ `community-service` trong `findOne()` và `findAll()`, trả về `rating` và `reviewCount` thật trong `serializeBook()` thay cho giá trị `0` hardcode.
+  - [`web/src/app/books/page.tsx:375-390`](file:///e:/HuKi/web/src/app/books/page.tsx#L375-L390): Khắc phục bộ lọc sao (`selectedRating !== 'all'`) để loại bỏ sách chưa có đánh giá hoặc dưới ngưỡng sao chọn thay vì cho đi qua.
+- **`BUG-71` (Đã sửa — Seller Orders hiển thị thông tin người mua cho đơn Ebook):**
+  - [`orders.service.ts:193-228, 1255-1365`](file:///e:/HuKi/platform/apps/commerce-service/src/modules/orders/orders.service.ts#L1255-L1365): Bổ sung `getBuyerProfilesMap(userIds)` batch-fetch từ `identity-service` (`POST /api/v1/internal/users/profiles` với `x-internal-service-key`) trong `sellerList()` và `sellerDetail()`, gắn `buyerName`, `buyerPhone`, `buyerEmail` và `order.buyer` vào `sellerView()` để đơn Ebook không có `shippingAddress` vẫn hiển thị đầy đủ người mua.
+- **Kiểm chứng (sau chỉnh sửa cuối):**
+  - `npm --prefix platform run build:commerce`: **PASS (0 errors)**.
+  - `npx jest apps/commerce-service/src/modules/books/books.service.spec.ts --runInBand`: **PASS (11/11 tests)**.
+  - `npm --prefix web run typecheck`: **PASS (0 errors)**.
