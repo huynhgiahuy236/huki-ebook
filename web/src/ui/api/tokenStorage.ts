@@ -73,22 +73,22 @@ export const tokenStorage = {
   },
 
   getUserSession(): any | null {
-    const raw = getCookie(USER_SESSION_KEY) || getCookie('huki_user');
-    if (raw) {
-      try {
-        return JSON.parse(raw);
-      } catch {
-        // fallback to storage
-      }
-    }
     if (typeof window !== 'undefined' && window.localStorage) {
       const stored = localStorage.getItem(USER_SESSION_KEY) || localStorage.getItem('huki_user');
       if (stored) {
         try {
           return JSON.parse(stored);
         } catch {
-          return null;
+          // fallback to cookie
         }
+      }
+    }
+    const raw = getCookie(USER_SESSION_KEY) || getCookie('huki_user');
+    if (raw) {
+      try {
+        return JSON.parse(raw);
+      } catch {
+        return null;
       }
     }
     return null;
@@ -111,6 +111,8 @@ export const tokenStorage = {
       business: userData.business ? {
         id: userData.business.id,
         name: userData.business.name,
+        ownerId: userData.business.ownerId,
+        slug: userData.business.slug,
         status: userData.business.status,
         bankName: userData.business.bankName,
         bankAccountNumber: userData.business.bankAccountNumber,
@@ -118,10 +120,29 @@ export const tokenStorage = {
         bankBranch: userData.business.bankBranch,
         hasBankAccount,
         isSetupCompleted: Boolean(userData.business.isSetupCompleted || hasBankAccount),
+        currentMember: userData.business.currentMember
+          ? {
+              role: userData.business.currentMember.role,
+              permissions: userData.business.currentMember.permissions,
+            }
+          : undefined,
       } : undefined,
+      memberships: Array.isArray(userData.memberships)
+        ? userData.memberships.map((m: any) => ({
+            businessId: m.businessId,
+            role: m.role,
+            status: m.status,
+            permissions: m.permissions,
+          }))
+        : undefined,
     };
     const serialized = JSON.stringify(sanitized);
-    setCookie(USER_SESSION_KEY, serialized, 7);
+    // Avoid >4KB cookie rejection when user avatar is a large Base64 data URL
+    const cookiePayload =
+      typeof sanitized.avatar === 'string' && sanitized.avatar.startsWith('data:')
+        ? JSON.stringify({ ...sanitized, avatar: undefined })
+        : serialized;
+    setCookie(USER_SESSION_KEY, cookiePayload, 7);
     if (typeof window !== 'undefined' && window.localStorage) {
       localStorage.setItem(USER_SESSION_KEY, serialized);
       localStorage.removeItem('huki_user');

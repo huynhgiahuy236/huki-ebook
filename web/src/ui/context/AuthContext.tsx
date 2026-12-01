@@ -203,8 +203,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             if (userData?.id) {
               getTracker().setUserId(userData.id);
             }
-            if (Array.isArray(userData?.memberships) && userData.memberships.length > 0) {
+            if (userData?.business?.id) {
+              setActiveBusinessId(userData.business.id);
+              if (typeof window !== 'undefined') {
+                localStorage.setItem('huki_active_business_id', userData.business.id);
+              }
+            } else if (Array.isArray(userData?.memberships) && userData.memberships.length > 0) {
               setActiveBusinessId(userData.memberships[0].businessId);
+            } else {
+              setActiveBusinessId(null);
+              if (typeof window !== 'undefined') {
+                localStorage.removeItem('huki_active_business_id');
+              }
             }
           } else {
             // Chỉ xóa token và session khi máy chủ trả về 401 Unauthorized

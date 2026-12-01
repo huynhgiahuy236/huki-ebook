@@ -65,8 +65,12 @@ export class BusinessController {
   })
   @ApiSuccessResponse(undefined, { description: 'Current user business' })
   @ApiStandardErrors(401, 404)
-  async getMyBusiness(@CurrentUser('id') userId: string) {
-    const business = await this.businessService.getBusinessByOwner(userId);
+  async getMyBusiness(
+    @CurrentUser('id') userId: string,
+    @CurrentUser('email') userEmail?: string,
+    @CurrentUser('role') userRole?: string,
+  ) {
+    const business = await this.businessService.getBusinessByOwner(userId, userEmail, userRole);
     return { data: business };
   }
 

@@ -97,6 +97,11 @@ jobs:
             echo "=== Deploying UAT stack with isolated infrastructure ==="
             docker compose --env-file /root/huki/.env -f /root/huki-uat/docker-compose.uat.yml up -d --remove-orphans
 
+            echo "=== Syncing UAT Prisma database schemas ==="
+            for s in identity business commerce shipping promotion analytics; do
+              docker exec "huki-uat-${s}-service" npx prisma db push --schema="apps/${s}-service/prisma/schema.prisma" --skip-generate || echo "WARNING: prisma db push skipped/warned for ${s}-service"
+            done
+
             echo "=== Checking UAT health ==="
             sleep 10
             curl --fail --retry 8 --retry-delay 5 --retry-all-errors http://127.0.0.1:3010/api/v1/health/live >/dev/null

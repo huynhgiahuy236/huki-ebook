@@ -105,8 +105,8 @@ export class PhysicalBooksService {
       return { details: updated, available };
     });
 
-    // Synchronize available stock to Redis atomic counter
-    await this.redisService.syncStock(bookId, result.available);
+    // Replace any stale Redis counter after an inventory adjustment.
+    await this.redisService.forceSyncStock(bookId, result.available);
 
     // RT-03: Emit realtime inventory updated event
     this.eventEmitter.emit('inventory.updated', {

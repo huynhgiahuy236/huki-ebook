@@ -248,7 +248,20 @@ export class BusinessService {
     });
   }
 
-  // ==================== READ ====================
+  private async getLatestApprovedUpdateData(businessId: string): Promise<Record<string, any>> {
+    try {
+      if (!(this.prisma as any).businessUpdateRequest?.findFirst) {
+        return {};
+      }
+      const latestApprovedRequest = await (this.prisma as any).businessUpdateRequest.findFirst({
+        where: { businessId, status: 'APPROVED' },
+        orderBy: { reviewedAt: 'desc' },
+      });
+      return (latestApprovedRequest?.requestedData as Record<string, any>) || {};
+    } catch {
+      return {};
+    }
+  }
   async getBusinessById(id: string) {
     const includeRelations = {
       stores: {
@@ -297,13 +310,7 @@ export class BusinessService {
       throwNotFound(ErrorCode.BUSINESS_NOT_FOUND);
     }
 
-    const latestApprovedRequest = (this.prisma as any).businessUpdateRequest?.findFirst
-      ? await (this.prisma as any).businessUpdateRequest.findFirst({
-          where: { businessId: business.id, status: 'APPROVED' },
-          orderBy: { reviewedAt: 'desc' },
-        })
-      : null;
-    const extData = (latestApprovedRequest?.requestedData as Record<string, any>) || {};
+    const extData = await this.getLatestApprovedUpdateData(business.id);
 
     const [enriched] = await this.enrichBusinessesWithOwnerAvatar([
       {
@@ -314,27 +321,37 @@ export class BusinessService {
     return enriched;
   }
 
-  async getBusinessByOwner(userId: string) {
-    const business = await this.prisma.business.findFirst({
-      where: { ownerId: userId, deletedAt: null },
-      include: {
-        stores: {
-          where: { deletedAt: null },
-        },
-        members: {
-          where: { deletedAt: null },
-        },
+  async getBusinessByOwner(userId: string, userEmail?: string, userRole?: string) {
+    const includeRelations = {
+      stores: {
+        where: { deletedAt: null },
       },
+      members: {
+        where: { deletedAt: null },
+      },
+    };
+
+    let business = await this.prisma.business.findFirst({
+      where: { ownerId: userId, deletedAt: null },
+      include: includeRelations,
     });
 
+    // Fallback: if seeded/migrated business ownerId drifted from identity userId, match by business email for BUSINESS accounts
+    if (!business && userEmail) {
+      const byEmail = await this.prisma.business.findFirst({
+        where: {
+          email: { equals: userEmail.trim(), mode: 'insensitive' },
+          deletedAt: null,
+        },
+        include: includeRelations,
+      });
+      if (byEmail && (userRole === 'BUSINESS' || byEmail.ownerId === userId)) {
+        business = byEmail;
+      }
+    }
+
     if (business) {
-      const latestApprovedRequest = (this.prisma as any).businessUpdateRequest?.findFirst
-        ? await (this.prisma as any).businessUpdateRequest.findFirst({
-            where: { businessId: business.id, status: 'APPROVED' },
-            orderBy: { reviewedAt: 'desc' },
-          })
-        : null;
-      const extData = (latestApprovedRequest?.requestedData as Record<string, any>) || {};
+      const extData = await this.getLatestApprovedUpdateData(business.id);
 
       return this.withFlattenedStoreAssets({
         ...business,
@@ -351,26 +368,13 @@ export class BusinessService {
       where: { userId, status: MemberStatus.ACTIVE, deletedAt: null },
       include: {
         business: {
-          include: {
-            stores: {
-              where: { deletedAt: null },
-            },
-            members: {
-              where: { deletedAt: null },
-            },
-          },
+          include: includeRelations,
         },
       },
     });
 
     if (memberRecord?.business) {
-      const latestApprovedRequest = (this.prisma as any).businessUpdateRequest?.findFirst
-        ? await (this.prisma as any).businessUpdateRequest.findFirst({
-            where: { businessId: memberRecord.business.id, status: 'APPROVED' },
-            orderBy: { reviewedAt: 'desc' },
-          })
-        : null;
-      const extData = (latestApprovedRequest?.requestedData as Record<string, any>) || {};
+      const extData = await this.getLatestApprovedUpdateData(memberRecord.business.id);
 
       return this.withFlattenedStoreAssets({
         ...memberRecord.business,

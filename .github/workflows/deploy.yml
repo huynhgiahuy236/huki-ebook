@@ -86,6 +86,11 @@ jobs:
             docker compose -f docker-compose.prod.yml pull
             docker compose -f docker-compose.prod.yml up -d --remove-orphans
 
+            echo "=== Syncing Production Prisma database schemas ==="
+            for s in identity business commerce shipping promotion analytics; do
+              docker exec "huki-${s}-service" npx prisma db push --schema="apps/${s}-service/prisma/schema.prisma" --skip-generate || echo "WARNING: prisma db push skipped/warned for ${s}-service"
+            done
+
             echo "=== [4/4] Verifying health routes ==="
             sleep 15
             curl --fail --retry 5 --retry-delay 5 http://127.0.0.1:3000/api/v1/health/live || echo "API Gateway health check warning"

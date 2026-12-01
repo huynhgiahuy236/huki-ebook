@@ -487,8 +487,8 @@ function SellerFollowersContent() {
                     type="button"
                     onClick={() => setPage(p)}
                     className={`w-7 h-7 rounded-lg text-xs font-bold transition-all cursor-pointer ${page === p
-                        ? 'bg-[#006953] text-white shadow-2xs'
-                        : 'text-gray-600 hover:bg-gray-100'
+                      ? 'bg-[#006953] text-white shadow-2xs'
+                      : 'text-gray-600 hover:bg-gray-100'
                       }`}
                   >
                     {p}

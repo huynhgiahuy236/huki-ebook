@@ -243,10 +243,10 @@ function SellerOrdersContent() {
         const items: SellerOrder[] = Array.isArray(raw)
           ? (raw as SellerOrder[])
           : Array.isArray((raw as { data?: SellerOrder[] })?.data)
-          ? ((raw as { data: SellerOrder[] }).data)
-          : Array.isArray((raw as { items?: SellerOrder[] })?.items)
-          ? ((raw as { items: SellerOrder[] }).items)
-          : [];
+            ? ((raw as { data: SellerOrder[] }).data)
+            : Array.isArray((raw as { items?: SellerOrder[] })?.items)
+              ? ((raw as { items: SellerOrder[] }).items)
+              : [];
 
         // Check if there are newly arrived orders
         if (isInitialLoadDoneRef.current) {
@@ -404,19 +404,19 @@ function SellerOrdersContent() {
         const address = order.order?.shippingAddress || order.shippingAddress || {};
         const buyerName = normalizeSearchText(
           address.recipientName ||
-            address.fullName ||
-            address.name ||
-            order.order?.buyer?.fullName ||
-            order.order?.user?.fullName ||
-            order.buyerName ||
-            ''
+          address.fullName ||
+          address.name ||
+          order.order?.buyer?.fullName ||
+          order.order?.user?.fullName ||
+          order.buyerName ||
+          ''
         );
         const buyerPhone = normalizeSearchText(
           address.phone ||
-            address.phoneNumber ||
-            order.order?.buyer?.phone ||
-            order.order?.user?.phone ||
-            ''
+          address.phoneNumber ||
+          order.order?.buyer?.phone ||
+          order.order?.user?.phone ||
+          ''
         );
         const itemMatch = order.items?.some((it) =>
           normalizeSearchText(it.title || it.bookTitle).includes(normQuery)
@@ -716,7 +716,7 @@ function SellerOrdersContent() {
   };
 
 
-  
+
   const orderColumns: Column<SellerOrder>[] = useMemo(
     () => [
       {
@@ -1271,11 +1271,10 @@ function SellerOrdersContent() {
                         key={reason}
                         type="button"
                         onClick={() => setCancelReason(reason)}
-                        className={`px-3 py-1 rounded-full text-xs font-medium cursor-pointer transition-colors ${
-                          cancelReason === reason
-                            ? 'bg-rose-100 text-rose-800 border border-rose-300 font-semibold'
-                            : 'bg-slate-100 text-slate-600 hover:bg-slate-200 border border-slate-200/80'
-                        }`}
+                        className={`px-3 py-1 rounded-full text-xs font-medium cursor-pointer transition-colors ${cancelReason === reason
+                          ? 'bg-rose-100 text-rose-800 border border-rose-300 font-semibold'
+                          : 'bg-slate-100 text-slate-600 hover:bg-slate-200 border border-slate-200/80'
+                          }`}
                       >
                         {reason}
                       </button>
@@ -1375,8 +1374,8 @@ function SellerOrdersContent() {
           orders.length === 0
             ? 'Hiện tại gian hàng chưa có đơn hàng phát sinh.'
             : searchQuery
-            ? 'Không tìm thấy đơn hàng nào trùng khớp với từ khóa tìm kiếm.'
-            : 'Không tìm thấy đơn hàng nào phù hợp với bộ lọc hiện tại.'
+              ? 'Không tìm thấy đơn hàng nào trùng khớp với từ khóa tìm kiếm.'
+              : 'Không tìm thấy đơn hàng nào phù hợp với bộ lọc hiện tại.'
         }
         emptyIcon="receipt_long"
         pagination={{

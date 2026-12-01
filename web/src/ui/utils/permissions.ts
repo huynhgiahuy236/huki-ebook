@@ -200,26 +200,50 @@ export function can(
 
   // 2. Kiểm tra xem User có phải là Chủ doanh nghiệp (Owner) của Business này hay không
   const isOwner = () => {
+    const currentMemberRole = user.business?.currentMember?.role;
+    const isRestrictedStaff =
+      (Boolean(currentMemberRole) && currentMemberRole !== 'OWNER') ||
+      (Array.isArray(user.memberships) &&
+        user.memberships.length > 0 &&
+        user.memberships.every((m) => m.role !== 'OWNER'));
+
     // Nếu có businessId cụ thể
     if (businessId) {
       if (
         user.business?.id === businessId &&
-        (user.business.ownerId === user.id || user.business.currentMember?.role === 'OWNER')
+        (user.business.ownerId === user.id || currentMemberRole === 'OWNER')
       ) {
         return true;
       }
-      return (
+      if (
         user.memberships?.some(
           (m) => m.businessId === businessId && m.role === 'OWNER' && m.status === 'ACTIVE'
-        ) ?? false
-      );
+        )
+      ) {
+        return true;
+      }
+      // Fallback an toàn cho Chủ doanh nghiệp khi user.business chưa kịp hydrate hoặc mất kết nối tạm thời
+      if (
+        !isRestrictedStaff &&
+        (user.role === 'BUSINESS' || user.hasApprovedBusiness) &&
+        (!user.business?.id || user.business.id === businessId)
+      ) {
+        return true;
+      }
+      return false;
     }
 
     // Nếu không chỉ định businessId cụ thể, kiểm tra xem user có phải là owner của business hiện tại không
-    if (user.business?.ownerId === user.id || user.business?.currentMember?.role === 'OWNER') {
+    if (user.business?.ownerId === user.id || currentMemberRole === 'OWNER') {
       return true;
     }
-    return user.memberships?.some((m) => m.role === 'OWNER' && m.status === 'ACTIVE') ?? false;
+    if (user.memberships?.some((m) => m.role === 'OWNER' && m.status === 'ACTIVE')) {
+      return true;
+    }
+    if (!isRestrictedStaff && (user.role === 'BUSINESS' || user.hasApprovedBusiness)) {
+      return true;
+    }
+    return false;
   };
 
   if (isOwner()) {

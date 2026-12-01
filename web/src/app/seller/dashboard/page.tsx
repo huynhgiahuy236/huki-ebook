@@ -545,14 +545,14 @@ export default function SellerDashboardPage() {
                         {fmt(ord.grandTotal || ord.totalAmount || ord.itemSubtotal)}đ
                       </td>
                       <td className="py-3 px-3">
-                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                          ord.status === 'DELIVERED' || ord.status === 'COMPLETED'
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold whitespace-nowrap ${
+                          ord.status === 'DELIVERED' || ord.status === 'COMPLETED' || ord.status === 'PAID'
                             ? 'bg-emerald-100 text-emerald-800'
-                            : ord.status === 'SHIPPED'
+                            : ord.status === 'SHIPPED' || ord.status === 'SHIPPING' || ord.status === 'OUT_FOR_DELIVERY' || ord.status === 'IN_TRANSIT'
                             ? 'bg-blue-100 text-blue-800'
-                            : ord.status === 'PROCESSING' || ord.status === 'CONFIRMED' || ord.status === 'PREPARING'
+                            : ord.status === 'PROCESSING' || ord.status === 'CONFIRMED' || ord.status === 'PREPARING' || ord.status === 'PENDING_CONFIRMATION' || ord.status === 'PENDING_PAYMENT'
                             ? 'bg-amber-100 text-amber-800'
-                            : ord.status === 'CANCELLED'
+                            : ord.status === 'CANCELLED' || ord.status === 'SELLER_CANCELLED' || ord.status === 'DELIVERY_FAILED' || ord.status === 'FAILED'
                             ? 'bg-red-100 text-red-800'
                             : 'bg-gray-100 text-gray-800'
                         }`}>
