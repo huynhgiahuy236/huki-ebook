@@ -71,9 +71,13 @@ function SellerRouteLayoutContent({ children }: { children: React.ReactNode }) {
       }
     }
 
-    // 2. ĐÃ ĐĂNG KÝ, ĐANG CHỜ DUYỆT (PENDING_APPROVAL):
-    if (bizStatus === 'PENDING_APPROVAL') {
-      if (pathname !== '/seller' && !pathname.startsWith('/seller/pending')) {
+    // 2. ĐÃ ĐĂNG KÝ, ĐANG CHỜ DUYỆT / BỊ TỪ CHỐI / TẠM KHÓA:
+    if (bizStatus === 'PENDING_APPROVAL' || bizStatus === 'REJECTED' || bizStatus === 'SUSPENDED') {
+      if (
+        pathname !== '/seller' &&
+        !pathname.startsWith('/seller/pending') &&
+        !pathname.startsWith('/seller/register')
+      ) {
         router.replace('/seller/pending');
         return;
       }

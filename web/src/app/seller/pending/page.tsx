@@ -398,15 +398,31 @@ export default function SellerPendingPage() {
           </div>
 
           <div className="flex items-start gap-3">
-            <div className="w-7 h-7 rounded-full bg-[#003B2B] text-white flex items-center justify-center shrink-0 text-xs font-bold shadow-2xs ring-4 ring-[#003B2B]/10">
-              2
+            <div
+              className={`w-7 h-7 rounded-full text-white flex items-center justify-center shrink-0 text-xs font-bold shadow-2xs ring-4 ${
+                currentStatus === 'REJECTED'
+                  ? 'bg-rose-600 ring-rose-600/10'
+                  : 'bg-[#003B2B] ring-[#003B2B]/10'
+              }`}
+            >
+              {currentStatus === 'REJECTED' ? '!' : '2'}
             </div>
             <div className="min-w-0">
-              <div className="text-xs font-bold text-[#003B2B] leading-tight">2. Thẩm Định Hồ Sơ Đối Tác</div>
-              <div className="text-[11px] text-amber-800 font-semibold mt-0.5 flex items-center gap-1">
-                <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
-                Đang xử lý
+              <div
+                className={`text-xs font-bold leading-tight ${
+                  currentStatus === 'REJECTED' ? 'text-rose-700' : 'text-[#003B2B]'
+                }`}
+              >
+                2. Thẩm Định Hồ Sơ Đối Tác
               </div>
+              {currentStatus === 'REJECTED' ? (
+                <div className="text-[11px] text-rose-700 font-semibold mt-0.5">Bị Từ Chối</div>
+              ) : (
+                <div className="text-[11px] text-amber-800 font-semibold mt-0.5 flex items-center gap-1">
+                  <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
+                  Đang xử lý
+                </div>
+              )}
             </div>
           </div>
 
@@ -436,6 +452,35 @@ export default function SellerPendingPage() {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Cột Trái: Mục Cần Bổ Sung Chuẩn Chỉ & Checklist (8 cols) */}
         <div className="lg:col-span-8 space-y-5">
+          {/* 0. THÔNG BÁO TỪ CHỐI CHI TIẾT TỪ ADMIN */}
+          {currentStatus === 'REJECTED' && (
+            <div className="bg-rose-50/90 border-2 border-rose-300 rounded-2xl p-5 shadow-2xs space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-rose-200 pb-3">
+                <div className="flex items-center gap-2.5">
+                  <span className="w-8 h-8 rounded-xl bg-rose-600 text-white flex items-center justify-center shrink-0">
+                    <span className="material-symbols-outlined text-[18px]">cancel</span>
+                  </span>
+                  <div>
+                    <h2 className="text-sm font-bold text-rose-900">Hồ Sơ Đối Tác Đã Bị Từ Chối</h2>
+                    <p className="text-[11.5px] text-rose-700">
+                      Tài khoản chưa thể truy cập Kênh Người Bán. Vui lòng xem kỹ hạng mục &amp; lý do bên dưới để chỉnh sửa và nộp lại.
+                    </p>
+                  </div>
+                </div>
+                <Link
+                  href="/seller/register"
+                  className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs transition-colors shrink-0 text-center"
+                >
+                  Chỉnh sửa &amp; Nộp lại hồ sơ
+                </Link>
+              </div>
+              <div className="p-3.5 rounded-xl bg-white border border-rose-200 text-xs text-slate-800 leading-relaxed">
+                <span className="font-bold text-rose-800 block mb-1">Chi tiết mục lỗi &amp; Lý do từ Ban Thẩm Định:</span>
+                <span>{business?.rejectionReason || 'Hồ sơ chưa đạt tiêu chuẩn xác thực pháp lý. Vui lòng kiểm tra và cập nhật lại thông tin.'}</span>
+              </div>
+            </div>
+          )}
+
           {/* 1. KHỐI CÁC MỤC CẦN BỔ SUNG (NẾU CÓ MỤC BỊ BÁO LỖI) */}
           {hasFlaggedItems && (
             <div className="bg-white border-2 border-amber-300 rounded-2xl p-5 shadow-2xs space-y-4">
@@ -554,6 +599,7 @@ export default function SellerPendingPage() {
           )}
 
           {/* 2. CHECKLIST DANH SÁCH MỤC ĐÃ HỢP LỆ (TRANSPARENCY ACCORDION) */}
+          {currentStatus !== 'REJECTED' && (
           <div className="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-2xs">
             <div
               onClick={() => setShowValidAccordion(!showValidAccordion)}
@@ -599,6 +645,7 @@ export default function SellerPendingPage() {
               </div>
             )}
           </div>
+          )}
 
           {/* Tóm tắt bản sao hồ sơ đối tác (4 Khối Ngắn Gọn) */}
           <div className="bg-white border border-slate-200/80 rounded-xl p-5 shadow-2xs">

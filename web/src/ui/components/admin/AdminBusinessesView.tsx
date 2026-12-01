@@ -464,7 +464,29 @@ export function AdminBusinessesView() {
   const [previewImageTitle, setPreviewImageTitle] = useState('');
   const [rejectModalBiz, setRejectModalBiz] = useState<any>(null);
   const [rejectReason, setRejectReason] = useState('');
+  const [rejectClusters, setRejectClusters] = useState<string[]>([]);
   const [rejectReasonError, setRejectReasonError] = useState('');
+
+  const openDocumentInNewTab = (rawUrl: string) => {
+    if (!rawUrl || typeof window === 'undefined') return;
+    if (rawUrl.startsWith('data:application/pdf')) {
+      try {
+        const base64Part = rawUrl.split(',')[1] || '';
+        const binary = window.atob(base64Part);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i += 1) {
+          bytes[i] = binary.charCodeAt(i);
+        }
+        const blob = new Blob([bytes], { type: 'application/pdf' });
+        const blobUrl = URL.createObjectURL(blob);
+        window.open(blobUrl, '_blank', 'noopener,noreferrer');
+        return;
+      } catch {
+        // fallback below
+      }
+    }
+    window.open(rawUrl, '_blank', 'noopener,noreferrer');
+  };
 
   useEffect(() => {
     if (selectedBiz?.id && detailTab === 'governance_audit') {
@@ -831,11 +853,19 @@ export function AdminBusinessesView() {
   // Xử lý từ chối
   const handleConfirmReject = async () => {
     if (!rejectModalBiz || actionLoadingId) return;
+    const hasFlaggedItemsInDetail = selectedBiz?.id === rejectModalBiz.id && flaggedFields.length > 0;
+    if (!hasFlaggedItemsInDetail && rejectClusters.length === 0) {
+      setRejectReasonError('Vui lòng tích chọn ít nhất 1 cụm/hạng mục bị lỗi trước khi từ chối.');
+      return;
+    }
     if (!rejectReason.trim()) {
       setRejectReasonError('Vui lòng nhập lý do từ chối hồ sơ doanh nghiệp.');
       return;
     }
-    const finalReason = rejectReason.trim();
+    const flaggedSummary = hasFlaggedItemsInDetail
+      ? flaggedFields.map((f) => f.label).join(', ')
+      : rejectClusters.join(', ');
+    const finalReason = `[Hạng mục lỗi: ${flaggedSummary}] ${rejectReason.trim()}`;
     setActionLoadingId(rejectModalBiz.id);
     try {
       const res = await adminApi.rejectBusiness(rejectModalBiz.id, finalReason);
@@ -847,6 +877,7 @@ export function AdminBusinessesView() {
         });
         setRejectModalBiz(null);
         setRejectReason('');
+        setRejectClusters([]);
         setRejectReasonError('');
         fetchBusinesses();
         if (selectedBiz?.id === rejectModalBiz.id) {
@@ -1220,6 +1251,10 @@ export function AdminBusinessesView() {
         <div
           onClick={() => {
             if (!isValidUrl) return;
+            if (isPdf) {
+              openDocumentInNewTab(imgUrl);
+              return;
+            }
             setPreviewImageUrl(imgUrl);
             setPreviewImageTitle(title);
           }}
@@ -2687,6 +2722,50 @@ export function AdminBusinessesView() {
           </div>
 
           <div className="flex flex-col gap-3 mt-5">
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                Chọn cụm / hạng mục bị lỗi <span className="text-rose-500">*</span>:
+              </label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {[
+                  'Cụm 1: Thông tin Doanh nghiệp & Pháp lý',
+                  'Cụm 2: Người đại diện pháp luật & CCCD',
+                  'Cụm 3: Năng lực xuất bản & Kho hàng',
+                  'Cụm 4: Tài liệu minh chứng / Bản scan',
+                ].map((clusterLabel) => {
+                  const checked = rejectClusters.includes(clusterLabel);
+                  return (
+                    <label
+                      key={clusterLabel}
+                      className={`flex items-center gap-2 p-2.5 rounded-xl border text-xs font-semibold cursor-pointer transition-all ${
+                        checked
+                          ? 'bg-rose-50 border-rose-300 text-rose-800'
+                          : 'bg-slate-50 border-slate-200 text-slate-700 hover:border-slate-300'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => {
+                          setRejectClusters((prev) =>
+                            checked ? prev.filter((c) => c !== clusterLabel) : [...prev, clusterLabel],
+                          );
+                          if (rejectReasonError) setRejectReasonError('');
+                        }}
+                        className="accent-rose-600"
+                      />
+                      <span>{clusterLabel}</span>
+                    </label>
+                  );
+                })}
+              </div>
+              {selectedBiz?.id === rejectModalBiz.id && flaggedFields.length > 0 && (
+                <p className="text-[11px] text-rose-700 mt-1.5 font-medium">
+                  Đã gắn cờ sẵn {flaggedFields.length} mục chi tiết: {flaggedFields.map((f) => f.label).join(', ')}
+                </p>
+              )}
+            </div>
+
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1.5">
                 Lý do từ chối hồ sơ <span className="text-rose-500">*</span>:

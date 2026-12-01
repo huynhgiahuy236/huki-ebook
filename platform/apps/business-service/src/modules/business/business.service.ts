@@ -577,6 +577,18 @@ export class BusinessService {
       changedFields: ['status', 'rejectionReason'],
     });
 
+    try {
+      await this.outboxService?.addToOutbox('business.rejected', id, {
+        businessId: id,
+        ownerUserId: updatedBusiness.ownerId,
+        businessName: updatedBusiness.name,
+        rejectionReason: reason,
+        rejectedAt: updatedBusiness.rejectedAt?.toISOString() || new Date().toISOString(),
+      });
+    } catch {
+      // non-blocking outbox
+    }
+
     return updatedBusiness;
   }
 

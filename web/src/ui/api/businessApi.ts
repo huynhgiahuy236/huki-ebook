@@ -15,6 +15,9 @@ export interface BusinessData {
   bankAccountHolderName?: string;
   bankBranch?: string;
   status: 'PENDING_APPROVAL' | 'APPROVED' | 'REJECTED' | 'SUSPENDED';
+  rejectionReason?: string | null;
+  rejectedAt?: string | null;
+  approvedAt?: string | null;
   ownerId?: string;
   createdAt?: string;
   slug?: string;
