@@ -1,4 +1,6 @@
 import { Injectable, OnApplicationBootstrap, Optional } from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
+import Redis from "ioredis";
 import {
   DomainEvent,
   ORDER_EVENTS,
@@ -57,12 +59,38 @@ export class NotificationEventConsumer implements OnApplicationBootstrap {
     "AFFILIATE_COMMISSION_CREATED",
   ];
 
+  private redisClient?: Redis | null;
+
   constructor(
     private readonly bus: RabbitMqEventBus,
     private readonly delivery: NotificationDeliveryService,
     @Optional() private readonly sellerScopeResolver?: SellerScopeResolverService,
     @Optional() private readonly gateway?: NotificationGateway,
+    @Optional() private readonly config?: ConfigService,
   ) {}
+
+  private async invalidateAiCatalogCache(): Promise<void> {
+    try {
+      const host = this.config?.get<string>("REDIS_HOST") || process.env.REDIS_HOST;
+      if (!host) return;
+      if (!this.redisClient) {
+        const port = Number(this.config?.get<number>("REDIS_PORT") || process.env.REDIS_PORT || 6379);
+        const password = this.config?.get<string>("REDIS_PASSWORD") || process.env.REDIS_PASSWORD || undefined;
+        this.redisClient = new Redis({
+          host,
+          port,
+          password,
+          maxRetriesPerRequest: 1,
+          enableOfflineQueue: false,
+          lazyConnect: true,
+        });
+        this.redisClient.on("error", () => {});
+      }
+      await this.redisClient.del("ai:books:catalog:v2").catch(() => {});
+    } catch {
+      // non-blocking cache invalidation
+    }
+  }
 
   onApplicationBootstrap(): void {
     this.bus.subscribe(
@@ -74,6 +102,7 @@ export class NotificationEventConsumer implements OnApplicationBootstrap {
 
   private async handle(event: DomainEvent): Promise<void> {
     if (event.eventType === "BOOK_UPDATED") {
+      await this.invalidateAiCatalogCache();
       this.gateway?.emitBookUpdate({
         eventType: event.eventType,
         ...(event.payload || {}),

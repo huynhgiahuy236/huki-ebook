@@ -2654,8 +2654,8 @@ export class FlashSalesService
     });
 
     if (dto.stock !== undefined) {
-      const remainingStock = Math.max(0, updated.stock - updated.sold);
-      await this.redis.set(this.stockKey(itemId), remainingStock);
+      const remainingStock = Math.max(0, updated.stock);
+      await this.syncItemStock(itemId, remainingStock, true);
     }
 
     return {

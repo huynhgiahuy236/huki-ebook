@@ -133,6 +133,48 @@ describe('InventoryReservationService (Prisma)', () => {
       });
     });
 
+    it('restores physical stock and force-syncs Redis when releasing a COMMITTED reservation', async () => {
+      const tx = {
+        physicalBookDetails: {
+          findUnique: jest.fn().mockResolvedValue({ id: 'phys-id', stock: 0, reserved: 0, physicalEnabled: true }),
+          update: jest.fn().mockResolvedValue({ id: 'phys-id', stock: 3, reserved: 0, physicalEnabled: true }),
+        },
+        inventoryReservation: {
+          findMany: jest.fn().mockResolvedValue([
+            {
+              id: 'res-committed-1',
+              orderId: 'order-paid-1',
+              orderItemId: 'item-paid-1',
+              bookId: 'book-1',
+              quantity: 3,
+              status: 'COMMITTED',
+            },
+          ]),
+          update: jest.fn(),
+        },
+        inventoryLog: { create: jest.fn() },
+      };
+
+      const result = await service.release(tx as any, 'order-paid-1', ['item-paid-1'], {
+        reason: 'ORDER_CANCELLED',
+        initiator: 'BUYER',
+      });
+
+      expect(result.releasedCount).toBe(1);
+      expect(result.totalQuantity).toBe(3);
+      expect(tx.physicalBookDetails.update).toHaveBeenCalledWith({
+        where: { bookId: 'book-1' },
+        data: { stock: { increment: 3 } },
+      });
+      expect(redis.forceSyncStock).toHaveBeenCalledWith('book-1', 3);
+      expect(tx.inventoryReservation.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 'res-committed-1' },
+          data: expect.objectContaining({ status: 'RELEASED' }),
+        }),
+      );
+    });
+
     it('is idempotent: duplicate release on already RELEASED reservations does nothing', async () => {
       const tx = transaction(
         { id: 'phys-id', stock: 10, reserved: 1, physicalEnabled: true },

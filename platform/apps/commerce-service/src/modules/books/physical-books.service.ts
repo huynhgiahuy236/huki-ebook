@@ -107,6 +107,7 @@ export class PhysicalBooksService {
 
     // Replace any stale Redis counter after an inventory adjustment.
     await this.redisService.forceSyncStock(bookId, result.available);
+    await this.redisService.del?.('ai:books:catalog:v2');
 
     // RT-03: Emit realtime inventory updated event
     this.eventEmitter.emit('inventory.updated', {

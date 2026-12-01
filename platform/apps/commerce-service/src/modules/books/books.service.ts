@@ -111,6 +111,7 @@ import { SanctionsService } from '../sanctions/sanctions.service';
 import { DrmVaultService } from './drm-vault.service';
 import { randomUUID } from 'crypto';
 import { DomainEvent, RabbitMqEventBus } from '@huki/shared';
+import { RedisService } from '../redis/redis.service';
 
 @Injectable()
 export class BooksService implements OnModuleInit {
@@ -120,6 +121,7 @@ export class BooksService implements OnModuleInit {
     @Optional() private readonly drmVaultService?: DrmVaultService,
     @Optional() @Inject(EBOOK_STORAGE) private readonly ebookStorage?: EbookStorage,
     @Optional() private readonly eventBus?: RabbitMqEventBus,
+    @Optional() private readonly redisService?: RedisService,
   ) {}
 
   async onModuleInit() {
@@ -486,6 +488,11 @@ export class BooksService implements OnModuleInit {
         console.warn(`[DRM Auto-provision] Không thể cấp khóa ngay cho sách ${book.id}:`, err);
       }
     }
+
+    if (format === BookFormat.PHYSICAL || format === BookFormat.BOTH) {
+      await this.redisService?.forceSyncStock(book.id, dto.physicalDetails?.stock ?? 100);
+    }
+    await this.redisService?.del?.('ai:books:catalog:v2');
 
     return this.findOne(book.id, actor);
   }
@@ -1005,7 +1012,7 @@ export class BooksService implements OnModuleInit {
 
     const coverUrl = (dto as any).coverUrl || (dto as any).coverImage || existing!.coverUrl;
 
-    const updated = await this.prisma.$transaction(async (tx) => {
+    const txResult = await this.prisma.$transaction(async (tx) => {
       const book = await tx.book.update({
         where: { id },
         data: {
@@ -1039,6 +1046,7 @@ export class BooksService implements OnModuleInit {
           ? dto.physicalDetails.pageCount
           : dto.pageCount;
 
+      let syncedPhysical: { stock: number; reserved?: number } | null = null;
       if (
         dto.physicalDetails ||
         resolvedPageCount !== undefined ||
@@ -1072,7 +1080,7 @@ export class BooksService implements OnModuleInit {
         if (dto.originalPrice !== undefined) dimObj.originalPrice = dto.originalPrice;
         const dimensionsStr = Object.keys(dimObj).length > 0 ? JSON.stringify(dimObj) : undefined;
 
-        await tx.physicalBookDetails.upsert({
+        syncedPhysical = await tx.physicalBookDetails.upsert({
           where: { bookId: id },
           create: {
             bookId: id,
@@ -1121,8 +1129,18 @@ export class BooksService implements OnModuleInit {
         });
       }
 
-      return book;
+      return { book, syncedPhysical };
     });
+
+    const updated = txResult.book;
+    if (txResult.syncedPhysical && dto.physicalDetails?.stock !== undefined) {
+      const available = Math.max(
+        0,
+        txResult.syncedPhysical.stock - (txResult.syncedPhysical.reserved ?? 0),
+      );
+      await this.redisService?.forceSyncStock(id, available);
+    }
+    await this.redisService?.del?.('ai:books:catalog:v2');
 
     const eventPayload = {
       bookId: updated.id,
@@ -1271,7 +1289,20 @@ export class BooksService implements OnModuleInit {
             });
           }
         }
-      }).catch(() => null);
+        return activeRes.map((res) => res.bookId);
+      }).catch(() => [] as string[]).then(async (releasedBookIds) => {
+        if (!Array.isArray(releasedBookIds) || releasedBookIds.length === 0) return;
+        for (const releasedBookId of Array.from(new Set(releasedBookIds))) {
+          const details = await this.prisma.physicalBookDetails.findUnique({
+            where: { bookId: releasedBookId },
+          }).catch(() => null);
+          if (details) {
+            const available = Math.max(0, details.stock - details.reserved);
+            await this.redisService?.forceSyncStock(releasedBookId, available);
+          }
+        }
+        await this.redisService?.del?.('ai:books:catalog:v2');
+      });
     }
   }
 

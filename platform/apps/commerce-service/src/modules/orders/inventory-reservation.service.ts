@@ -110,7 +110,7 @@ export class InventoryReservationService {
     itemIds?: string[],
     options?: { reason?: string; initiator?: string },
   ): Promise<{ releasedCount: number; totalQuantity: number }> {
-    const where: any = { orderId, status: 'ACTIVE' };
+    const where: any = { orderId, status: { in: ['ACTIVE', 'COMMITTED'] } };
     if (itemIds && itemIds.length > 0) {
       where.orderItemId = { in: itemIds };
     }
@@ -124,32 +124,66 @@ export class InventoryReservationService {
         where: { bookId: reservation.bookId },
       });
 
+      let eventTotalStock = details?.stock ?? 0;
+      let eventReservedStock = details?.reserved ?? 0;
+      let eventAvailableStock = details ? Math.max(0, details.stock - details.reserved) : 0;
+
       if (details) {
-        // Safe non-negative reserved update (POL-05 INV-001)
-        const newReserved = Math.max(0, details.reserved - reservation.quantity);
-        await tx.physicalBookDetails.update({
-          where: { bookId: reservation.bookId },
-          data: { reserved: newReserved },
-        });
+        if (reservation.status === 'COMMITTED') {
+          const updated = await tx.physicalBookDetails.update({
+            where: { bookId: reservation.bookId },
+            data: { stock: { increment: reservation.quantity } },
+          });
+          eventTotalStock = updated.stock;
+          eventReservedStock = updated.reserved ?? 0;
+          eventAvailableStock = Math.max(0, updated.stock - eventReservedStock);
 
-        // Layer 1: Restore Redis atomic counter
-        await this.redisService.releaseStockAtomic(reservation.bookId, reservation.quantity);
+          // Force-sync Redis counter to match restored physical stock
+          await this.redisService.forceSyncStock(reservation.bookId, eventAvailableStock);
 
-        // Audit trail in inventory_logs
-        const logNote = options?.initiator
-          ? `Giải phóng ${reservation.quantity} cuốn từ đơn hàng ${orderId} (Bởi: ${options.initiator})`
-          : `Giải phóng ${reservation.quantity} cuốn từ đơn hàng ${orderId}`;
+          const logNote = options?.initiator
+            ? `Hoàn trả ${reservation.quantity} cuốn về kho từ đơn hàng ${orderId} đã trừ kho (Bởi: ${options.initiator})`
+            : `Hoàn trả ${reservation.quantity} cuốn về kho từ đơn hàng ${orderId} đã trừ kho`;
 
-        await tx.inventoryLog.create({
-          data: {
-            bookId: details.id,
-            change: reservation.quantity,
-            balance: details.stock,
-            reason: options?.reason || 'RELEASE',
-            orderId,
-            note: logNote,
-          },
-        });
+          await tx.inventoryLog.create({
+            data: {
+              bookId: details.id,
+              change: reservation.quantity,
+              balance: updated.stock,
+              reason: options?.reason || 'RESTORE_COMMITTED',
+              orderId,
+              note: logNote,
+            },
+          });
+        } else {
+          // Safe non-negative reserved update (POL-05 INV-001)
+          const newReserved = Math.max(0, details.reserved - reservation.quantity);
+          await tx.physicalBookDetails.update({
+            where: { bookId: reservation.bookId },
+            data: { reserved: newReserved },
+          });
+          eventReservedStock = newReserved;
+          eventAvailableStock = Math.max(0, details.stock - newReserved);
+
+          // Layer 1: Restore Redis atomic counter
+          await this.redisService.releaseStockAtomic(reservation.bookId, reservation.quantity);
+
+          // Audit trail in inventory_logs
+          const logNote = options?.initiator
+            ? `Giải phóng ${reservation.quantity} cuốn từ đơn hàng ${orderId} (Bởi: ${options.initiator})`
+            : `Giải phóng ${reservation.quantity} cuốn từ đơn hàng ${orderId}`;
+
+          await tx.inventoryLog.create({
+            data: {
+              bookId: details.id,
+              change: reservation.quantity,
+              balance: details.stock,
+              reason: options?.reason || 'RELEASE',
+              orderId,
+              note: logNote,
+            },
+          });
+        }
       }
 
       // Update reservation status
@@ -164,11 +198,15 @@ export class InventoryReservationService {
         orderId,
         action: 'RELEASED',
         quantityDelta: reservation.quantity,
-        totalStock: details?.stock ?? 0,
-        reservedStock: details ? Math.max(0, details.reserved - reservation.quantity) : 0,
-        availableStock: details ? Math.max(0, details.stock - Math.max(0, details.reserved - reservation.quantity)) : 0,
+        totalStock: eventTotalStock,
+        reservedStock: eventReservedStock,
+        availableStock: eventAvailableStock,
         updatedAt: new Date().toISOString(),
       });
+    }
+
+    if (reservations.length > 0) {
+      await (this.redisService as any).del?.('ai:books:catalog:v2');
     }
 
     return { releasedCount: reservations.length, totalQuantity };
