@@ -55,13 +55,12 @@ export default function StoreHeader({
     hasRole('admin')
   );
 
+  const bizStatus = user?.business?.status;
   const isSeller = Boolean(
     isLoggedIn &&
     !isAdmin && (
-      user?.role === 'BUSINESS' ||
-      user?.hasApprovedBusiness ||
-      user?.business ||
-      (Array.isArray(user?.memberships) && user.memberships.length > 0)
+      bizStatus === 'APPROVED' ||
+      (!bizStatus && (user?.role === 'BUSINESS' || user?.hasApprovedBusiness))
     )
   );
   const chatUrl = isLoggedIn
@@ -75,18 +74,31 @@ export default function StoreHeader({
 
   const [isSetupCompleted, setIsSetupCompleted] = useState(false);
   useEffect(() => {
-    if (typeof window !== 'undefined' && user?.business?.id) {
-      const completed = localStorage.getItem(`huki_store_setup_completed_${user.business.id}`) === 'true';
-      const hasBank = Boolean(user?.business?.bankAccountNumber && user?.business?.bankName);
-      setIsSetupCompleted(completed || hasBank);
+    if (typeof window !== 'undefined') {
+      const biz = user?.business as any;
+      const bizId = biz?.id || localStorage.getItem('huki_active_business_id');
+      const completed = Boolean(
+        (bizId && localStorage.getItem(`huki_store_setup_completed_${bizId}`) === 'true') ||
+        localStorage.getItem('huki_store_setup_completed_') === 'true'
+      );
+      const hasBank = Boolean(
+        (biz?.bankAccountNumber && biz?.bankName) ||
+        biz?.hasBankAccount ||
+        biz?.isSetupCompleted
+      );
+      if (hasBank && bizId) {
+        localStorage.setItem(`huki_store_setup_completed_${bizId}`, 'true');
+      }
+      // If approved seller's business details haven't hydrated yet, avoid falsely pointing to /seller/stores/setup
+      setIsSetupCompleted(completed || hasBank || (!biz && Boolean(user?.role === 'BUSINESS' || user?.hasApprovedBusiness)));
     }
   }, [user]);
 
   const sellerDestinationUrl = (!isMounted || !isLoggedIn)
     ? '/seller'
-    : user?.business?.status === 'PENDING_APPROVAL'
+    : bizStatus === 'PENDING_APPROVAL' || bizStatus === 'REJECTED'
       ? '/seller/pending'
-      : (user?.business?.status === 'APPROVED' || user?.role === 'BUSINESS' || user?.hasApprovedBusiness)
+      : isSeller
         ? isSetupCompleted
           ? '/seller/dashboard'
           : '/seller/stores/setup'
@@ -864,7 +876,7 @@ export default function StoreHeader({
                           </div>
                           <span className="material-symbols-outlined text-sm">chevron_right</span>
                         </Link>
-                      ) : user?.business?.status === 'PENDING_APPROVAL' ? (
+                      ) : bizStatus === 'PENDING_APPROVAL' ? (
                         <Link
                           href="/seller/pending"
                           onClick={() => setShowUserMenu(false)}
@@ -878,7 +890,21 @@ export default function StoreHeader({
                             Chờ duyệt
                           </span>
                         </Link>
-                      ) : (user?.business?.status === 'APPROVED' || user?.role === 'BUSINESS' || user?.hasApprovedBusiness) && !isSetupCompleted ? (
+                      ) : bizStatus === 'REJECTED' ? (
+                        <Link
+                          href="/seller/pending"
+                          onClick={() => setShowUserMenu(false)}
+                          className="flex items-center justify-between px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-950 font-bold border border-rose-200/80 transition-colors"
+                        >
+                          <div className="flex items-center gap-2.5">
+                            <span className="material-symbols-outlined text-base text-rose-700">error</span>
+                            <span>Hồ Sơ NXB Cần Chỉnh Sửa</span>
+                          </div>
+                          <span className="text-[10px] font-bold text-rose-800 bg-rose-200/70 px-2 py-0.5 rounded-full">
+                            Bị từ chối
+                          </span>
+                        </Link>
+                      ) : isSeller && !isSetupCompleted ? (
                         <Link
                           href="/seller/stores/setup"
                           onClick={() => setShowUserMenu(false)}
@@ -892,7 +918,7 @@ export default function StoreHeader({
                             Cần cài đặt
                           </span>
                         </Link>
-                      ) : (user?.role === 'BUSINESS' || user?.hasApprovedBusiness) && isSetupCompleted ? (
+                      ) : isSeller ? (
                         <Link
                           href="/seller/dashboard"
                           onClick={() => setShowUserMenu(false)}

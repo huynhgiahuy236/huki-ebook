@@ -16,7 +16,14 @@ function LoginForm() {
   const { login, loginWithGoogle, user, isLoggedIn } = useAuth();
   const { showToast } = useToast();
 
-  const redirectTarget = searchParams.get('redirect') || searchParams.get('from') || '/';
+  const rawParamRedirect = searchParams.get('redirect') || searchParams.get('from') || '/';
+  const isRoleOrSystemRoute = (path: string) =>
+    path.startsWith('/admin') ||
+    path.startsWith('/seller') ||
+    path.startsWith('/shipper') ||
+    path.startsWith('/maintenance') ||
+    path.startsWith('/auth/');
+  const redirectTarget = isRoleOrSystemRoute(rawParamRedirect) ? '/' : rawParamRedirect;
   const { triggerGoogleLogin, isGoogleLoading } = useGoogleAuth(redirectTarget);
 
   // BUG-022: Handle Mobile Google OAuth redirect return (from URL hash / query)
@@ -167,8 +174,13 @@ function LoginForm() {
         return;
       }
 
-      // Ưu tiên 5: Redirect bình thường
-      const isRestricted = rawTarget.startsWith('/seller') || rawTarget.startsWith('/admin');
+      // Ưu tiên 5: Redirect bình thường (bảo toàn luồng mua hàng/tài khoản, loại bỏ route phân quyền/hệ thống)
+      const isRestricted =
+        rawTarget.startsWith('/seller') ||
+        rawTarget.startsWith('/admin') ||
+        rawTarget.startsWith('/shipper') ||
+        rawTarget.startsWith('/maintenance') ||
+        rawTarget.startsWith('/auth/');
       router.push(isRestricted ? '/' : rawTarget);
     } else {
       const isNotFound = res.code === 'USER_NOT_FOUND' || res.error?.includes('chưa tồn tại') || res.error?.includes('không tồn tại');

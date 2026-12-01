@@ -810,7 +810,11 @@ function SellerOrdersContent() {
                     </div>
                     <div className="flex flex-col min-w-0">
                       <div className="flex items-center gap-1">
-                        {isEbook ? (
+                        {item.format === 'BOTH' || String(item.format || '').toUpperCase().includes('COMBO') ? (
+                          <span className="px-1 py-0.2 rounded text-[9px] font-semibold bg-purple-50 text-purple-700 border border-purple-200 shrink-0">
+                            COMBO
+                          </span>
+                        ) : isEbook ? (
                           <span className="px-1 py-0.2 rounded text-[9px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-100 shrink-0">
                             EBOOK
                           </span>
@@ -956,11 +960,16 @@ function SellerOrdersContent() {
       'Địa chỉ tiêu chuẩn';
 
     const items = order.items || [];
-    const physicalItems = items.filter((it) => it.format !== 'DIGITAL' && it.format !== 'EBOOK');
-    const ebookItems = items.filter((it) => it.format === 'DIGITAL' || it.format === 'EBOOK');
+    const physicalItems = items.filter(
+      (it) => it.format === 'PHYSICAL' || it.format === 'BOTH' || (it.format !== 'DIGITAL' && it.format !== 'EBOOK'),
+    );
+    const ebookItems = items.filter(
+      (it) => it.format === 'DIGITAL' || it.format === 'EBOOK' || it.format === 'BOTH',
+    );
     const hasPhysical = physicalItems.length > 0 || (order.requiresShipping && ebookItems.length === 0);
+    const isComboOrder = hasPhysical && ebookItems.length > 0;
 
-    const isDigitalOrder = !hasPhysical || order.requiresShipping === false;
+    const isDigitalOrder = !hasPhysical;
 
     return (
       <div className="flex flex-col gap-4 text-xs">
@@ -1027,10 +1036,18 @@ function SellerOrdersContent() {
                   <span className="text-emerald-700 font-semibold">Tự động kích hoạt bản quyền DRM khi thanh toán</span>
                 </div>
               ) : (
-                <div>
-                  <span className="text-slate-400">Tổng đầu sách: </span>
-                  <span className="font-semibold text-slate-800">{items.length} tựa sách ({items.reduce((s, it) => s + (it.quantity || 1), 0)} cuốn)</span>
-                </div>
+                <>
+                  <div>
+                    <span className="text-slate-400">Tổng đầu sách: </span>
+                    <span className="font-semibold text-slate-800">{items.length} tựa sách ({items.reduce((s, it) => s + (it.quantity || 1), 0)} cuốn)</span>
+                  </div>
+                  {isComboOrder && (
+                    <div>
+                      <span className="text-slate-400">Phần Ebook Combo: </span>
+                      <span className="text-emerald-700 font-semibold">Kích hoạt DRM kèm giao sách giấy</span>
+                    </div>
+                  )}
+                </>
               )}
               <div>
                 <span className="text-slate-400">Tổng thanh toán: </span>
@@ -1053,7 +1070,7 @@ function SellerOrdersContent() {
                   items.map((it, idx) => (
                     <div key={it.id || idx} className="flex items-center justify-between gap-2 text-[11px] border-b border-slate-100 pb-1">
                       <div className="flex items-center gap-1 min-w-0">
-                        {it.format === 'DIGITAL' && (
+                        {(it.format === 'DIGITAL' || it.format === 'EBOOK') && (
                           <span className="px-1 py-0.2 rounded bg-purple-100 text-purple-700 text-[9.5px] font-bold shrink-0">Ebook</span>
                         )}
                         <span className="text-slate-800 font-medium break-words line-clamp-1">{it.title || it.bookTitle || 'Sách'}</span>
@@ -1327,6 +1344,7 @@ function SellerOrdersContent() {
             <option value="ALL">Mọi Định Dạng</option>
             <option value="PHYSICAL">Sách In (Giấy)</option>
             <option value="DIGITAL">Ebook (Bản Quyền)</option>
+            <option value="BOTH">Combo (Giấy + Ebook)</option>
           </select>
         }
         bulkActionGroups={orderBulkActionGroups}

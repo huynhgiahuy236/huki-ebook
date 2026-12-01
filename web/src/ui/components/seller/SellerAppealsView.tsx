@@ -515,9 +515,9 @@ export function SellerAppealsView() {
                 <span className="text-slate-500">Mã vi phạm: </span>
                 <span className="font-mono font-semibold text-slate-900">{s.violationCode || s.id}</span>
               </div>
-              <div>
+              <div className="flex items-center gap-1.5">
                 <span className="text-slate-500">Mức chế tài: </span>
-                <span className="font-bold text-rose-700">{s.level}</span>
+                {renderLevelBadge(s.level)}
               </div>
               <div>
                 <span className="text-slate-500">Lý do xử phạt: </span>
@@ -541,9 +541,9 @@ export function SellerAppealsView() {
                 <span className="text-slate-500">Hạn áp dụng: </span>
                 <span className="font-mono text-slate-800">{s.expiresAt ? new Date(s.expiresAt).toLocaleDateString('vi-VN') : 'Vĩnh viễn'}</span>
               </div>
-              <div>
+              <div className="flex items-center gap-1.5">
                 <span className="text-slate-500">Trạng thái: </span>
-                <span className="font-semibold text-slate-800">{s.status}</span>
+                {renderStatusBadge(s)}
               </div>
             </div>
           </div>
@@ -564,7 +564,13 @@ export function SellerAppealsView() {
                     </div>
                     <div>
                       <span className="text-slate-500">Kết quả xét duyệt: </span>
-                      <span className="font-bold text-indigo-700">{s.appeal.decision || 'Đang thẩm định'}</span>
+                      <span className="font-bold text-indigo-700">
+                        {s.appeal.decision === 'APPROVED'
+                          ? 'Đã chấp thuận'
+                          : s.appeal.decision === 'REJECTED'
+                          ? 'Bị bác bỏ'
+                          : 'Đang xét duyệt'}
+                      </span>
                     </div>
                   </>
                 ) : (

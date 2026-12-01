@@ -583,7 +583,11 @@ export default function PayOSPaymentPage() {
                       <div className="flex-1 min-w-0">
                         <p className="font-semibold text-slate-800 truncate">{displayTitle}</p>
                         <p className="text-[11px] text-slate-500">
-                          {item.format === 'DIGITAL' ? 'Ebook' : 'Sách In'} • SL: {qty}
+                          {item.format === 'DIGITAL'
+                            ? 'Ebook'
+                            : item.format === 'BOTH'
+                              ? 'Combo (Giấy + Ebook)'
+                              : 'Sách In'} • SL: {qty}
                         </p>
                       </div>
                       <span className="font-medium text-slate-700 shrink-0">

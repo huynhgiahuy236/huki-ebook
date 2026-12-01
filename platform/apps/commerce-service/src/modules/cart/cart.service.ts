@@ -116,14 +116,17 @@ export class CartService {
           }
 
           const existing = await tx.cartItem.findFirst({
-            where: { cartId: cart.id, bookId: guestItem.bookId },
+            where: { cartId: cart.id, bookId: guestItem.bookId, format: guestItem.format },
           });
 
           const basePrice = this.resolveFormatBasePrice(book, guestItem.format);
           const currentPrice = await this.resolveBookPrice(book.id, basePrice, guestItem.format);
 
           if (existing) {
-            const targetQty = guestItem.format === CartItemFormat.DIGITAL
+            const isSingleUnitFormat =
+              guestItem.format === CartItemFormat.DIGITAL ||
+              guestItem.format === CartItemFormat.BOTH;
+            const targetQty = isSingleUnitFormat
               ? 1
               : Math.min(existing.quantity + guestItem.quantity, maxAvailable);
 
@@ -192,21 +195,24 @@ export class CartService {
 
       this.validateAvailability(book, dto.format, dto.quantity);
 
-      // Check existing item (unique per cartId + bookId)
+      // Check existing item (unique per cartId + bookId + format)
       const existing = await tx.cartItem.findFirst({
-        where: { cartId: cart!.id, bookId: dto.bookId },
+        where: { cartId: cart!.id, bookId: dto.bookId, format: dto.format },
       });
 
-      if (existing?.format === CartItemFormat.DIGITAL && dto.format === CartItemFormat.DIGITAL) {
+      const isSingleUnitFormat =
+        dto.format === CartItemFormat.DIGITAL ||
+        dto.format === CartItemFormat.BOTH;
+
+      if (existing && isSingleUnitFormat) {
         throwConflict(ErrorCode.CART_DIGITAL_ALREADY_OWNED);
       }
 
-      const quantity =
-        dto.format === CartItemFormat.DIGITAL
-          ? 1
-          : existing?.format === dto.format
-            ? (existing?.quantity ?? 0) + dto.quantity
-            : dto.quantity;
+      const quantity = isSingleUnitFormat
+        ? 1
+        : existing?.format === dto.format
+          ? (existing?.quantity ?? 0) + dto.quantity
+          : dto.quantity;
 
       this.validateAvailability(book!, dto.format, quantity);
 
@@ -256,7 +262,8 @@ export class CartService {
       if (!item) throwNotFound(ErrorCode.CART_ITEM_NOT_FOUND);
 
       if (
-        item!.format === CartItemFormat.DIGITAL &&
+        (item!.format === CartItemFormat.DIGITAL ||
+          item!.format === CartItemFormat.BOTH) &&
         quantity !== 1
       ) {
         throwBadRequest(ErrorCode.CART_QUANTITY_INVALID);

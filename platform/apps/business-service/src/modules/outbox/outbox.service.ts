@@ -1,11 +1,15 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { randomBytes } from 'crypto';
 import { Prisma } from '../../../prisma/generated/client';
 import { PrismaService } from '../../../prisma/prisma.service';
+import { BusinessOutboxPublisher } from './business-outbox.publisher';
 
 @Injectable()
 export class BusinessOutboxService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly publisher?: BusinessOutboxPublisher,
+  ) {}
 
   /**
    * Add an event to the outbox for reliable publishing
@@ -20,6 +24,7 @@ export class BusinessOutboxService {
         status: 'PENDING',
       },
     });
+    void this.publisher?.publishPending();
   }
 
   /**
@@ -39,5 +44,6 @@ export class BusinessOutboxService {
         status: 'PENDING',
       })),
     });
+    void this.publisher?.publishPending();
   }
 }

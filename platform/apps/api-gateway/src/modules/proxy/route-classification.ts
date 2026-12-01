@@ -170,7 +170,7 @@ export function classifyRoute(method: string, originalUrl: string): RouteTier {
     normPath.startsWith('/wallet/admin') ||
     normPath.startsWith('/payout/admin') ||
     normPath.startsWith('/sanctions') ||
-    ((normPath === '/broadcast-notifications' || normPath.startsWith('/broadcast-notifications')) && upperMethod !== 'GET') ||
+    ((normPath === '/broadcast-notifications' || normPath.startsWith('/broadcast-notifications')) && (upperMethod === 'POST' || upperMethod === 'DELETE')) ||
     (
       (
         normPath.startsWith('/system/maintenance') ||

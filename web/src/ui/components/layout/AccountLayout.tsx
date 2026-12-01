@@ -39,11 +39,10 @@ export default function AccountLayout({ children }: AccountLayoutProps) {
 
   const { step: affiliateStep } = useAffiliateGuard();
 
+  const bizStatus = user?.business?.status;
   const isSeller = Boolean(
-    user?.role === 'BUSINESS' ||
-    user?.hasApprovedBusiness ||
-    user?.business ||
-    (Array.isArray(user?.memberships) && user.memberships.length > 0)
+    bizStatus === 'APPROVED' ||
+    (!bizStatus && (user?.role === 'BUSINESS' || user?.hasApprovedBusiness))
   );
   const isRestrictedRole = Boolean(
     isSeller ||

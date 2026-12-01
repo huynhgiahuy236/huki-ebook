@@ -76,6 +76,7 @@ export class BusinessService {
           bankAccountNumber: (dto.account_number || dto.bankAccountNumber)?.trim() || null,
           bankAccountHolderName: (dto.account_holder_name || dto.bankAccountHolderName || dto.name)?.trim() || null,
           bankBranch: (dto.bank_branch || dto.bankBranch)?.trim() || null,
+          legalProfile: dto.legalProfile ?? undefined,
         },
       });
     } catch (err: any) {
@@ -202,35 +203,95 @@ export class BusinessService {
     return result as T;
   }
 
+  private async enrichBusinessesWithOwnerAvatar<T extends Record<string, any>>(
+    businesses: T[],
+  ): Promise<Array<T & { logo?: string | null; banner?: string | null }>> {
+    const flattenedList = businesses.map((b) => this.withFlattenedStoreAssets(b));
+    const missingOwnerIds = Array.from(
+      new Set(
+        flattenedList
+          .filter((b) => !b.logo && b.ownerId)
+          .map((b) => String(b.ownerId)),
+      ),
+    );
+    if (missingOwnerIds.length === 0) {
+      return flattenedList;
+    }
+    const avatarByOwner = new Map<string, string>();
+    try {
+      const profiles = await this.identity.getProfiles(missingOwnerIds);
+      for (const p of profiles || []) {
+        const clean = this.sanitizeAssetUrl(p?.avatar);
+        if (p?.id && clean) {
+          avatarByOwner.set(String(p.id), clean);
+        }
+      }
+    } catch {
+      // non-blocking fallback
+    }
+    if (avatarByOwner.size === 0) {
+      return flattenedList;
+    }
+    return flattenedList.map((b) => {
+      const fallbackAvatar = !b.logo && b.ownerId ? avatarByOwner.get(String(b.ownerId)) : undefined;
+      if (!fallbackAvatar) return b;
+      const updatedStores = Array.isArray(b.stores)
+        ? b.stores.map((s: any, idx: number) =>
+            idx === 0 && !s.logo ? { ...s, logo: fallbackAvatar } : s,
+          )
+        : b.stores;
+      return {
+        ...b,
+        logo: fallbackAvatar,
+        ...(updatedStores !== undefined ? { stores: updatedStores } : {}),
+      };
+    });
+  }
+
   // ==================== READ ====================
   async getBusinessById(id: string) {
-    const business = await this.prisma.business.findUnique({
-      where: { id },
-      include: {
-        stores: {
-          where: { deletedAt: null },
-          select: {
-            id: true,
-            name: true,
-            slug: true,
-            status: true,
-            logo: true,
-            banner: true,
-            description: true,
-          },
-        },
-        members: {
-          where: { deletedAt: null },
-          select: {
-            id: true,
-            userId: true,
-            role: true,
-            status: true,
-            acceptedAt: true,
-          },
+    const includeRelations = {
+      stores: {
+        where: { deletedAt: null },
+        select: {
+          id: true,
+          name: true,
+          slug: true,
+          status: true,
+          logo: true,
+          banner: true,
+          description: true,
         },
       },
+      members: {
+        where: { deletedAt: null },
+        select: {
+          id: true,
+          userId: true,
+          role: true,
+          status: true,
+          acceptedAt: true,
+        },
+      },
+    };
+
+    let business = await this.prisma.business.findUnique({
+      where: { id },
+      include: includeRelations,
     });
+
+    if (!business) {
+      business = await this.prisma.business.findFirst({
+        where: {
+          deletedAt: null,
+          OR: [
+            { ownerId: id },
+            { stores: { some: { deletedAt: null, OR: [{ id }, { slug: id }] } } },
+          ],
+        },
+        include: includeRelations,
+      });
+    }
 
     if (!business) {
       throwNotFound(ErrorCode.BUSINESS_NOT_FOUND);
@@ -244,10 +305,13 @@ export class BusinessService {
       : null;
     const extData = (latestApprovedRequest?.requestedData as Record<string, any>) || {};
 
-    return this.withFlattenedStoreAssets({
-      ...business,
-      ...extData,
-    });
+    const [enriched] = await this.enrichBusinessesWithOwnerAvatar([
+      {
+        ...business,
+        ...extData,
+      },
+    ]);
+    return enriched;
   }
 
   async getBusinessByOwner(userId: string) {
@@ -300,14 +364,23 @@ export class BusinessService {
     });
 
     if (memberRecord?.business) {
-      return {
+      const latestApprovedRequest = (this.prisma as any).businessUpdateRequest?.findFirst
+        ? await (this.prisma as any).businessUpdateRequest.findFirst({
+            where: { businessId: memberRecord.business.id, status: 'APPROVED' },
+            orderBy: { reviewedAt: 'desc' },
+          })
+        : null;
+      const extData = (latestApprovedRequest?.requestedData as Record<string, any>) || {};
+
+      return this.withFlattenedStoreAssets({
         ...memberRecord.business,
+        ...extData,
         currentMember: {
           id: memberRecord.id,
           role: memberRecord.role,
           permissions: memberRecord.permissions,
         },
-      };
+      });
     }
 
     return null;
@@ -352,8 +425,10 @@ export class BusinessService {
       this.prisma.business.count({ where }),
     ]);
 
+    const enrichedBusinesses = await this.enrichBusinessesWithOwnerAvatar(businesses);
+
     return {
-      data: businesses.map((b) => this.withFlattenedStoreAssets(b)),
+      data: enrichedBusinesses,
       pagination: {
         page,
         limit,
@@ -576,6 +651,18 @@ export class BusinessService {
       changedFields: ['status', 'rejectionReason'],
     });
 
+    try {
+      await this.outboxService?.addToOutbox('business.rejected', id, {
+        businessId: id,
+        ownerUserId: updatedBusiness.ownerId,
+        businessName: updatedBusiness.name,
+        rejectionReason: reason,
+        rejectedAt: updatedBusiness.rejectedAt?.toISOString() || new Date().toISOString(),
+      });
+    } catch {
+      // non-blocking outbox
+    }
+
     return updatedBusiness;
   }
 
@@ -626,9 +713,9 @@ export class BusinessService {
       where: { id: targetBizId },
     });
     if (!business) {
-      // Check if businessId is actually a storeId
-      const store = await this.prisma.store.findUnique({
-        where: { id: businessId },
+      // Check if businessId is actually a storeId or storeSlug
+      const store = await this.prisma.store.findFirst({
+        where: { OR: [{ id: businessId }, { slug: businessId }] },
       });
       if (store?.businessId) {
         targetBizId = store.businessId;
@@ -636,6 +723,9 @@ export class BusinessService {
           where: { id: targetBizId },
         });
       }
+    }
+    if (business) {
+      targetBizId = business.id;
     }
     if (!business) {
       throwNotFound(ErrorCode.BUSINESS_NOT_FOUND, 'Không tìm thấy nhà xuất bản/doanh nghiệp');
@@ -659,6 +749,18 @@ export class BusinessService {
       where: { businessId: targetBizId },
     });
 
+    try {
+      await this.outboxService?.addToOutbox('business.followed', targetBizId, {
+        businessId: targetBizId,
+        userId,
+        followed: true,
+        totalFollowers,
+        occurredAt: new Date().toISOString(),
+      });
+    } catch {
+      // non-blocking outbox
+    }
+
     return {
       followed: true,
       businessId: targetBizId,
@@ -669,12 +771,14 @@ export class BusinessService {
 
   async unfollowBusiness(userId: string, businessId: string) {
     let targetBizId = businessId;
-    let business = await this.prisma.business.findUnique({
+    const business = await this.prisma.business.findUnique({
       where: { id: targetBizId },
     });
-    if (!business) {
-      const store = await this.prisma.store.findUnique({
-        where: { id: businessId },
+    if (business) {
+      targetBizId = business.id;
+    } else {
+      const store = await this.prisma.store.findFirst({
+        where: { OR: [{ id: businessId }, { slug: businessId }] },
       });
       if (store?.businessId) {
         targetBizId = store.businessId;
@@ -696,6 +800,18 @@ export class BusinessService {
     const totalFollowers = await (this.prisma as any).businessFollower.count({
       where: { businessId: targetBizId },
     });
+
+    try {
+      await this.outboxService?.addToOutbox('business.unfollowed', targetBizId, {
+        businessId: targetBizId,
+        userId,
+        followed: false,
+        totalFollowers,
+        occurredAt: new Date().toISOString(),
+      });
+    } catch {
+      // non-blocking outbox
+    }
 
     return {
       followed: false,
@@ -746,10 +862,16 @@ export class BusinessService {
         },
       },
     });
+    const enrichedList = await this.enrichBusinessesWithOwnerAvatar(
+      records.map((r: any) => r.business).filter(Boolean),
+    );
+    const enrichedById = new Map<string, any>(
+      enrichedList.map((b: any) => [String(b.id), b]),
+    );
     return records.map((r: any) => ({
       followerId: r.id,
       followedAt: r.createdAt,
-      business: r.business,
+      business: (r.business?.id && enrichedById.get(String(r.business.id))) || r.business,
     }));
   }
 

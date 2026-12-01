@@ -424,7 +424,9 @@ export default function SellerCorrectionView() {
               </div>
               <div className="flex justify-between">
                 <span className="text-slate-500">Tồn kho ban đầu:</span>
-                <span className="font-semibold text-slate-800 font-mono">{book.stock || 0} cuốn</span>
+                <span className="font-semibold text-slate-800 font-mono">
+                  {book.format === 'DIGITAL' ? 'DRM Vô hạn (Ebook)' : `${book.stock || 0} cuốn`}
+                </span>
               </div>
             </div>
           </div>

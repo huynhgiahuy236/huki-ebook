@@ -190,7 +190,17 @@ export class OrdersService {
       this.prisma.sellerOrder.count({ where }),
     ]);
 
-    const mapped = items.map((item) => this.sellerView(item));
+    const buyerIds = Array.from(
+      new Set(
+        items
+          .map((item) => item.order?.userId)
+          .filter((id): id is string => Boolean(id)),
+      ),
+    );
+    const buyerMap = await this.getBuyerProfilesMap(buyerIds);
+    const mapped = items.map((item) =>
+      this.sellerView(item, item.order?.userId ? buyerMap.get(item.order.userId) : undefined),
+    );
     return {
       data: mapped,
       items: mapped,
@@ -204,6 +214,10 @@ export class OrdersService {
       include: { items: true, order: true },
     });
     await this.assertSeller(sellerOrder, actor);
+    const buyerId = sellerOrder?.order?.userId;
+    const buyerMap = buyerId
+      ? await this.getBuyerProfilesMap([buyerId])
+      : new Map();
     const timeline = await this.prisma.orderStatusHistory.findMany({
       where: {
         orderId: sellerOrder!.orderId,
@@ -211,7 +225,10 @@ export class OrdersService {
       },
       orderBy: { createdAt: "asc" },
     });
-    return { ...this.sellerView(sellerOrder!), timeline };
+    return {
+      ...this.sellerView(sellerOrder!, buyerId ? buyerMap.get(buyerId) : undefined),
+      timeline,
+    };
   }
 
   async confirm(actor: BookActor, id: string) {
@@ -1235,7 +1252,59 @@ export class OrdersService {
     };
   }
 
-  private sellerView(sellerOrder: any) {
+  private async getBuyerProfilesMap(
+    userIds: string[],
+  ): Promise<Map<string, { id: string; fullName?: string | null; phone?: string | null; email?: string | null }>> {
+    const map = new Map<
+      string,
+      { id: string; fullName?: string | null; phone?: string | null; email?: string | null }
+    >();
+    const cleanIds = Array.from(new Set(userIds.filter(Boolean)));
+    if (!cleanIds.length) return map;
+
+    const identityBase = (
+      process.env.IDENTITY_SERVICE_URL ||
+      `http://localhost:${process.env.IDENTITY_SERVICE_PORT || 3001}`
+    ).replace(/\/$/, '');
+    const internalKey = process.env.INTERNAL_SERVICE_KEY || '';
+
+    try {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 1500);
+      const res = await fetch(`${identityBase}/api/v1/internal/users/profiles`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-internal-service-key': internalKey,
+        },
+        body: JSON.stringify({ userIds: cleanIds }),
+        signal: controller.signal,
+      });
+      clearTimeout(timeoutId);
+      if (res.ok) {
+        const json: any = await res.json();
+        const list = Array.isArray(json?.data) ? json.data : Array.isArray(json) ? json : [];
+        for (const u of list) {
+          if (u?.id) {
+            map.set(u.id, {
+              id: u.id,
+              fullName: u.fullName ?? null,
+              phone: u.phone ?? null,
+              email: u.email ?? null,
+            });
+          }
+        }
+      }
+    } catch {
+      // Graceful fallback if identity-service is unreachable
+    }
+    return map;
+  }
+
+  private sellerView(
+    sellerOrder: any,
+    buyerProfile?: { id: string; fullName?: string | null; phone?: string | null; email?: string | null } | null,
+  ) {
     return {
       id: sellerOrder.id,
       orderId: sellerOrder.orderId,
@@ -1263,6 +1332,9 @@ export class OrdersService {
       cancelReason: sellerOrder.cancelReason,
       createdAt: sellerOrder.createdAt,
       updatedAt: sellerOrder.updatedAt,
+      buyerName: buyerProfile?.fullName ?? null,
+      buyerPhone: buyerProfile?.phone ?? null,
+      buyerEmail: buyerProfile?.email ?? null,
       items: sellerOrder.items,
       order: sellerOrder.order
         ? {
@@ -1274,6 +1346,14 @@ export class OrdersService {
           shippingAddress: sellerOrder.order.shippingAddress,
           note: sellerOrder.order.note,
           createdAt: sellerOrder.order.createdAt,
+          buyer: buyerProfile
+            ? {
+              id: buyerProfile.id,
+              fullName: buyerProfile.fullName ?? null,
+              phone: buyerProfile.phone ?? null,
+              email: buyerProfile.email ?? null,
+            }
+            : null,
         }
         : null,
     };
@@ -2695,6 +2775,10 @@ export class OrdersService {
     const scope = await getSellerScope(actor);
     const storeIds = scope.isPlatformAdmin ? [] : scope.storeIds;
 
+    if (!scope.isPlatformAdmin && storeIds.length === 0) {
+      return [];
+    }
+
     const whereOrder: any = {};
     if (!scope.isPlatformAdmin && storeIds.length > 0) {
       whereOrder.sellerOrders = {
@@ -3502,8 +3586,15 @@ export class OrdersService {
 
     const where: any = {};
     if (query?.status && query.status !== 'ALL') {
-      const dbStatus = query.status === 'WAITING_FORWARD' ? ReturnRequestStatus.PENDING_REVIEW : query.status;
-      where.status = dbStatus as ReturnRequestStatus;
+      const normalized = query.status.trim().toUpperCase();
+      const dbStatus =
+        normalized === 'WAITING_FORWARD' || normalized === 'PENDING'
+          ? ReturnRequestStatus.PENDING_REVIEW
+          : (normalized as ReturnRequestStatus);
+      if (!Object.values(ReturnRequestStatus).includes(dbStatus)) {
+        return [];
+      }
+      where.status = dbStatus;
     }
 
     if (query?.search) {
@@ -3567,7 +3658,14 @@ export class OrdersService {
     }
 
     if (query?.status && query.status !== 'ALL') {
-      const dbStatus = query.status as ReturnRequestStatus;
+      const normalized = query.status.trim().toUpperCase();
+      const dbStatus =
+        normalized === 'PENDING'
+          ? ReturnRequestStatus.FORWARDED_TO_SELLER
+          : (normalized as ReturnRequestStatus);
+      if (!Object.values(ReturnRequestStatus).includes(dbStatus)) {
+        return [];
+      }
       if (!scope.isPlatformAdmin && dbStatus === ReturnRequestStatus.PENDING_REVIEW) {
         return [];
       }
@@ -4293,8 +4391,18 @@ export class OrdersService {
       : order.sellerOrders;
 
     for (const so of targetSellerOrders) {
-      const ebookItems = so.items.filter((it: any) => it.format === 'DIGITAL' || it.format === 'BOTH' || it.bookTitle?.toLowerCase().includes('ebook'));
-      const physicalItems = so.items.filter((it: any) => it.format !== 'DIGITAL' && !it.bookTitle?.toLowerCase().includes('ebook'));
+      const ebookItems = so.items.filter(
+        (it: any) =>
+          it.format === 'DIGITAL' ||
+          it.format === 'BOTH' ||
+          it.bookTitle?.toLowerCase().includes('ebook'),
+      );
+      const physicalItems = so.items.filter(
+        (it: any) =>
+          it.format === 'PHYSICAL' ||
+          it.format === 'BOTH' ||
+          (it.format !== 'DIGITAL' && !it.bookTitle?.toLowerCase().includes('ebook')),
+      );
       const hasPhysical = physicalItems.length > 0;
       const ebookSubtotal = ebookItems.reduce((sum: number, it: any) => sum + Number(it.subtotal), 0);
       const physicalSubtotal = physicalItems.reduce((sum: number, it: any) => sum + Number(it.subtotal), 0);

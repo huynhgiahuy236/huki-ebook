@@ -96,6 +96,9 @@ export const tokenStorage = {
 
   setUserSession(userData: any): void {
     if (!userData) return;
+    const hasBankAccount = Boolean(
+      userData.business?.bankAccountNumber && userData.business?.bankName
+    );
     const sanitized = {
       id: userData.id,
       email: userData.email,
@@ -109,6 +112,12 @@ export const tokenStorage = {
         id: userData.business.id,
         name: userData.business.name,
         status: userData.business.status,
+        bankName: userData.business.bankName,
+        bankAccountNumber: userData.business.bankAccountNumber,
+        bankAccountHolderName: userData.business.bankAccountHolderName,
+        bankBranch: userData.business.bankBranch,
+        hasBankAccount,
+        isSetupCompleted: Boolean(userData.business.isSetupCompleted || hasBankAccount),
       } : undefined,
     };
     const serialized = JSON.stringify(sanitized);

@@ -78,9 +78,107 @@ export class ChatService {
       .exec();
 
     const effectiveId = storeIds[0] || actor.sub;
-    return {
-      data: conversations.map((item) => this.conversationView(item, effectiveId, storeIds)),
-    };
+    const mapped = conversations.map((item) => this.conversationView(item, effectiveId, storeIds));
+    await this.enrichStoreAvatars(mapped);
+    return { data: mapped };
+  }
+
+  private async resolveRemoteStoreMeta(
+    id: string,
+  ): Promise<{ logo?: string; name?: string } | null> {
+    if (!id) return null;
+    const businessBase = (
+      process.env.BUSINESS_SERVICE_URL ||
+      `http://localhost:${process.env.BUSINESS_SERVICE_PORT || 3002}`
+    ).replace(/\/$/, '');
+    const apiPrefix = businessBase.endsWith('/api/v1') ? businessBase : `${businessBase}/api/v1`;
+
+    const endpoints = [
+      `${apiPrefix}/stores/${encodeURIComponent(id)}`,
+      `${apiPrefix}/businesses/${encodeURIComponent(id)}`,
+      `${apiPrefix}/stores/slug/${encodeURIComponent(id)}`,
+    ];
+
+    let fallbackName: string | undefined;
+    for (const url of endpoints) {
+      try {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 1500);
+        const res = await fetch(url, { signal: controller.signal });
+        clearTimeout(timeoutId);
+        if (!res.ok) continue;
+        const json: any = await res.json();
+        const data = json?.data?.data ?? json?.data ?? json;
+        if (!data || typeof data !== 'object') continue;
+        const primaryStore = Array.isArray(data?.stores) ? data.stores[0] : undefined;
+        const resolvedName =
+          primaryStore?.name ||
+          data?.name ||
+          data?.displayName ||
+          data?.business?.name;
+        if (typeof resolvedName === 'string' && resolvedName.trim() && !fallbackName) {
+          fallbackName = resolvedName.trim();
+        }
+        const logo =
+          data?.logo ||
+          data?.logoUrl ||
+          data?.avatar ||
+          data?.avatarUrl ||
+          primaryStore?.logo ||
+          data?.business?.logo ||
+          data?.business?.avatar;
+        if (typeof logo === 'string' && logo.trim() && !logo.trim().toLowerCase().startsWith('blob:')) {
+          return {
+            logo: logo.trim(),
+            name: fallbackName,
+          };
+        }
+      } catch {
+        // try next endpoint
+      }
+    }
+    return fallbackName ? { name: fallbackName } : null;
+  }
+
+  private async enrichStoreAvatars(
+    conversations: Array<{ store: { id: string; name: string; logo?: string | null; avatar?: string | null } | null }>,
+  ) {
+    const missingIds = Array.from(
+      new Set(
+        conversations
+          .map((c) => c.store)
+          .filter(
+            (s): s is { id: string; name: string; logo?: string | null; avatar?: string | null } =>
+              Boolean(s?.id && (!s.logo || s.logo.toLowerCase().startsWith('blob:'))),
+          )
+          .map((s) => s.id),
+      ),
+    );
+    if (missingIds.length === 0) return;
+
+    const metaMap = new Map<string, { logo?: string; name?: string }>();
+    await Promise.all(
+      missingIds.slice(0, 20).map(async (id) => {
+        const meta = await this.resolveRemoteStoreMeta(id);
+        if (meta) {
+          metaMap.set(id, meta);
+        }
+      }),
+    );
+
+    const genericNames = new Set(['store', 'gian hàng huki', 'cửa hàng sách huki', 'gian hàng']);
+    for (const c of conversations) {
+      if (!c.store) continue;
+      const meta = metaMap.get(c.store.id);
+      if (!meta) continue;
+      if ((!c.store.logo || c.store.logo.toLowerCase().startsWith('blob:')) && meta.logo) {
+        c.store.logo = meta.logo;
+        c.store.avatar = meta.logo;
+      }
+      if (meta.name && (!c.store.name || genericNames.has(c.store.name.trim().toLowerCase()))) {
+        c.store.name = meta.name;
+      }
+    }
   }
 
   async getConversation(
@@ -95,9 +193,11 @@ export class ChatService {
       query.storeId,
     );
     const result = await this.messagePage(conversationId, query);
+    const view = this.conversationView(conversation!, effectiveId);
+    await this.enrichStoreAvatars([view]);
     return {
       data: {
-        ...this.conversationView(conversation!, effectiveId),
+        ...view,
         messages: result.data,
         pagination: result.pagination,
       },
@@ -149,12 +249,15 @@ export class ChatService {
       );
 
       if (existing) {
+        const existingView = this.conversationView(existing, actor.sub, storeIds);
+        await this.enrichStoreAvatars([existingView]);
         return {
           message: "Conversation already exists",
-          data: this.conversationView(existing, actor.sub, storeIds),
+          data: existingView,
         };
       }
 
+      const remoteStoreMeta = await this.resolveRemoteStoreMeta(primaryStoreId);
       const participants: ConversationParticipant[] = [
         {
           type: "USER",
@@ -162,7 +265,12 @@ export class ChatService {
           name: this.actorName(actor),
           avatar: actor.avatar,
         },
-        { type: "BUSINESS", id: primaryStoreId, name: dto.storeName || "Store" },
+        {
+          type: "BUSINESS",
+          id: primaryStoreId,
+          name: dto.storeName?.trim() || remoteStoreMeta?.name || "Store",
+          avatar: remoteStoreMeta?.logo,
+        },
       ];
       const conversation = await this.conversations.create({
         participants,
@@ -179,10 +287,12 @@ export class ChatService {
         });
       }
 
+      const createdView = this.conversationView(conversation!, actor.sub);
+      await this.enrichStoreAvatars([createdView]);
       return {
         message: "Conversation created",
         data: {
-          ...this.conversationView(conversation!, actor.sub),
+          ...createdView,
           messages: delivery ? [delivery.data] : [],
         },
         delivery,
@@ -216,7 +326,7 @@ export class ChatService {
       senderType: isStoreActing ? "BUSINESS" : sender!.type,
       senderId: isStoreActing ? dto.storeId! : actor.sub,
       senderName: isStoreActing ? sender!.name : this.actorName(actor, sender!.name),
-      senderAvatar: isStoreActing ? sender!.avatar : (actor.avatar ?? sender!.avatar),
+      senderAvatar: isStoreActing ? (sender!.avatar || actor.avatar) : (actor.avatar ?? sender!.avatar),
       content: dto.content.trim(),
       messageType: dto.messageType ?? "TEXT",
       attachments: dto.attachments ?? [],

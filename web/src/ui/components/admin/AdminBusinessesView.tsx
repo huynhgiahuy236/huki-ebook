@@ -2,6 +2,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import Link from 'next/link';
 import { adminApi } from '../../api/adminApi';
+import { businessApi } from '../../api/businessApi';
 import { useToast } from '../../context/ToastContext';
 import {
   taxRegistryService,
@@ -73,65 +74,62 @@ function buildFullEnterpriseProfile(biz: any) {
     // fallback
   }
 
-  // Profile mẫu chuẩn tương ứng theo MST hoặc tên
-  const tax = biz.taxCode || '0318926410';
-  const name = biz.name || 'CÔNG TY TNHH PHÁT HÀNH SÁCH VÀ NỘI DUNG SỐ TRÍ TUỆ VIỆT';
-
-  // Fallback demo docs
-  const sampleDocGPKD = 'https://images.unsplash.com/photo-1554224155-6726b3ff858f?auto=format&fit=crop&w=800&q=80';
-  const sampleDocCCCDFront = 'https://images.unsplash.com/photo-1589829545856-d10d557cf95f?auto=format&fit=crop&w=800&q=80';
-  const sampleDocCCCDBack = 'https://images.unsplash.com/photo-1568602471122-7832951cc4c5?auto=format&fit=crop&w=800&q=80';
-  const sampleDocPublishing = 'https://images.unsplash.com/photo-1450133064473-71024230f91b?auto=format&fit=crop&w=800&q=80';
+  const lp = (biz.legalProfile && typeof biz.legalProfile === 'object') ? biz.legalProfile : {};
+  const tax = biz.taxCode || lp.tax_code || '';
+  const name = biz.name || lp.company_name || '';
 
   return {
     id: biz.id,
     status: biz.status,
     createdAt: biz.createdAt,
 
-    // FORM 1: DOANH NGHIỆP & PHÁP LÝ (12 trường)
+    // FORM 1: DOANH NGHIỆP & PHÁP LÝ
     tax_code: tax,
     company_name: name,
-    international_name: biz.internationalName || (name.includes('KIM ĐỒNG') ? 'KIM DONG PUBLISHING HOUSE' : 'VIET INTELLECT DIGITAL CONTENT AND BOOK PUBLISHING CO., LTD'),
-    short_name: biz.shortName || (name.includes('KIM ĐỒNG') ? 'NXB KIM ĐỒNG' : name.includes('NHÃ NAM') ? 'NHÃ NAM BOOKS' : 'TRÍ TUỆ VIỆT BOOKS'),
-    business_license_number: tax,
-    issue_date: '2021-04-15',
-    issue_place: 'Sở Kế hoạch và Đầu tư TP. Hồ Chí Minh',
-    business_type: name.includes('CỔ PHẦN') ? 'CORPORATION' : 'LLC',
-    registered_address: biz.address || 'Tầng 6, Tòa nhà Văn phòng Tri Thức, 45 Lê Duẩn, Phường Bến Nghé, Quận 1, TP. Hồ Chí Minh',
-    email: biz.email || 'contact@trituevietbooks.vn',
-    phone: biz.phone || '0908123456',
-    website: 'https://trituevietbooks.vn',
+    international_name: lp.international_name || biz.internationalName || '',
+    short_name: lp.short_name || biz.shortName || '',
+    business_license_number: lp.business_license_number || tax,
+    issue_date: lp.issue_date || '',
+    issue_place: lp.issue_place || '',
+    business_type: biz.businessType || lp.business_type || '',
+    registered_address: biz.address || lp.registered_address || '',
+    email: biz.email || lp.email || '',
+    phone: biz.phone || lp.phone || '',
+    website: lp.website || biz.website || '',
 
-    // FORM 2: NGƯỜI ĐẠI DIỆN PHÁP LUẬT (8 trường)
-    rep_full_name: name.includes('KIM ĐỒNG') ? 'Bùi Tuấn Nghĩa' : 'Huỳnh Gia Huy',
-    rep_position: 'Giám đốc Điều hành',
-    rep_id_card_number: '079098012345',
-    rep_id_card_issue_date: '2022-08-10',
-    rep_id_card_issue_place: 'Cục Cảnh sát QLHC về TTXH',
-    rep_phone: '0908123456',
-    rep_email: 'rep.huy@trituevietbooks.vn',
-    rep_permanent_address: 'Số 123 Đường Sách, Phường Bến Nghé, Quận 1, TP. Hồ Chí Minh',
+    // FORM 2: NGƯỜI ĐẠI DIỆN PHÁP LUẬT
+    rep_full_name: lp.rep_full_name || '',
+    rep_position: lp.rep_position || '',
+    rep_id_card_number: lp.rep_id_card_number || '',
+    rep_id_card_issue_date: lp.rep_id_card_issue_date || '',
+    rep_id_card_issue_place: lp.rep_id_card_issue_place || '',
+    rep_phone: lp.rep_phone || '',
+    rep_email: lp.rep_email || '',
+    rep_permanent_address: lp.rep_permanent_address || '',
 
-    // TÀI KHOẢN NGÂN HÀNG (Seller tự thiết lập sau khi duyệt)
+    // KHO & TÀI KHOẢN NGÂN HÀNG
+    warehouse_address: lp.warehouse_address || '',
+    warehouse_contact_name: lp.warehouse_contact_name || '',
+    warehouse_contact_phone: lp.warehouse_contact_phone || '',
     bank_name: biz.bankName || '',
     bank_branch: biz.bankBranch || '',
     bank_account_number: biz.bankAccountNumber || '',
     bank_account_holder_name: biz.bankAccountHolderName || biz.name || '',
 
-    // FORM 4: HỒ SƠ NĂNG LỰC & XUẤT BẢN (5 trường)
-    partner_type: name.includes('KIM ĐỒNG') ? 'PUBLISHER' : 'DISTRIBUTOR',
-    publishing_license_number: 'GP-XB/2021-8899/CXB',
-    license_issue_date: '2021-05-20',
-    estimated_book_count: 250,
-    main_genres: ['Kinh Tế - Khởi Nghiệp', 'Văn Học - Tiểu Thuyết', 'Công Nghệ Thông Tin', 'Kỹ Năng Sống'],
+    // FORM 4: HỒ SƠ NĂNG LỰC & XUẤT BẢN
+    partner_type: lp.partner_type || '',
+    publishing_license_number: lp.publishing_license_number || '',
+    license_issue_date: lp.license_issue_date || '',
+    estimated_book_count: lp.estimated_book_count ?? 0,
+    main_genres: Array.isArray(lp.main_genres) ? lp.main_genres : [],
 
-    // FORM 5: TÀI LIỆU MINH CHỨNG & CAM KẾT (4 tài liệu)
-    document_business_license: sampleDocGPKD,
-    document_id_front: sampleDocCCCDFront,
-    document_id_back: sampleDocCCCDBack,
-    document_publishing_permit: sampleDocPublishing,
-    terms_accepted: true,
-    copyright_commitment: true,
+    // FORM 5: TÀI LIỆU MINH CHỨNG & CAM KẾT (Chỉ dùng URL thật từ DB)
+    document_business_license: lp.document_business_license || '',
+    document_id_front: lp.document_id_front || '',
+    document_id_back: lp.document_id_back || '',
+    document_publishing_permit: lp.document_publishing_permit || '',
+    terms_accepted: Boolean(lp.terms_accepted),
+    copyright_commitment: Boolean(lp.copyright_commitment),
   };
 }
 
@@ -466,7 +464,29 @@ export function AdminBusinessesView() {
   const [previewImageTitle, setPreviewImageTitle] = useState('');
   const [rejectModalBiz, setRejectModalBiz] = useState<any>(null);
   const [rejectReason, setRejectReason] = useState('');
+  const [rejectClusters, setRejectClusters] = useState<string[]>([]);
   const [rejectReasonError, setRejectReasonError] = useState('');
+
+  const openDocumentInNewTab = (rawUrl: string) => {
+    if (!rawUrl || typeof window === 'undefined') return;
+    if (rawUrl.startsWith('data:application/pdf')) {
+      try {
+        const base64Part = rawUrl.split(',')[1] || '';
+        const binary = window.atob(base64Part);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i += 1) {
+          bytes[i] = binary.charCodeAt(i);
+        }
+        const blob = new Blob([bytes], { type: 'application/pdf' });
+        const blobUrl = URL.createObjectURL(blob);
+        window.open(blobUrl, '_blank', 'noopener,noreferrer');
+        return;
+      } catch {
+        // fallback below
+      }
+    }
+    window.open(rawUrl, '_blank', 'noopener,noreferrer');
+  };
 
   useEffect(() => {
     if (selectedBiz?.id && detailTab === 'governance_audit') {
@@ -520,23 +540,41 @@ export function AdminBusinessesView() {
     fetchBusinesses();
   }, [fetchBusinesses]);
 
-  // Khi chọn xem chi tiết một doanh nghiệp, tự động chạy bộ máy đối chiếu CSDL 33 trường
+  // Khi chọn xem chi tiết một doanh nghiệp, đợi fetch đầy đủ dữ liệu thật từ DB trước khi chạy audit
   useEffect(() => {
-    if (!selectedBiz) {
+    const bizId = selectedBiz?.id;
+    if (!bizId) {
       setAuditResult(null);
       return;
     }
 
+    let cancelled = false;
     const runAudit = async () => {
       setIsAuditing(true);
-      const fullProfile = buildFullEnterpriseProfile(selectedBiz);
+      let sourceBiz = selectedBiz;
+      try {
+        const detailRes = await businessApi.getBusinessById(bizId);
+        if (!cancelled && detailRes.success && detailRes.data) {
+          sourceBiz = { ...selectedBiz, ...detailRes.data };
+          setSelectedBiz(sourceBiz);
+        }
+      } catch {
+        // Fallback to list item if detail endpoint fails
+      }
+      if (cancelled) return;
+      const fullProfile = buildFullEnterpriseProfile(sourceBiz);
       const res = await taxRegistryService.evaluateEnterpriseProfile(fullProfile);
-      setAuditResult(res);
-      setIsAuditing(false);
+      if (!cancelled) {
+        setAuditResult(res);
+        setIsAuditing(false);
+      }
     };
 
     runAudit();
-  }, [selectedBiz]);
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedBiz?.id]);
 
   // Bộ lọc danh sách (sử dụng debouncedSearch & dateFilter)
   const filteredBusinesses = useMemo(() => {
@@ -815,11 +853,19 @@ export function AdminBusinessesView() {
   // Xử lý từ chối
   const handleConfirmReject = async () => {
     if (!rejectModalBiz || actionLoadingId) return;
+    const hasFlaggedItemsInDetail = selectedBiz?.id === rejectModalBiz.id && flaggedFields.length > 0;
+    if (!hasFlaggedItemsInDetail && rejectClusters.length === 0) {
+      setRejectReasonError('Vui lòng tích chọn ít nhất 1 cụm/hạng mục bị lỗi trước khi từ chối.');
+      return;
+    }
     if (!rejectReason.trim()) {
       setRejectReasonError('Vui lòng nhập lý do từ chối hồ sơ doanh nghiệp.');
       return;
     }
-    const finalReason = rejectReason.trim();
+    const flaggedSummary = hasFlaggedItemsInDetail
+      ? flaggedFields.map((f) => f.label).join(', ')
+      : rejectClusters.join(', ');
+    const finalReason = `[Hạng mục lỗi: ${flaggedSummary}] ${rejectReason.trim()}`;
     setActionLoadingId(rejectModalBiz.id);
     try {
       const res = await adminApi.rejectBusiness(rejectModalBiz.id, finalReason);
@@ -831,6 +877,7 @@ export function AdminBusinessesView() {
         });
         setRejectModalBiz(null);
         setRejectReason('');
+        setRejectClusters([]);
         setRejectReasonError('');
         fetchBusinesses();
         if (selectedBiz?.id === rejectModalBiz.id) {
@@ -1144,6 +1191,13 @@ export function AdminBusinessesView() {
     const review = fieldReviews[docKey];
     const isFlagged = review?.status === 'FLAGGED';
     const flagNote = review?.note;
+    const isDeadUrl = Boolean(
+      !imgUrl ||
+      imgUrl.startsWith('blob:') ||
+      imgUrl.includes('cdn.hukiebook.vn'),
+    );
+    const isValidUrl = Boolean(imgUrl && !isDeadUrl);
+    const isPdf = isValidUrl && (imgUrl.toLowerCase().endsWith('.pdf') || imgUrl.startsWith('data:application/pdf'));
 
     return (
       <div
@@ -1157,10 +1211,14 @@ export function AdminBusinessesView() {
           <div className="flex items-center gap-1.5">
             <span
               className={`text-[10px] font-bold px-2 py-0.5 rounded ${
-                isFlagged ? 'bg-rose-100 text-rose-800 border border-rose-300' : 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                isFlagged
+                  ? 'bg-rose-100 text-rose-800 border border-rose-300'
+                  : isValidUrl
+                    ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                    : 'bg-amber-50 text-amber-800 border border-amber-200'
               }`}
             >
-              {isFlagged ? 'Cần tải lại' : 'Đã tải lên'}
+              {isFlagged ? 'Cần tải lại' : isValidUrl ? 'Đã tải lên' : imgUrl ? 'Tệp mẫu/hết hạn' : 'Chưa có ảnh'}
             </span>
 
             {isFlagged ? (
@@ -1192,19 +1250,52 @@ export function AdminBusinessesView() {
 
         <div
           onClick={() => {
+            if (!isValidUrl) return;
+            if (isPdf) {
+              openDocumentInNewTab(imgUrl);
+              return;
+            }
             setPreviewImageUrl(imgUrl);
             setPreviewImageTitle(title);
           }}
-          className="relative h-40 rounded-xl overflow-hidden bg-slate-100 cursor-pointer border border-slate-200 group flex items-center justify-center"
+          className={`relative h-40 rounded-xl overflow-hidden bg-slate-100 border border-slate-200 group flex items-center justify-center ${
+            isValidUrl ? 'cursor-pointer' : 'cursor-default'
+          }`}
         >
-          <img
-            src={imgUrl}
-            alt={title}
-            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-          />
-          <div className="absolute inset-0 bg-black/30 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white gap-1 font-semibold text-xs">
-            <span>Phóng to xem</span>
+          {!isValidUrl ? (
+            <div className="flex flex-col items-center justify-center text-slate-400 px-3 text-center gap-1">
+              <span className="material-symbols-outlined text-2xl">hide_image</span>
+              <span className="text-[11px] font-medium">
+                {imgUrl?.startsWith('blob:') ? 'Ảnh tạm trình duyệt đã hết hạn' : 'Chưa tải lên bản scan'}
+              </span>
+            </div>
+          ) : isPdf ? (
+            <div className="flex flex-col items-center justify-center text-emerald-800 px-3 text-center gap-1.5">
+              <span className="material-symbols-outlined text-3xl text-rose-600">picture_as_pdf</span>
+              <span className="text-[11px] font-semibold">Tài liệu PDF đính kèm</span>
+            </div>
+          ) : (
+            <img
+              src={imgUrl}
+              alt={title}
+              onError={(e) => {
+                const el = e.currentTarget;
+                el.style.display = 'none';
+                const fallback = el.nextElementSibling as HTMLElement | null;
+                if (fallback) fallback.classList.remove('hidden');
+              }}
+              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+            />
+          )}
+          <div className="hidden flex-col items-center justify-center text-slate-400 px-3 text-center gap-1">
+            <span className="material-symbols-outlined text-2xl">broken_image</span>
+            <span className="text-[11px] font-medium">Không tải được ảnh minh chứng</span>
           </div>
+          {isValidUrl && (
+            <div className="absolute inset-0 bg-black/30 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white gap-1 font-semibold text-xs">
+              <span>Phóng to xem</span>
+            </div>
+          )}
         </div>
 
         <p className="text-[11px] text-slate-500 leading-tight">
@@ -1257,7 +1348,25 @@ export function AdminBusinessesView() {
                 </span>
               </div>
               <p className="text-[11px] text-gray-500">
-                Mã hồ sơ: <span className="font-mono font-medium">{fullProfile.id}</span> • Ngày nộp: {fullProfile.createdAt ? new Date(fullProfile.createdAt).toLocaleDateString('vi-VN') : '14/09/2026'}
+                Mã hồ sơ: <span className="font-mono font-medium">{fullProfile.id}</span> • Ngày nộp:{' '}
+                {fullProfile.createdAt
+                  ? new Date(fullProfile.createdAt).toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' })
+                  : '—'}
+                {(() => {
+                  const approvedTime =
+                    selectedBiz.approvedAt ||
+                    selectedBiz.reviewedAt ||
+                    (selectedBiz.status === 'APPROVED' ? selectedBiz.updatedAt : null);
+                  if (!approvedTime) return null;
+                  return (
+                    <>
+                      {' '}• Ngày phê duyệt:{' '}
+                      <span className="font-semibold text-emerald-700">
+                        {new Date(approvedTime).toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' })}
+                      </span>
+                    </>
+                  );
+                })()}
               </p>
             </div>
           </div>
@@ -1327,39 +1436,10 @@ export function AdminBusinessesView() {
             <span className="material-symbols-outlined text-[16px]">verified</span>
             <span>Hồ Sơ Doanh Nghiệp</span>
           </button>
-
-          <button
-            type="button"
-            onClick={() => setDetailTab('stores')}
-            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
-              detailTab === 'stores'
-                ? 'bg-emerald-50 text-[#00875A] border border-emerald-200 shadow-2xs'
-                : 'text-gray-600 hover:bg-gray-100 hover:text-gray-900'
-            }`}
-          >
-            <span className="material-symbols-outlined text-[16px]">storefront</span>
-            <span>Gian Hàng Chính Hãng</span>
-            <span className="ml-1 px-1.5 py-0.2 rounded-full text-[10px] bg-emerald-100 text-emerald-800 font-bold">
-              {selectedBiz.stores?.length || 0}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setDetailTab('governance_audit')}
-            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
-              detailTab === 'governance_audit'
-                ? 'bg-emerald-50 text-[#00875A] border border-emerald-200 shadow-2xs'
-                : 'text-gray-600 hover:bg-gray-100 hover:text-gray-900'
-            }`}
-          >
-            <span className="material-symbols-outlined text-[16px]">history_edu</span>
-            <span>Lịch Sử Quản Trị</span>
-          </button>
         </div>
 
         {/* TAB 1: HỒ SƠ DOANH NGHIỆP */}
-        {detailTab === 'profile' && (
+        {true && (
           <>
         {/* 2. AUDIT SUMMARY BANNER (TỔNG KẾT THẨM ĐỊNH TỰ ĐỘNG) */}
         <div className="bg-gradient-to-r from-gray-900 to-slate-800 rounded-2xl p-6 text-white shadow-md flex flex-col md:flex-row md:items-center justify-between gap-6">
@@ -1468,6 +1548,18 @@ export function AdminBusinessesView() {
             {renderFieldAuditCard('estimated_book_count', 'Số lượng đầu sách', fullProfile.estimated_book_count)}
             <div className="md:col-span-2">
               {renderFieldAuditCard('main_genres', 'Thể loại sách chính', fullProfile.main_genres)}
+            </div>
+          </div>
+
+          <div className="pt-2 border-t border-slate-100">
+            <h4 className="text-xs font-bold text-slate-700 mb-2.5 flex items-center gap-1.5">
+              <span className="material-symbols-outlined text-[15px] text-emerald-700">warehouse</span>
+              <span>Thông Tin Kho Hàng &amp; Đầu Mối Giao Nhận</span>
+            </h4>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+              {renderFieldAuditCard('warehouse_address', 'Địa chỉ kho lấy hàng', fullProfile.warehouse_address)}
+              {renderFieldAuditCard('warehouse_contact_name', 'Người phụ trách kho', fullProfile.warehouse_contact_name)}
+              {renderFieldAuditCard('warehouse_contact_phone', 'SĐT liên hệ kho', fullProfile.warehouse_contact_phone)}
             </div>
           </div>
         </div>
@@ -1655,66 +1747,6 @@ export function AdminBusinessesView() {
         </>
         )}
 
-        {/* TAB 2: GIAN HÀNG LIÊN KẾT */}
-        {detailTab === 'stores' && (
-          <div className="bg-white rounded-2xl border border-gray-200 p-6 shadow-2xs space-y-4">
-            <div className="flex items-center justify-between border-b border-gray-100 pb-3">
-              <div className="flex items-center gap-2">
-                <span className="material-symbols-outlined text-emerald-600 text-xl">storefront</span>
-                <h3 className="font-extrabold text-gray-900 text-sm">Danh Sách Gian Hàng Trực Thuộc</h3>
-              </div>
-              <span className="text-xs font-bold text-gray-500">
-                Tổng cộng: {selectedBiz.stores?.length || 0} gian hàng
-              </span>
-            </div>
-
-            {(!selectedBiz.stores || selectedBiz.stores.length === 0) ? (
-              <div className="py-12 text-center text-gray-400">
-                <span className="material-symbols-outlined text-4xl text-gray-300 mb-2">store</span>
-                <p className="text-xs font-bold text-gray-600">Chưa có gian hàng nào liên kết</p>
-                <p className="text-[11px] text-gray-400">Doanh nghiệp này chưa tạo hoặc chưa được duyệt gian hàng nào.</p>
-              </div>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs border-collapse">
-                  <thead className="bg-[#003B2B] text-[10.5px] font-bold text-white uppercase tracking-wider border-b border-[#00281D]">
-                    <tr>
-                      <th className="py-2.5 px-3">Tên Gian Hàng</th>
-                      <th className="py-2.5 px-3">Mã Slug</th>
-                      <th className="py-2.5 px-3">Mô Tả</th>
-                      <th className="py-2.5 px-3 text-center">Trạng Thái</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-gray-100">
-                    {selectedBiz.stores.map((st: any) => (
-                      <tr key={st.id} className="hover:bg-gray-50">
-                        <td className="py-2.5 px-3 font-bold text-gray-900">{st.name}</td>
-                        <td className="py-2.5 px-3 font-mono text-gray-600">/{st.slug}</td>
-                        <td className="py-2.5 px-3 text-gray-500 max-w-xs truncate">{st.description || '—'}</td>
-                        <td className="py-2.5 px-3 text-center">
-                          <AdminStatusBadge variant={st.status === 'APPROVED' ? 'success' : 'warning'} label={st.status || 'Hoạt động'} />
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* TAB 3: LỊCH SỬ QUẢN TRỊ (AUDIT HISTORY TIMELINE) */}
-        {detailTab === 'governance_audit' && (
-          <AuditHistoryTimeline
-            title="Lịch Sử Quản Trị & Phê Duyệt Doanh Nghiệp"
-            description="Theo dõi toàn bộ nhật ký phê duyệt, từ chối, tạm ngưng hoặc mở khóa tài khoản doanh nghiệp từ Platform Admin."
-            items={bizAuditLogs}
-            loading={loadingAudit}
-            emptyTitle="Chưa có nhật ký thay đổi quản trị"
-            emptyMessage="Hồ sơ doanh nghiệp này chưa có thao tác thay đổi trạng thái nào được ghi nhận từ Platform Admin."
-          />
-        )}
-
         {/* MODAL PHÓNG TO ẢNH TÀI LIỆU MINH CHỨNG */}
         {previewImageUrl && (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in">
@@ -1732,20 +1764,39 @@ export function AdminBusinessesView() {
                 </button>
               </div>
               <div className="flex-1 overflow-auto p-4 bg-gray-100 flex items-center justify-center">
-                <img
-                  src={previewImageUrl}
-                  alt={previewImageTitle}
-                  className="max-w-full max-h-[70vh] object-contain rounded-lg shadow-md border border-gray-300"
-                />
+                {String(previewImageUrl).toLowerCase().endsWith('.pdf') ||
+                String(previewImageUrl).startsWith('data:application/pdf') ? (
+                  <iframe
+                    src={previewImageUrl}
+                    title={previewImageTitle}
+                    className="w-full h-[70vh] rounded-lg shadow-md border border-gray-300 bg-white"
+                  />
+                ) : (
+                  <img
+                    src={previewImageUrl}
+                    alt={previewImageTitle}
+                    className="max-w-full max-h-[70vh] object-contain rounded-lg shadow-md border border-gray-300"
+                  />
+                )}
               </div>
               <div className="p-3 bg-white border-t border-gray-200 flex items-center justify-between text-xs text-gray-500">
                 <span>Chế độ soi chứng từ chất lượng cao</span>
-                <button
-                  onClick={() => setPreviewImageUrl(null)}
-                  className="px-4 py-1.5 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-800 font-bold text-xs"
-                >
-                  Đóng
-                </button>
+                <div className="flex items-center gap-2">
+                  <a
+                    href={previewImageUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-3 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-[#003B2B] font-semibold text-xs"
+                  >
+                    Mở tab mới
+                  </a>
+                  <button
+                    onClick={() => setPreviewImageUrl(null)}
+                    className="px-4 py-1.5 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-800 font-bold text-xs"
+                  >
+                    Đóng
+                  </button>
+                </div>
               </div>
             </div>
           </div>
@@ -2116,7 +2167,23 @@ export function AdminBusinessesView() {
                     <div className="flex justify-between items-start gap-2">
                       <span className="text-gray-500 shrink-0">Ngày Đăng Ký:</span>
                       <span className="font-mono text-gray-700">
-                        {biz.createdAt ? new Date(biz.createdAt).toLocaleDateString('vi-VN') : '—'}
+                        {biz.createdAt
+                          ? new Date(biz.createdAt).toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' })
+                          : '—'}
+                      </span>
+                    </div>
+                    <div className="flex justify-between items-start gap-2">
+                      <span className="text-gray-500 shrink-0">Ngày Phê Duyệt:</span>
+                      <span className="font-mono font-semibold text-emerald-700">
+                        {(() => {
+                          const approvedTime =
+                            biz.approvedAt ||
+                            biz.reviewedAt ||
+                            (biz.status === 'APPROVED' ? biz.updatedAt : null);
+                          return approvedTime
+                            ? new Date(approvedTime).toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' })
+                            : 'Chờ phê duyệt';
+                        })()}
                       </span>
                     </div>
                     <div className="pt-1 border-t border-gray-100 flex flex-col">
@@ -2655,6 +2722,50 @@ export function AdminBusinessesView() {
           </div>
 
           <div className="flex flex-col gap-3 mt-5">
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                Chọn cụm / hạng mục bị lỗi <span className="text-rose-500">*</span>:
+              </label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {[
+                  'Cụm 1: Thông tin Doanh nghiệp & Pháp lý',
+                  'Cụm 2: Người đại diện pháp luật & CCCD',
+                  'Cụm 3: Năng lực xuất bản & Kho hàng',
+                  'Cụm 4: Tài liệu minh chứng / Bản scan',
+                ].map((clusterLabel) => {
+                  const checked = rejectClusters.includes(clusterLabel);
+                  return (
+                    <label
+                      key={clusterLabel}
+                      className={`flex items-center gap-2 p-2.5 rounded-xl border text-xs font-semibold cursor-pointer transition-all ${
+                        checked
+                          ? 'bg-rose-50 border-rose-300 text-rose-800'
+                          : 'bg-slate-50 border-slate-200 text-slate-700 hover:border-slate-300'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => {
+                          setRejectClusters((prev) =>
+                            checked ? prev.filter((c) => c !== clusterLabel) : [...prev, clusterLabel],
+                          );
+                          if (rejectReasonError) setRejectReasonError('');
+                        }}
+                        className="accent-rose-600"
+                      />
+                      <span>{clusterLabel}</span>
+                    </label>
+                  );
+                })}
+              </div>
+              {selectedBiz?.id === rejectModalBiz.id && flaggedFields.length > 0 && (
+                <p className="text-[11px] text-rose-700 mt-1.5 font-medium">
+                  Đã gắn cờ sẵn {flaggedFields.length} mục chi tiết: {flaggedFields.map((f) => f.label).join(', ')}
+                </p>
+              )}
+            </div>
+
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1.5">
                 Lý do từ chối hồ sơ <span className="text-rose-500">*</span>:

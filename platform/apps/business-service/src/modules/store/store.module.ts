@@ -4,9 +4,10 @@ import { PrismaModule } from '../../../prisma/prisma.module';
 import { StoreService } from './store.service';
 import { StoreController } from './store.controller';
 import { AuthModule } from '../auth/auth.module';
+import { IdentityModule } from '../identity/identity.module';
 
 @Module({
-  imports: [EventEmitterModule.forRoot(), PrismaModule, AuthModule],
+  imports: [EventEmitterModule.forRoot(), PrismaModule, AuthModule, IdentityModule],
   controllers: [StoreController],
   providers: [StoreService],
   exports: [StoreService],

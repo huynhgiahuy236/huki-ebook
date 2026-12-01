@@ -236,9 +236,15 @@ export default function AdminUsersView() {
     }
   }, [showToast]);
 
-  // Initial load
+  // Initial load + refetch on window focus (BUG-62)
   useEffect(() => {
     loadUsers();
+    const handleFocus = () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      loadUsers(true);
+    };
+    window.addEventListener('focus', handleFocus);
+    return () => window.removeEventListener('focus', handleFocus);
   }, [loadUsers]);
 
   // 2. Realtime Event Subscription (Zero Page Reload)
@@ -764,6 +770,7 @@ export default function AdminUsersView() {
               onClick={() => {
                 setInspectingUser(user);
                 setUserTab('info');
+                loadUsers(true);
               }}
               className="px-2.5 py-1 rounded-lg bg-gray-100 hover:bg-[#00875A] hover:text-white text-gray-800 font-bold text-[11px] transition-colors cursor-pointer"
             >

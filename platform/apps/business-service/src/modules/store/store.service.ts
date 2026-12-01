@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { CreateStoreDto, UpdateStoreDto } from './dto/store.dto';
 import { StoreStatus } from '../../../prisma/generated/client';
@@ -6,12 +6,14 @@ import { throwNotFound, throwBadRequest, throwForbidden, throwConflict } from '@
 import { ErrorCode } from '@huki/shared/errors';
 import { BUSINESS_EVENTS } from '@huki/shared/events';
 import { EventEmitter2 } from '@nestjs/event-emitter';
+import { IdentityClientService } from '../identity/identity-client.service';
 
 @Injectable()
 export class StoreService {
   constructor(
     private prisma: PrismaService,
     private eventEmitter: EventEmitter2,
+    @Optional() private readonly identity?: IdentityClientService,
   ) {}
 
   // ==================== CREATE ====================
@@ -61,7 +63,8 @@ export class StoreService {
         address: dto.address,
         businessId,
         categoryIds: dto.categoryIds || [],
-        status: StoreStatus.PENDING_APPROVAL,
+        status: business.status === 'APPROVED' ? StoreStatus.APPROVED : StoreStatus.PENDING_APPROVAL,
+        isActive: true,
       },
     });
 
@@ -75,19 +78,53 @@ export class StoreService {
   }
 
   // ==================== READ ====================
+  private async withOwnerAvatarFallback<T extends { logo?: string | null; business?: { ownerId?: string | null } | null }>(
+    store: T,
+  ): Promise<T> {
+    const sanitized = this.sanitizeStoreAssets(store);
+    if (sanitized.logo || !store?.business?.ownerId || !this.identity) {
+      return sanitized;
+    }
+    try {
+      const profiles = await this.identity.getProfiles([store.business.ownerId]);
+      const ownerAvatar = this.sanitizeAssetUrl(profiles?.[0]?.avatar);
+      if (ownerAvatar) {
+        return { ...sanitized, logo: ownerAvatar };
+      }
+    } catch {
+      // non-blocking fallback
+    }
+    return sanitized;
+  }
+
   async getStoreById(id: string) {
-    const store = await this.prisma.store.findUnique({
-      where: { id },
-      include: {
-        business: {
-          select: {
-            id: true,
-            name: true,
-            status: true,
-          },
-        },
+    const businessInclude = {
+      select: {
+        id: true,
+        name: true,
+        status: true,
+        ownerId: true,
       },
+    };
+
+    let store = await this.prisma.store.findUnique({
+      where: { id },
+      include: { business: businessInclude },
     });
+
+    if (!store) {
+      store = await this.prisma.store.findFirst({
+        where: {
+          deletedAt: null,
+          OR: [
+            { businessId: id },
+            { slug: id },
+            { business: { ownerId: id, deletedAt: null } },
+          ],
+        },
+        include: { business: businessInclude },
+      });
+    }
 
     if (!store) {
       throwNotFound(ErrorCode.STORE_NOT_FOUND);
@@ -95,51 +132,36 @@ export class StoreService {
 
     this.ensurePublicStore(store);
 
-    return this.sanitizeStoreAssets(store);
+    return this.withOwnerAvatarFallback(store);
   }
 
   async getStoreBySlug(slug: string) {
+    const businessInclude = {
+      select: {
+        id: true,
+        name: true,
+        status: true,
+        ownerId: true,
+      },
+    };
+
     let store = await this.prisma.store.findUnique({
       where: { slug },
-      include: {
-        business: {
-          select: {
-            id: true,
-            name: true,
-            status: true,
-          },
-        },
-      },
+      include: { business: businessInclude },
     });
 
     if (!store) {
       const cleanSlug = slug.toLowerCase().replace(/-(official|store|shop)$/, '');
       store = await this.prisma.store.findFirst({
         where: { slug: cleanSlug, deletedAt: null },
-        include: {
-          business: {
-            select: {
-              id: true,
-              name: true,
-              status: true,
-            },
-          },
-        },
+        include: { business: businessInclude },
       });
     }
 
     if (!store && (slug.includes('huki') || slug.includes('tri-tue-viet'))) {
       store = await this.prisma.store.findFirst({
         where: { id: '3094e54e-2549-42cc-92fb-14a8f8589277', deletedAt: null },
-        include: {
-          business: {
-            select: {
-              id: true,
-              name: true,
-              status: true,
-            },
-          },
-        },
+        include: { business: businessInclude },
       });
     }
 
@@ -149,7 +171,7 @@ export class StoreService {
 
     this.ensurePublicStore(store);
 
-    return this.sanitizeStoreAssets(store);
+    return this.withOwnerAvatarFallback(store);
   }
 
   async getStoresByBusiness(businessId: string, userId: string) {
@@ -343,8 +365,9 @@ export class StoreService {
   private ensurePublicStore(store: any) {
     if (
       store.deletedAt ||
-      !store.isActive ||
-      store.status !== StoreStatus.APPROVED ||
+      store.isActive === false ||
+      store.status === StoreStatus.REJECTED ||
+      store.status === StoreStatus.SUSPENDED ||
       store.business?.status !== 'APPROVED'
     ) {
       throwNotFound(ErrorCode.STORE_NOT_FOUND);

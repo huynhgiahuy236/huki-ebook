@@ -59,12 +59,12 @@ function SellerFollowersContent() {
   }, [searchQuery, debouncedSearch]);
 
   // Fetch followers from Backend
-  const fetchFollowers = useCallback(async () => {
+  const fetchFollowers = useCallback(async (silent = false) => {
     if (!businessId) {
-      setIsLoading(false);
+      if (!silent) setIsLoading(false);
       return;
     }
-    setIsLoading(true);
+    if (!silent) setIsLoading(true);
     try {
       const res = await businessApi.getBusinessFollowers(businessId, {
         page,
@@ -76,17 +76,19 @@ function SellerFollowersContent() {
         setFollowers(res.data.items || []);
         setTotal(res.data.total || 0);
         setTotalPages(res.data.totalPages || 1);
-      } else {
+      } else if (!silent) {
         setFollowers([]);
         setTotal(0);
         setTotalPages(1);
       }
     } catch (err) {
       console.warn('Could not fetch followers:', err);
-      showToast('Có lỗi khi tải danh sách người theo dõi', 'error');
-      setFollowers([]);
+      if (!silent) {
+        showToast('Có lỗi khi tải danh sách người theo dõi', 'error');
+        setFollowers([]);
+      }
     } finally {
-      setIsLoading(false);
+      if (!silent) setIsLoading(false);
     }
   }, [businessId, page, debouncedSearch, showToast]);
 
@@ -140,8 +142,51 @@ function SellerFollowersContent() {
   };
 
   useEffect(() => {
-    fetchFollowers();
+    fetchFollowers(false);
   }, [fetchFollowers]);
+
+  useEffect(() => {
+    let unsub: (() => void) | undefined;
+    import('@/ui/services/realtimeSyncBus').then(({ realtimeSyncBus }) => {
+      unsub = realtimeSyncBus.subscribe((msg: any) => {
+        if (msg?.type === 'BUSINESS_FOLLOWER_UPDATED') {
+          const evtBizId = msg?.payload?.businessId || msg?.businessId;
+          if (!evtBizId || !businessId || String(evtBizId) === String(businessId)) {
+            if (typeof msg?.payload?.totalFollowers === 'number' && !debouncedSearch) {
+              setTotal(msg.payload.totalFollowers);
+            }
+            fetchFollowers(true);
+          }
+        }
+      });
+    });
+
+    const handleVisibilityOrFocus = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        fetchFollowers(true);
+      }
+    };
+
+    const interval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible' && !isDebouncing) {
+        fetchFollowers(true);
+      }
+    }, 10000);
+
+    if (typeof window !== 'undefined') {
+      window.addEventListener('focus', handleVisibilityOrFocus);
+      document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+    }
+
+    return () => {
+      unsub?.();
+      clearInterval(interval);
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('focus', handleVisibilityOrFocus);
+        document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+      }
+    };
+  }, [fetchFollowers, businessId, debouncedSearch, isDebouncing]);
 
   return (
     <div className="flex flex-col gap-6 w-full max-w-[1600px] mx-auto font-sans animate-in fade-in duration-200">
@@ -166,7 +211,7 @@ function SellerFollowersContent() {
         </div>
 
         <button
-          onClick={fetchFollowers}
+          onClick={() => fetchFollowers(false)}
           disabled={isLoading || isDebouncing}
           className="self-start sm:self-auto inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-gray-200 bg-white hover:bg-gray-50 text-xs sm:text-sm font-bold text-gray-700 transition-colors shadow-2xs cursor-pointer disabled:opacity-50 shrink-0"
         >
@@ -295,10 +340,10 @@ function SellerFollowersContent() {
                   const formattedDate = isNaN(followDate.getTime())
                     ? 'Chưa xác định'
                     : followDate.toLocaleDateString('vi-VN', {
-                        day: '2-digit',
-                        month: '2-digit',
-                        year: 'numeric',
-                      });
+                      day: '2-digit',
+                      month: '2-digit',
+                      year: 'numeric',
+                    });
 
                   return (
                     <tr
@@ -401,14 +446,6 @@ function SellerFollowersContent() {
                       <td className="py-3.5 px-5 whitespace-nowrap text-right">
                         <div className="inline-flex items-center gap-1.5">
                           <Link
-                            href="/seller/promotions/vouchers"
-                            className="px-2.5 py-1 rounded-lg border border-gray-200 bg-white text-gray-700 hover:bg-gray-50 font-semibold text-xs flex items-center gap-1 transition-colors"
-                            title="Tạo Voucher tri ân người theo dõi"
-                          >
-                            <span className="material-symbols-outlined text-[14px] text-gray-500">loyalty</span>
-                            <span>Tặng Voucher</span>
-                          </Link>
-                          <Link
                             href={`/seller/chat?recipientId=${item.userId || item.id}&recipientName=${encodeURIComponent(fullName)}`}
                             className="px-2.5 py-1 rounded-lg border border-gray-200 bg-white text-gray-700 hover:bg-gray-50 font-semibold text-xs flex items-center gap-1 transition-colors"
                             title={`Nhắn tin trực tiếp với ${fullName}`}
@@ -449,11 +486,10 @@ function SellerFollowersContent() {
                     key={p}
                     type="button"
                     onClick={() => setPage(p)}
-                    className={`w-7 h-7 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                      page === p
+                    className={`w-7 h-7 rounded-lg text-xs font-bold transition-all cursor-pointer ${page === p
                         ? 'bg-[#006953] text-white shadow-2xs'
                         : 'text-gray-600 hover:bg-gray-100'
-                    }`}
+                      }`}
                   >
                     {p}
                   </button>

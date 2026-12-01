@@ -274,40 +274,19 @@ class AdminNotificationService {
       return true;
     }
 
-    // 2. Nếu Shop MỚI TẠO (tạo sau thời điểm phát hành thông báo):
-    // Chỉ thấy những thông báo của "HIỆN TẠI" và "SẮP DIỄN RA", thông báo "ĐÃ QUA" thì ẨN
+    // 2. Đối với tài khoản/Shop MỚI TẠO (tạo sau thời điểm phát hành thông báo):
+    // Thông báo được GHIM (isPinnedTop === true) và đang ACTIVE thì vẫn thấy; không ghim thì không thấy.
+    if (notif.isPinnedTop && notif.status === 'ACTIVE') {
+      return true;
+    }
 
-    // a. SẮP DIỄN RA (Upcoming):
-    // - Lịch trình tương lai
-    if (notif.scheduleType === 'SCHEDULED' && notif.scheduledAt) {
+    if (notif.scheduleType === 'SCHEDULED' && notif.scheduledAt && notif.isPinnedTop) {
       const scheduledTime = new Date(notif.scheduledAt).getTime();
       if (scheduledTime >= now - 3600000 * 2) {
         return true;
       }
     }
 
-    // - Thông báo định kỳ lặp lại trong tương lai (ví dụ kỳ 15 đối soát Escrow)
-    if (notif.scheduleType === 'RECURRING') {
-      return true;
-    }
-
-    // b. CỦA HIỆN TẠI (Current / Ongoing):
-    // - Chính sách nền tảng hiện hành đang có hiệu lực (POLICY)
-    if (notif.category === 'POLICY' && notif.status === 'ACTIVE') {
-      return true;
-    }
-
-    // - Cảnh báo bảo mật hệ thống đang diễn ra (SECURITY)
-    if (notif.category === 'SECURITY' && notif.status === 'ACTIVE') {
-      return true;
-    }
-
-    // - Thông báo mới được phát hành trong vòng 24 giờ qua
-    if (now - notifCreatedTime <= 24 * 3600000 && notif.status === 'ACTIVE') {
-      return true;
-    }
-
-    // Các thông báo bảo trì quá khứ (MAINTENANCE đã qua) hoặc thông báo tức thời (INSTANT cũ trước khi tạo shop) -> ẨN
     return false;
   }
 
@@ -426,9 +405,12 @@ class AdminNotificationService {
     this.save(updated);
 
     if (typeof window !== 'undefined') {
+      const token = tokenStorage.getAccessToken() || '';
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (token) headers['Authorization'] = `Bearer ${token}`;
       fetch('/api/v1/broadcast-notifications', {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({ action: 'MARK_READ', id: notificationId, businessId: effectiveBiz }),
       }).catch(() => {});
     }

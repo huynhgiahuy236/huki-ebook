@@ -8,6 +8,7 @@ import {
   Body,
   Controller,
   Delete,
+  ForbiddenException,
   Get,
   Param,
   ParseUUIDPipe,
@@ -49,6 +50,13 @@ export class CartController {
     return this.cartService.getCart(actor.sub);
   }
 
+  private assertNotSellerActor(actor: BookActor) {
+    const role = String(actor?.role || '').toUpperCase();
+    if (role === 'BUSINESS' || role === 'BUSINESS_STAFF' || role === 'SELLER') {
+      throw new ForbiddenException('Tài khoản Người bán (Seller) không thể thêm sách vào giỏ hàng hoặc mua hàng.');
+    }
+  }
+
   @Post('merge')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
@@ -56,8 +64,9 @@ export class CartController {
     description: 'Merges items stored in local storage during guest session into the authenticated user cart.',
   })
   @ApiSuccessResponse(undefined, { description: 'Cart merged successfully' })
-  @ApiStandardErrors(400, 401)
+  @ApiStandardErrors(400, 401, 403)
   merge(@CurrentBookActor() actor: BookActor, @Body() dto: MergeCartDto) {
+    this.assertNotSellerActor(actor);
     return this.cartService.mergeGuestCart(actor.sub, dto.items || []);
   }
 
@@ -68,8 +77,9 @@ export class CartController {
     description: 'Adds a book to the user\'s shopping cart.',
   })
   @ApiSuccessResponse(undefined, { status: 201, description: 'Item added to cart' })
-  @ApiStandardErrors(400, 401, 404, 409)
+  @ApiStandardErrors(400, 401, 403, 404, 409)
   add(@CurrentBookActor() actor: BookActor, @Body() dto: AddCartItemDto) {
+    this.assertNotSellerActor(actor);
     return this.cartService.add(actor.sub, dto);
   }
 

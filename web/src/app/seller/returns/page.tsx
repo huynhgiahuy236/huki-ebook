@@ -518,7 +518,13 @@ export default function SellerReturnsPage() {
               <div className="space-y-1.5 text-[11.5px] mt-2">
                 <div className="flex justify-between items-center">
                   <span className="text-slate-500">Trạng thái:</span>
-                  <SellerStatusBadge status={item.status} />
+                  <SellerStatusBadge
+                    status={
+                      item.replacementStatus === 'RETURNED_TO_STORE' && item.status === 'SELLER_ACCEPTED'
+                        ? 'RETURNED_TO_STORE'
+                        : item.status
+                    }
+                  />
                 </div>
                 <p className="text-[11px] text-slate-500 mt-2 leading-relaxed">
                   Mở trang chi tiết để xem toàn bộ ảnh bằng chứng và đối thoại trực tiếp với khách hàng hoặc trọng tài.

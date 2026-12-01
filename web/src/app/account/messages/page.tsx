@@ -196,6 +196,105 @@ function MessengerContent() {
       .catch(() => {});
   }, [isLoggedIn]);
 
+  const resolvedStoreAvatarCacheRef = useRef<Map<string, string>>(new Map());
+
+  // Tự động bổ sung avatar thật của shop/NXB nếu hội thoại chưa có sẵn avatar
+  useEffect(() => {
+    const missing = channels.filter(
+      (c) => !c.avatar && (c.storeId || c.id) && !resolvedStoreAvatarCacheRef.current.has(c.storeId || c.id)
+    );
+    if (missing.length === 0) return;
+
+    let isCancelled = false;
+    (async () => {
+      const updates: Record<string, { avatar?: string; name?: string }> = {};
+      await Promise.all(
+        missing.map(async (c) => {
+          const targetId = c.storeId || c.id;
+          if (!targetId || targetId === 'temp-store') return;
+          resolvedStoreAvatarCacheRef.current.set(targetId, '');
+
+          const pickLogo = (obj: any): { avatar?: string; name?: string } => {
+            if (!obj || typeof obj !== 'object') return {};
+            const data = obj.data || obj;
+            const primaryStore = Array.isArray(data.stores) ? data.stores[0] : undefined;
+            const rawAvatar =
+              data.logo ||
+              data.avatar ||
+              primaryStore?.logo ||
+              data.business?.logo ||
+              data.business?.avatar;
+            const clean = sanitizeImageUrl(rawAvatar);
+            const name = primaryStore?.name || data.name || data.displayName;
+            return { avatar: clean || undefined, name: typeof name === 'string' ? name : undefined };
+          };
+
+          try {
+            const storeRes = await businessApi.getStoreById(targetId);
+            if (storeRes.success && storeRes.data) {
+              const found = pickLogo(storeRes.data);
+              if (found.avatar) {
+                resolvedStoreAvatarCacheRef.current.set(targetId, found.avatar);
+                updates[c.id] = found;
+                return;
+              }
+            }
+          } catch {
+            // fallback below
+          }
+
+          try {
+            const bizRes = await businessApi.getBusinessById(targetId);
+            if (bizRes.success && bizRes.data) {
+              const found = pickLogo(bizRes.data);
+              if (found.avatar) {
+                resolvedStoreAvatarCacheRef.current.set(targetId, found.avatar);
+                updates[c.id] = found;
+                return;
+              }
+            }
+          } catch {
+            // fallback below
+          }
+
+          try {
+            const slugRes = await businessApi.getStoreBySlug(targetId);
+            if (slugRes.success && slugRes.data) {
+              const found = pickLogo(slugRes.data);
+              if (found.avatar) {
+                resolvedStoreAvatarCacheRef.current.set(targetId, found.avatar);
+                updates[c.id] = found;
+                return;
+              }
+            }
+          } catch {
+            // ignore
+          }
+        })
+      );
+
+      if (isCancelled || Object.keys(updates).length === 0) return;
+      const genericNames = new Set(['store', 'gian hàng huki', 'cửa hàng sách huki', 'gian hàng']);
+      setChannels((prev) =>
+        prev.map((ch) => {
+          const upd = updates[ch.id];
+          if (!upd?.avatar) return ch;
+          const shouldUpdateName =
+            upd.name && (!ch.name || genericNames.has(ch.name.trim().toLowerCase()));
+          return {
+            ...ch,
+            avatar: ch.avatar || upd.avatar,
+            ...(shouldUpdateName ? { name: upd.name! } : {}),
+          };
+        })
+      );
+    })();
+
+    return () => {
+      isCancelled = true;
+    };
+  }, [channels]);
+
   // 1. Tải danh sách hội thoại từ API và tự động nhảy vào đúng NXB nếu có query param
   const creatingConvRef = useRef<Promise<any> | null>(null);
   useEffect(() => {
@@ -213,7 +312,7 @@ function MessengerContent() {
             type: 'store',
             typeLabel: 'Nhà Xuất Bản',
             verified: true,
-            avatar: sanitizeImageUrl(conv.store?.logo || conv.store?.avatar) || 'https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?w=160&q=80',
+            avatar: sanitizeImageUrl(conv.store?.logo || conv.store?.avatar) || '',
             isOnline: true,
             lastMsg: conv.lastMessage?.content || 'Chưa có tin nhắn',
             lastTime: conv.lastMessage?.createdAt
@@ -313,7 +412,7 @@ function MessengerContent() {
                 type: 'store',
                 typeLabel: 'Nhà Xuất Bản',
                 verified: true,
-                avatar: sanitizeImageUrl(newConv.store?.logo || newConv.store?.avatar) || 'https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?w=160&q=80',
+                avatar: sanitizeImageUrl(newConv.store?.logo || newConv.store?.avatar) || '',
                 isOnline: true,
                 lastMsg: 'Bắt đầu cuộc trò chuyện',
                 lastTime: 'Vừa xong',
@@ -366,7 +465,7 @@ function MessengerContent() {
             type: 'store',
             typeLabel: 'Nhà Xuất Bản',
             verified: true,
-            avatar: 'https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?w=160&q=80',
+            avatar: '',
             isOnline: true,
             lastMsg: 'Chưa có tin nhắn',
             lastTime: 'Vừa xong',
@@ -491,6 +590,7 @@ function MessengerContent() {
         };
       });
 
+      const incomingSellerAvatar = !isMe ? sanitizeImageUrl(newMsg.senderAvatar) : undefined;
       setChannels(prev => {
         const exists = prev.some(c => c.id === convId);
         if (!exists && convId) {
@@ -501,7 +601,7 @@ function MessengerContent() {
             type: 'store',
             typeLabel: 'Nhà Xuất Bản',
             verified: true,
-            avatar: sanitizeImageUrl(newMsg.senderAvatar) || 'https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?w=160&q=80',
+            avatar: incomingSellerAvatar || '',
             isOnline: true,
             lastMsg: newMsg.content,
             lastTime: item.time,
@@ -513,7 +613,13 @@ function MessengerContent() {
         }
         return prev.map(c =>
             c.id === convId
-            ? { ...c, lastMsg: newMsg.content, lastTime: item.time, unread: activeChannel === convId ? 0 : c.unread + 1 }
+            ? {
+                ...c,
+                avatar: c.avatar || incomingSellerAvatar || '',
+                lastMsg: newMsg.content,
+                lastTime: item.time,
+                unread: activeChannel === convId ? 0 : c.unread + 1,
+              }
             : c
         );
       });
@@ -571,14 +677,47 @@ function MessengerContent() {
             : (Array.isArray((res.data as any)?.messages) ? (res.data as any).messages : []));
 
         if (res.success && rawList) {
+          const latestSellerAvatar = rawList
+            .slice()
+            .reverse()
+            .map((m) => (m.senderType === 'BUSINESS' ? sanitizeImageUrl(m.senderAvatar) : undefined))
+            .find(Boolean);
+          if (latestSellerAvatar) {
+            setChannels((prev) =>
+              prev.map((c) =>
+                c.id === activeChannel && !c.avatar ? { ...c, avatar: latestSellerAvatar } : c
+              )
+            );
+          }
           const mappedMsgs: MessageItem[] = rawList.map((m: ChatMessage) => {
             const isMe = m.senderType === 'USER';
+            const rawAtts = Array.isArray(m.attachments) ? m.attachments : [];
+            const normalizedAtts: ChatAttachment[] = rawAtts
+              .filter((a: any) => a && (a.url || a.thumbnail))
+              .map((a: any) => {
+                const rawUrl = String(a.url || a.thumbnail || '');
+                const resolvedUrl =
+                  rawUrl.startsWith('/') && typeof window !== 'undefined'
+                    ? `${window.location.origin}${rawUrl}`
+                    : rawUrl;
+                const rawThumb = a.thumbnail ? String(a.thumbnail) : undefined;
+                const resolvedThumb =
+                  rawThumb && rawThumb.startsWith('/') && typeof window !== 'undefined'
+                    ? `${window.location.origin}${rawThumb}`
+                    : rawThumb;
+                return {
+                  ...a,
+                  type: String(a.type || (String(m.messageType || '').toUpperCase() === 'VIDEO' ? 'VIDEO' : 'IMAGE')).toUpperCase(),
+                  url: resolvedUrl,
+                  thumbnail: resolvedThumb,
+                };
+              });
             return {
               id: (m.id as any) || (m as any)._id || Math.random().toString(),
               sender: isMe ? 'user' : 'other',
               text: m.content,
-              type: m.messageType === 'VOUCHER' ? 'voucher' : (m.messageType === 'ORDER' ? 'order_status' : ((m.attachments && m.attachments.length > 0) ? 'media' : undefined)),
-              attachments: m.attachments,
+              type: m.messageType === 'VOUCHER' ? 'voucher' : (m.messageType === 'ORDER' ? 'order_status' : (normalizedAtts.length > 0 ? 'media' : undefined)),
+              attachments: normalizedAtts.length > 0 ? normalizedAtts : m.attachments,
               voucherId: m.metadata?.voucherId,
               voucherCode: m.metadata?.voucherCode,
               discountText: m.metadata?.discountText,
@@ -1115,7 +1254,6 @@ function MessengerContent() {
                     <div className="w-12 h-12 rounded-full overflow-hidden border border-gray-200 bg-white">
                       <StoreLogoImg
                         src={c.avatar}
-                        fallbackSrc="https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?w=160&q=80"
                         alt={c.name}
                         fallbackText={c.name}
                         className="w-full h-full object-cover"
@@ -1175,7 +1313,6 @@ function MessengerContent() {
                     <div className="w-10 h-10 rounded-full overflow-hidden border border-gray-200 shrink-0 bg-white">
                       <StoreLogoImg
                         src={activeChannelData.avatar}
-                        fallbackSrc="https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?w=160&q=80"
                         alt={activeChannelData.name}
                         fallbackText={activeChannelData.name}
                         className="w-full h-full object-cover"
@@ -1305,8 +1442,16 @@ function MessengerContent() {
               <div ref={messagesContainerRef} className="flex-1 overflow-y-auto p-6 space-y-4 custom-scrollbar">
                 {activeMessages.map((msg) => {
                   const isMe = msg.sender === 'user';
-                  const imageAttachments = msg.attachments?.filter((a) => a.type === 'IMAGE') || [];
-                  const videoAttachments = msg.attachments?.filter((a) => a.type === 'VIDEO') || [];
+                  const imageAttachments =
+                    msg.attachments?.filter(
+                      (a) =>
+                        String(a?.type || '').toUpperCase() === 'IMAGE' ||
+                        (!a?.type && Boolean(a?.url)),
+                    ) || [];
+                  const videoAttachments =
+                    msg.attachments?.filter(
+                      (a) => String(a?.type || '').toUpperCase() === 'VIDEO',
+                    ) || [];
 
                   return (
                     <div
@@ -1317,7 +1462,6 @@ function MessengerContent() {
                         <div className="w-8 h-8 rounded-full overflow-hidden border border-gray-200 shrink-0 bg-white">
                           <StoreLogoImg
                             src={activeChannelData.avatar}
-                            fallbackSrc="https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?w=160&q=80"
                             alt={activeChannelData.name}
                             fallbackText={activeChannelData.name}
                             className="w-full h-full object-cover"
@@ -1376,6 +1520,15 @@ function MessengerContent() {
                                     <img
                                       src={img.thumbnail || img.url}
                                       alt={img.name || 'Ảnh đính kèm'}
+                                      onError={(e) => {
+                                        const el = e.currentTarget;
+                                        if (img.url && el.src !== img.url && !el.dataset.retriedUrl) {
+                                          el.dataset.retriedUrl = '1';
+                                          el.src = img.url;
+                                        } else {
+                                          el.style.display = 'none';
+                                        }
+                                      }}
                                       className="w-full h-32 object-cover transition-transform duration-200 group-hover:scale-105"
                                       loading="lazy"
                                     />
@@ -1646,7 +1799,6 @@ function MessengerContent() {
                 <div className="w-20 h-20 rounded-full overflow-hidden border-2 border-gray-200 shadow-sm bg-white">
                   <StoreLogoImg
                     src={activeChannelData.avatar}
-                    fallbackSrc="https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?w=160&q=80"
                     alt={activeChannelData.name}
                     fallbackText={activeChannelData.name}
                     className="w-full h-full object-cover"
@@ -1855,7 +2007,6 @@ function MessengerContent() {
               <div className="w-24 h-24 rounded-full overflow-hidden border-4 border-emerald-500 shadow-xl bg-white">
                 <StoreLogoImg
                   src={activeChannelData.avatar}
-                  fallbackSrc="https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?w=160&q=80"
                   alt={activeChannelData.name}
                   fallbackText={activeChannelData.name}
                   className="w-full h-full object-cover"

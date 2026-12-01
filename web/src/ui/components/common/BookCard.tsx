@@ -71,7 +71,7 @@ export default function BookCard({
   isMock: explicitMock
 }: BookCardProps) {
   const router = useRouter();
-  const { addToCart } = useCart();
+  const { addToCart, cartItems } = useCart();
 
   const isMock = explicitMock !== undefined ? explicitMock : (book?.isMock ?? false);
   const cachedInitial = book?.flashSaleInfo !== undefined ? book.flashSaleInfo : (book?.id ? getCachedFlashSale(book.id) : null);
@@ -220,10 +220,24 @@ export default function BookCard({
   const publisher = (typeof book.publisher === 'object' && book.publisher !== null)
     ? (book.publisher.displayName || book.publisher.name || 'HUKI Publisher')
     : (book.publisher ?? book.shop ?? 'HUKI Publisher');
+  const rawFmt = typeof book.format === 'string' ? book.format.toUpperCase() : '';
   const format = (typeof book.format === 'object' && book.format !== null)
     ? (book.format.name || '')
-    : (book.format ?? (book.hasEbook && book.hasPaper ? 'Combo' : book.hasEbook ? 'Ebook' : 'Sách giấy'));
-  const formatType = book.formatType ?? (book.hasEbook && !book.hasPaper ? 'ebook' : book.hasPaper && !book.hasEbook ? 'physical' : 'hybrid');
+    : (rawFmt === 'DIGITAL'
+      ? 'Ebook'
+      : rawFmt === 'PHYSICAL'
+        ? 'Sách giấy'
+        : rawFmt === 'BOTH'
+          ? 'Combo'
+          : (book.format ?? (book.hasEbook && book.hasPaper ? 'Combo' : book.hasEbook ? 'Ebook' : 'Sách giấy')));
+  const formatType =
+    rawFmt === 'DIGITAL'
+      ? 'ebook'
+      : rawFmt === 'PHYSICAL'
+        ? 'physical'
+        : rawFmt === 'BOTH'
+          ? 'hybrid'
+          : (book.formatType ?? (book.hasEbook && !book.hasPaper ? 'ebook' : book.hasPaper && !book.hasEbook ? 'physical' : 'hybrid'));
   const authorName = (typeof book.author === 'object' && book.author !== null)
     ? (book.author.name || 'Tác giả')
     : (book.author || book.authorName || 'Tác giả');
@@ -248,8 +262,18 @@ export default function BookCard({
     router.push(`/book/${book.slug || book.id}`);
   };
 
+  const isSingleUnitInCart = Boolean(
+    (formatType === 'ebook' || formatType === 'hybrid') &&
+    cartItems.some((ci) => {
+      if (ci.bookId !== book.id) return false;
+      const rawFmt = String(ci.apiFormat || ci.format || '').toUpperCase();
+      if (formatType === 'ebook') return rawFmt === 'DIGITAL' || ci.type === 'ebook';
+      return rawFmt === 'BOTH' || rawFmt.includes('COMBO') || rawFmt.includes('HYBRID');
+    })
+  );
+
   const handleAddToCart = (e: React.MouseEvent) => {
-    if (isMock) return;
+    if (isMock || isSingleUnitInCart) return;
     e.preventDefault();
     e.stopPropagation();
     const effectiveStoreId =
@@ -451,8 +475,12 @@ export default function BookCard({
               <button
                 type="button"
                 onClick={handleAddToCart}
-                title="Thêm vào giỏ"
-                className="p-1.5 rounded-lg bg-[#e6f4f0] hover:bg-[#d0ebe3] text-[#003b2b] border border-[#003b2b]/20 transition-colors flex items-center justify-center cursor-pointer shadow-2xs"
+                disabled={isSingleUnitInCart}
+                title={isSingleUnitInCart ? 'Đã có trong giỏ (SL 1)' : 'Thêm vào giỏ'}
+                className={`p-1.5 rounded-lg border transition-colors flex items-center justify-center shadow-2xs ${isSingleUnitInCart
+                  ? 'bg-gray-100 text-gray-400 border-gray-200 cursor-not-allowed'
+                  : 'bg-[#e6f4f0] hover:bg-[#d0ebe3] text-[#003b2b] border-[#003b2b]/20 cursor-pointer'
+                  }`}
               >
                 <span className="material-symbols-outlined text-[15px]">add_shopping_cart</span>
               </button>
@@ -461,9 +489,13 @@ export default function BookCard({
             <button
               type="button"
               onClick={handleAddToCart}
-              className="px-3 py-1.5 rounded-lg border border-[#003b2b] text-[#003b2b] hover:bg-[#003b2b] hover:text-white text-xs font-semibold transition-colors shrink-0 cursor-pointer"
+              disabled={isSingleUnitInCart}
+              className={`px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors shrink-0 ${isSingleUnitInCart
+                ? 'border-gray-200 bg-gray-100 text-gray-400 cursor-not-allowed'
+                : 'border-[#003b2b] text-[#003b2b] hover:bg-[#003b2b] hover:text-white cursor-pointer'
+                }`}
             >
-              Thêm giỏ hàng
+              {isSingleUnitInCart ? 'Đã trong giỏ' : 'Thêm giỏ hàng'}
             </button>
           )
         }
@@ -562,13 +594,15 @@ export default function BookCard({
           <button
             type="button"
             onClick={handleAddToCart}
-            title="Thêm vào giỏ hàng"
+            disabled={isSingleUnitInCart}
+            title={isSingleUnitInCart ? 'Đã có trong giỏ hàng (SL 1)' : 'Thêm vào giỏ hàng'}
             aria-label="Thêm vào giỏ hàng"
-            className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-white transition-all duration-200 cursor-pointer shadow-xs active:scale-[0.98] ${
-              isFlashSale
-                ? 'bg-gradient-to-r from-rose-600 to-orange-600 hover:from-rose-700 hover:to-orange-700'
-                : 'bg-[#003B2B] hover:bg-[#005140]'
-            }`}
+            className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-white transition-all duration-200 shadow-xs ${isSingleUnitInCart
+              ? 'bg-slate-400 cursor-not-allowed'
+              : isFlashSale
+                ? 'bg-gradient-to-r from-rose-600 to-orange-600 hover:from-rose-700 hover:to-orange-700 cursor-pointer active:scale-[0.98]'
+                : 'bg-[#003B2B] hover:bg-[#005140] cursor-pointer active:scale-[0.98]'
+              }`}
           >
             <div className="flex items-baseline gap-1.5 min-w-0 truncate">
               <span className="text-[12px] sm:text-[13px] font-bold font-mono">

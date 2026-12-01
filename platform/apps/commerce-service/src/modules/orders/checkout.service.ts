@@ -435,7 +435,7 @@ export class CheckoutService {
       storeId: item.storeId,
       ownerUserId: item.ownerUserId,
       title: item.title,
-      format: item.format as 'PHYSICAL' | 'DIGITAL',
+      format: item.format as 'PHYSICAL' | 'DIGITAL' | 'BOTH',
       quantity: item.quantity,
       unitPrice: item.unitPrice,
       subtotal: item.subtotal,

@@ -1588,7 +1588,18 @@ export function AdminFlashSaleView() {
                                   <div className="w-20 bg-gray-100 rounded-full h-1.5 overflow-hidden">
                                     <div
                                       className="bg-rose-500 h-full rounded-full"
-                                      style={{ width: `${item.soldPercent || 0}%` }}
+                                      style={{
+                                        width: `${
+                                          (item.sold || 0) + (item.stock || 0) > 0
+                                            ? Math.min(
+                                                100,
+                                                Math.round(
+                                                  ((item.sold || 0) / ((item.sold || 0) + (item.stock || 0))) * 100,
+                                                ),
+                                              )
+                                            : item.soldPercent || 0
+                                        }%`,
+                                      }}
                                     ></div>
                                   </div>
                                   <span className="text-[11px] font-bold text-gray-700">

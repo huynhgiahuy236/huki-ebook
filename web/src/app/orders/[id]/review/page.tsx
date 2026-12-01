@@ -400,7 +400,11 @@ export default function OrderReviewPage() {
                           {item.title}
                         </span>
                         <span className="text-[11px] text-gray-500 block truncate mt-0.5">
-                          {item.format === 'DIGITAL' ? 'Ebook DRM' : 'Sách In Bìa Cứng'}
+                          {item.format === 'DIGITAL'
+                            ? 'Ebook DRM'
+                            : item.format === 'BOTH'
+                              ? 'Combo (Giấy + Ebook)'
+                              : 'Sách In Bìa Cứng'}
                         </span>
                       </div>
                     </button>
@@ -419,7 +423,11 @@ export default function OrderReviewPage() {
                 />
                 <div className="min-w-0 flex-1 space-y-1">
                   <span className="text-[10.5px] font-bold uppercase tracking-wider text-[#006953] bg-[#006953]/10 px-2 py-0.5 rounded-md inline-block">
-                    {currentItem.format === 'DIGITAL' ? 'Ebook DRM' : 'Sách In'}
+                    {currentItem.format === 'DIGITAL'
+                      ? 'Ebook DRM'
+                      : currentItem.format === 'BOTH'
+                        ? 'Combo (Giấy + Ebook)'
+                        : 'Sách In'}
                   </span>
                   <h3 className="font-bold text-sm text-gray-900 leading-snug line-clamp-2 pt-0.5">
                     {currentItem.title}

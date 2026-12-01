@@ -63,10 +63,10 @@ export default function OrdersPage() {
         const items = Array.isArray(rawData)
           ? rawData
           : Array.isArray(rawData.data)
-          ? rawData.data
-          : Array.isArray(rawData.items)
-          ? rawData.items
-          : [];
+            ? rawData.data
+            : Array.isArray(rawData.items)
+              ? rawData.items
+              : [];
 
         setOrders(items);
         if (rawData.pagination) {
@@ -344,7 +344,7 @@ export default function OrdersPage() {
     filteredOrders.forEach((ord: any) => {
       const d = new Date(ord.createdAt || ord.created_at || Date.now());
       const dateKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-      
+
       const isToday = d.toDateString() === new Date().toDateString();
       const dateLabel = isToday
         ? `Hôm nay • ${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`
@@ -496,11 +496,10 @@ export default function OrdersPage() {
               <button
                 key={sub.id}
                 onClick={() => setReturnsSubTab(sub.id as any)}
-                className={`px-3 py-1.5 rounded-lg font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-                  returnsSubTab === sub.id
-                    ? 'bg-[#003B2B] text-white shadow-2xs'
-                    : 'text-gray-600 hover:text-gray-900 hover:bg-gray-200/60'
-                }`}
+                className={`px-3 py-1.5 rounded-lg font-bold transition-all flex items-center gap-1.5 cursor-pointer ${returnsSubTab === sub.id
+                  ? 'bg-[#003B2B] text-white shadow-2xs'
+                  : 'text-gray-600 hover:text-gray-900 hover:bg-gray-200/60'
+                  }`}
               >
                 <span>{sub.label}</span>
                 <span className="text-[10px] opacity-80">({sub.count})</span>
@@ -684,7 +683,12 @@ export default function OrdersPage() {
                           {allItems.map((item: any, idx: number) => {
                             const coverSrc = item.bookCoverUrl || item.coverUrl || item.cover || '/images/book-placeholder.png';
                             const title = item.bookTitle || item.title || 'Tựa Sách HUKI';
-                            const formatLabel = item.format === 'DIGITAL' || item.format === 'EBOOK' ? 'Sách Điện Tử (Ebook DRM)' : 'Sách In Bìa Cứng';
+                            const formatLabel =
+                              item.format === 'DIGITAL' || item.format === 'EBOOK'
+                                ? 'Sách Điện Tử (Ebook DRM)'
+                                : item.format === 'BOTH'
+                                  ? 'Combo (Giấy + Ebook)'
+                                  : 'Sách In Bìa Cứng';
                             const itemPrice = Number(item.price || item.unitPrice || 0);
                             const originalItemPrice = item.originalPrice ? Number(item.originalPrice) : (itemPrice > 0 ? Math.round(itemPrice * 1.3) : 0);
 

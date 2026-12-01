@@ -59,6 +59,7 @@ export default function FloatingChatWidget({ initialStoreId, initialStoreName }:
   const [savedVouchers, setSavedVouchers] = useState<Record<string, boolean>>({});
   const [claimingVoucherId, setClaimingVoucherId] = useState<string | null>(null);
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
+  const [avatarLoadError, setAvatarLoadError] = useState(false);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const typingTimeoutRef = useRef<NodeJS.Timeout | null>(null);
@@ -66,12 +67,23 @@ export default function FloatingChatWidget({ initialStoreId, initialStoreName }:
 
   const activeStore = useMemo(() => {
     const conv = conversations.find((c) => c.id === activeConversationId);
+    const storeAny = conv?.store as any;
+    const rawAvatar =
+      storeAny?.avatarUrl ||
+      storeAny?.logoUrl ||
+      storeAny?.avatar ||
+      storeAny?.logo ||
+      '';
     return {
-      name: conv?.store?.name || conv?.store?.fullName || initialStoreName || 'Cửa Hàng Sách HuKi',
-      avatar: conv?.store?.avatar || conv?.store?.logo || 'https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?auto=format&fit=crop&w=150&q=80',
-      id: conv?.store?.id || initialStoreId || 'store-huki-default',
+      name: storeAny?.name || storeAny?.fullName || initialStoreName || 'Cửa Hàng Sách HuKi',
+      avatar: typeof rawAvatar === 'string' && rawAvatar.trim().length > 0 ? rawAvatar.trim() : null,
+      id: storeAny?.id || initialStoreId || 'store-huki-default',
     };
   }, [conversations, activeConversationId, initialStoreName, initialStoreId]);
+
+  useEffect(() => {
+    setAvatarLoadError(false);
+  }, [activeStore.avatar]);
 
   // Load user's saved wallet vouchers to track claimed state
   useEffect(() => {
@@ -480,11 +492,21 @@ export default function FloatingChatWidget({ initialStoreId, initialStoreName }:
           <div className="bg-[#003B2B] text-white px-4 py-3 flex items-center justify-between border-b border-emerald-900 shadow-xs">
             <div className="flex items-center gap-2.5">
               <div className="relative">
-                <img
-                  src={activeStore.avatar}
-                  alt={activeStore.name}
-                  className="w-8 h-8 rounded-full object-cover border border-emerald-500/50"
-                />
+                {activeStore.avatar && !avatarLoadError ? (
+                  <img
+                    src={activeStore.avatar}
+                    alt={activeStore.name}
+                    onError={() => setAvatarLoadError(true)}
+                    className="w-8 h-8 rounded-full object-cover border border-emerald-500/50 bg-emerald-800"
+                  />
+                ) : (
+                  <div
+                    aria-label={activeStore.name}
+                    className="w-8 h-8 rounded-full bg-emerald-700 border border-emerald-400/60 flex items-center justify-center text-xs font-bold text-white uppercase select-none"
+                  >
+                    {(activeStore.name || 'H').trim().charAt(0) || 'H'}
+                  </div>
+                )}
                 <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 border-2 border-[#003B2B] absolute -bottom-0.5 -right-0.5"></span>
               </div>
               <div className="leading-tight">

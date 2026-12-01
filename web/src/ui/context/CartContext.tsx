@@ -225,23 +225,31 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
   }, []);
 
-  // Fetch cart from server for logged-in user
+  const cartItemsRef = useRef<CartItem[]>([]);
+  useEffect(() => {
+    cartItemsRef.current = cartItems;
+  }, [cartItems]);
+
+  // Fetch cart from server for logged-in user (DB is Single Source of Truth)
   const fetchServerCart = useCallback(async () => {
     if (!isLoggedIn || !user?.id) return;
     setIsLoading(true);
     try {
-      let localUserItems: CartItem[] = [];
-      try {
-        const saved = window.localStorage.getItem(`huki.cart.user_${user.id}`);
-        if (saved) localUserItems = JSON.parse(saved);
-      } catch {
-        localUserItems = [];
+      const currentItems = cartItemsRef.current;
+      let fallbackCheckedItems: CartItem[] = currentItems;
+      if (fallbackCheckedItems.length === 0) {
+        try {
+          const saved = window.localStorage.getItem(`huki.cart.user_${user.id}`);
+          if (saved) fallbackCheckedItems = JSON.parse(saved);
+        } catch {
+          fallbackCheckedItems = [];
+        }
       }
 
       const res = await cartApi.getCart();
       if (res.success && res.data?.items) {
         const mapped = res.data.items.map((serverItem: any) =>
-          mapServerItemToLocal(serverItem, localUserItems)
+          mapServerItemToLocal(serverItem, fallbackCheckedItems)
         );
         setCartItems(mapped);
         persistCart(mapped, user);
@@ -261,13 +269,7 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
       }
     } catch {
-      // Fallback to local storage if API call fails
-      try {
-        const saved = window.localStorage.getItem(`huki.cart.user_${user.id}`);
-        if (saved) setCartItems(JSON.parse(saved));
-      } catch {
-        // Keep current state
-      }
+      // Keep current in-memory state if API call fails transiently instead of overwriting with stale cache
     } finally {
       setIsLoading(false);
     }
@@ -407,6 +409,17 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // Add Item to Cart
   const addItem = useCallback(
     async (itemOrBook: any, format = 'paper') => {
+      const role = String(user?.role || '').toUpperCase();
+      if (isLoggedIn && (role === 'BUSINESS' || role === 'BUSINESS_STAFF' || role === 'SELLER')) {
+        showToast(
+          {
+            title: 'Không thể thêm vào giỏ hàng',
+            message: 'Tài khoản Người bán (Seller) không hỗ trợ mua hàng. Vui lòng sử dụng tài khoản Độc giả.',
+          },
+          'warning'
+        );
+        return;
+      }
       let newItem: CartItem | null = null;
       let apiFormat = 'PHYSICAL';
       let bookId = '';
@@ -621,6 +634,21 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
 
       // Local / Guest update
+      const isSingleUnitFormat = apiFormat === 'DIGITAL' || apiFormat === 'BOTH';
+      const existingGuestItem = cartItemsRef.current.find(
+        (i) => i.id === newItem!.id || (i.bookId === newItem!.bookId && i.format === newItem!.format)
+      );
+      if (existingGuestItem && isSingleUnitFormat) {
+        showToast(
+          {
+            title: 'Đã có trong giỏ hàng',
+            message: 'Ebook và Combo bản quyền chỉ giới hạn số lượng 1 trong giỏ hàng.',
+          },
+          'warning'
+        );
+        return;
+      }
+
       setCartItems((prev) => {
         const existingIdx = prev.findIndex(
           (i) => i.id === newItem!.id || (i.bookId === newItem!.bookId && i.format === newItem!.format)
@@ -630,11 +658,11 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
           nextState = [...prev];
           nextState[existingIdx] = {
             ...nextState[existingIdx],
-            quantity: nextState[existingIdx].quantity + newItem!.quantity,
+            quantity: isSingleUnitFormat ? 1 : nextState[existingIdx].quantity + newItem!.quantity,
             checked: true,
           };
         } else {
-          nextState = [...prev, newItem!];
+          nextState = [...prev, isSingleUnitFormat ? { ...newItem!, quantity: 1 } : newItem!];
         }
         persistCart(nextState, user);
         return nextState;
@@ -716,6 +744,26 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
     async (id: string, delta: number) => {
       const targetItem = cartItems.find((i) => i.id === id);
       if (!targetItem) return;
+
+      const rawFmt = String(targetItem.apiFormat || targetItem.format || '').toUpperCase();
+      const isSingleUnitFormat =
+        targetItem.type === 'ebook' ||
+        rawFmt === 'DIGITAL' ||
+        rawFmt === 'BOTH' ||
+        rawFmt.includes('COMBO') ||
+        rawFmt.includes('HYBRID');
+      if (isSingleUnitFormat) {
+        if (delta > 0) {
+          showToast(
+            {
+              title: 'Giới hạn số lượng',
+              message: 'Ebook và Combo bản quyền chỉ cho phép số lượng 1 trong giỏ hàng.',
+            },
+            'warning'
+          );
+        }
+        return;
+      }
 
       const maxLimit = targetItem.availableStock || 99;
       const newQty = Math.max(1, Math.min(maxLimit, targetItem.quantity + delta));

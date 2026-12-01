@@ -1215,11 +1215,33 @@ export default function HomePage() {
                 Danh Mục Sách
               </div>
               {categoriesMenu.length === 0 ? (
-                <div className="space-y-1.5 py-1 px-1">
-                  {[...Array(6)].map((_, i) => (
-                    <div key={i} className="h-7 bg-gray-100/80 rounded-lg animate-pulse" />
-                  ))}
-                </div>
+                isLoadingBooks ? (
+                  <div className="space-y-1.5 py-1 px-1">
+                    {[...Array(6)].map((_, i) => (
+                      <div key={i} className="h-7 bg-gray-100/80 rounded-lg animate-pulse" />
+                    ))}
+                  </div>
+                ) : (
+                  [
+                    { name: 'Văn Học & Tiểu Thuyết', to: '/books?category=van-hoc-tieu-thuyet' },
+                    { name: 'Kinh Doanh & Đầu Tư', to: '/books?category=kinh-doanh-dau-tu' },
+                    { name: 'Công Nghệ & AI', to: '/books?category=cong-nghe-ai' },
+                    { name: 'Tâm Lý & Kỹ Năng', to: '/books?category=tam-ly-ky-nang' },
+                    { name: 'Ebook Bản Quyền', to: '/books?format=DIGITAL' },
+                    { name: 'Manga & Thiếu Nhi', to: '/books?category=manga-thieu-nhi' },
+                  ].map((cat, idx) => (
+                    <Link
+                      key={idx}
+                      href={cat.to}
+                      className="flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold text-gray-700 hover:text-[#003B2B] hover:bg-[#003B2B]/5 transition-all group"
+                    >
+                      <span className="line-clamp-1">{cat.name}</span>
+                      <span className="material-symbols-outlined text-[14px] text-gray-300 group-hover:text-[#003B2B] group-hover:translate-x-0.5 transition-all">
+                        chevron_right
+                      </span>
+                    </Link>
+                  ))
+                )
               ) : (
                 categoriesMenu.map((cat, idx) => (
                   <Link
@@ -1718,7 +1740,7 @@ export default function HomePage() {
       {/* =========================================================================
           SECTION 6: SÁCH NỔI BẬT THEO THỂ LOẠI (TAB BUTTON OPTIONS NGANG TƯƠNG TÁC)
       ========================================================================= */}
-      {currentCategoryBooks.length > 0 && (
+      {realBooks.length > 0 && (
         <section className="bg-white rounded-2xl p-3.5 sm:p-4 border border-gray-200/90 shadow-2xs flex flex-col gap-3">
           {/* Header Section */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2.5 border-b border-gray-200/80">
@@ -1790,15 +1812,30 @@ export default function HomePage() {
           </div>
 
           {/* Grid Sách */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 sm:gap-2.5 pt-1">
-            {currentCategoryBooks.map((book) => (
-              <BookCard
-                key={book.id}
-                book={book as any}
-                variant="compact"
-              />
-            ))}
-          </div>
+          {currentCategoryBooks.length > 0 ? (
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 sm:gap-2.5 pt-1">
+              {currentCategoryBooks.map((book) => (
+                <BookCard
+                  key={book.id}
+                  book={book as any}
+                  variant="compact"
+                />
+              ))}
+            </div>
+          ) : (
+            <div className="py-8 text-center rounded-xl bg-gray-50/70 border border-dashed border-gray-200">
+              <p className="text-xs font-semibold text-gray-600 mb-2">
+                Chưa có tựa sách nào thuộc mục &ldquo;{currentCategoryTabInfo.label}&rdquo;.
+              </p>
+              <button
+                type="button"
+                onClick={() => setSelectedCategoryTab('all')}
+                className="px-3.5 py-1.5 rounded-lg bg-[#003B2B] text-white text-xs font-bold hover:opacity-90 cursor-pointer"
+              >
+                Xem lại Tất Cả
+              </button>
+            </div>
+          )}
         </section>
       )}
 

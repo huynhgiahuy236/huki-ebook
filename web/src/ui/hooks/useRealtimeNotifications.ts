@@ -302,6 +302,12 @@ export function useRealtimeNotifications(options: UseRealtimeNotificationsOption
     }
 
     socket.on('notification', (newNoti: RealtimeNotification) => {
+      // Handle real-time domain events wrapped inside 'notification' channel (backward compatibility)
+      if ((newNoti as any)?.event === 'business:follower_updated') {
+        realtimeSyncBus.publish('BUSINESS_FOLLOWER_UPDATED', newNoti as any);
+        return;
+      }
+
       // Deduplicate by notification id so reconnects or multi-room broadcasts never double-count or double-toast
       if (!newNoti?.id || seenNotifIdsRef.current.has(newNoti.id)) {
         return;
@@ -413,6 +419,14 @@ export function useRealtimeNotifications(options: UseRealtimeNotificationsOption
 
     socket.on('moderation:resolved', (evt: any) => {
       realtimeSyncBus.publish('MODERATION_UPDATED' as any, evt);
+    });
+
+    let lastFollowerEvtKey = '';
+    socket.on('business:follower_updated', (evt: any) => {
+      const key = `${evt?.businessId || ''}:${evt?.userId || ''}:${evt?.followed}:${evt?.totalFollowers ?? ''}:${evt?.occurredAt || ''}`;
+      if (key && key === lastFollowerEvtKey) return;
+      lastFollowerEvtKey = key;
+      realtimeSyncBus.publish('BUSINESS_FOLLOWER_UPDATED', evt);
     });
 
     socket.on('notification:revoked', (payload: { id?: string }) => {

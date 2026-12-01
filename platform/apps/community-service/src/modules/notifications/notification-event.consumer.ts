@@ -50,6 +50,9 @@ export class NotificationEventConsumer implements OnApplicationBootstrap {
     "business.update_requested",
     "business.update_approved",
     "business.update_rejected",
+    "business.rejected",
+    "business.followed",
+    "business.unfollowed",
     "AFFILIATE_COMMISSION_AVAILABLE",
     "AFFILIATE_COMMISSION_CREATED",
   ];
@@ -157,12 +160,17 @@ export class NotificationEventConsumer implements OnApplicationBootstrap {
     };
 
     switch (event.eventType) {
-      case ORDER_EVENTS.CREATED:
-        buyer(
-          "ORDER_STATUS",
-          "Đặt hàng thành công",
-          `Đơn hàng ${code} đã được tạo.`,
-        );
+      case ORDER_EVENTS.CREATED: {
+        const isPendingOnline =
+          payload.paymentMethod === "ONLINE_PAYMENT" &&
+          payload.paymentStatus === "PENDING";
+        if (!isPendingOnline) {
+          buyer(
+            "ORDER_STATUS",
+            "Đặt hàng thành công",
+            `Đơn hàng ${code} đã được tạo.`,
+          );
+        }
         for (const seller of payload.sellerOrders ?? []) {
           if (seller.ownerUserId)
             targets.push({
@@ -175,6 +183,7 @@ export class NotificationEventConsumer implements OnApplicationBootstrap {
             });
         }
         break;
+      }
       case ORDER_EVENTS.PAID:
         buyer(
           "PAYMENT_SUCCESS",
@@ -576,6 +585,21 @@ export class NotificationEventConsumer implements OnApplicationBootstrap {
         }
         break;
       }
+      case "business.followed":
+      case "business.unfollowed": {
+        const bizId = payload.businessId ? String(payload.businessId) : "";
+        if (bizId) {
+          this.gateway?.emitBusinessFollowerUpdate?.({
+            event: "business:follower_updated",
+            businessId: bizId,
+            userId: payload.userId,
+            followed: event.eventType === "business.followed",
+            totalFollowers: payload.totalFollowers ?? 0,
+            occurredAt: payload.occurredAt,
+          });
+        }
+        break;
+      }
       case "business.update_rejected": {
         const shopName = payload.businessName || "Gian hàng đối tác";
         const reason = payload.reason || "Thông tin chưa đạt yêu cầu.";
@@ -595,6 +619,22 @@ export class NotificationEventConsumer implements OnApplicationBootstrap {
             title: "Yêu cầu cập nhật hồ sơ bị từ chối",
             message: `Yêu cầu cập nhật hồ sơ "${shopName}" chưa được duyệt: ${reason}`,
             actionUrl: "/seller/business/notifications",
+          });
+        }
+        break;
+      }
+      case "business.rejected": {
+        const shopName = payload.businessName || "Gian hàng đối tác";
+        const reason = payload.rejectionReason || "Hồ sơ chưa đạt tiêu chuẩn thẩm định.";
+        if (payload.ownerUserId) {
+          targets.push({
+            recipientId: String(payload.ownerUserId),
+            recipientType: "USER",
+            type: "SYSTEM",
+            priority: "HIGH",
+            title: "Hồ sơ đối tác bị từ chối",
+            message: `Hồ sơ "${shopName}" bị từ chối. Lý do: ${reason}. Bấm để xem chi tiết.`,
+            actionUrl: "/seller/pending?view=rejected",
           });
         }
         break;

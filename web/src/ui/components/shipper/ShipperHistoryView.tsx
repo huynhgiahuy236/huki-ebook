@@ -376,13 +376,15 @@ export default function ShipperHistoryView() {
                             <div className="flex items-center justify-between">
                               <span className="text-slate-500">Tiền COD thu khách:</span>
                               <strong className="text-amber-700 font-bold">
-                                {row.codAmount?.toLocaleString('vi-VN')}đ
+                                {isDelivered ? `${row.codAmount?.toLocaleString('vi-VN')}đ` : '0đ (Đã hoàn hàng)'}
                               </strong>
                             </div>
                             <div className="flex items-center justify-between pt-1 border-t border-slate-100">
                               <span className="text-slate-500 text-[11px]">Nộp quỹ sàn (đã trừ ship):</span>
                               <strong className="text-slate-800 font-bold">
-                                {Math.max(0, row.codAmount - row.shippingFee).toLocaleString('vi-VN')}đ
+                                {isDelivered
+                                  ? `${Math.max(0, row.codAmount - row.shippingFee).toLocaleString('vi-VN')}đ`
+                                  : '0đ'}
                               </strong>
                             </div>
                           </>

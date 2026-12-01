@@ -429,7 +429,7 @@ export default function SellerTransactionsPage() {
                 <span>Diễn Giải Nội Dung</span>
               </div>
               <p className="text-[11.5px] text-slate-700 mt-2 bg-white p-2 rounded-lg border border-slate-200 break-words leading-relaxed">
-                {item.description || 'Không có mô tả bổ sung.'}
+                {formatWalletTransactionDescription(item.description, item.metadata) || 'Không có mô tả bổ sung.'}
               </p>
             </div>
             <div className="pt-2">

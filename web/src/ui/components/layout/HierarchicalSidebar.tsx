@@ -48,13 +48,12 @@ export default function HierarchicalSidebar({
     hasRole('admin')
   );
 
+  const bizStatus = user?.business?.status;
   const isSeller = Boolean(
     isLoggedIn &&
     !isAdmin && (
-      user?.role === 'BUSINESS' ||
-      user?.hasApprovedBusiness ||
-      user?.business ||
-      (Array.isArray(user?.memberships) && user.memberships.length > 0)
+      bizStatus === 'APPROVED' ||
+      (!bizStatus && (user?.role === 'BUSINESS' || user?.hasApprovedBusiness))
     )
   );
 
@@ -70,10 +69,22 @@ export default function HierarchicalSidebar({
 
   const [isSetupCompleted, setIsSetupCompleted] = useState(false);
   useEffect(() => {
-    if (typeof window !== 'undefined' && user?.business?.id) {
-      const completed = localStorage.getItem(`huki_store_setup_completed_${user.business.id}`) === 'true';
-      const hasBank = Boolean(user?.business?.bankAccountNumber && user?.business?.bankName);
-      setIsSetupCompleted(completed || hasBank);
+    if (typeof window !== 'undefined') {
+      const biz = user?.business as any;
+      const bizId = biz?.id || localStorage.getItem('huki_active_business_id');
+      const completed = Boolean(
+        (bizId && localStorage.getItem(`huki_store_setup_completed_${bizId}`) === 'true') ||
+        localStorage.getItem('huki_store_setup_completed_') === 'true'
+      );
+      const hasBank = Boolean(
+        (biz?.bankAccountNumber && biz?.bankName) ||
+        biz?.hasBankAccount ||
+        biz?.isSetupCompleted
+      );
+      if (hasBank && bizId) {
+        localStorage.setItem(`huki_store_setup_completed_${bizId}`, 'true');
+      }
+      setIsSetupCompleted(completed || hasBank || (!biz && Boolean(user?.role === 'BUSINESS' || user?.hasApprovedBusiness)));
     }
   }, [user]);
 

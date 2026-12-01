@@ -6,18 +6,32 @@ import { useAuth } from '@/ui/context/AuthContext';
 
 export default function SellerPortalPage() {
   const { user, isLoggedIn } = useAuth();
-  const bizStatus = user?.business?.status;
-  const isApproved = bizStatus === 'APPROVED' || user?.role === 'BUSINESS' || Boolean(user?.hasApprovedBusiness);
+  const biz = user?.business as any;
+  const bizStatus = biz?.status;
+  const isApproved =
+    bizStatus === 'APPROVED' ||
+    (!bizStatus && (user?.role === 'BUSINESS' || Boolean(user?.hasApprovedBusiness)));
 
   const [isSetupCompleted, setIsSetupCompleted] = useState(false);
 
   useEffect(() => {
-    if (typeof window !== 'undefined' && user?.business?.id) {
-      const completed = localStorage.getItem(`huki_store_setup_completed_${user.business.id}`) === 'true';
-      const hasBank = Boolean(user?.business?.bankAccountNumber && user?.business?.bankName);
-      setIsSetupCompleted(completed || hasBank);
+    if (typeof window !== 'undefined') {
+      const bizId = biz?.id || localStorage.getItem('huki_active_business_id');
+      const completed = Boolean(
+        (bizId && localStorage.getItem(`huki_store_setup_completed_${bizId}`) === 'true') ||
+        localStorage.getItem('huki_store_setup_completed_') === 'true'
+      );
+      const hasBank = Boolean(
+        (biz?.bankAccountNumber && biz?.bankName) ||
+        biz?.hasBankAccount ||
+        biz?.isSetupCompleted
+      );
+      if (hasBank && bizId) {
+        localStorage.setItem(`huki_store_setup_completed_${bizId}`, 'true');
+      }
+      setIsSetupCompleted(completed || hasBank || (!biz && isApproved));
     }
-  }, [user]);
+  }, [user, biz, isApproved]);
 
   const targetUrl = !isLoggedIn
     ? '/seller/register'

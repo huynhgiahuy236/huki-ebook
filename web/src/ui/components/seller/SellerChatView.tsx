@@ -175,6 +175,35 @@ export function SellerChatView({ initialCustomers }: SellerChatViewProps) {
     const statusStr: 'read' | 'delivered' | 'sent' =
       msg.status === 'READ' ? 'read' : msg.status === 'DELIVERED' ? 'delivered' : 'sent';
 
+    const rawAttachments = Array.isArray(msg.attachments) ? msg.attachments : [];
+    const normalizedAttachments: ChatAttachment[] = rawAttachments
+      .filter((a: any) => a && (a.url || a.thumbnail))
+      .map((a: any) => {
+        const rawUrl = String(a.url || a.thumbnail || '');
+        const resolvedUrl =
+          rawUrl.startsWith('/') && typeof window !== 'undefined'
+            ? `${window.location.origin}${rawUrl}`
+            : rawUrl;
+        const rawThumb = a.thumbnail ? String(a.thumbnail) : undefined;
+        const resolvedThumb =
+          rawThumb && rawThumb.startsWith('/') && typeof window !== 'undefined'
+            ? `${window.location.origin}${rawThumb}`
+            : rawThumb;
+        return {
+          ...a,
+          type: String(a.type || (String(msg.messageType || '').toUpperCase() === 'VIDEO' ? 'VIDEO' : 'IMAGE')).toUpperCase(),
+          url: resolvedUrl,
+          thumbnail: resolvedThumb,
+        };
+      });
+    if (normalizedAttachments.length === 0 && (msg.metadata?.mediaUrl || msg.metadata?.imageUrl)) {
+      normalizedAttachments.push({
+        type: 'IMAGE',
+        url: String(msg.metadata.mediaUrl || msg.metadata.imageUrl),
+        name: 'Ảnh đính kèm',
+      });
+    }
+
     const typeStr: 'text' | 'voucher' | 'order_update' | 'product_card' | 'media' =
       msg.messageType === 'VOUCHER'
         ? 'voucher'
@@ -182,7 +211,7 @@ export function SellerChatView({ initialCustomers }: SellerChatViewProps) {
           ? 'order_update'
           : msg.messageType === 'BOOK'
             ? 'product_card'
-            : msg.attachments && msg.attachments.length > 0
+            : normalizedAttachments.length > 0
               ? 'media'
               : 'text';
 
@@ -193,7 +222,7 @@ export function SellerChatView({ initialCustomers }: SellerChatViewProps) {
       time: timeStr,
       status: statusStr,
       type: typeStr,
-      attachments: msg.attachments,
+      attachments: normalizedAttachments.length > 0 ? normalizedAttachments : undefined,
       voucherId: msg.metadata?.voucherId,
       voucherCode: msg.metadata?.voucherCode || msg.metadata?.code,
       discountText: msg.metadata?.discountText || msg.metadata?.discountDescription,
@@ -1302,8 +1331,16 @@ export function SellerChatView({ initialCustomers }: SellerChatViewProps) {
 
                 {currentMessages.map((msg) => {
                   const isSeller = msg.sender === 'seller';
-                  const imageAttachments = msg.attachments?.filter((a) => a.type === 'IMAGE') || [];
-                  const videoAttachments = msg.attachments?.filter((a) => a.type === 'VIDEO') || [];
+                  const imageAttachments =
+                    msg.attachments?.filter(
+                      (a) =>
+                        String(a?.type || '').toUpperCase() === 'IMAGE' ||
+                        (!a?.type && Boolean(a?.url)),
+                    ) || [];
+                  const videoAttachments =
+                    msg.attachments?.filter(
+                      (a) => String(a?.type || '').toUpperCase() === 'VIDEO',
+                    ) || [];
 
                   return (
                     <div
@@ -1389,6 +1426,15 @@ export function SellerChatView({ initialCustomers }: SellerChatViewProps) {
                                     <img
                                       src={img.thumbnail || img.url}
                                       alt={img.name || 'Ảnh đính kèm'}
+                                      onError={(e) => {
+                                        const el = e.currentTarget;
+                                        if (img.url && el.src !== img.url && !el.dataset.retriedUrl) {
+                                          el.dataset.retriedUrl = '1';
+                                          el.src = img.url;
+                                        } else {
+                                          el.style.display = 'none';
+                                        }
+                                      }}
                                       className="w-full h-32 object-cover transition-transform duration-200 group-hover:scale-105"
                                       loading="lazy"
                                     />

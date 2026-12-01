@@ -20,7 +20,7 @@ export interface SellerHeaderProps {
 export default function SellerHeader({ isSidebarCollapsed, toggleSidebar, toggleMobileSidebar }: SellerHeaderProps) {
   const pathname = usePathname() || '';
   const router = useRouter();
-  const { user, activeBusinessId } = useAuth();
+  const { user, activeBusinessId, logout } = useAuth();
   const { showToast } = useToast();
   const sellerName = user?.business?.name || user?.fullName || user?.name || "NXB Doanh Nghiệp";
   const storeId = React.useMemo(() => {
@@ -293,6 +293,16 @@ export default function SellerHeader({ isSidebarCollapsed, toggleSidebar, toggle
           <span className="hidden sm:inline">Thêm Sản Phẩm</span>
           <span className="sm:hidden text-[11px]">Thêm</span>
         </Link>
+
+        <button
+          type="button"
+          onClick={() => logout()}
+          className="flex items-center justify-center w-8 sm:w-9 h-8 sm:h-9 rounded-xl border border-theme-border text-slate-600 hover:text-rose-700 hover:bg-rose-50 hover:border-rose-200 transition-all cursor-pointer shadow-2xs active:scale-95 shrink-0"
+          title="Đăng xuất khỏi Kênh Người Bán"
+          aria-label="Đăng xuất"
+        >
+          <span className="material-symbols-outlined text-[18px]">logout</span>
+        </button>
       </div>
     </header>
   );
