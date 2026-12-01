@@ -101,7 +101,14 @@ export default function SellerPendingPage() {
 
           await refreshBusiness?.();
 
-          const isCompleted = typeof window !== 'undefined' && b.id && localStorage.getItem(`huki_store_setup_completed_${b.id}`) === 'true';
+          const hasBank = Boolean(b.bankAccountNumber && b.bankName);
+          if (hasBank && b.id && typeof window !== 'undefined') {
+            localStorage.setItem(`huki_store_setup_completed_${b.id}`, 'true');
+          }
+          const isCompleted = Boolean(
+            hasBank ||
+            (typeof window !== 'undefined' && b.id && localStorage.getItem(`huki_store_setup_completed_${b.id}`) === 'true')
+          );
 
           showToast({
             title: 'Hồ sơ đã được phê duyệt',
@@ -164,12 +171,19 @@ export default function SellerPendingPage() {
       await refreshBusiness?.();
       await loadBusiness();
       if (business?.status === 'APPROVED') {
+        const hasBank = Boolean(business.bankAccountNumber && business.bankName);
+        const isCompleted = Boolean(
+          hasBank ||
+          (typeof window !== 'undefined' && business.id && localStorage.getItem(`huki_store_setup_completed_${business.id}`) === 'true')
+        );
         showToast({
           title: 'Hồ sơ đã được duyệt',
-          message: 'Đang chuyển bạn sang giao diện thiết lập gian hàng...',
+          message: isCompleted
+            ? 'Đang chuyển bạn sang Bảng điều khiển người bán...'
+            : 'Đang chuyển bạn sang giao diện thiết lập gian hàng...',
           type: 'success',
         });
-        router.push('/seller/stores/setup');
+        router.push(isCompleted ? '/seller/dashboard' : '/seller/stores/setup');
       } else {
         showToast({
           title: 'Đang trong quá trình thẩm định',

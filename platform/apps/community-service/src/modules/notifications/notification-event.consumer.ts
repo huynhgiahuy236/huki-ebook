@@ -589,19 +589,13 @@ export class NotificationEventConsumer implements OnApplicationBootstrap {
       case "business.unfollowed": {
         const bizId = payload.businessId ? String(payload.businessId) : "";
         if (bizId) {
-          this.gateway?.sendToRoom?.(`business:${bizId}`, {
+          this.gateway?.emitBusinessFollowerUpdate?.({
             event: "business:follower_updated",
             businessId: bizId,
             userId: payload.userId,
             followed: event.eventType === "business.followed",
             totalFollowers: payload.totalFollowers ?? 0,
-          });
-          this.gateway?.broadcast?.({
-            event: "business:follower_updated",
-            businessId: bizId,
-            userId: payload.userId,
-            followed: event.eventType === "business.followed",
-            totalFollowers: payload.totalFollowers ?? 0,
+            occurredAt: payload.occurredAt,
           });
         }
         break;

@@ -4,7 +4,6 @@ import Link from 'next/link';
 import SellerFooter from './SellerFooter';
 import SellerHeader from './SellerHeader';
 import SellerSidebar from './SellerSidebar';
-import SellerTopNoticeBar from '../seller/SellerTopNoticeBar';
 import { featureFlagsService } from '@/ui/services/featureFlagsService';
 import { realtimeSyncBus } from '@/ui/services/realtimeSyncBus';
 import { useAuth } from '@/ui/context/AuthContext';
@@ -268,9 +267,6 @@ export default function SellerLayout({ children }: SellerLayoutProps = {}) {
         toggleSidebar={toggleSidebar} 
         toggleMobileSidebar={toggleMobileSidebar}
       />
-
-      {/* WordPress-style Top Announcement Notice Bar */}
-      {!isChatPage && <SellerTopNoticeBar />}
 
       <div className={`flex flex-1 min-w-0 relative ${isChatPage ? 'overflow-hidden min-h-0' : ''}`}>
         {/* Desktop Sidebar */}

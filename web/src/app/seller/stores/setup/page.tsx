@@ -91,10 +91,16 @@ export default function SellerSetupStorePage() {
           await refreshBusiness?.();
         }
 
-        // Kiểm tra nếu đã hoàn tất setup Onboarding trước đó -> chuyển thẳng vào Dashboard (chỉ hiển thị 1 lần)
+        // Kiểm tra nếu đã hoàn tất setup Onboarding hoặc đã có thông tin ngân hàng trong DB -> chuyển thẳng vào Dashboard
         if (typeof window !== 'undefined' && b.id) {
-          const isCompleted = localStorage.getItem(`huki_store_setup_completed_${b.id}`) || localStorage.getItem('huki_store_setup_completed_');
-          if (isCompleted === 'true') {
+          const hasBankConfigured = Boolean(b.bankAccountNumber && b.bankName);
+          const isCompleted =
+            hasBankConfigured ||
+            localStorage.getItem(`huki_store_setup_completed_${b.id}`) === 'true' ||
+            localStorage.getItem('huki_store_setup_completed_') === 'true';
+          if (isCompleted) {
+            localStorage.setItem(`huki_store_setup_completed_${b.id}`, 'true');
+            await refreshBusiness?.();
             if (!isRedirectingRef.current) {
               isRedirectingRef.current = true;
               router.replace('/seller/dashboard');
@@ -315,6 +321,10 @@ export default function SellerSetupStorePage() {
         });
 
         if (res.success) {
+          if (typeof window !== 'undefined') {
+            localStorage.setItem(`huki_store_setup_completed_${business.id}`, 'true');
+          }
+          void refreshBusiness?.();
           showToast('Đã liên kết tài khoản ngân hàng nhận tiền!', 'success');
           setCurrentStep(3);
           window.scrollTo({ top: 0, behavior: 'smooth' });

@@ -151,6 +151,10 @@ const statusLabels: Record<string, string> = {
   REPLACED: 'Đã Đổi Sách Mới',
 };
 
+export function getSellerStatusLabel(status?: string): string {
+  return status ? statusLabels[status.toUpperCase()] || status : 'N/A';
+}
+
 export function SellerStatusBadge({
   variant,
   status,
@@ -166,7 +170,7 @@ export function SellerStatusBadge({
     variant ||
     (status ? statusToVariantMap[status.toUpperCase()] || 'neutral' : 'neutral');
 
-  const finalLabel = children || label || text || (status ? statusLabels[status.toUpperCase()] || status : 'N/A');
+  const finalLabel = children || label || text || getSellerStatusLabel(status);
   const st = variantStyles[finalVariant] || variantStyles.neutral;
 
   return (

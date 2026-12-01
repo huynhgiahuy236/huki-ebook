@@ -75,7 +75,15 @@ export function SellerRegisterView() {
         if (res.success && res.data) {
           const b = (res.data as any)?.data || res.data;
           if (b.status === 'APPROVED') {
-            router.replace('/seller/stores/setup');
+            const hasBank = Boolean(b.bankAccountNumber && b.bankName);
+            const isCompleted = Boolean(
+              hasBank ||
+              (typeof window !== 'undefined' && b.id && localStorage.getItem(`huki_store_setup_completed_${b.id}`) === 'true')
+            );
+            if (hasBank && b.id && typeof window !== 'undefined') {
+              localStorage.setItem(`huki_store_setup_completed_${b.id}`, 'true');
+            }
+            router.replace(isCompleted ? '/seller/dashboard' : '/seller/stores/setup');
           } else if (b.status === 'PENDING_APPROVAL') {
             router.replace('/seller/pending');
           }

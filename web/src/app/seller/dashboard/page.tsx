@@ -11,6 +11,7 @@ import { flashSaleApi, type FlashSaleSlot } from '@/ui/api/flashSaleApi';
 import { chatService, type ChatConversation } from '@/ui/services/chatService';
 import { useAuth } from '@/ui/context/AuthContext';
 import { can, PERMISSIONS } from '@/ui/utils/permissions';
+import { getSellerStatusLabel } from '@/ui/components/seller/SellerUI';
 import GMVChart from '@/ui/components/analytics/GMVChart';
 import type { PlatformGmvTimelineItem } from '@/ui/api/analyticsApi';
 
@@ -79,6 +80,8 @@ export default function SellerDashboardPage() {
     activeFlashSales: [],
     recentConversations: [],
   });
+  
+
   const [loadingStats, setLoadingStats] = useState(true);
 
   const currentBizId = user?.business?.id || activeBusinessId;
@@ -553,7 +556,7 @@ export default function SellerDashboardPage() {
                             ? 'bg-red-100 text-red-800'
                             : 'bg-gray-100 text-gray-800'
                         }`}>
-                          {ord.status}
+                          {getSellerStatusLabel(ord.status)}
                         </span>
                       </td>
                       <td className="py-3 px-3 text-right">
@@ -871,7 +874,7 @@ export default function SellerDashboardPage() {
                             Đơn hàng #{ord.code || ord.id?.slice(0, 8)}
                           </div>
                           <span className="text-[10.5px] text-gray-500 block truncate">
-                            {ord.order?.shippingAddress?.fullName || 'Khách đặt mua'} · {ord.status}
+                            {ord.order?.shippingAddress?.fullName || 'Khách đặt mua'} · {getSellerStatusLabel(ord.status)}
                           </span>
                         </div>
                       </div>

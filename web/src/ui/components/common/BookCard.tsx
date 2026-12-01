@@ -224,12 +224,12 @@ export default function BookCard({
   const format = (typeof book.format === 'object' && book.format !== null)
     ? (book.format.name || '')
     : (rawFmt === 'DIGITAL'
-        ? 'Ebook'
-        : rawFmt === 'PHYSICAL'
-          ? 'Sách giấy'
-          : rawFmt === 'BOTH'
-            ? 'Combo'
-            : (book.format ?? (book.hasEbook && book.hasPaper ? 'Combo' : book.hasEbook ? 'Ebook' : 'Sách giấy')));
+      ? 'Ebook'
+      : rawFmt === 'PHYSICAL'
+        ? 'Sách giấy'
+        : rawFmt === 'BOTH'
+          ? 'Combo'
+          : (book.format ?? (book.hasEbook && book.hasPaper ? 'Combo' : book.hasEbook ? 'Ebook' : 'Sách giấy')));
   const formatType =
     rawFmt === 'DIGITAL'
       ? 'ebook'
@@ -477,11 +477,10 @@ export default function BookCard({
                 onClick={handleAddToCart}
                 disabled={isSingleUnitInCart}
                 title={isSingleUnitInCart ? 'Đã có trong giỏ (SL 1)' : 'Thêm vào giỏ'}
-                className={`p-1.5 rounded-lg border transition-colors flex items-center justify-center shadow-2xs ${
-                  isSingleUnitInCart
-                    ? 'bg-gray-100 text-gray-400 border-gray-200 cursor-not-allowed'
-                    : 'bg-[#e6f4f0] hover:bg-[#d0ebe3] text-[#003b2b] border-[#003b2b]/20 cursor-pointer'
-                }`}
+                className={`p-1.5 rounded-lg border transition-colors flex items-center justify-center shadow-2xs ${isSingleUnitInCart
+                  ? 'bg-gray-100 text-gray-400 border-gray-200 cursor-not-allowed'
+                  : 'bg-[#e6f4f0] hover:bg-[#d0ebe3] text-[#003b2b] border-[#003b2b]/20 cursor-pointer'
+                  }`}
               >
                 <span className="material-symbols-outlined text-[15px]">add_shopping_cart</span>
               </button>
@@ -491,11 +490,10 @@ export default function BookCard({
               type="button"
               onClick={handleAddToCart}
               disabled={isSingleUnitInCart}
-              className={`px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors shrink-0 ${
-                isSingleUnitInCart
-                  ? 'border-gray-200 bg-gray-100 text-gray-400 cursor-not-allowed'
-                  : 'border-[#003b2b] text-[#003b2b] hover:bg-[#003b2b] hover:text-white cursor-pointer'
-              }`}
+              className={`px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors shrink-0 ${isSingleUnitInCart
+                ? 'border-gray-200 bg-gray-100 text-gray-400 cursor-not-allowed'
+                : 'border-[#003b2b] text-[#003b2b] hover:bg-[#003b2b] hover:text-white cursor-pointer'
+                }`}
             >
               {isSingleUnitInCart ? 'Đã trong giỏ' : 'Thêm giỏ hàng'}
             </button>
@@ -599,13 +597,12 @@ export default function BookCard({
             disabled={isSingleUnitInCart}
             title={isSingleUnitInCart ? 'Đã có trong giỏ hàng (SL 1)' : 'Thêm vào giỏ hàng'}
             aria-label="Thêm vào giỏ hàng"
-            className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-white transition-all duration-200 shadow-xs ${
-              isSingleUnitInCart
-                ? 'bg-slate-400 cursor-not-allowed'
-                : isFlashSale
-                  ? 'bg-gradient-to-r from-rose-600 to-orange-600 hover:from-rose-700 hover:to-orange-700 cursor-pointer active:scale-[0.98]'
-                  : 'bg-[#003B2B] hover:bg-[#005140] cursor-pointer active:scale-[0.98]'
-            }`}
+            className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-white transition-all duration-200 shadow-xs ${isSingleUnitInCart
+              ? 'bg-slate-400 cursor-not-allowed'
+              : isFlashSale
+                ? 'bg-gradient-to-r from-rose-600 to-orange-600 hover:from-rose-700 hover:to-orange-700 cursor-pointer active:scale-[0.98]'
+                : 'bg-[#003B2B] hover:bg-[#005140] cursor-pointer active:scale-[0.98]'
+              }`}
           >
             <div className="flex items-baseline gap-1.5 min-w-0 truncate">
               <span className="text-[12px] sm:text-[13px] font-bold font-mono">

@@ -52,8 +52,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       (userData.role === 'PLATFORM_ADMIN'
         ? 'Super Admin'
         : userData.role === 'BUSINESS'
-        ? 'Chủ Doanh Nghiệp'
-        : userData.email?.split('@')[0] || 'Người Dùng');
+          ? 'Chủ Doanh Nghiệp'
+          : userData.email?.split('@')[0] || 'Người Dùng');
     return {
       ...userData,
       name: normalizedName,
@@ -76,11 +76,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
       }
       const isApproved = bizRes.data.status === 'APPROVED';
-      const existingMemberships: BusinessMembership[] = Array.isArray(userData.memberships) ? [...userData.memberships] : [];
+      const existingMemberships: BusinessMembership[] = isApproved && Array.isArray(userData.memberships)
+        ? [...userData.memberships]
+        : [];
       const isOwner = bizRes.data.ownerId === userData.id || (bizRes.data as any).currentMember?.role === 'OWNER';
 
       const currentMember = (bizRes.data as any).currentMember;
-      if (currentMember && !existingMemberships.some((m) => m.businessId === bizRes.data?.id)) {
+      if (isApproved && currentMember && !existingMemberships.some((m) => m.businessId === bizRes.data?.id)) {
         existingMemberships.push({
           businessId: bizRes.data.id,
           role: isOwner ? 'OWNER' : (currentMember.role || 'MEMBER'),
@@ -89,6 +91,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         });
       }
       if (isApproved) {
+        const hasBank = Boolean(bizRes.data.bankAccountNumber && bizRes.data.bankName);
+        if (hasBank && bizRes.data.id && typeof window !== 'undefined') {
+          localStorage.setItem(`huki_store_setup_completed_${bizRes.data.id}`, 'true');
+        }
         userData = {
           ...userData,
           role: 'BUSINESS',
@@ -102,8 +108,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             bankAccountNumber: bizRes.data.bankAccountNumber,
             bankAccountHolderName: bizRes.data.bankAccountHolderName,
             bankBranch: bizRes.data.bankBranch,
+            isSetupCompleted: Boolean(
+              hasBank ||
+              (bizRes.data as any).isSetupCompleted ||
+              (typeof window !== 'undefined' &&
+                bizRes.data.id &&
+                localStorage.getItem(`huki_store_setup_completed_${bizRes.data.id}`) === 'true')
+            ),
             currentMember: currentMember,
-          },
+          } as any,
           memberships: existingMemberships,
           hasApprovedBusiness: true,
         };
@@ -119,6 +132,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
       return {
         ...userData,
+        role: userData.role === 'BUSINESS' ? 'USER' : userData.role,
         business: {
           ...bizRes.data,
           id: bizRes.data.id,
@@ -127,10 +141,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           status: bizRes.data.status,
           currentMember: currentMember,
         },
-        memberships: existingMemberships,
+        memberships: [],
         hasApprovedBusiness: false,
       };
     } catch {
+      // Preserve cached business info on transient network failure so approved sellers aren't falsely redirected to bank setup
+      const cached = tokenStorage.getUserSession();
+      if (cached?.business && !userData.business && cached.id === userData.id) {
+        return {
+          ...userData,
+          hasApprovedBusiness: cached.hasApprovedBusiness ?? (userData.role === 'BUSINESS'),
+          business: cached.business,
+        };
+      }
       return userData;
     }
   };
@@ -373,6 +396,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (!user) return null;
     const nextUser = await hydrateBusiness(user);
     setUser(nextUser);
+    if (nextUser) {
+      tokenStorage.setUserSession(nextUser);
+    }
     return (nextUser?.business as any) || null;
   };
 
@@ -476,20 +502,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const isNewUser = Boolean((res.data as any).isNewUser);
         let userData: UserSession = rawUser
           ? {
-              ...rawUser,
-              isNewUser,
-              hasCompletedOnboarding: rawUser.hasCompletedOnboarding ?? !isNewUser,
-            }
+            ...rawUser,
+            isNewUser,
+            hasCompletedOnboarding: rawUser.hasCompletedOnboarding ?? !isNewUser,
+          }
           : {
-              id: `google_${(email || 'user').replace(/[^a-zA-Z0-9]/g, '_')}`,
-              email: email || '',
-              fullName: fullName || 'Người dùng Google',
-              name: fullName || 'Người dùng Google',
-              role: 'USER',
-              hasCompletedOnboarding: !isNewUser,
-              isNewUser,
-              avatar: googleData?.avatar,
-            };
+            id: `google_${(email || 'user').replace(/[^a-zA-Z0-9]/g, '_')}`,
+            email: email || '',
+            fullName: fullName || 'Người dùng Google',
+            name: fullName || 'Người dùng Google',
+            role: 'USER',
+            hasCompletedOnboarding: !isNewUser,
+            isNewUser,
+            avatar: googleData?.avatar,
+          };
 
         userData = (await hydrateBusiness(userData)) || userData;
         setUser(userData);

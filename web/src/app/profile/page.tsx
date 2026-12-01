@@ -6,6 +6,7 @@ import { useAuth } from '@/ui/context/AuthContext';
 import { useToast } from '@/ui/context/ToastContext';
 import AccountLayout from '@/ui/components/layout/AccountLayout';
 import UserAvatar from '@/ui/components/common/UserAvatar';
+import { StoreLogoImg } from '@/ui/components/common/StoreLogoImg';
 import { businessApi, BusinessData } from '@/ui/api/businessApi';
 
 export default function ProfilePage() {
@@ -321,6 +322,42 @@ export default function ProfilePage() {
               </div>
             )}
 
+            {/* Nếu đơn đăng ký bị từ chối */}
+            {business && business.status === 'REJECTED' && !user?.hasApprovedBusiness && (
+              <div className="space-y-2">
+                <label className="font-bold text-gray-700 block">
+                  Trạng Thái Đăng Ký Nhà Bán Hàng
+                </label>
+                <div className="p-4 bg-rose-50 border border-rose-200 rounded-xl">
+                  <div className="flex items-start gap-3">
+                    <div className="w-10 h-10 rounded-full bg-rose-100 flex items-center justify-center shrink-0">
+                      <span className="material-symbols-outlined text-xl text-rose-600">error</span>
+                    </div>
+                    <div className="flex-1">
+                      <div className="flex items-center gap-2 mb-1">
+                        <span className="font-bold text-rose-900 text-sm">
+                          {business.name || 'Hồ sơ đăng ký Nhà Bán Hàng'}
+                        </span>
+                        <span className="px-2 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-bold uppercase">
+                          Bị từ chối
+                        </span>
+                      </div>
+                      <p className="text-xs text-rose-700 mb-2">
+                        {business.rejectionReason || 'Hồ sơ chưa đạt yêu cầu thẩm định. Bạn vẫn sử dụng tài khoản người mua bình thường.'}
+                      </p>
+                      <Link
+                        href="/seller/pending"
+                        className="inline-flex items-center gap-1 text-xs text-rose-700 hover:text-rose-900 font-semibold hover:underline"
+                      >
+                        <span>Xem lý do &amp; cập nhật lại hồ sơ</span>
+                        <span className="material-symbols-outlined text-sm">arrow_forward</span>
+                      </Link>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
             {/* Nếu chưa đăng ký seller */}
             {!business && (
               <div className="space-y-2">
@@ -465,7 +502,7 @@ function FollowedStoresAndAuthorsSection() {
                 id: biz.id || r.id,
                 name: store?.name || biz.name || 'Gian hàng HuKi',
                 slug: store?.slug || biz.slug,
-                logo: store?.logo || biz.logo || undefined,
+                logo: store?.logo || biz.logo || (biz as any)?.avatar || undefined,
               };
             })
           );
@@ -585,17 +622,15 @@ function FollowedStoresAndAuthorsSection() {
                   href={`/shop/${store.slug || store.id}`}
                   className="flex items-center gap-3 min-w-0 flex-1 group"
                 >
-                  {store.logo ? (
-                    <img
+                  <div className="w-10 h-10 rounded-xl overflow-hidden shrink-0 border border-gray-200 bg-white">
+                    <StoreLogoImg
                       src={store.logo}
                       alt={store.name}
-                      className="w-10 h-10 rounded-xl object-cover shrink-0 border border-gray-200"
+                      fallbackText={store.name}
+                      className="w-full h-full object-cover"
+                      fallbackClassName="w-full h-full flex items-center justify-center bg-[#003B2B] text-white font-bold text-sm"
                     />
-                  ) : (
-                    <div className="w-10 h-10 rounded-xl bg-[#003B2B] text-white font-bold text-sm flex items-center justify-center shrink-0">
-                      {store.name.charAt(0).toUpperCase()}
-                    </div>
-                  )}
+                  </div>
                   <div className="min-w-0">
                     <div className="text-xs font-bold text-gray-900 group-hover:text-[#006953] truncate">
                       {store.name}

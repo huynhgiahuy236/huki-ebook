@@ -10,7 +10,8 @@ import { HukiLogo } from '@/components/brand/HukiLogo';
 function SellerRouteLayoutContent({ children }: { children: React.ReactNode }) {
   const pathname = usePathname() || '';
   const router = useRouter();
-  const { user, isLoggedIn, isLoading } = useAuth();
+  const { user, isLoggedIn, isLoading, activeBusinessId, refreshBusiness } = useAuth();
+  const retriedHydrateRef = React.useRef(false);
 
   const isPortalRoute =
     pathname === '/seller' ||
@@ -49,22 +50,45 @@ function SellerRouteLayoutContent({ children }: { children: React.ReactNode }) {
       }
       return;
     }
-    const bizStatus = user?.business?.status;
-    const isApprovedSeller = user?.role === 'BUSINESS' || Boolean(user?.hasApprovedBusiness) || bizStatus === 'APPROVED';
+    const biz = user?.business as any;
+    const bizStatus = biz?.status;
+    const isApprovedSeller =
+      bizStatus === 'APPROVED' ||
+      (!bizStatus && (user?.role === 'BUSINESS' || Boolean(user?.hasApprovedBusiness)));
+
+    const bizId =
+      biz?.id ||
+      activeBusinessId ||
+      (typeof window !== 'undefined' ? localStorage.getItem('huki_active_business_id') : null);
 
     // Kiểm tra seller đã hoàn tất bước thiết lập ngân hàng chưa (BUG-59)
-    const hasBankAccount = Boolean(user?.business?.bankAccountNumber && user?.business?.bankName);
+    const hasBankAccount = Boolean(
+      (biz?.bankAccountNumber && biz?.bankName) || biz?.hasBankAccount
+    );
+    if (hasBankAccount && bizId && typeof window !== 'undefined') {
+      localStorage.setItem(`huki_store_setup_completed_${bizId}`, 'true');
+    }
+
     const isSetupCompleted = Boolean(
       hasBankAccount ||
-      (user?.business as any)?.isSetupCompleted ||
+      biz?.isSetupCompleted ||
       (typeof window !== 'undefined' &&
-        user?.business?.id &&
-        localStorage.getItem(`huki_store_setup_completed_${user.business.id}`) === 'true')
+        ((bizId && localStorage.getItem(`huki_store_setup_completed_${bizId}`) === 'true') ||
+          localStorage.getItem('huki_store_setup_completed_') === 'true'))
     );
+
+    // Nếu tài khoản là BUSINESS đã duyệt nhưng object user.business chưa kịp hydrate xong -> nạp lại thay vì đẩy nhầm ra trang cài ngân hàng
+    if (isApprovedSeller && !biz) {
+      if (!retriedHydrateRef.current) {
+        retriedHydrateRef.current = true;
+        void refreshBusiness?.();
+      }
+      return;
+    }
 
     // THỨ TỰ: 1. Regis -> 2. Pending -> 3. Setup Bank -> 4. Seller Dashboard
     // 1. CHƯA ĐĂNG KÝ HỒ SƠ:
-    if (!isApprovedSeller && !user?.business && user?.role !== 'PLATFORM_ADMIN') {
+    if (!isApprovedSeller && !biz && user?.role !== 'PLATFORM_ADMIN') {
       if (pathname !== '/seller' && !pathname.startsWith('/seller/register')) {
         router.replace('/seller/register');
         return;
@@ -103,7 +127,7 @@ function SellerRouteLayoutContent({ children }: { children: React.ReactNode }) {
         return;
       }
     }
-  }, [isLoading, isLoggedIn, user, pathname, router, isPlatformAdmin]);
+  }, [isLoading, isLoggedIn, user, activeBusinessId, refreshBusiness, pathname, router, isPlatformAdmin]);
 
   if (!isLoading && isLoggedIn && isPlatformAdmin) {
     return (

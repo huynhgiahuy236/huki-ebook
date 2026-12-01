@@ -4,6 +4,7 @@ describe('StoreService', () => {
   const mockPrisma = {
     store: {
       findUnique: jest.fn(),
+      findFirst: jest.fn(),
       findMany: jest.fn(),
       create: jest.fn(),
       update: jest.fn(),
@@ -38,7 +39,7 @@ describe('StoreService', () => {
       expect(result).toEqual(mockStore);
       expect(mockPrisma.store.findUnique).toHaveBeenCalledWith({
         where: { id: 'store-1' },
-        include: { business: { select: { id: true, name: true, status: true } } },
+        include: { business: { select: { id: true, name: true, status: true, ownerId: true } } },
       });
     });
 
@@ -68,7 +69,7 @@ describe('StoreService', () => {
       expect(result).toEqual(mockStore);
       expect(mockPrisma.store.findUnique).toHaveBeenCalledWith({
         where: { slug: 'test-store' },
-        include: { business: { select: { id: true, name: true, status: true } } },
+        include: { business: { select: { id: true, name: true, status: true, ownerId: true } } },
       });
     });
   });

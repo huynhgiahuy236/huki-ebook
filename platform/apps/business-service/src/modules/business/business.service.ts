@@ -203,35 +203,95 @@ export class BusinessService {
     return result as T;
   }
 
+  private async enrichBusinessesWithOwnerAvatar<T extends Record<string, any>>(
+    businesses: T[],
+  ): Promise<Array<T & { logo?: string | null; banner?: string | null }>> {
+    const flattenedList = businesses.map((b) => this.withFlattenedStoreAssets(b));
+    const missingOwnerIds = Array.from(
+      new Set(
+        flattenedList
+          .filter((b) => !b.logo && b.ownerId)
+          .map((b) => String(b.ownerId)),
+      ),
+    );
+    if (missingOwnerIds.length === 0) {
+      return flattenedList;
+    }
+    const avatarByOwner = new Map<string, string>();
+    try {
+      const profiles = await this.identity.getProfiles(missingOwnerIds);
+      for (const p of profiles || []) {
+        const clean = this.sanitizeAssetUrl(p?.avatar);
+        if (p?.id && clean) {
+          avatarByOwner.set(String(p.id), clean);
+        }
+      }
+    } catch {
+      // non-blocking fallback
+    }
+    if (avatarByOwner.size === 0) {
+      return flattenedList;
+    }
+    return flattenedList.map((b) => {
+      const fallbackAvatar = !b.logo && b.ownerId ? avatarByOwner.get(String(b.ownerId)) : undefined;
+      if (!fallbackAvatar) return b;
+      const updatedStores = Array.isArray(b.stores)
+        ? b.stores.map((s: any, idx: number) =>
+            idx === 0 && !s.logo ? { ...s, logo: fallbackAvatar } : s,
+          )
+        : b.stores;
+      return {
+        ...b,
+        logo: fallbackAvatar,
+        ...(updatedStores !== undefined ? { stores: updatedStores } : {}),
+      };
+    });
+  }
+
   // ==================== READ ====================
   async getBusinessById(id: string) {
-    const business = await this.prisma.business.findUnique({
-      where: { id },
-      include: {
-        stores: {
-          where: { deletedAt: null },
-          select: {
-            id: true,
-            name: true,
-            slug: true,
-            status: true,
-            logo: true,
-            banner: true,
-            description: true,
-          },
-        },
-        members: {
-          where: { deletedAt: null },
-          select: {
-            id: true,
-            userId: true,
-            role: true,
-            status: true,
-            acceptedAt: true,
-          },
+    const includeRelations = {
+      stores: {
+        where: { deletedAt: null },
+        select: {
+          id: true,
+          name: true,
+          slug: true,
+          status: true,
+          logo: true,
+          banner: true,
+          description: true,
         },
       },
+      members: {
+        where: { deletedAt: null },
+        select: {
+          id: true,
+          userId: true,
+          role: true,
+          status: true,
+          acceptedAt: true,
+        },
+      },
+    };
+
+    let business = await this.prisma.business.findUnique({
+      where: { id },
+      include: includeRelations,
     });
+
+    if (!business) {
+      business = await this.prisma.business.findFirst({
+        where: {
+          deletedAt: null,
+          OR: [
+            { ownerId: id },
+            { stores: { some: { deletedAt: null, OR: [{ id }, { slug: id }] } } },
+          ],
+        },
+        include: includeRelations,
+      });
+    }
 
     if (!business) {
       throwNotFound(ErrorCode.BUSINESS_NOT_FOUND);
@@ -245,10 +305,13 @@ export class BusinessService {
       : null;
     const extData = (latestApprovedRequest?.requestedData as Record<string, any>) || {};
 
-    return this.withFlattenedStoreAssets({
-      ...business,
-      ...extData,
-    });
+    const [enriched] = await this.enrichBusinessesWithOwnerAvatar([
+      {
+        ...business,
+        ...extData,
+      },
+    ]);
+    return enriched;
   }
 
   async getBusinessByOwner(userId: string) {
@@ -301,14 +364,23 @@ export class BusinessService {
     });
 
     if (memberRecord?.business) {
-      return {
+      const latestApprovedRequest = (this.prisma as any).businessUpdateRequest?.findFirst
+        ? await (this.prisma as any).businessUpdateRequest.findFirst({
+            where: { businessId: memberRecord.business.id, status: 'APPROVED' },
+            orderBy: { reviewedAt: 'desc' },
+          })
+        : null;
+      const extData = (latestApprovedRequest?.requestedData as Record<string, any>) || {};
+
+      return this.withFlattenedStoreAssets({
         ...memberRecord.business,
+        ...extData,
         currentMember: {
           id: memberRecord.id,
           role: memberRecord.role,
           permissions: memberRecord.permissions,
         },
-      };
+      });
     }
 
     return null;
@@ -353,8 +425,10 @@ export class BusinessService {
       this.prisma.business.count({ where }),
     ]);
 
+    const enrichedBusinesses = await this.enrichBusinessesWithOwnerAvatar(businesses);
+
     return {
-      data: businesses.map((b) => this.withFlattenedStoreAssets(b)),
+      data: enrichedBusinesses,
       pagination: {
         page,
         limit,
@@ -788,10 +862,16 @@ export class BusinessService {
         },
       },
     });
+    const enrichedList = await this.enrichBusinessesWithOwnerAvatar(
+      records.map((r: any) => r.business).filter(Boolean),
+    );
+    const enrichedById = new Map<string, any>(
+      enrichedList.map((b: any) => [String(b.id), b]),
+    );
     return records.map((r: any) => ({
       followerId: r.id,
       followedAt: r.createdAt,
-      business: r.business,
+      business: (r.business?.id && enrichedById.get(String(r.business.id))) || r.business,
     }));
   }
 
