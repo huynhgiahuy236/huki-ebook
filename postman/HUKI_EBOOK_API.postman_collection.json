@@ -7243,7 +7243,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"bookId\": \"{{bookId}}\"\n}"
+              "raw": "{\n  \"targetUrl\": \"https://huki-uat.duckdns.org/books/{{affBookId}}\"\n}"
             }
           },
           "response": [],
