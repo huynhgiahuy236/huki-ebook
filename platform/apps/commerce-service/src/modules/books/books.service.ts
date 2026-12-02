@@ -639,10 +639,12 @@ export class BooksService implements OnModuleInit {
       const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(bizVal);
       const storeOrConditions: any[] = [];
       if (isUuid) {
+        const resolvedIds = await resolveStoreAndBusinessIds(bizVal);
+        const allIds = Array.from(new Set([bizVal, ...(resolvedIds || [])]));
         storeOrConditions.push(
-          { storeId: bizVal },
-          { ownerUserId: bizVal },
-          { publisherId: bizVal },
+          { storeId: { in: allIds } },
+          { ownerUserId: { in: allIds } },
+          { publisherId: { in: allIds } },
         );
 
       } else {

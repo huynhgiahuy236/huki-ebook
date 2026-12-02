@@ -86,12 +86,10 @@ export default function SellerSidebar({ isCollapsed, toggleSidebar: _toggleSideb
         }
       } catch { /* ignore */ }
       try {
-        const booksRes = await catalogApi.getPublicBooks({ limit: 100, ...(bizId ? { business: bizId } : {}) });
-        if (booksRes.success && Array.isArray(booksRes.data)) {
-          const count = bizId
-            ? booksRes.data.filter((b: { business?: { id?: string }; businessId?: string }) => (b.business?.id || b.businessId) === bizId).length
-            : booksRes.data.length;
-          counts.products = count;
+        const booksRes = await catalogApi.getSellerBooks({ limit: 100, status: 'PUBLISHED', ...(bizId ? { business: bizId } : {}) });
+        if (booksRes.success) {
+          const total = (booksRes as { meta?: { total?: number } }).meta?.total;
+          counts.products = typeof total === 'number' ? total : (Array.isArray(booksRes.data) ? booksRes.data.length : 0);
         }
       } catch { /* ignore */ }
       try {
