@@ -6935,6 +6935,54 @@
           ]
         },
         {
+          "name": "Setup or Reset Store PIN",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{sellerToken}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"storeId\": \"{{storeId}}\",\n  \"pin\": \"258014\",\n  \"allowUpdate\": true\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/wallet/store/{{storeId}}/security/pin/setup",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "wallet",
+                "store",
+                "{{storeId}}",
+                "security",
+                "pin",
+                "setup"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200 or 201\", () => pm.expect(pm.response.code).to.be.oneOf([200, 201]));"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
           "name": "Verify Store PIN",
           "request": {
             "method": "POST",

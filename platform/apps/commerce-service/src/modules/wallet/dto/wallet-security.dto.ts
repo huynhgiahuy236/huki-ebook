@@ -54,12 +54,11 @@ export class VerifyPinDto {
 
   @ApiPropertyOptional({
     description: 'Purpose of PIN verification',
-    enum: Security2FAPurpose,
     default: Security2FAPurpose.WALLET_WITHDRAWAL,
   })
   @IsOptional()
-  @IsEnum(Security2FAPurpose)
-  purpose?: Security2FAPurpose;
+  @IsString()
+  purpose?: string;
 }
 
 export class ChangePinDto {
