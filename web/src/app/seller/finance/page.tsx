@@ -809,7 +809,12 @@ export default function SellerFinancePage() {
         businessId={businessDetail?.id || user?.business?.id || undefined}
         storeId={storeId || undefined}
         currentBankInfo={modalBankInfo}
-        onSuccess={handleRefreshAll}
+        onSuccess={async () => {
+          await handleRefreshAll();
+          if (!securityStatus?.hasPin) {
+            setIsPinModalOpen(true);
+          }
+        }}
       />
 
       {/* MODAL CẬP NHẬT MÃ PIN (QUY ĐỊNH 3 THÁNG / LẦN & KHÔNG TRÙNG MÃ PIN CŨ) */}
@@ -817,6 +822,7 @@ export default function SellerFinancePage() {
         isOpen={isPinModalOpen}
         onClose={() => setIsPinModalOpen(false)}
         storeId={storeId || undefined}
+        hasPin={securityStatus?.hasPin ?? false}
         onSuccess={handleRefreshAll}
       />
     </div>

@@ -8,6 +8,7 @@ export interface UpdatePinModalProps {
   isOpen: boolean;
   onClose: () => void;
   storeId?: string;
+  hasPin?: boolean;
   onSuccess?: () => Promise<void> | void;
 }
 
@@ -17,6 +18,7 @@ export default function UpdatePinModal({
   isOpen,
   onClose,
   storeId = 'default',
+  hasPin = true,
   onSuccess,
 }: UpdatePinModalProps) {
   const { showToast } = useToast();
@@ -49,7 +51,7 @@ export default function UpdatePinModal({
     e.preventDefault();
     setErrorMsg('');
 
-    if (!/^\d{6}$/.test(currentPin)) {
+    if (hasPin && !/^\d{6}$/.test(currentPin)) {
       setErrorMsg('Vui lòng nhập đầy đủ 6 chữ số mã PIN hiện tại.');
       return;
     }
@@ -63,7 +65,7 @@ export default function UpdatePinModal({
     }
 
     // 1. Kiểm tra không được trùng với mã PIN hiện tại
-    if (newPin === currentPin) {
+    if (hasPin && newPin === currentPin) {
       setErrorMsg('Mã PIN mới không được trùng với mã PIN hiện tại. Vui lòng chọn 6 chữ số khác.');
       return;
     }
@@ -85,14 +87,21 @@ export default function UpdatePinModal({
         localStorage.removeItem(updateTimeKey);
       } catch {}
 
-      const res = await walletApi.changePin(storeId, {
-        currentPin,
-        newPin,
-      });
+      const res = hasPin
+        ? await walletApi.changePin(storeId, {
+            currentPin,
+            newPin,
+          })
+        : await walletApi.setupPin(storeId, newPin);
 
-      if (res.success || (res as any)?.data?.message) {
+      if (res.success || (res as any)?.data?.message || (res as any)?.data?.hasPin) {
         setIsSuccess(true);
-        showToast?.(' Đổi mã PIN bảo mật thành công! Mã PIN mới đã được cập nhật an toàn trên hệ thống.', 'success');
+        showToast?.(
+          hasPin
+            ? ' Đổi mã PIN bảo mật thành công! Mã PIN mới đã được cập nhật an toàn trên hệ thống.'
+            : ' Thiết lập mã PIN bảo mật lần đầu thành công!',
+          'success'
+        );
 
         if (onSuccess) {
           await onSuccess();
@@ -164,7 +173,7 @@ export default function UpdatePinModal({
                 <span className="material-symbols-outlined text-3xl">check</span>
               </div>
               <h4 className="font-bold text-base text-slate-900 dark:text-white">
-                Đổi Mã PIN Thành Công!
+                {hasPin ? 'Đổi Mã PIN Thành Công!' : 'Thiết Lập Mã PIN Thành Công!'}
               </h4>
               <p className="text-xs text-slate-500 max-w-xs leading-relaxed">
                 Mã PIN bảo mật mới của bạn đã được kích hoạt. Bạn có thể sử dụng mã PIN này để xác thực rút tiền trong <strong>90 ngày tới</strong>.
@@ -179,6 +188,7 @@ export default function UpdatePinModal({
             </div>
           ) : (
             <form onSubmit={handleSubmit} className="space-y-4">
+              {hasPin && (
               <div>
                 <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider mb-1.5">
                   Mã PIN hiện tại <span className="text-rose-500">*</span>
@@ -195,6 +205,7 @@ export default function UpdatePinModal({
                   className="w-full h-11 px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm font-mono tracking-widest text-slate-900 dark:text-white outline-none focus:border-emerald-600"
                 />
               </div>
+              )}
 
               <div>
                 <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider mb-1.5">
@@ -238,7 +249,7 @@ export default function UpdatePinModal({
                 </button>
                 <button
                   type="submit"
-                  disabled={isSubmitting || currentPin.length !== 6 || newPin.length !== 6 || confirmPin.length !== 6}
+                  disabled={isSubmitting || (hasPin && currentPin.length !== 6) || newPin.length !== 6 || confirmPin.length !== 6}
                   className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5 shadow-sm cursor-pointer"
                 >
                   <span className="material-symbols-outlined text-base">

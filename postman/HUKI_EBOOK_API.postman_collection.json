@@ -440,7 +440,8 @@
                   "    pm.environment.set('userId', body.data.user.id);",
                   "    pm.collectionVariables.set('userId', body.data.user.id);",
                   "  }",
-                  "});"
+                  "});",
+                  "const _t = pm.environment.get(\"accessToken\"); if (_t) pm.environment.set(\"sellerToken\", _t);"
                 ]
               }
             }
@@ -503,7 +504,8 @@
                   "    pm.environment.set('userId', body.data.user.id);",
                   "    pm.collectionVariables.set('userId', body.data.user.id);",
                   "  }",
-                  "});"
+                  "});",
+                  "const _t = pm.environment.get(\"accessToken\"); if (_t) pm.environment.set(\"adminToken\", _t);"
                 ]
               }
             }
@@ -6814,6 +6816,644 @@
               ]
             }
           }
+        }
+      ]
+    },
+    {
+      "name": "21 Wallet, Escrow & Payout",
+      "item": [
+        {
+          "name": "Get My Wallet",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/wallet/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "wallet",
+                "me"
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", () => pm.response.to.have.status(200));",
+                  "const json = pm.response.json();",
+                  "const data = json.data || json;",
+                  "if (data && data.balance !== undefined) pm.environment.set(\"walletBalance\", String(data.balance));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Store Wallet",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{sellerToken}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/wallet/store/{{storeId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "wallet",
+                "store",
+                "{{storeId}}"
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Store Security Status",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{sellerToken}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/wallet/store/{{storeId}}/security/status",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "wallet",
+                "store",
+                "{{storeId}}",
+                "security",
+                "status"
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Verify Store PIN",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{sellerToken}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/wallet/store/{{storeId}}/security/pin/verify",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "wallet",
+                "store",
+                "{{storeId}}",
+                "security",
+                "pin",
+                "verify"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"pin\": \"123456\"\n}"
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200 or 400/401\", () => pm.expect(pm.response.code).to.be.oneOf([200, 201, 400, 401]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Store Payout Requests",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{sellerToken}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/payout/store/{{storeId}}/requests",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "payout",
+                "store",
+                "{{storeId}}",
+                "requests"
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", () => pm.response.to.have.status(200));",
+                  "const json = pm.response.json();",
+                  "const items = (json.data && json.data.items) || json.data || [];",
+                  "if (Array.isArray(items) && items.length > 0 && items[0].id) pm.environment.set(\"payoutRequestId\", items[0].id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Admin List Payout Requests",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/payout/admin/requests",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "payout",
+                "admin",
+                "requests"
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "22 Affiliate Marketing",
+      "item": [
+        {
+          "name": "Get Affiliate Program Info",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/affiliate/program",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "affiliate",
+                "program"
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Apply Affiliate",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"displayName\": \"Huynh Gia Huy\",\n  \"affiliateCode\": \"HUYTEST2026\",\n  \"bio\": \"Yeu thich doc sach cong nghe, kinh te va chia se review sach hay toi cong dong.\",\n  \"contactEmail\": \"huynhgiahuy237@gmail.com\",\n  \"contactPhone\": \"0909123456\",\n  \"partnerType\": \"INDIVIDUAL\",\n  \"promotionPlan\": \"Chia se link gioi thieu sach tren Facebook ca nhan, TikTok va blog review sach hang tuan.\",\n  \"hasPaidTraffic\": false,\n  \"contentCategories\": [\n    \"BOOK_REVIEW\"\n  ],\n  \"promotionMethods\": [\n    \"SOCIAL_MEDIA\"\n  ],\n  \"payoutSetupLater\": true,\n  \"channels\": [\n    {\n      \"platform\": \"FACEBOOK\",\n      \"url\": \"https://facebook.com/hukiebook\",\n      \"followersCount\": 1000\n    }\n  ],\n  \"termsVersion\": \"1.0\",\n  \"privacyVersion\": \"1.0\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/affiliate/applications",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "affiliate",
+                "applications"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200 or 201 or 409\", () => pm.expect(pm.response.code).to.be.oneOf([200, 201, 409]));"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "Get My Affiliate Profile",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/affiliate/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "affiliate",
+                "me"
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200 or 404\", () => pm.expect(pm.response.code).to.be.oneOf([200, 404]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Affiliate Catalog",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/affiliate/catalog",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "affiliate",
+                "catalog"
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", () => pm.response.to.have.status(200));",
+                  "const json = pm.response.json();",
+                  "const items = (json.data && json.data.items) || json.data || [];",
+                  "if (Array.isArray(items) && items.length > 0 && items[0].id) pm.environment.set(\"affBookId\", items[0].id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create Affiliate Link",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/affiliate/links",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "affiliate",
+                "links"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"bookId\": \"{{bookId}}\"\n}"
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200 or 201\", () => pm.expect(pm.response.code).to.be.oneOf([200, 201]));",
+                  "const json = pm.response.json();",
+                  "const data = json.data || json;",
+                  "if (data && data.shortCode) pm.environment.set(\"affShortCode\", data.shortCode);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List My Affiliate Links",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/affiliate/links",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "affiliate",
+                "links"
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Resolve Affiliate ShortCode",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/affiliate/resolve/{{affShortCode}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "affiliate",
+                "resolve",
+                "{{affShortCode}}"
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200 or 302\", () => pm.expect(pm.response.code).to.be.oneOf([200, 302]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Affiliate Dashboard",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/affiliate/dashboard",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "affiliate",
+                "dashboard"
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Affiliate Wallet Transactions",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/affiliate/wallet/transactions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "affiliate",
+                "wallet",
+                "transactions"
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "23 AI Book Consultant (Gemini RAG)",
+      "item": [
+        {
+          "name": "Ask AI Book Consultant",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/chat/ai",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "chat",
+                "ai"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"message\": \"Gợi ý cho tôi 3 cuốn sách kỹ năng sống bán chạy\",\n  \"history\": []\n}"
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200 or 201\", () => pm.expect(pm.response.code).to.be.oneOf([200, 201]));",
+                  "const json = pm.response.json();",
+                  "pm.test(\"AI returned response\", () => pm.expect(json).to.be.an(\"object\"));"
+                ]
+              }
+            }
+          ]
         }
       ]
     }
