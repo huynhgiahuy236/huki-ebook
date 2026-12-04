@@ -448,7 +448,7 @@ export class FlashSalesService
         bookId: dto.bookId,
         flashSale: {
           scope: oppositeScope,
-          status: { not: FlashSaleStatus.ENDED },
+          status: { notIn: [FlashSaleStatus.ENDED, FlashSaleStatus.CANCELLED] },
           startsAt: { lt: campaign.endsAt },
           endsAt: { gt: campaign.startsAt },
         },
@@ -475,7 +475,7 @@ export class FlashSalesService
         bookId: dto.bookId,
         flashSaleId: { not: dto.flashSaleId },
         flashSale: {
-          status: { not: FlashSaleStatus.ENDED },
+          status: { notIn: [FlashSaleStatus.ENDED, FlashSaleStatus.CANCELLED] },
           startsAt: { lt: campaign.endsAt },
           endsAt: { gt: campaign.startsAt },
         },
