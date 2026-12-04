@@ -457,6 +457,89 @@ export class WalletSecurityService {
     };
   }
 
+  async requestForgotPinOtp(storeId: string, actor: BookActor) {
+    await this.getOrCreateWalletSecurity(storeId);
+    const otpCode = Math.floor(100000 + Math.random() * 900000).toString();
+    const codeHash = createHash('sha256').update(otpCode).digest('hex');
+    const challengeId = `pin_reset_${randomUUID()}`;
+
+    await this.redis.set(
+      `finance:pin:reset:${challengeId}`,
+      {
+        storeId,
+        actorId: actor.sub,
+        codeHash,
+        createdAt: new Date().toISOString(),
+      },
+      this.CHALLENGE_TTL_SECONDS,
+    );
+
+    const userEmail = (actor as any).email || 'seller@huki.vn';
+    try {
+      await this.emailService.sendVerificationEmail(userEmail, otpCode);
+    } catch (err) {
+      this.logger.warn(`Failed to dispatch PIN reset OTP email for ${challengeId}`, err);
+    }
+
+    const maskedEmail = userEmail.replace(/(.{2})(.*)(@.*)/, '$1***$3');
+    return {
+      challengeId,
+      maskedEmail,
+      message: `Mã xác thực OTP đã được gửi đến email ${maskedEmail}.`,
+    };
+  }
+
+  async resetPinWithOtp(
+    storeId: string,
+    challengeId: string,
+    otpCode: string,
+    newPin: string,
+    actor: BookActor,
+    meta?: { ipAddress?: string; userAgent?: string },
+  ) {
+    if (!/^\d{6}$/.test(String(newPin || ''))) {
+      throw new BadRequestException('Mã PIN mới phải gồm đúng 6 chữ số.');
+    }
+
+    const challengeKey = `finance:pin:reset:${challengeId}`;
+    const challenge = await this.redis.get<{ storeId: string; actorId: string; codeHash: string }>(challengeKey);
+
+    if (!challenge || challenge.storeId !== storeId || challenge.actorId !== actor.sub) {
+      throw new BadRequestException('Mã xác thực OTP đã hết hạn hoặc không tồn tại.');
+    }
+
+    const codeHash = createHash('sha256').update(String(otpCode || '').trim()).digest('hex');
+    if (challenge.codeHash !== codeHash) {
+      throw new BadRequestException('Mã OTP không chính xác.');
+    }
+
+    await this.redis.del(challengeKey);
+
+    const { wallet, security } = await this.getOrCreateWalletSecurity(storeId);
+    const newPinHash = await bcrypt.hash(newPin, this.BCRYPT_SALT_ROUNDS);
+
+    await this.prisma.walletSecurity.update({
+      where: { storeId },
+      data: {
+        pinHash: newPinHash,
+        pinUpdatedAt: new Date(),
+        pinSetAt: security.pinSetAt || new Date(),
+        failedAttempts: 0,
+        lockedUntil: null,
+      },
+    });
+
+    await this.recordAuditLog({
+      storeId,
+      walletId: wallet.id,
+      eventType: 'PIN_RESET_VIA_OTP',
+      actor,
+      meta,
+    });
+
+    return { message: 'Đặt lại mã PIN thành công.' };
+  }
+
   /**
    * 5. Issue Step-Up 2FA Challenge (OTP via Email)
    * Enforces that a valid PIN Step-1 proof exists and atomically consumes it (Option A: single-chain).

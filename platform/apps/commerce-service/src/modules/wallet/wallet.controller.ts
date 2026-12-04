@@ -252,6 +252,37 @@ export class WalletController {
     });
   }
 
+  @Post('store/:storeId/security/pin/forgot')
+  @ApiBearerAuth('JWT-auth')
+  @UseGuards(AuthenticatedGuard)
+  @ApiOperation({ summary: 'Request Email OTP to reset forgotten withdrawal PIN' })
+  async forgotPin(
+    @Param('storeId') storeId: string,
+    @CurrentBookActor() actor: BookActor,
+  ) {
+    return this.walletSecurityService.requestForgotPinOtp(storeId, actor);
+  }
+
+  @Post('store/:storeId/security/pin/reset')
+  @ApiBearerAuth('JWT-auth')
+  @UseGuards(AuthenticatedGuard)
+  @ApiOperation({ summary: 'Reset withdrawal PIN using Email OTP' })
+  async resetPin(
+    @Param('storeId') storeId: string,
+    @Body() body: { challengeId: string; otpCode: string; newPin: string },
+    @CurrentBookActor() actor: BookActor,
+    @Req() req: any,
+  ) {
+    return this.walletSecurityService.resetPinWithOtp(
+      storeId,
+      body.challengeId,
+      body.otpCode,
+      body.newPin,
+      actor,
+      { ipAddress: req.ip, userAgent: req.headers?.['user-agent'] },
+    );
+  }
+
   @Post('store/:storeId/security/2fa/challenge')
   @ApiBearerAuth('JWT-auth')
   @UseGuards(AuthenticatedGuard)

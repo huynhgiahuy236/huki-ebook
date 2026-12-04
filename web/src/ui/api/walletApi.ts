@@ -201,6 +201,34 @@ export const walletApi = {
   },
 
   /**
+   * Quên mã PIN: Gửi OTP xác thực về Email để đặt lại mã PIN
+   */
+  forgotPin: async (
+    storeId: string
+  ): Promise<ApiResponse<{ challengeId: string; maskedEmail: string; message: string }>> => {
+    return apiClient<{ challengeId: string; maskedEmail: string; message: string }>(
+      `/wallet/store/${encodeURIComponent(storeId)}/security/pin/forgot`,
+      { method: 'POST' }
+    );
+  },
+
+  /**
+   * Đặt lại mã PIN bằng mã OTP đã gửi qua Email
+   */
+  resetPin: async (
+    storeId: string,
+    payload: { challengeId: string; otpCode: string; newPin: string }
+  ): Promise<ApiResponse<{ message: string }>> => {
+    return apiClient<{ message: string }>(
+      `/wallet/store/${encodeURIComponent(storeId)}/security/pin/reset`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    );
+  },
+
+  /**
    * Task 75: Request Step-Up 2FA OTP Challenge
    */
   issueTwoFactorChallenge: async (storeId: string, purpose: string, step1Token: string): Promise<ApiResponse<TwoFactorChallengeResult>> => {

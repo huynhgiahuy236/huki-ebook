@@ -46,7 +46,7 @@ describe("ReviewVerificationService", () => {
       format: "DIGITAL",
     });
     expect(fetchMock).toHaveBeenCalledWith(
-      "http://commerce/api/v1/orders?status=COMPLETED&page=1&limit=100",
+      "http://commerce/api/v1/orders?page=1&limit=100",
       expect.objectContaining({
         headers: { authorization: "Bearer token" },
       }),

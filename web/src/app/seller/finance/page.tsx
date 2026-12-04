@@ -609,15 +609,45 @@ export default function SellerFinancePage() {
               </p>
             </div>
 
-            <button
-              type="button"
-              onClick={() => setIsPinModalOpen(true)}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 dark:hover:bg-amber-900/40 text-amber-900 dark:text-amber-200 border border-amber-200 dark:border-amber-800 text-xs font-bold transition-colors cursor-pointer"
-              title="Đổi mã PIN bảo mật 6 số"
-            >
-              <span className="material-symbols-outlined text-sm">lock_reset</span>
-              <span>Đổi mã PIN</span>
-            </button>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setIsPinModalOpen(true)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 dark:hover:bg-amber-900/40 text-amber-900 dark:text-amber-200 border border-amber-200 dark:border-amber-800 text-xs font-bold transition-colors cursor-pointer"
+                title="Đổi mã PIN bảo mật 6 số"
+              >
+                <span className="material-symbols-outlined text-sm">lock_reset</span>
+                <span>Đổi mã PIN</span>
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  if (!storeId) return;
+                  try {
+                    const res = await walletApi.forgotPin(storeId);
+                    const challengeId = res.data?.challengeId;
+                    if (!challengeId) throw new Error('Không lấy được mã phiên OTP');
+                    const otpCode = window.prompt(res.data?.message || 'Nhập mã OTP 6 số đã gửi về Email:');
+                    if (!otpCode) return;
+                    const newPin = window.prompt('Nhập mã PIN mới (6 chữ số):');
+                    if (!newPin) return;
+                    const resetRes = await walletApi.resetPin(storeId, { challengeId, otpCode, newPin });
+                    if (resetRes.success) {
+                      showToast({ title: 'Thành công', message: resetRes.data?.message || 'Đặt lại mã PIN thành công.' }, 'success');
+                      fetchSecurityStatus();
+                    } else {
+                      showToast({ title: 'Lỗi', message: (resetRes as any).error?.message || 'Không thể đặt lại mã PIN.' }, 'error');
+                    }
+                  } catch (err: any) {
+                    showToast({ title: 'Lỗi', message: err?.message || 'Không thể gửi OTP đặt lại PIN.' }, 'error');
+                  }
+                }}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-semibold text-slate-600 hover:text-emerald-700 hover:bg-emerald-50 dark:text-slate-300 dark:hover:bg-emerald-950/40 transition-colors cursor-pointer"
+                title="Quên mã PIN? Gửi OTP xác thực về Email"
+              >
+                <span>Quên PIN?</span>
+              </button>
+            </div>
           </div>
         </div>
       </div>
