@@ -633,8 +633,8 @@ export default function SellerFinancePage() {
                 setActiveTab('TRANSACTIONS');
                 setTxPage(1);
               }}
-              className={`pb-3 text-xs sm:text-sm font-bold flex items-center gap-2 border-b-2 transition-all cursor-pointer whitespace-nowrap ${activeTab === 'TRANSACTIONS'
-                ? 'border-emerald-600 text-emerald-700 dark:text-emerald-400'
+              className={`px-4 py-2.5 text-xs sm:text-sm font-bold flex items-center gap-2 border-b-2 rounded-t-xl transition-all cursor-pointer whitespace-nowrap ${activeTab === 'TRANSACTIONS'
+                ? 'border-emerald-700 text-emerald-800 bg-emerald-50/50 dark:bg-emerald-950/30 dark:text-emerald-400'
                 : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
                 }`}
             >
@@ -651,8 +651,8 @@ export default function SellerFinancePage() {
                 setActiveTab('PAYOUTS');
                 fetchPayoutRequests(1);
               }}
-              className={`pb-3 text-xs sm:text-sm font-bold flex items-center gap-2 border-b-2 transition-all cursor-pointer whitespace-nowrap ${activeTab === 'PAYOUTS'
-                ? 'border-emerald-600 text-emerald-700 dark:text-emerald-400'
+              className={`px-4 py-2.5 text-xs sm:text-sm font-bold flex items-center gap-2 border-b-2 rounded-t-xl transition-all cursor-pointer whitespace-nowrap ${activeTab === 'PAYOUTS'
+                ? 'border-emerald-700 text-emerald-800 bg-emerald-50/50 dark:bg-emerald-950/30 dark:text-emerald-400'
                 : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
                 }`}
             >
