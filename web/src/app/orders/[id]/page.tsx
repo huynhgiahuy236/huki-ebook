@@ -38,7 +38,7 @@ export default function OrderDetailPage() {
   const [payOsData, setPayOsData] = useState<any>(null);
   const [settledEscrowStores, setSettledEscrowStores] = useState<Record<string, boolean>>({});
   const [cancelSubOrderModal, setCancelSubOrderModal] = useState<{ open: boolean; subOrder: any; reason: string }>({ open: false, subOrder: null, reason: '' });
-  const [cancelOrderModal, setCancelOrderModal] = useState<{ open: boolean; reason: string }>({ open: false, reason: '' });
+  const [cancelOrderModal, setCancelOrderModal] = useState<{ open: boolean; reason: string; bankName?: string; accountNumber?: string; accountHolderName?: string }>({ open: false, reason: '', bankName: '', accountNumber: '', accountHolderName: '' });
   const [disputeModal, setDisputeModal] = useState<{ open: boolean; subOrder: any | null }>({ open: false, subOrder: null });
   const [returnModal, setReturnModal] = useState<{ open: boolean; item: any; storeName: string; subOrderId?: string }>({ open: false, item: null, storeName: '' });
   const [showDispatchModal, setShowDispatchModal] = useState(false);
@@ -285,8 +285,18 @@ export default function OrderDetailPage() {
     if (!order) return;
     try {
       setIsSubmittingCancel(true);
+      const isPaid = order.paymentStatus === 'SUCCEEDED';
       const res: any = await orderApi.cancelBuyerOrder(order.id, {
         reason: cancelOrderModal.reason || 'Người mua yêu cầu hủy toàn bộ đơn hàng',
+        ...(isPaid
+          ? {
+              bankAccount: {
+                bankName: cancelOrderModal.bankName || '',
+                accountNumber: cancelOrderModal.accountNumber || '',
+                accountHolderName: cancelOrderModal.accountHolderName || '',
+              },
+            }
+          : {}),
       });
       if (res.success) {
         showToast(
@@ -2050,6 +2060,35 @@ export default function OrderDetailPage() {
               />
             </div>
 
+            {order.paymentStatus === 'SUCCEEDED' && (
+              <div className="space-y-2.5 p-3 rounded-2xl bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-800/50">
+                <p className="text-[11px] font-bold text-amber-800 dark:text-amber-300">
+                  Đơn hàng đã thanh toán — Nhập tài khoản nhận tiền hoàn:
+                </p>
+                <input
+                  type="text"
+                  value={cancelOrderModal.bankName || ''}
+                  onChange={(e) => setCancelOrderModal((prev) => ({ ...prev, bankName: e.target.value }))}
+                  placeholder="Tên ngân hàng (VD: Vietcombank, MBBank...)"
+                  className="w-full px-3 py-2 rounded-xl border border-theme-border bg-theme-bg text-xs text-on-surface focus:outline-none focus:border-theme-primary"
+                />
+                <input
+                  type="text"
+                  value={cancelOrderModal.accountNumber || ''}
+                  onChange={(e) => setCancelOrderModal((prev) => ({ ...prev, accountNumber: e.target.value }))}
+                  placeholder="Số tài khoản ngân hàng"
+                  className="w-full px-3 py-2 rounded-xl border border-theme-border bg-theme-bg text-xs text-on-surface focus:outline-none focus:border-theme-primary"
+                />
+                <input
+                  type="text"
+                  value={cancelOrderModal.accountHolderName || ''}
+                  onChange={(e) => setCancelOrderModal((prev) => ({ ...prev, accountHolderName: e.target.value }))}
+                  placeholder="Tên chủ tài khoản (Viết hoa không dấu)"
+                  className="w-full px-3 py-2 rounded-xl border border-theme-border bg-theme-bg text-xs text-on-surface focus:outline-none focus:border-theme-primary"
+                />
+              </div>
+            )}
+
             <div className="pt-2 flex items-center justify-end gap-2">
               <button
                 type="button"
@@ -2112,6 +2151,35 @@ export default function OrderDetailPage() {
                 className="w-full px-3 py-2 rounded-xl border border-theme-border bg-theme-bg text-xs text-on-surface focus:outline-none focus:border-theme-primary resize-none"
               />
             </div>
+
+            {order.paymentStatus === 'SUCCEEDED' && (
+              <div className="space-y-2.5 p-3 rounded-2xl bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-800/50">
+                <p className="text-[11px] font-bold text-amber-800 dark:text-amber-300">
+                  Đơn hàng đã thanh toán — Nhập tài khoản nhận tiền hoàn:
+                </p>
+                <input
+                  type="text"
+                  value={cancelOrderModal.bankName || ''}
+                  onChange={(e) => setCancelOrderModal((prev) => ({ ...prev, bankName: e.target.value }))}
+                  placeholder="Tên ngân hàng (VD: Vietcombank, MBBank...)"
+                  className="w-full px-3 py-2 rounded-xl border border-theme-border bg-theme-bg text-xs text-on-surface focus:outline-none focus:border-theme-primary"
+                />
+                <input
+                  type="text"
+                  value={cancelOrderModal.accountNumber || ''}
+                  onChange={(e) => setCancelOrderModal((prev) => ({ ...prev, accountNumber: e.target.value }))}
+                  placeholder="Số tài khoản ngân hàng"
+                  className="w-full px-3 py-2 rounded-xl border border-theme-border bg-theme-bg text-xs text-on-surface focus:outline-none focus:border-theme-primary"
+                />
+                <input
+                  type="text"
+                  value={cancelOrderModal.accountHolderName || ''}
+                  onChange={(e) => setCancelOrderModal((prev) => ({ ...prev, accountHolderName: e.target.value }))}
+                  placeholder="Tên chủ tài khoản (Viết hoa không dấu)"
+                  className="w-full px-3 py-2 rounded-xl border border-theme-border bg-theme-bg text-xs text-on-surface focus:outline-none focus:border-theme-primary"
+                />
+              </div>
+            )}
 
             <div className="pt-2 flex items-center justify-end gap-2">
               <button

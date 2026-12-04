@@ -148,7 +148,7 @@ export class ReviewVerificationService {
 
     do {
       const result = await this.request<any>(
-        `${this.commerceUrl}/api/v1/orders?status=COMPLETED&page=${page}&limit=100`,
+        `${this.commerceUrl}/api/v1/orders?page=${page}&limit=100`,
         authorization,
       );
       if (!result) return null;
@@ -175,6 +175,7 @@ export class ReviewVerificationService {
 
         for (const sellerOrder of order.sellerOrders ?? []) {
           const sellerOrderDone = isDone(sellerOrder.status) || orderDone;
+          if (!sellerOrderDone) continue;
 
           const item = sellerOrder.items?.find((candidate: any) => {
             const candBookId = String(candidate.bookId || candidate.id || "").trim().toLowerCase();

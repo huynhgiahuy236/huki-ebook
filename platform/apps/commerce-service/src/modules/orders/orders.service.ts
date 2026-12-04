@@ -366,12 +366,16 @@ export class OrdersService {
         throwConflict(ErrorCode.ORDER_CANNOT_CANCEL);
       }
 
-      // Canonical Task 58 (Buyer Cancel Before Payment): reject if already paid
-      if (o.paymentStatus === PaymentStatus.SUCCEEDED) {
-        throwConflict(
-          ErrorCode.ORDER_CANNOT_CANCEL,
-          "Đơn hàng đã thanh toán thành công, vui lòng yêu cầu trả hàng/hoàn tiền qua cổng khiếu nại",
-        );
+      // BUG-96: Nếu đơn đã thanh toán (PayOS), cho phép hủy trước khi giao nhưng bắt buộc nhập STK hoàn tiền cho Buyer
+      const isPaidOrder = o.paymentStatus === PaymentStatus.SUCCEEDED;
+      if (isPaidOrder) {
+        const bank = dto.bankAccount;
+        if (!bank?.bankName?.trim() || !bank?.accountNumber?.trim() || !bank?.accountHolderName?.trim()) {
+          throwConflict(
+            ErrorCode.ORDER_CANNOT_CANCEL,
+            "Đơn hàng đã thanh toán, vui lòng nhập đầy đủ thông tin tài khoản ngân hàng để hoàn tiền.",
+          );
+        }
       }
 
       const now = new Date();

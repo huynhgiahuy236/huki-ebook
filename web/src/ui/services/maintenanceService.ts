@@ -246,7 +246,7 @@ class MaintenanceService {
         if (val !== undefined) dtoPayload[key] = val;
       }
 
-      return fetch('/api/system/maintenance', {
+      return fetch('/api/v1/system/maintenance', {
         method: 'POST',
         headers,
         body: JSON.stringify(dtoPayload),

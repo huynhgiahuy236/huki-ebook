@@ -4236,3 +4236,42 @@ Nhằm ngăn ngừa xung đột lợi ích, tự trục lợi hoa hồng và cá
 - **Kiểm chứng (sau chỉnh sửa cuối):**
   - `npm --prefix platform run build:business` & `build:community`: **PASS (0 errors)**.
   - `npm --prefix web run typecheck`: **PASS (0 errors)**.
+
+
+---
+
+## ĐỢT XỬ LÝ MỚI — ĐƠN HÀNG, ĐÁNH GIÁ ĐA SHOP & BẢO TRÌ HỆ THỐNG (04/12/2026)
+**Nhánh:** `fix/order-cancel-review-maintenance`  
+**Trạng thái:** Bước 1 — Tiếp nhận & Chuẩn hóa Hồ sơ Lỗi (5W1H)
+
+### `BUG-96`: Hủy đơn đã thanh toán PayOS nhưng Admin thống kê bàn giao cho Shop, thiếu luồng nhập tài khoản ngân hàng hoàn tiền cho Buyer
+- **Who (Role):** `BUYER`, `PLATFORM_ADMIN`
+- **Where (Route/Screen):** Trang đơn hàng Buyer (`/account/orders`, modal hủy đơn) & Trang thống kê/đối soát Admin (`/admin/escrow`, `/admin/finance`)
+- **What (Expected vs Actual):**
+  - *Expected:* Khi Buyer bấm hủy đơn hàng đã thanh toán qua PayOS, hệ thống phải yêu cầu Buyer nhập thông tin tài khoản ngân hàng hoàn tiền (tương tự luồng hoàn hàng/trả hàng) và đưa vào luồng hoàn tiền cho Buyer, không tính bàn giao tiền cho Shop.
+  - *Actual:* Buyer bấm hủy nhưng bên Admin thống kê bàn giao cho Shop luôn, không có luồng hoàn tiền cho Buyer và không có form nhập tài khoản ngân hàng khi hủy đơn đã thanh toán PayOS.
+- **Evidence:** Báo cáo trực tiếp từ User ngày 04/12/2026. Cần kiểm tra phạm vi ảnh hưởng trên Local, UAT và Production.
+
+### `BUG-97`: Mua đơn đa shop (nhiều shop), 1 shop đã hoàn thành nhưng không đánh giá được do shop khác chưa xong
+- **Who (Role):** `BUYER`
+- **Where (Route/Screen):** Trang chi tiết đơn hàng / đánh giá sản phẩm (`/account/orders/[id]`, `/books/[slug]`)
+- **What (Expected vs Actual):**
+  - *Expected:* Trong đơn hàng có nhiều shop (`sellerOrders`), điều kiện cho phép đánh giá phải tách biệt theo từng `sellerOrder` (hoặc từng item thuộc shop đã hoàn thành/giao thành công). Shop nào xong thì Buyer được đánh giá shop đó ngay.
+  - *Actual:* Khi 1 shop đã giao xong nhưng shop kia chưa xong thì Buyer không đánh giá được do chưa phân tách điều kiện rõ ràng.
+- **Evidence:** Báo cáo trực tiếp từ User ngày 04/12/2026. Cần kiểm tra phạm vi ảnh hưởng trên Local, UAT và Production.
+
+### `BUG-98`: Lỗi `Cannot POST /api/system/maintenance` tại trang Bảo Trì Hệ Thống & Kill-Switch Admin
+- **Who (Role):** `PLATFORM_ADMIN`
+- **Where (Route/Screen):** `/admin/system/maintenance` (Admin / Hệ Thống & Vận Hành / Bảo Trì Hệ Thống & Kill-Switch)
+- **What (Expected vs Actual):**
+  - *Expected:* Khi Admin bấm lưu cấu hình bảo trì, API xử lý thành công và cập nhật trạng thái bảo trì hệ thống.
+  - *Actual:* Hệ thống hiển thị thông báo lỗi: `Không thể cập nhật hệ thống - Không thể lưu cấu hình bảo trì (Cannot POST /api/system/maintenance).`
+- **Evidence:** Ảnh chụp màn hình do User cung cấp ngày 04/12/2026. Cần kiểm tra phạm vi ảnh hưởng trên Local, UAT và Production.
+
+### `BUG-99`: Hiện tượng đơn hàng tự động hoàn thành dù đã bị hủy trước đó
+- **Who (Role):** `BUYER`, `SELLER`, `SYSTEM` (Cron/Worker tự động hoàn thành đơn)
+- **Where (Route/Screen):** Luồng tự động hoàn thành đơn hàng (`orders.service.ts` / scheduler / worker)
+- **What (Expected vs Actual):**
+  - *Expected:* Đơn hàng hoặc kiện hàng (`sellerOrder`) đã ở trạng thái `CANCELLED` tuyệt đối không bao giờ được tự động chuyển sang `COMPLETED` / `DELIVERED`.
+  - *Actual:* Có hiện tượng đơn hàng tự động hoàn thành dù trước đó đã hủy.
+- **Evidence:** Báo cáo trực tiếp từ User ngày 04/12/2026. Cần kiểm tra phạm vi ảnh hưởng trên Local, UAT và Production.

@@ -4,6 +4,7 @@ import {
   IsArray,
   IsEnum,
   IsNumber,
+  IsObject,
   IsOptional,
   IsPhoneNumber,
   IsString,
@@ -142,6 +143,14 @@ export class CheckoutConfirmDto {
 
 export class CancelOrderDto {
   @ApiProperty() @IsString() @MinLength(3) @MaxLength(500) reason: string;
+  @ApiPropertyOptional({ description: 'Thông tin tài khoản ngân hàng hoàn tiền nếu đơn đã thanh toán PayOS' })
+  @IsOptional()
+  @IsObject()
+  bankAccount?: {
+    bankName: string;
+    accountNumber: string;
+    accountHolderName: string;
+  };
 }
 
 export class ShipOrderDto {
