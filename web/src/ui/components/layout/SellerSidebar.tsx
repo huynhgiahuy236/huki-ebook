@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useSearchParams } from 'next/navigation';
 import { businessApi } from '../../api/businessApi';
 import { catalogApi } from '../../api/catalogApi';
 import { orderApi } from '../../api/orderApi';
@@ -39,6 +39,23 @@ interface MenuGroup {
 
 export default function SellerSidebar({ isCollapsed, toggleSidebar: _toggleSidebar, isMobile, onClose }: SellerSidebarProps) {
   const pathname = usePathname() || '';
+  const searchParams = useSearchParams();
+
+  const isMenuLinkActive = (itemTo: string): boolean => {
+    const [targetPath, targetQuery] = itemTo.split('?');
+    if (targetQuery) {
+      if (pathname !== targetPath) return false;
+      const expected = new URLSearchParams(targetQuery);
+      for (const [k, v] of expected.entries()) {
+        if (searchParams.get(k) !== v) return false;
+      }
+      return true;
+    }
+    if (targetPath === '/seller/orders') {
+      return pathname === targetPath && !searchParams.get('tab');
+    }
+    return pathname === targetPath || (targetPath !== '/seller/dashboard' && pathname.startsWith(targetPath + '/'));
+  };
   const { user, activeBusinessId, setActiveBusinessId, logout } = useAuth();
   const [unreadAdminNotifs, setUnreadAdminNotifs] = useState(0);
   const [, setFeatureVersion] = useState(0);
@@ -436,7 +453,7 @@ export default function SellerSidebar({ isCollapsed, toggleSidebar: _toggleSideb
   useEffect(() => {
     const nextOpen: Record<string, boolean> = {};
     menuGroups.forEach((group) => {
-      const hasActive = group.items.some((item) => pathname === item.to || pathname.startsWith(`${item.to}/`));
+      const hasActive = group.items.some((item) => isMenuLinkActive(item.to));
       if (hasActive) {
         nextOpen[group.title] = true;
       }
@@ -500,7 +517,7 @@ export default function SellerSidebar({ isCollapsed, toggleSidebar: _toggleSideb
 
         {visibleMenuGroups.map((group, gIdx) => {
           const isGroupOpen = openGroups[group.title] ?? true;
-          const hasActiveChild = group.items.some((item) => pathname === item.to || pathname.startsWith(`${item.to}/`));
+          const hasActiveChild = group.items.some((item) => isMenuLinkActive(item.to));
 
           return (
             <div key={gIdx} className="space-y-0.5">
@@ -609,7 +626,7 @@ export default function SellerSidebar({ isCollapsed, toggleSidebar: _toggleSideb
                   );
                 }
 
-                const isItemActive = pathname === item.to || (item.to !== '/seller/dashboard' && pathname.startsWith(item.to + '/'));
+                const isItemActive = isMenuLinkActive(item.to);
 
                 return (
                   <div key={iIdx} className="relative group">
