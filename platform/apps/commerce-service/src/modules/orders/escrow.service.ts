@@ -231,8 +231,18 @@ export class EscrowService {
       return { canRelease: false, reason: "Đơn hàng không tồn tại" };
     }
 
-    if (order.status === OrderStatus.CANCELLED || order.status === OrderStatus.REFUNDED) {
+    if (
+      order.status === OrderStatus.CANCELLED ||
+      order.status === OrderStatus.REFUNDED
+    ) {
       return { canRelease: false, reason: "Đơn hàng đã bị hủy hoặc hoàn tiền" };
+    }
+
+    if (sellerOrderId) {
+      const so = await this.prisma.sellerOrder.findUnique({ where: { id: sellerOrderId } });
+      if (so && so.status === "CANCELLED") {
+        return { canRelease: false, reason: "Kiện hàng của shop này đã bị hủy hoặc hoàn tiền" };
+      }
     }
 
     return { canRelease: true };

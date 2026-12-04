@@ -5109,6 +5109,8 @@ export class OrdersService {
         where: {
           paymentMethod: PaymentMethod.COD,
           paymentStatus: PaymentStatus.PENDING,
+          status: { notIn: [OrderStatus.CANCELLED, OrderStatus.REFUNDED] },
+          sellerOrders: { some: { status: { notIn: [SellerOrderStatus.CANCELLED] } } },
         },
         include: { sellerOrders: true },
         orderBy: { createdAt: 'desc' },

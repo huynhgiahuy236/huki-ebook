@@ -475,19 +475,7 @@ export function AdminAffiliatesView() {
           }`}
         >
           <span className="material-symbols-outlined text-lg">payments</span>
-          Hàng Đợi Rút Tiền ({payoutTotal})
-        </button>
-        <button
-          type="button"
-          onClick={() => setMainTab('FRAUD')}
-          className={`px-5 py-3 text-sm font-bold border-b-2 flex items-center gap-2 shrink-0 whitespace-nowrap transition-all ${
-            mainTab === 'FRAUD'
-              ? 'border-emerald-700 text-emerald-800 bg-emerald-50/40 rounded-t-xl'
-              : 'border-transparent text-slate-600 hover:text-slate-900'
-          }`}
-        >
-          <span className="material-symbols-outlined text-lg">shield</span>
-          Giám Sát Gian Lận ({fraudTotal})
+          Lịch Sử Rút Tiền ({payoutTotal})
         </button>
       </div>
 
