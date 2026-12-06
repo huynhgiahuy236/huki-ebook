@@ -6,6 +6,7 @@ import { useRouter, useParams } from 'next/navigation';
 import { useToast } from '@/ui/context/ToastContext';
 import { useAuth } from '@/ui/context/AuthContext';
 import { catalogApi, CategoryData, BookFormat, CatalogEntity, BookData } from '@/ui/api/catalogApi';
+import { businessApi } from '@/ui/api/businessApi';
 import { memberApi } from '@/ui/api/memberApi';
 import { realtimeSyncBus } from '@/ui/utils/realtimeSyncBus';
 import SecurityPinModal from '@/ui/components/common/SecurityPinModal';
@@ -26,6 +27,16 @@ export default function SellerEditProductView({ productId: propProductId }: Sell
   const bookId = (propProductId || params?.id) as string;
 
   const currentBizId = user?.business?.id || activeBusinessId || undefined;
+  const [resolvedStoreId, setResolvedStoreId] = useState<string | undefined>(undefined);
+
+  useEffect(() => {
+    if (!currentBizId) return;
+    businessApi.getMyStores(currentBizId).then((res) => {
+      if (res.success && Array.isArray(res.data) && res.data.length > 0 && res.data[0]?.id) {
+        setResolvedStoreId(res.data[0].id);
+      }
+    }).catch(() => {});
+  }, [currentBizId]);
   const currentBizName = user?.business?.name || 'Doanh nghiệp của bạn';
   const canUpdateProduct = can(PERMISSIONS.PRODUCT_UPDATE as PermissionKey, currentBizId, user);
 
@@ -2239,7 +2250,7 @@ export default function SellerEditProductView({ productId: propProductId }: Sell
         isOpen={pinModalConfig.isOpen}
         actionName={pinModalConfig.actionName}
         description={pinModalConfig.description}
-        storeId={currentBizId || 'store-default'}
+        storeId={resolvedStoreId || currentBizId || 'store-default'}
         onSuccess={pinModalConfig.onSuccess}
         onClose={() => setPinModalConfig((prev) => ({ ...prev, isOpen: false }))}
       />
