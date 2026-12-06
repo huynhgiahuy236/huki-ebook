@@ -20,6 +20,7 @@ export default function MaintenancePage() {
   // Admin Escape Hatch Modal State
   const [showAdminBypassModal, setShowAdminBypassModal] = useState(false);
   const [bypassInputKey, setBypassInputKey] = useState('');
+  const [showBypassKey, setShowBypassKey] = useState(false);
   const [bypassError, setBypassError] = useState('');
   const [bypassSuccess, setBypassSuccess] = useState(false);
   const [hasMounted, setHasMounted] = useState(false);
@@ -339,14 +340,26 @@ export default function MaintenancePage() {
                 <label className="mb-1.5 block text-xs font-semibold text-[#315b4e]">
                   Master Bypass Key
                 </label>
-                <input
-                  type="password"
-                  value={bypassInputKey}
-                  onChange={(e) => setBypassInputKey(e.target.value)}
-                  placeholder="Nhập mã khóa thoát hiểm..."
-                  className="w-full rounded-xl border border-[#cfe3da] bg-[#f7fbf9] px-3.5 py-2.5 font-mono text-sm text-[#173b32] placeholder-[#8ba49a] focus:border-[#168264] focus:outline-none"
-                  autoFocus
-                />
+                <div className="relative">
+                  <input
+                    type={showBypassKey ? 'text' : 'password'}
+                    value={bypassInputKey}
+                    onChange={(e) => setBypassInputKey(e.target.value)}
+                    placeholder="Nhập mã khóa thoát hiểm..."
+                    className="w-full rounded-xl border border-[#cfe3da] bg-[#f7fbf9] py-2.5 pl-3.5 pr-10 font-mono text-sm text-[#173b32] placeholder-[#8ba49a] focus:border-[#168264] focus:outline-none"
+                    autoFocus
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowBypassKey((prev) => !prev)}
+                    aria-label={showBypassKey ? 'Ẩn mã khóa' : 'Hiện mã khóa'}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-lg p-1 text-[#647c74] transition-colors hover:bg-[#e6f4ef] hover:text-[#003b2b]"
+                  >
+                    <span className="material-symbols-outlined text-[18px]">
+                      {showBypassKey ? 'visibility_off' : 'visibility'}
+                    </span>
+                  </button>
+                </div>
               </div>
 
               {bypassError && (
