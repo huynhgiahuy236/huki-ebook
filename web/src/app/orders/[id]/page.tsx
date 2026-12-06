@@ -2020,7 +2020,7 @@ export default function OrderDetailPage() {
       {/* Cancel Sub-Order Modal */}
       {cancelSubOrderModal.open && cancelSubOrderModal.subOrder && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-200">
-          <div className="bg-theme-surface rounded-3xl border border-theme-border p-6 sm:p-7 max-w-md w-full shadow-2xl space-y-4">
+          <div className="bg-theme-surface rounded-3xl border border-theme-border p-6 sm:p-8 max-w-lg w-full shadow-2xl space-y-4">
             <div className="flex items-center justify-between pb-3 border-b border-theme-border">
               <div className="flex items-center gap-2">
                 <span className="w-8 h-8 rounded-xl bg-red-100 dark:bg-red-950/50 text-red-600 flex items-center justify-center text-sm font-bold">
@@ -2067,13 +2067,33 @@ export default function OrderDetailPage() {
                 <p className="text-[11px] font-bold text-amber-800 dark:text-amber-300">
                   Đơn hàng đã thanh toán — Nhập tài khoản nhận tiền hoàn:
                 </p>
-                <input
-                  type="text"
+                <select
                   value={cancelOrderModal.bankName || ''}
                   onChange={(e) => setCancelOrderModal((prev) => ({ ...prev, bankName: e.target.value }))}
-                  placeholder="Tên ngân hàng (VD: Vietcombank, MBBank...)"
-                  className="w-full px-3 py-2 rounded-xl border border-theme-border bg-theme-bg text-xs text-on-surface focus:outline-none focus:border-theme-primary"
-                />
+                  className="w-full px-3 py-2.5 rounded-xl border border-theme-border bg-theme-bg text-xs text-on-surface focus:outline-none focus:border-theme-primary"
+                >
+                  <option value="">-- Chọn ngân hàng nhận hoàn tiền --</option>
+                  <option value="Vietcombank">Vietcombank (VCB)</option>
+                  <option value="Techcombank">Techcombank (TCB)</option>
+                  <option value="MBBank">MBBank (MB)</option>
+                  <option value="BIDV">BIDV</option>
+                  <option value="VietinBank">VietinBank</option>
+                  <option value="ACB">ACB</option>
+                  <option value="VPBank">VPBank</option>
+                  <option value="TPBank">TPBank</option>
+                  <option value="Sacombank">Sacombank</option>
+                  <option value="Agribank">Agribank</option>
+                  <option value="HDBank">HDBank</option>
+                  <option value="VIB">VIB</option>
+                  <option value="SHB">SHB</option>
+                  <option value="OCB">OCB</option>
+                  <option value="MSB">MSB</option>
+                  <option value="SeABank">SeABank</option>
+                  <option value="Eximbank">Eximbank</option>
+                  <option value="LPBank">LPBank</option>
+                  <option value="Timo">Timo by BVBank</option>
+                  <option value="Cake">Cake by VPBank</option>
+                </select>
                 <input
                   type="text"
                   value={cancelOrderModal.accountNumber || ''}
@@ -2116,7 +2136,7 @@ export default function OrderDetailPage() {
       {/* Cancel Master Order Modal */}
       {cancelOrderModal.open && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-200">
-          <div className="bg-theme-surface rounded-3xl border border-theme-border p-6 sm:p-7 max-w-md w-full shadow-2xl space-y-4">
+          <div className="bg-theme-surface rounded-3xl border border-theme-border p-6 sm:p-8 max-w-lg w-full shadow-2xl space-y-4">
             <div className="flex items-center justify-between pb-3 border-b border-theme-border">
               <div className="flex items-center gap-2">
                 <span className="w-8 h-8 rounded-xl bg-red-100 dark:bg-red-950/50 text-red-600 flex items-center justify-center text-sm font-bold">
@@ -2159,13 +2179,33 @@ export default function OrderDetailPage() {
                 <p className="text-[11px] font-bold text-amber-800 dark:text-amber-300">
                   Đơn hàng đã thanh toán — Nhập tài khoản nhận tiền hoàn:
                 </p>
-                <input
-                  type="text"
+                <select
                   value={cancelOrderModal.bankName || ''}
                   onChange={(e) => setCancelOrderModal((prev) => ({ ...prev, bankName: e.target.value }))}
-                  placeholder="Tên ngân hàng (VD: Vietcombank, MBBank...)"
-                  className="w-full px-3 py-2 rounded-xl border border-theme-border bg-theme-bg text-xs text-on-surface focus:outline-none focus:border-theme-primary"
-                />
+                  className="w-full px-3 py-2.5 rounded-xl border border-theme-border bg-theme-bg text-xs text-on-surface focus:outline-none focus:border-theme-primary"
+                >
+                  <option value="">-- Chọn ngân hàng nhận hoàn tiền --</option>
+                  <option value="Vietcombank">Vietcombank (VCB)</option>
+                  <option value="Techcombank">Techcombank (TCB)</option>
+                  <option value="MBBank">MBBank (MB)</option>
+                  <option value="BIDV">BIDV</option>
+                  <option value="VietinBank">VietinBank</option>
+                  <option value="ACB">ACB</option>
+                  <option value="VPBank">VPBank</option>
+                  <option value="TPBank">TPBank</option>
+                  <option value="Sacombank">Sacombank</option>
+                  <option value="Agribank">Agribank</option>
+                  <option value="HDBank">HDBank</option>
+                  <option value="VIB">VIB</option>
+                  <option value="SHB">SHB</option>
+                  <option value="OCB">OCB</option>
+                  <option value="MSB">MSB</option>
+                  <option value="SeABank">SeABank</option>
+                  <option value="Eximbank">Eximbank</option>
+                  <option value="LPBank">LPBank</option>
+                  <option value="Timo">Timo by BVBank</option>
+                  <option value="Cake">Cake by VPBank</option>
+                </select>
                 <input
                   type="text"
                   value={cancelOrderModal.accountNumber || ''}
