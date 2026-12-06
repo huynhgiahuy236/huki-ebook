@@ -98,8 +98,9 @@ export default function SellerReplacementOrdersPage() {
   const filteredItems = useMemo(() => {
     return replacements.filter((it) => {
       // Tab filter
-      if (activeTab === 'WAITING_SHIP' && it.replacementTrackingCode) return false;
-      if (activeTab === 'SHIPPED' && !it.replacementTrackingCode) return false;
+      const isShipped = Boolean(it.replacementTrackingCode);
+      if (activeTab === 'WAITING_SHIP' && isShipped) return false;
+      if (activeTab === 'SHIPPED' && !isShipped) return false;
 
       // Date filter
       if (!matchesDateFilter(it.createdAt, dateFilter)) return false;
@@ -147,7 +148,7 @@ export default function SellerReplacementOrdersPage() {
     return [
       { key: 'ALL', label: 'Tất Cả', count: replacements.length },
       { key: 'WAITING_SHIP', label: 'Chờ Giao Kiện Đổi', count: waitingCount },
-      { key: 'SHIPPED', label: 'Đã Bàn Giao', count: shippedCount },
+      { key: 'SHIPPED', label: 'Đang Giao', count: shippedCount },
     ];
   }, [replacements]);
 
@@ -283,7 +284,9 @@ export default function SellerReplacementOrdersPage() {
         width: 160,
         align: 'center',
         render: (_val, item) =>
-          item.replacementTrackingCode ? (
+          item.replacementStatus === 'DELIVERED' || item.status === 'REPLACED' ? (
+            <SellerStatusBadge status="REPLACED" />
+          ) : item.replacementTrackingCode ? (
             <SellerStatusBadge variant="info" dot text="Đang giao hàng đổi" />
           ) : (
             <SellerStatusBadge variant="warning" dot text="Chờ gửi hàng" />
@@ -296,15 +299,17 @@ export default function SellerReplacementOrdersPage() {
         align: 'right',
         render: (_val, item) => (
           <div className="flex items-center justify-end gap-1.5 flex-wrap">
-            <SellerActionButton
-              type="button"
-              variant="secondary"
-              size="sm"
-              icon="local_shipping"
-              onClick={() => handleOpenShipForm(item)}
-            >
-              {item.replacementTrackingCode ? 'Sửa Vận Đơn' : 'Giao Hàng'}
-            </SellerActionButton>
+            {item.status !== 'REPLACED' && item.replacementStatus !== 'DELIVERED' && (
+              <SellerActionButton
+                type="button"
+                variant="secondary"
+                size="sm"
+                icon="local_shipping"
+                onClick={() => handleOpenShipForm(item)}
+              >
+                {item.replacementTrackingCode ? 'Sửa Vận Đơn' : 'Giao Hàng'}
+              </SellerActionButton>
+            )}
 
             <Link href={`/seller/returns/${item.id}`}>
               <SellerActionButton
@@ -375,7 +380,11 @@ export default function SellerReplacementOrdersPage() {
               <div className="flex justify-between">
                 <span className="text-slate-500">Trạng thái phát:</span>
                 <span className="font-medium text-slate-700">
-                  {item.replacementTrackingCode ? 'Đang trên đường gửi tới khách' : 'Chờ nhà bán đóng gói & gửi'}
+                  {item.replacementStatus === 'DELIVERED' || item.status === 'REPLACED'
+                    ? 'Khách đã nhận kiện đổi'
+                    : item.replacementTrackingCode
+                      ? 'Đang trên đường gửi tới khách'
+                      : 'Chờ nhà bán đóng gói & gửi'}
                 </span>
               </div>
             </div>
@@ -399,6 +408,7 @@ export default function SellerReplacementOrdersPage() {
                 </div>
               </div>
             </div>
+            {item.status !== 'REPLACED' && item.replacementStatus !== 'DELIVERED' && (
             <div className="pt-2">
               <button
                 type="button"
@@ -409,6 +419,7 @@ export default function SellerReplacementOrdersPage() {
                 <span>{item.replacementTrackingCode ? 'Chỉnh Sửa Vận Đơn' : 'Gửi Mã Vận Đơn Ngay'}</span>
               </button>
             </div>
+            )}
           </div>
         </div>
       </div>

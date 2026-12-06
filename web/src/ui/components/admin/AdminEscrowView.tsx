@@ -66,8 +66,10 @@ export interface EscrowTableItem {
   returnRequestId?: string | null;
   returnRequestStatus?: string | null;
   returnReason?: string | null;
+  returnAmount?: number | null;
   reverseTrackingCode?: string | null;
   reverseStatus?: string | null;
+  sellerReceivedAt?: string | null;
   buyerBankAccount?: {
     bankName: string;
     accountNumber: string;
@@ -82,6 +84,16 @@ export interface EscrowTableItem {
     shipperCode: string;
   } | null;
   isCodRemitted?: boolean;
+}
+
+function isReturnRefundEligible(item: EscrowTableItem): boolean {
+  const approved =
+    item.returnRequestStatus === 'SELLER_ACCEPTED' ||
+    item.returnRequestStatus === 'ARBITRATED_BUYER_WINS';
+  if (!approved) return false;
+  if (!item.returnRequestId) return false;
+  if (item.reverseStatus === 'NO_SHIPPING_REQUIRED') return true;
+  return item.reverseStatus === 'STORE_RECEIVED' && Boolean(item.sellerReceivedAt);
 }
 
 export interface EscrowOrderGroup {
@@ -364,10 +376,10 @@ export function AdminEscrowView() {
       } else if (type === 'RETURN_SELLER_ACCEPTED') {
         playAdminAlertSound();
         showToast?.({
-          title: 'Shop đồng ý hoàn — Chờ hoàn tiền Buyer',
+          title: 'Shop đồng ý yêu cầu hoàn — Chờ hàng về Shop',
           message: data.orderCode
-            ? `Đơn #${data.orderCode}: Shop đã đồng ý hoàn hàng. Vui lòng thực hiện hoàn tiền cho Buyer.`
-            : 'Shop đã đồng ý hoàn hàng. Vui lòng hoàn tiền cho Buyer.',
+            ? `Đơn #${data.orderCode}: Chờ Shipper giao hàng về và Shop xác nhận nhận sách trước khi Admin hoàn tiền.`
+            : 'Chờ Shipper giao hàng về và Shop xác nhận nhận sách trước khi Admin hoàn tiền.',
           type: 'info',
         });
         fetchEscrowItems(true);
@@ -412,9 +424,9 @@ export function AdminEscrowView() {
   const handleStatusChange = async (
     itemId: string,
     newStatus: 'HOLDING' | 'FROZEN' | 'RELEASED' | 'REFUNDED',
-  ) => {
+  ): Promise<boolean> => {
     const targetItem = items.find((it) => it.id === itemId);
-    if (!targetItem) return;
+    if (!targetItem) return false;
 
     if (targetItem.escrowStatus === 'RELEASED' || targetItem.escrowStatus === 'REFUNDED') {
       showToast?.({
@@ -422,21 +434,48 @@ export function AdminEscrowView() {
         message: 'Món hàng này đã kết thúc xử lý dòng tiền, không thể thay đổi trạng thái.',
         type: 'warning',
       });
-      return;
+      return false;
+    }
+
+    if (newStatus === 'REFUNDED' && targetItem.returnRequestId && !isReturnRefundEligible(targetItem)) {
+      showToast?.({
+        title: 'Chưa đủ điều kiện hoàn tiền',
+        message: 'Cần có xác nhận Shipper giao về Shop và Shop đã nhận sách trước khi hoàn.',
+        type: 'warning',
+      });
+      return false;
+    }
+
+    try {
+      const response = await adminApi.updateEscrowItemStatus(itemId, { status: newStatus });
+      if (!response.success) {
+        showToast?.({
+          title: 'Không thể cập nhật',
+          message: response.error?.message || 'Máy chủ chưa xác nhận thao tác.',
+          type: 'error',
+        });
+        return false;
+      }
+    } catch (err) {
+      showToast?.({
+        title: 'Lỗi cập nhật dòng tiền',
+        message: err instanceof Error ? err.message : 'Không thể kết nối máy chủ.',
+        type: 'error',
+      });
+      return false;
     }
 
     setItems((prev) =>
-      prev.map((it) => {
-        if (it.id === itemId) {
-          return {
-            ...it,
-            escrowStatus: newStatus,
-            releasedAt: newStatus === 'RELEASED' ? new Date().toLocaleString('vi-VN') : it.releasedAt,
-            refundedAt: newStatus === 'REFUNDED' ? new Date().toLocaleString('vi-VN') : it.refundedAt,
-          };
-        }
-        return it;
-      }),
+      prev.map((it) =>
+        it.id === itemId
+          ? {
+              ...it,
+              escrowStatus: newStatus,
+              releasedAt: newStatus === 'RELEASED' ? new Date().toLocaleString('vi-VN') : it.releasedAt,
+              refundedAt: newStatus === 'REFUNDED' ? new Date().toLocaleString('vi-VN') : it.refundedAt,
+            }
+          : it,
+      ),
     );
 
     if (newStatus === 'HOLDING') {
@@ -458,20 +497,17 @@ export function AdminEscrowView() {
         type: 'success',
       });
     } else if (newStatus === 'REFUNDED') {
+      const refundAmount = targetItem.returnRequestId && targetItem.returnAmount != null
+        ? targetItem.returnAmount
+        : targetItem.effectiveSubtotal ?? targetItem.subtotal;
       showToast?.({
         title: 'Hoàn tiền thành công',
-        message: `Đã hoàn lại ${targetItem.subtotal.toLocaleString('vi-VN')} đ cho khách hàng "${targetItem.customerName}". Nút thao tác đã bị khóa.`,
+        message: `Đã ghi nhận hoàn lại ${refundAmount.toLocaleString('vi-VN')} đ cho khách hàng "${targetItem.customerName}". Nút thao tác đã bị khóa.`,
         type: 'success',
       });
     }
 
-    try {
-      if (adminApi && (adminApi as any).updateEscrowItemStatus) {
-        await (adminApi as any).updateEscrowItemStatus(itemId, { status: newStatus });
-      }
-    } catch (err) {
-      console.warn('Lỗi gọi API cập nhật trạng thái ký quỹ:', err);
-    }
+    return true;
   };
 
   /**
@@ -496,8 +532,9 @@ export function AdminEscrowView() {
 
       const isDigital =
         item.format === 'DIGITAL' ||
-        item.bookTitle.toLowerCase().includes('ebook') ||
-        item.bookTitle.toLowerCase().includes('digital');
+        (item.format !== 'BOTH' &&
+          (item.bookTitle.toLowerCase().includes('ebook') ||
+            item.bookTitle.toLowerCase().includes('digital')));
       const isPhysical = !isDigital;
       const isDelivered =
         item.orderStatus === 'DELIVERED' ||
@@ -934,7 +971,7 @@ export function AdminEscrowView() {
           const hasPaidCancelled = row.items.some(
             (i) =>
               ((i.escrowStatus === 'CANCELLED' || i.orderStatus === 'CANCELLED') && i.paymentMethod !== 'COD' && i.paymentStatus === 'SUCCEEDED') ||
-              (i.escrowStatus === 'FROZEN' && (i.returnRequestStatus === 'SELLER_ACCEPTED' || i.returnRequestStatus === 'ARBITRATED_BUYER_WINS')),
+              (i.escrowStatus === 'FROZEN' && isReturnRefundEligible(i)),
           );
           const allReleased = row.items.every((i) => i.escrowStatus === 'RELEASED');
           const anyFrozen = row.items.some((i) => i.escrowStatus === 'FROZEN');
@@ -1079,11 +1116,13 @@ export function AdminEscrowView() {
                   const isPendingPayment = !isCancelledItem && item.escrowStatus === 'PENDING_PAYMENT';
                   const isPendingConfirmation = !isCancelledItem && (item.escrowStatus as string) === 'PENDING_CONFIRMATION';
                   const returnInfo = getReturnStatusInfo(item);
-                  const isDigital = item.format === 'DIGITAL' || item.bookTitle.toLowerCase().includes('ebook');
-                  const canRefund =
+                  const isDigital =
+                    item.format === 'DIGITAL' ||
+                    (item.format !== 'BOTH' && item.bookTitle.toLowerCase().includes('ebook'));
+                  const returnApproved =
                     item.returnRequestStatus === 'SELLER_ACCEPTED' ||
-                    item.returnRequestStatus === 'ARBITRATED_BUYER_WINS' ||
-                    isFrozen;
+                    item.returnRequestStatus === 'ARBITRATED_BUYER_WINS';
+                  const canRefund = isReturnRefundEligible(item);
 
                   return (
                     <tr key={item.id} className="hover:bg-theme-surface-subtle/40 transition-colors">
@@ -1131,7 +1170,7 @@ export function AdminEscrowView() {
                                 </div>
                                 <div className="px-2 py-1 rounded-md bg-amber-50/70 border border-amber-200/70 text-amber-800 flex items-center justify-between gap-1">
                                   <span className="font-semibold">Phần Sách In:</span>
-                                  <span>Thu hồi bưu tá (30.000đ Shop chịu)</span>
+                                  <span>Nếu hoàn sách giấy: phí 30.000đ chỉ phát sinh khi hàng về Shop</span>
                                 </div>
                               </div>
                             )}
@@ -1240,10 +1279,10 @@ export function AdminEscrowView() {
                           </span>
                         )}
                         {isFrozen && (
-                          item.returnRequestStatus === 'SELLER_ACCEPTED' || item.returnRequestStatus === 'ARBITRATED_BUYER_WINS' ? (
+                          returnApproved ? (
                             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-orange-50 text-orange-800 border border-orange-200/60">
                               <span className="w-1.5 h-1.5 rounded-full bg-orange-500 animate-pulse"></span>
-                              <span>Chờ hoàn tiền Buyer</span>
+                              <span>{canRefund ? 'Đủ điều kiện hoàn tiền' : 'Chờ hàng về và Shop xác nhận'}</span>
                             </span>
                           ) : (
                             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-rose-50 text-rose-800 border border-rose-200/60">
@@ -1269,13 +1308,17 @@ export function AdminEscrowView() {
                       {/* 6. Thời Hạn Đổi Trả */}
                       <td className="py-3.5 px-4 text-center whitespace-nowrap">
                         {returnInfo.type === 'FROZEN' ? (
-                          item.returnRequestStatus === 'SELLER_ACCEPTED' || item.returnRequestStatus === 'ARBITRATED_BUYER_WINS' ? (
+                          returnApproved ? (
                             <span
                               className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-orange-50 text-orange-800 border border-orange-200/70"
-                              title="Shop đã đồng ý hoàn, chờ Admin chuyển tiền cho Buyer"
+                              title={canRefund
+                                ? 'Shipper và Shop đã xác nhận, Admin có thể xử lý hoàn tiền'
+                                : item.reverseStatus === 'RETURNED_TO_STORE'
+                                  ? 'Đang chờ Shop xác nhận đã nhận sách'
+                                  : 'Chờ Shipper giao sách về Shop'}
                             >
                               <span className="material-symbols-outlined text-[14px] text-orange-600">check_circle</span>
-                              <span>Shop đã đồng ý hoàn</span>
+                              <span>{canRefund ? 'Sẵn sàng hoàn tiền' : 'Chờ xác nhận hàng về'}</span>
                             </span>
                           ) : (
                             <span
@@ -1362,8 +1405,7 @@ export function AdminEscrowView() {
                             <span>Đã hoàn tiền</span>
                           </span>
                         ) : isFrozen ? (
-                          item.returnRequestStatus === 'SELLER_ACCEPTED' ||
-                          item.returnRequestStatus === 'ARBITRATED_BUYER_WINS' ? (
+                          returnApproved && canRefund ? (
                             <button
                               type="button"
                               onClick={() => setRefundTargetItem(item)}
@@ -1372,6 +1414,16 @@ export function AdminEscrowView() {
                               <span className="material-symbols-outlined text-[13px]">account_balance_wallet</span>
                               <span>Hoàn tiền Buyer</span>
                             </button>
+                          ) : returnApproved ? (
+                            <span
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-amber-50 text-amber-800 border border-amber-200/70"
+                              title={item.reverseStatus === 'RETURNED_TO_STORE'
+                                ? 'Shop cần xác nhận đã nhận sách trước khi Admin hoàn tiền'
+                                : 'Chờ Shipper giao sách về Shop'}
+                            >
+                              <span className="material-symbols-outlined text-[13px]">local_shipping</span>
+                              <span>{item.reverseStatus === 'RETURNED_TO_STORE' ? 'Chờ Shop xác nhận' : 'Chờ hàng về Shop'}</span>
+                            </span>
                           ) : (
                             <span
                               className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-rose-50 text-rose-700 border border-rose-200/70"
@@ -1611,7 +1663,11 @@ export function AdminEscrowView() {
                 <div>
                   <span className="text-theme-text-muted text-[11px]">Số tiền cần hoàn trả:</span>
                   <div className="font-mono text-xl font-black text-sky-700 dark:text-sky-300 mt-0.5">
-                    {((refundTargetItem.effectiveSubtotal !== undefined ? refundTargetItem.effectiveSubtotal : refundTargetItem.subtotal) || 0).toLocaleString('vi-VN')} đ
+                    {((refundTargetItem.returnRequestId && refundTargetItem.returnAmount != null
+                      ? refundTargetItem.returnAmount
+                      : refundTargetItem.effectiveSubtotal !== undefined
+                        ? refundTargetItem.effectiveSubtotal
+                        : refundTargetItem.subtotal) || 0).toLocaleString('vi-VN')} đ
                   </div>
                 </div>
                 <span className="material-symbols-outlined text-3xl text-sky-500">payments</span>
@@ -1657,15 +1713,26 @@ export function AdminEscrowView() {
               </div>
 
               {/* Thông tin vận đơn hoàn hàng */}
-              {refundTargetItem.reverseTrackingCode && (
-                <div className="p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/40 text-[11px] flex items-center justify-between">
-                  <div>
-                    <span className="text-amber-800 dark:text-amber-300 font-semibold">Mã vận đơn chiều về:</span>
-                    <span className="font-mono font-bold text-theme-text ml-1.5">#{refundTargetItem.reverseTrackingCode}</span>
-                  </div>
-                  <span className="text-[10px] px-2 py-0.5 rounded font-bold bg-amber-200/80 text-amber-900">
-                    {refundTargetItem.reverseStatus === 'RETURNED_TO_STORE' ? 'Đã về kho shop' : 'Đang vận chuyển'}
+              {refundTargetItem.returnRequestId && (
+                <div className="p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/40 text-[11px] flex flex-col gap-1">
+                  {refundTargetItem.reverseTrackingCode && (
+                    <div>
+                      <span className="text-amber-800 dark:text-amber-300 font-semibold">Mã vận đơn chiều về:</span>
+                      <span className="font-mono font-bold text-theme-text ml-1.5">#{refundTargetItem.reverseTrackingCode}</span>
+                    </div>
+                  )}
+                  <span>
+                    Shipper:{' '}
+                    {refundTargetItem.reverseStatus === 'NO_SHIPPING_REQUIRED'
+                      ? 'Không cần thu hồi'
+                      : ['RETURNED_TO_STORE', 'STORE_RECEIVED'].includes(refundTargetItem.reverseStatus || '')
+                        ? 'Đã giao về Shop'
+                        : 'Chưa giao về Shop'}
                   </span>
+                  <span>Shop: {refundTargetItem.sellerReceivedAt ? 'Đã xác nhận nhận sách' : 'Chưa xác nhận nhận sách'}</span>
+                  {!isReturnRefundEligible(refundTargetItem) && (
+                    <span className="font-semibold text-rose-700">Chưa đủ xác nhận để Admin hoàn tiền.</span>
+                  )}
                 </div>
               )}
             </div>
@@ -1681,14 +1748,19 @@ export function AdminEscrowView() {
               </button>
               <button
                 type="button"
-                disabled={isRefunding}
+                disabled={
+                  isRefunding ||
+                  Boolean(refundTargetItem.returnRequestId && !isReturnRefundEligible(refundTargetItem))
+                }
                 onClick={async () => {
                   if (!refundTargetItem) return;
                   setIsRefunding(true);
                   try {
-                    await handleStatusChange(refundTargetItem.id, 'REFUNDED');
-                    playAdminAlertSound();
-                    setRefundTargetItem(null);
+                    const succeeded = await handleStatusChange(refundTargetItem.id, 'REFUNDED');
+                    if (succeeded) {
+                      playAdminAlertSound();
+                      setRefundTargetItem(null);
+                    }
                   } finally {
                     setIsRefunding(false);
                   }

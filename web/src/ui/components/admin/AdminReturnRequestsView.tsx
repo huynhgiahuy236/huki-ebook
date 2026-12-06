@@ -23,6 +23,15 @@ interface ReturnItem {
   sellerEvidenceImages?: string[];
   sellerEvidenceVideos?: string[];
   sellerDisputeReason?: string | null;
+  returnGroupId?: string | null;
+  returnScope?: string;
+  requiresShipping?: boolean;
+  amount?: number;
+  returnCarrier?: string | null;
+  returnTrackingCode?: string | null;
+  returnShipmentStatus?: string | null;
+  returnDeliveredToStoreAt?: string | null;
+  sellerReceivedAt?: string | null;
   status:
     | 'PENDING_REVIEW'
     | 'WAITING_FORWARD'
@@ -408,6 +417,19 @@ export default function AdminReturnRequestsView() {
         render: (_val, item) => (
           <div className="flex flex-col items-center gap-0.5">
             {renderStatusBadge(item.status)}
+            {item.requiresShipping && item.returnShipmentStatus && (
+              <span className="text-[10px] text-gray-500 text-center">
+                {item.sellerReceivedAt
+                  ? 'Shop đã nhận'
+                  : item.returnShipmentStatus === 'RETURNED_TO_STORE'
+                    ? 'Shipper đã giao · chờ Shop'
+                    : item.returnShipmentStatus === 'RETURNING'
+                      ? 'Đang trả về Shop'
+                      : item.returnShipmentStatus === 'PENDING_PICKUP'
+                        ? 'Chờ Shipper lấy hàng'
+                        : item.returnShipmentStatus}
+              </span>
+            )}
             <span className="text-[10px] text-gray-400 font-mono">
               {item.createdAt ? new Date(item.createdAt).toLocaleDateString('vi-VN') : ''}
             </span>
@@ -680,6 +702,31 @@ export default function AdminReturnRequestsView() {
                 <div className="mt-1">{renderStatusBadge(selectedItem.status)}</div>
               </div>
             </div>
+
+            {selectedItem.requiresShipping && (
+              <div className="p-3.5 rounded-xl bg-amber-50/70 border border-amber-200/80">
+                <span className="text-amber-900 text-[10.5px] block uppercase font-bold">Kiện hoàn về Shop</span>
+                <div className="mt-1 text-xs text-gray-700 space-y-1">
+                  <p>
+                    Shipper:{' '}
+                    {['RETURNED_TO_STORE', 'STORE_RECEIVED'].includes(selectedItem.returnShipmentStatus || '')
+                      ? 'đã giao sách về Shop'
+                      : selectedItem.returnShipmentStatus === 'RETURNING'
+                        ? 'đang vận chuyển về Shop'
+                        : 'chưa giao về Shop'}
+                  </p>
+                  <p>Shop: {selectedItem.sellerReceivedAt ? 'đã xác nhận nhận sách' : 'chưa xác nhận nhận sách'}</p>
+                  {selectedItem.returnTrackingCode && (
+                    <p>Mã vận đơn: <strong className="font-mono">{selectedItem.returnTrackingCode}</strong></p>
+                  )}
+                  {selectedItem.type === 'REFUND' && (
+                    <p className="font-semibold">
+                      Số tiền hoàn: {Number(selectedItem.amount || 0).toLocaleString('vi-VN')}đ
+                    </p>
+                  )}
+                </div>
+              </div>
+            )}
 
             {/* Buyer Reason & Details */}
             <div className="p-4 rounded-2xl bg-amber-50/60 border border-amber-200/80 space-y-2">

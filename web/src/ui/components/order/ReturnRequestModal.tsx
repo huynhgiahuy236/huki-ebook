@@ -17,9 +17,10 @@ export interface ReturnRequestModalProps {
     quantity: number;
     coverUrl?: string;
     coverImage?: string;
+    netAmount?: number;
     physicalAmount?: number;
     digitalAmount?: number;
-    format?: 'DIGITAL' | 'PHYSICAL' | string;
+    format?: 'DIGITAL' | 'PHYSICAL' | 'BOTH' | string;
   };
   existingScopes?: string[];
   physicalReturnAvailable?: boolean;
@@ -57,7 +58,6 @@ export default function ReturnRequestModal({
   orderItem,
   existingScopes = [],
   physicalReturnAvailable = true,
-  digitalReturnAvailable = true,
   storeName,
   onSuccess,
 }: ReturnRequestModalProps) {
@@ -66,7 +66,6 @@ export default function ReturnRequestModal({
   const [reason, setReason] = useState<ReturnReasonType>('NOT_AS_DESCRIBED');
   const [reasonDetail, setReasonDetail] = useState('');
   const [returnType, setReturnType] = useState<ReturnMethodType>('REFUND');
-  const [returnScope, setReturnScope] = useState<'DIGITAL' | 'PHYSICAL' | 'BOTH'>('BOTH');
 
   // Shipping return method (Sticky Shipper Pickup vs Drop-off)
   const [shippingMethod, setShippingMethod] = useState<'PICKUP_BY_SHIPPER' | 'DROP_OFF_AT_POST_OFFICE'>('PICKUP_BY_SHIPPER');
@@ -100,38 +99,12 @@ export default function ReturnRequestModal({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const isCombo = orderItem.format === 'BOTH';
-  const alreadyRequestedScopes = new Set(
-    existingScopes.flatMap((scope) => scope === 'BOTH' ? ['DIGITAL', 'PHYSICAL'] : [scope]),
-  );
-  const canPickDigital = !alreadyRequestedScopes.has('DIGITAL') && digitalReturnAvailable;
-  const canPickPhysical = !alreadyRequestedScopes.has('PHYSICAL') && physicalReturnAvailable;
-  const canPickBoth = alreadyRequestedScopes.size === 0 && digitalReturnAvailable && physicalReturnAvailable;
-  const scopeAvailable = (scope: 'DIGITAL' | 'PHYSICAL' | 'BOTH') => {
-    if (scope === 'BOTH') return canPickBoth;
-    return scope === 'DIGITAL' ? canPickDigital : canPickPhysical;
-  };
-  useEffect(() => {
-    if (!isOpen || !isCombo) return;
-    const currentScopeAvailable = returnScope === 'DIGITAL'
-      ? canPickDigital
-      : returnScope === 'PHYSICAL'
-        ? canPickPhysical
-        : canPickBoth;
-    if (currentScopeAvailable) return;
-    const nextScope = canPickDigital
-      ? 'DIGITAL'
-      : canPickPhysical
-        ? 'PHYSICAL'
-        : canPickBoth
-          ? 'BOTH'
-          : null;
-    if (nextScope) setReturnScope(nextScope);
-  }, [isOpen, isCombo, returnScope, canPickDigital, canPickPhysical, canPickBoth]);
+  const comboReturnAvailable = physicalReturnAvailable && existingScopes.length === 0;
 
   if (!isOpen) return null;
 
   const effectiveFormat: 'DIGITAL' | 'PHYSICAL' | 'BOTH' = isCombo
-    ? returnScope
+    ? 'BOTH'
     : orderItem.format === 'DIGITAL'
       ? 'DIGITAL'
       : 'PHYSICAL';
@@ -141,18 +114,17 @@ export default function ReturnRequestModal({
   const selectedAmount = (() => {
     const quantity = Number(orderItem.quantity || 1);
     if (isCombo) {
-      const comboAmount = Number(orderItem.price || 0) * quantity;
+      if (orderItem.netAmount != null) return Number(orderItem.netAmount);
+      const comboAmount = Number(orderItem.netAmount ?? (Number(orderItem.price || 0) * quantity));
       const physicalAmount = Number(orderItem.physicalAmount ?? Math.round(comboAmount / 2));
       const digitalAmount = Number(orderItem.digitalAmount ?? comboAmount - physicalAmount);
-      if (effectiveFormat === 'DIGITAL') return digitalAmount;
-      if (effectiveFormat === 'PHYSICAL') return physicalAmount;
       return physicalAmount + digitalAmount;
     }
     return Number(orderItem.price || 0) * quantity;
   })();
   const hasEvidence = images.length > 0 || videos.length > 0 || documents.length > 0;
   const isOtherValid = reason !== 'OTHER' || reasonDetail.trim().length > 5;
-  const isFormValid = isOtherValid && hasEvidence && (!isCombo || scopeAvailable(returnScope));
+  const isFormValid = isOtherValid && hasEvidence && (!isCombo || comboReturnAvailable);
 
   const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
@@ -276,8 +248,8 @@ export default function ReturnRequestModal({
       setErrorMessage('Vui lòng tải lên ít nhất 1 minh chứng (ảnh, video hoặc tệp PDF) trước khi gửi yêu cầu.');
       return;
     }
-    if (isCombo && !scopeAvailable(returnScope)) {
-      setErrorMessage('Phạm vi đổi trả đã được gửi hoặc hiện không đủ điều kiện.');
+    if (isCombo && !comboReturnAvailable) {
+      setErrorMessage('Combo đã có yêu cầu đổi trả hoặc chưa đủ điều kiện gửi yêu cầu.');
       return;
     }
 
@@ -587,57 +559,15 @@ export default function ReturnRequestModal({
             </div>
           </div>
 
-          {/* Phạm vi hoàn cho Combo (BOTH) */}
+          {/* Combo được xử lý như một yêu cầu hoàn nguyên vẹn */}
           {isCombo && (
             <div className="p-3.5 rounded-2xl bg-purple-50/50 border border-purple-200/80 space-y-2.5">
-              <label className="block text-xs font-black uppercase tracking-wider text-purple-950">
-                Phạm vi hoàn / đổi trong Combo <span className="text-red-500">*</span>
-              </label>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                {[
-                  { id: 'BOTH', label: 'Cả Combo (Ebook + Sách In)', sub: 'Tách 2 luồng xử lý' },
-                  { id: 'DIGITAL', label: 'Chỉ phần Ebook', sub: 'Hoàn tiền, không Shipper' },
-                  { id: 'PHYSICAL', label: 'Chỉ phần Sách In', sub: 'Bưu tá đến lấy hàng' },
-                ].map((opt) => {
-                  const available = scopeAvailable(opt.id as 'DIGITAL' | 'PHYSICAL' | 'BOTH');
-                  return (
-                  <label
-                    key={opt.id}
-                    className={`p-2.5 rounded-xl border transition-all text-xs ${
-                      returnScope === opt.id
-                        ? 'border-purple-700 bg-white text-purple-950 font-semibold shadow-2xs'
-                        : 'border-purple-200/70 bg-white/60 text-slate-700'
-                    } ${available ? 'cursor-pointer hover:bg-white' : 'cursor-not-allowed opacity-50'}`}
-                    title={
-                      alreadyRequestedScopes.has(opt.id)
-                        ? 'Yêu cầu cho phần này đã được gửi'
-                        : opt.id === 'PHYSICAL' && !physicalReturnAvailable
-                          ? 'Chỉ đổi trả Sách giấy sau khi giao thành công và trong hạn'
-                          : opt.id === 'BOTH' && (!physicalReturnAvailable || !digitalReturnAvailable)
-                            ? 'Cả hai phần phải còn đủ điều kiện đổi trả'
-                            : undefined
-                    }
-                  >
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="radio"
-                        name="return_scope"
-                        value={opt.id}
-                        checked={returnScope === opt.id}
-                        disabled={!available}
-                        onChange={() => setReturnScope(opt.id as 'DIGITAL' | 'PHYSICAL' | 'BOTH')}
-                        className="accent-purple-700"
-                      />
-                      <span>{opt.label}</span>
-                    </div>
-                    <p className="text-[10.5px] text-slate-500 mt-0.5 pl-5">{opt.sub}</p>
-                  </label>
-                  );
-                })}
-              </div>
+              <p className="text-xs font-black uppercase tracking-wider text-purple-950">
+                Hoàn nguyên Combo (Ebook + Sách giấy)
+              </p>
               <p className="text-[11px] text-purple-900">
-                Giá hoàn dự kiến cho lựa chọn này: <strong>{selectedAmount.toLocaleString('vi-VN')}đ</strong>.
-                {effectiveFormat === 'BOTH' && ' Phần Ebook và Sách giấy được chuyển thành hai yêu cầu xử lý riêng.'}
+                Giá trị hoàn dự kiến: <strong>{selectedAmount.toLocaleString('vi-VN')}đ</strong>.
+                {' '}Combo là một yêu cầu duy nhất; sách giấy cần được trả về Shop trước khi Admin hoàn tiền.
               </p>
             </div>
           )}
@@ -672,7 +602,7 @@ export default function ReturnRequestModal({
                 </div>
               </label>
 
-              {!isDigital && (
+              {!isDigital && !isCombo && (
               <label
                 className={`p-3.5 rounded-xl border cursor-pointer transition-all flex items-start gap-3 ${
                   returnType === 'REPLACEMENT'

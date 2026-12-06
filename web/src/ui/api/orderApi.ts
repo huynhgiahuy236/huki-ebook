@@ -963,6 +963,13 @@ export interface ReturnRequestData {
   | 'REJECTED'
   | 'COMPLETED';
   replacementStatus?: string | null;
+  returnCarrier?: string | null;
+  returnTrackingCode?: string | null;
+  returnShipmentStatus?: string | null;
+  returnPickedUpAt?: string | null;
+  returnDeliveredToStoreAt?: string | null;
+  sellerReceivedAt?: string | null;
+  sellerReceivedBy?: string | null;
   bankAccount?: {
     bankName?: string;
     accountNumber?: string;

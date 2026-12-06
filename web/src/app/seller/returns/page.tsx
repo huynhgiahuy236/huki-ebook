@@ -144,7 +144,7 @@ export default function SellerReturnsPage() {
     }
   };
 
-  const ACCEPTED_GROUP_STATUSES = ['SELLER_ACCEPTED', 'PICKUP_SCHEDULED', 'IN_TRANSIT', 'RETURNED_TO_SELLER', 'APPROVED'];
+  const ACCEPTED_GROUP_STATUSES = ['SELLER_ACCEPTED', 'ARBITRATED_BUYER_WINS', 'PICKUP_SCHEDULED', 'IN_TRANSIT', 'RETURNED_TO_SELLER', 'APPROVED'];
   const RESOLVED_GROUP_STATUSES = ['COMPLETED', 'REFUNDED', 'REPLACED', 'ARBITRATED_BUYER_WINS', 'ARBITRATED_SELLER_WINS', 'REJECTED', 'CANCELLED'];
 
   const filteredReturns = useMemo(() => {
@@ -296,7 +296,7 @@ export default function SellerReturnsPage() {
     try {
       const res = await orderApi.sellerConfirmReturnReceipt(item.id);
       if (res.success) {
-        showToast(`Đã xác nhận nhận sách hoàn cho yêu cầu #${(item.order?.code || item.orderId || '').slice(-8)}!`, 'success');
+        showToast(`Đã xác nhận nhận sách hoàn. Yêu cầu đang chờ Admin xử lý khoản hoàn.`, 'success');
         await fetchReturns();
       } else {
         showToast(res.error?.message || 'Không thể xác nhận nhận hàng', 'error');
@@ -418,8 +418,14 @@ export default function SellerReturnsPage() {
         width: 170,
         align: 'center',
         render: (_val, item) => {
-          const isReturnedToStore = item.replacementStatus === 'RETURNED_TO_STORE';
-          const displayStatus = isReturnedToStore && item.status === 'SELLER_ACCEPTED' ? 'RETURNED_TO_STORE' : item.status;
+          const shipmentStatus = item.returnShipmentStatus || item.replacementStatus;
+          const displayStatus = ['REFUNDED', 'REPLACED'].includes(item.status)
+            ? item.status
+            : item.sellerReceivedAt || shipmentStatus === 'STORE_RECEIVED'
+              ? 'STORE_RECEIVED'
+              : shipmentStatus === 'RETURNED_TO_STORE' && item.status === 'SELLER_ACCEPTED'
+                ? 'RETURNED_TO_STORE'
+                : item.status;
           return <SellerStatusBadge status={displayStatus} />;
         },
       },
@@ -430,7 +436,10 @@ export default function SellerReturnsPage() {
         align: 'right',
         render: (_val, item) => (
           <div className="flex items-center justify-end gap-1.5 flex-wrap">
-            {item.replacementStatus === 'RETURNED_TO_STORE' && item.status !== 'REFUNDED' && item.status !== 'REPLACED' && (
+            {(item.returnShipmentStatus || item.replacementStatus) === 'RETURNED_TO_STORE' &&
+              !item.sellerReceivedAt &&
+              item.status !== 'REFUNDED' &&
+              item.status !== 'REPLACED' && (
               <SellerActionButton
                 variant="primary"
                 label="Đã nhận sách"
@@ -448,9 +457,8 @@ export default function SellerReturnsPage() {
                 onClick={() => handleAcceptReturn(item)}
               />
             )}
-            {item.status === 'SELLER_ACCEPTED' &&
-              item.replacementStatus !== 'RETURNED_TO_STORE' &&
-              item.replacementStatus !== 'NO_SHIPPING_REQUIRED' &&
+            {['SELLER_ACCEPTED', 'ARBITRATED_BUYER_WINS'].includes(item.status) &&
+              !['RETURNED_TO_STORE', 'STORE_RECEIVED', 'NO_SHIPPING_REQUIRED'].includes(item.returnShipmentStatus || item.replacementStatus || '') &&
               resolveBookFormat(item.returnScope || item.format || (item as any).orderItem?.format, item.orderItem?.title, item.requiresShipping) !== 'DIGITAL' && (
               <SellerActionButton
                 variant="secondary"
@@ -530,10 +538,11 @@ export default function SellerReturnsPage() {
                       <span className="font-semibold text-slate-900">Phần Sách In (Ấn phẩm giấy)</span>
                     </div>
                     <p className="text-[11px] text-slate-500 mt-1">
-                      Thu hồi qua bưu tá HuKi Express (Shop chịu phí ship thu hồi 30.000đ).
+                      Thu hồi qua bưu tá HuKi Express. Phí 30.000đ chỉ phát sinh khi hàng được giao về Shop.
                     </p>
                   </div>
-                  {item.status === 'SELLER_ACCEPTED' && item.replacementStatus !== 'RETURNED_TO_STORE' && (
+                  {['SELLER_ACCEPTED', 'ARBITRATED_BUYER_WINS'].includes(item.status) &&
+                    !['RETURNED_TO_STORE', 'STORE_RECEIVED', 'NO_SHIPPING_REQUIRED'].includes(item.returnShipmentStatus || item.replacementStatus || '') && (
                     <SellerActionButton
                       variant="secondary"
                       label="Nhắn bưu tá"
@@ -608,9 +617,13 @@ export default function SellerReturnsPage() {
                   <span className="text-slate-500">Trạng thái:</span>
                   <SellerStatusBadge
                     status={
-                      item.replacementStatus === 'RETURNED_TO_STORE' && item.status === 'SELLER_ACCEPTED'
-                        ? 'RETURNED_TO_STORE'
-                        : item.status
+                      ['REFUNDED', 'REPLACED'].includes(item.status)
+                        ? item.status
+                        : item.sellerReceivedAt || (item.returnShipmentStatus || item.replacementStatus) === 'STORE_RECEIVED'
+                          ? 'STORE_RECEIVED'
+                          : (item.returnShipmentStatus || item.replacementStatus) === 'RETURNED_TO_STORE' && item.status === 'SELLER_ACCEPTED'
+                            ? 'RETURNED_TO_STORE'
+                            : item.status
                     }
                   />
                 </div>

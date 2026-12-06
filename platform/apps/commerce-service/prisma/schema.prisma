@@ -517,6 +517,7 @@ model Refund {
   orderId           String       @map("order_id")
   paymentId         String       @map("payment_id")
   orderItemId       String?      @map("order_item_id")
+  returnRequestId   String?      @unique @map("return_request_id")
   amount            Decimal      @db.Decimal(14, 2)
   reason            String
   status            RefundStatus @default(PENDING)
@@ -533,6 +534,7 @@ model Refund {
   order   Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
   payment Payment @relation(fields: [paymentId], references: [id], onDelete: Restrict)
   orderItem OrderItem? @relation(fields: [orderItemId], references: [id], onDelete: SetNull)
+  returnRequest ReturnRequest? @relation(fields: [returnRequestId], references: [id], onDelete: SetNull)
 
   @@index([orderId, status])
   @@index([paymentId])
@@ -1178,6 +1180,7 @@ model ReturnRequest {
   returnGroupId           String?             @map("return_group_id")
   
   status                  ReturnRequestStatus @default(PENDING_REVIEW)
+  refund                  Refund?
   
   // Arbitration
   arbitrationRuling       String?             @map("arbitration_ruling")
@@ -1190,6 +1193,15 @@ model ReturnRequest {
   replacementTrackingCode String?             @map("replacement_tracking_code")
   replacementStatus       String?             @map("replacement_status")
   replacementShippedAt    DateTime?           @map("replacement_shipped_at")
+  replacementDeliveredAt  DateTime?           @map("replacement_delivered_at")
+
+  returnCarrier           String?             @map("return_carrier")
+  returnTrackingCode      String?             @map("return_tracking_code")
+  returnShipmentStatus    String?             @map("return_shipment_status")
+  returnPickedUpAt        DateTime?           @map("return_picked_up_at")
+  returnDeliveredToStoreAt DateTime?          @map("return_delivered_to_store_at")
+  sellerReceivedAt        DateTime?            @map("seller_received_at")
+  sellerReceivedBy        String?              @map("seller_received_by")
   
   amount                  Decimal             @default(0) @map("amount") @db.Decimal(14, 2)
   quantity                Int                 @default(1)

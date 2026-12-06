@@ -2555,6 +2555,9 @@ export default function OrderDetailPage() {
             title: returnModal.item.bookTitle || returnModal.item.title || 'Sách',
             price: Number(returnModal.item.unitPrice || returnModal.item.price || 0),
             quantity: Number(returnModal.item.quantity || 1),
+            netAmount: returnModal.item.netAmount == null
+              ? undefined
+              : Number(returnModal.item.netAmount),
             coverUrl: returnModal.item.bookCoverUrl || returnModal.item.coverUrl,
             physicalAmount: returnModal.item.physicalAmount == null
               ? undefined

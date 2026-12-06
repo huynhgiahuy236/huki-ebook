@@ -20,11 +20,21 @@ describe("OrdersService (Prisma)", () => {
     prisma = {
       order: { findFirst: jest.fn(), findUnique: jest.fn(), update: jest.fn() },
       sellerOrder: { findUnique: jest.fn(), update: jest.fn(), updateMany: jest.fn().mockResolvedValue({ count: 1 }), findMany: jest.fn() },
-      orderItem: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
-      payment: { findMany: jest.fn().mockResolvedValue([]), updateMany: jest.fn() },
+      orderItem: {
+        findUnique: jest.fn(),
+        findFirst: jest.fn(),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
+      payment: {
+        findMany: jest.fn().mockResolvedValue([]),
+        findFirst: jest.fn(),
+        update: jest.fn(),
+        updateMany: jest.fn(),
+      },
       refund: {
         aggregate: jest.fn().mockResolvedValue({ _sum: { amount: 0 } }),
         create: jest.fn().mockResolvedValue({ id: "refund-1" }),
+        findUnique: jest.fn().mockResolvedValue(null),
       },
       orderStatusHistory: { create: jest.fn(), findMany: jest.fn(), findFirst: jest.fn() },
       returnRequest: {
@@ -34,6 +44,7 @@ describe("OrdersService (Prisma)", () => {
           Promise.resolve({ id: `return-${data.customerEvidence.returnScope}`, ...data }),
         ),
         update: jest.fn().mockResolvedValue({}),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
       outboxEvent: { create: jest.fn() },
       bookAccess: { updateMany: jest.fn().mockResolvedValue({ count: 0 }), findUnique: jest.fn() },
@@ -74,7 +85,7 @@ describe("OrdersService (Prisma)", () => {
     );
   });
 
-  it("creates independent Ebook and physical return requests for a Combo using its saved component prices", async () => {
+  it("creates one indivisible Combo return for the net amount paid", async () => {
     const orderId = "00000000-0000-4000-8000-000000000001";
     const itemId = "00000000-0000-4000-8000-000000000002";
     const now = new Date();
@@ -104,6 +115,7 @@ describe("OrdersService (Prisma)", () => {
           quantity: 2,
           unitPrice: 1000,
           subtotal: 2000,
+          netAmount: 1750,
           physicalAmount: 1200,
           digitalAmount: 800,
         }],
@@ -118,20 +130,13 @@ describe("OrdersService (Prisma)", () => {
       storeName: "HUKI Shop",
     });
 
-    expect(prisma.returnRequest.create).toHaveBeenCalledTimes(2);
-    const createdAmounts = prisma.returnRequest.create.mock.calls
-      .map(([call]: any) => ({
-        scope: call.data.customerEvidence.returnScope,
-        amount: Number(call.data.amount),
-        shipping: call.data.customerEvidence.requiresShipping,
-      }))
-      .sort((a: any, b: any) => a.scope.localeCompare(b.scope));
-    expect(createdAmounts).toEqual([
-      { scope: "DIGITAL", amount: 800, shipping: false },
-      { scope: "PHYSICAL", amount: 1200, shipping: true },
-    ]);
-    expect(result.componentRequests).toHaveLength(2);
-    expect(result.amount).toBe(2000);
+    expect(prisma.returnRequest.create).toHaveBeenCalledTimes(1);
+    const createdRequest = prisma.returnRequest.create.mock.calls[0][0].data;
+    expect(createdRequest.customerEvidence.returnScope).toBe("BOTH");
+    expect(createdRequest.customerEvidence.requiresShipping).toBe(true);
+    expect(Number(createdRequest.amount)).toBe(1750);
+    expect(result.componentRequests).toHaveLength(1);
+    expect(result.amount).toBe(1750);
     expect(result.returnGroupId).toBeTruthy();
   });
 
@@ -176,7 +181,7 @@ describe("OrdersService (Prisma)", () => {
     expect(prisma.returnRequest.create).not.toHaveBeenCalled();
   });
 
-  it("starts the Combo component return window from physical delivery", async () => {
+  it("starts the whole Combo return window from physical delivery", async () => {
     const orderId = "00000000-0000-4000-8000-000000000031";
     const itemId = "00000000-0000-4000-8000-000000000032";
     const now = new Date();
@@ -219,8 +224,8 @@ describe("OrdersService (Prisma)", () => {
         returnScope: "DIGITAL",
       });
 
-      expect(result.returnScope).toBe("DIGITAL");
-      expect(Number(result.amount)).toBe(400);
+      expect(result.returnScope).toBe("BOTH");
+      expect(Number(result.amount)).toBe(1000);
       expect(prisma.returnRequest.create).toHaveBeenCalledTimes(1);
     } finally {
       if (previousHoldDuration === undefined) {
@@ -285,6 +290,195 @@ describe("OrdersService (Prisma)", () => {
       ),
     ).rejects.toBeInstanceOf(BadRequestException);
     expect(prisma.returnRequest.update).not.toHaveBeenCalled();
+  });
+
+  it("does not let the seller confirm receipt before the shipper returns the book", async () => {
+    prisma.returnRequest.findUnique.mockResolvedValue({
+      id: "return-combo",
+      status: "SELLER_ACCEPTED",
+      storeId: "store-1",
+      customerEvidence: { returnScope: "BOTH", requiresShipping: true },
+      returnShipmentStatus: "RETURNING",
+    });
+
+    await expect(
+      service.sellerConfirmReturnReceipt(
+        { sub: "admin-id", role: "PLATFORM_ADMIN" } as any,
+        "return-combo",
+      ),
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect(prisma.returnRequest.update).not.toHaveBeenCalled();
+  });
+
+  it("records seller receipt without marking the return as refunded", async () => {
+    const request = {
+      id: "return-combo",
+      status: "SELLER_ACCEPTED",
+      storeId: "store-1",
+      customerEvidence: { returnScope: "BOTH", requiresShipping: true },
+      returnShipmentStatus: "RETURNED_TO_STORE",
+    };
+    prisma.returnRequest.findUnique.mockResolvedValue(request);
+    prisma.returnRequest.update.mockImplementation(async ({ data }: any) => ({
+      ...request,
+      ...data,
+    }));
+
+    const result = await service.sellerConfirmReturnReceipt(
+      { sub: "admin-id", role: "PLATFORM_ADMIN" } as any,
+      "return-combo",
+    );
+
+    expect(prisma.returnRequest.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          returnShipmentStatus: "STORE_RECEIVED",
+          sellerReceivedBy: "admin-id",
+        }),
+      }),
+    );
+    expect(result.status).toBe("SELLER_ACCEPTED");
+    expect(result.returnShipmentStatus).toBe("STORE_RECEIVED");
+  });
+
+  it("keeps a Combo return physical during arbitration even when its title mentions Ebook", async () => {
+    const request = {
+      id: "return-combo",
+      orderId: "order-combo",
+      sellerOrderId: "seller-order",
+      orderItemId: "item-combo",
+      bookId: "book-combo",
+      bookTitle: "Ebook + Paper Combo",
+      userId: "buyer-id",
+      storeId: "store-1",
+      status: "SELLER_DISPUTED",
+      returnType: "REFUND",
+      amount: 1750,
+      customerEvidence: { returnScope: "BOTH", requiresShipping: true },
+    };
+    prisma.returnRequest.findUnique.mockResolvedValue(request);
+    prisma.returnRequest.update.mockImplementation(async ({ data }: any) => ({
+      ...request,
+      ...data,
+    }));
+    prisma.orderItem.findFirst.mockResolvedValue({
+      format: "BOTH",
+      sellerOrder: {
+        requiresShipping: false,
+        order: { id: "order-combo", userId: "buyer-id" },
+      },
+    });
+
+    await service.adminArbitrateReturnRequest(
+      { sub: "admin-id", role: "PLATFORM_ADMIN" } as any,
+      request.id,
+      { ruling: "BUYER_WINS" },
+    );
+
+    expect(prisma.returnRequest.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          returnShipmentStatus: "PENDING_PICKUP",
+        }),
+      }),
+    );
+    expect(prisma.bookAccess.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("blocks admin refunds until the seller has confirmed the returned Combo", async () => {
+    prisma.orderItem.findUnique.mockResolvedValue({
+      id: "item-combo",
+      bookId: "book-combo",
+      bookTitle: "Combo Book",
+      subtotal: 2000,
+      format: "BOTH",
+      sellerOrder: {
+        id: "seller-order",
+        orderId: "order-combo",
+        storeId: "store-1",
+        ownerUserId: "seller-id",
+        requiresShipping: true,
+        order: { code: "ORD-COMBO", userId: "buyer-id" },
+      },
+    });
+    prisma.returnRequest.findMany.mockResolvedValue([{
+      id: "return-combo",
+      orderItemId: "item-combo",
+      orderId: "order-combo",
+      returnType: "REFUND",
+      returnGroupId: "combo-group",
+      status: "SELLER_ACCEPTED",
+      amount: 1750,
+      customerEvidence: { returnScope: "BOTH", requiresShipping: true },
+      returnShipmentStatus: "RETURNED_TO_STORE",
+      sellerReceivedAt: null,
+    }]);
+
+    await expect(
+      service.adminUpdateEscrowItemStatus(
+        { sub: "admin-id", role: "PLATFORM_ADMIN" } as any,
+        "item-combo",
+        { status: "REFUNDED" },
+      ),
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("records one admin Combo refund for the amount actually paid", async () => {
+    const request = {
+      id: "return-combo",
+      orderItemId: "item-combo",
+      orderId: "order-combo",
+      returnType: "REFUND",
+      returnGroupId: "combo-group",
+      status: "SELLER_ACCEPTED",
+      amount: 1750,
+      customerEvidence: { returnScope: "BOTH", requiresShipping: true },
+      returnShipmentStatus: "STORE_RECEIVED",
+      sellerReceivedAt: new Date(),
+    };
+    prisma.orderItem.findUnique.mockResolvedValue({
+      id: "item-combo",
+      bookId: "book-combo",
+      bookTitle: "Combo Book",
+      subtotal: 2000,
+      netAmount: 1750,
+      format: "BOTH",
+      sellerOrder: {
+        id: "seller-order",
+        orderId: "order-combo",
+        storeId: "store-1",
+        ownerUserId: "seller-id",
+        requiresShipping: true,
+        order: { code: "ORD-COMBO", userId: "buyer-id" },
+      },
+    });
+    prisma.returnRequest.findMany.mockResolvedValue([request]);
+    prisma.payment.findFirst.mockResolvedValue({ id: "payment-1", amount: 3000 });
+
+    await service.adminUpdateEscrowItemStatus(
+      { sub: "admin-id", role: "PLATFORM_ADMIN", email: "admin@huki.test" } as any,
+      "item-combo",
+      { status: "REFUNDED" },
+    );
+
+    const refundData = prisma.refund.create.mock.calls[0][0].data;
+    expect(Number(refundData.amount)).toBe(1750);
+    expect(refundData.returnRequestId).toBe("return-combo");
+    expect(refundData.status).toBe("SUCCEEDED");
+    expect(prisma.returnRequest.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: { in: ["return-combo"] },
+        status: {
+          in: ["SELLER_ACCEPTED", "ARBITRATED_BUYER_WINS"],
+        },
+      },
+      data: { status: "REFUNDED" },
+    });
+    expect(prisma.payment.update).toHaveBeenCalledWith({
+      where: { id: "payment-1" },
+      data: { status: PaymentStatus.PARTIAL_REFUND },
+    });
   });
 
   it("prevents another seller from reading an order", async () => {
