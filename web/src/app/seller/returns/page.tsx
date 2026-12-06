@@ -451,8 +451,7 @@ export default function SellerReturnsPage() {
             {item.status === 'SELLER_ACCEPTED' &&
               item.replacementStatus !== 'RETURNED_TO_STORE' &&
               item.replacementStatus !== 'NO_SHIPPING_REQUIRED' &&
-              (item as any).format !== 'DIGITAL' &&
-              (item as any).orderItem?.format !== 'DIGITAL' && (
+              resolveBookFormat(item.returnScope || item.format || (item as any).orderItem?.format, item.orderItem?.title, item.requiresShipping) !== 'DIGITAL' && (
               <SellerActionButton
                 variant="secondary"
                 label="Nhắn bưu tá"
@@ -481,9 +480,73 @@ export default function SellerReturnsPage() {
     const bookTitle = item.orderItem?.title || 'Sản phẩm';
     const userName = item.user?.fullName || item.user?.name || item.userId;
     const reasonLabel = getReasonLabel(item.reason);
+    const fmt = resolveBookFormat(
+      item.originalFormat || item.format || (item as any).orderItem?.format,
+      bookTitle,
+      item.requiresShipping,
+    );
+    const scopeFmt = resolveBookFormat(
+      item.returnScope || item.format || (item as any).orderItem?.format,
+      bookTitle,
+      item.requiresShipping,
+    );
+    const isComboSplit = fmt === 'BOTH' || scopeFmt === 'BOTH';
 
     return (
       <div className="flex flex-col gap-4 text-xs">
+        {isComboSplit && (
+          <div className="rounded-xl border border-purple-200/80 bg-purple-50/40 p-3.5 space-y-2.5">
+            <div className="flex items-center justify-between flex-wrap gap-2">
+              <div className="flex items-center gap-2 font-bold text-purple-950 text-[11px] uppercase tracking-wider">
+                <span className="material-symbols-outlined text-[16px] text-purple-700">splitscreen</span>
+                <span>Tách Luồng Xử Lý Combo (Ebook + Sách In)</span>
+              </div>
+              <span className="text-[11px] text-purple-700 font-medium">
+                Phạm vi hoàn: {scopeFmt === 'BOTH' ? 'Cả Combo' : scopeFmt === 'DIGITAL' ? 'Chỉ phần Ebook' : 'Chỉ phần Sách In'}
+              </span>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+              {(scopeFmt === 'BOTH' || scopeFmt === 'DIGITAL') && (
+                <div className="rounded-lg border border-indigo-200 bg-white p-3 flex items-center justify-between gap-2">
+                  <div>
+                    <div className="flex items-center gap-1.5">
+                      <BookFormatBadge format="DIGITAL" />
+                      <span className="font-semibold text-slate-900">Phần Ebook (Bản quyền số)</span>
+                    </div>
+                    <p className="text-[11px] text-slate-500 mt-1">
+                      Không qua Shipper. Khi đồng ý sẽ thu hồi DRM và chuyển Sàn hoàn tiền.
+                    </p>
+                  </div>
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200 shrink-0">
+                    Không cần Shipper
+                  </span>
+                </div>
+              )}
+              {(scopeFmt === 'BOTH' || scopeFmt === 'PHYSICAL') && (
+                <div className="rounded-lg border border-amber-200 bg-white p-3 flex items-center justify-between gap-2">
+                  <div>
+                    <div className="flex items-center gap-1.5">
+                      <BookFormatBadge format="PHYSICAL" />
+                      <span className="font-semibold text-slate-900">Phần Sách In (Ấn phẩm giấy)</span>
+                    </div>
+                    <p className="text-[11px] text-slate-500 mt-1">
+                      Thu hồi qua bưu tá HuKi Express (Shop chịu phí ship thu hồi 30.000đ).
+                    </p>
+                  </div>
+                  {item.status === 'SELLER_ACCEPTED' && item.replacementStatus !== 'RETURNED_TO_STORE' && (
+                    <SellerActionButton
+                      variant="secondary"
+                      label="Nhắn bưu tá"
+                      icon="local_shipping"
+                      size="sm"
+                      onClick={() => handleOpenDispatchModal(item)}
+                    />
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
           {/* Card 1: Thông Tin Đơn & Sản Phẩm */}
           <div className="p-3.5 rounded-xl bg-slate-50/80 border border-slate-200/80 flex flex-col gap-2">

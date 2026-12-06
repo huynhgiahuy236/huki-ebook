@@ -85,10 +85,16 @@ function ReturnProgressContent() {
   const isRefund = returnReq?.type === 'REFUND';
   const isDigitalItem = Boolean(
     searchParams.get('subOrderId')?.includes('_ebook') ||
-    (returnReq as any)?.format === 'DIGITAL' ||
-    (returnReq as any)?.orderItem?.format === 'DIGITAL' ||
+    (returnReq as any)?.returnScope === 'DIGITAL' ||
+    ((returnReq as any)?.format === 'DIGITAL' && (returnReq as any)?.originalFormat !== 'BOTH') ||
+    ((returnReq as any)?.orderItem?.format === 'DIGITAL' && (returnReq as any)?.originalFormat !== 'BOTH') ||
     (returnReq as any)?.requiresShipping === false ||
     returnReq?.replacementStatus === 'NO_SHIPPING_REQUIRED'
+  );
+  const isComboItem = Boolean(
+    (returnReq as any)?.originalFormat === 'BOTH' ||
+    (returnReq as any)?.returnScope === 'BOTH' ||
+    (returnReq as any)?.format === 'BOTH'
   );
   const displayStoreName = (() => {
     const raw = returnReq?.store?.name || returnReq?.storeName || '';
@@ -140,11 +146,15 @@ function ReturnProgressContent() {
           ? 'Trọng Tài Sàn'
           : isDigitalItem
           ? 'Chờ Sàn Hoàn Tiền'
+          : isComboItem
+          ? 'Ebook Hoàn · Thu Hồi Sách In'
           : 'Thu Hồi Hàng',
         sub: status === 'SELLER_DISPUTED'
           ? 'Phân xử bằng chứng'
           : isDigitalItem
           ? 'Ebook không cần giao hoàn'
+          : isComboItem
+          ? 'Ebook chờ hoàn · Bưu tá lấy sách in'
           : 'Bưu tá đến lấy sách',
         icon: status === 'SELLER_DISPUTED'
           ? 'gavel'
@@ -168,7 +178,7 @@ function ReturnProgressContent() {
       currentStep === 1 ? '15%' : currentStep === 2 ? '45%' : currentStep === 3 ? '78%' : '100%';
 
     return { steps, currentStep, lineWidthPercent };
-  }, [status, returnReq, isRefund, isDigitalItem]);
+  }, [status, returnReq, isRefund, isDigitalItem, isComboItem]);
 
   // Status configuration banner
   const statusConfig = useMemo(() => {
@@ -188,6 +198,8 @@ function ReturnProgressContent() {
         return {
           title: isDigitalItem
             ? 'Người Bán Đã Đồng Ý Hoàn Tiền Ebook'
+            : isComboItem
+            ? 'Người Bán Đã Đồng Ý Hoàn Combo'
             : 'Người Bán Đã Đồng Ý Đổi Trả',
           badge: isDigitalItem ? 'Chờ Sàn Hoàn Tiền' : 'Shop Đã Chấp Thuận',
           color: 'emerald',
@@ -196,6 +208,8 @@ function ReturnProgressContent() {
           icon: 'check_circle',
           desc: isDigitalItem
             ? 'Shop đã đồng ý yêu cầu hoàn tiền Ebook của bạn. Sàn HUKI đang đối soát và chuyển khoản hoàn tiền 100% về tài khoản ngân hàng của bạn (không cần thu hồi vận chuyển).'
+            : isComboItem
+            ? 'Shop đã đồng ý hoàn Combo: Phần Ebook đã thu hồi bản quyền & chuyển chờ hoàn tiền; Phần Sách In sẽ được bưu tá HuKi Express đến nhận miễn phí.'
             : 'Shop đã đồng ý yêu cầu đổi trả của bạn. Bưu tá HuKi Express (Sticky Shipper) sẽ đến tận địa chỉ của bạn để nhận lại ấn phẩm và hoàn về kho Shop hoàn toàn miễn phí.',
         };
       case 'SELLER_DISPUTED':
@@ -249,7 +263,7 @@ function ReturnProgressContent() {
           desc: 'Yêu cầu đổi trả đang được hệ sinh thái HUKI xử lý theo đúng quy trình.',
         };
     }
-  }, [status, isDigitalItem]);
+  }, [status, isDigitalItem, isComboItem]);
 
   if (loading) {
     return (

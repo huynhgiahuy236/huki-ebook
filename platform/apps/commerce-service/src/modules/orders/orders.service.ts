@@ -3743,16 +3743,25 @@ export class OrdersService {
       return enrichedExisting;
     }
 
-    const itemFormat =
+    const originalFormat =
       targetItem?.format ||
+      (dto as any).originalFormat ||
       (dto as any).format ||
       (String(orderItemId || '').includes('_ebook') ||
       String(bookTitle || '').toLowerCase().includes('ebook') ||
       targetSellerOrder?.requiresShipping === false
         ? 'DIGITAL'
         : 'PHYSICAL');
-    const isDigital = itemFormat === 'DIGITAL';
-    const requiresShipping = !isDigital && targetSellerOrder?.requiresShipping !== false;
+    const rawScope = String((dto as any).returnScope || (dto as any).format || originalFormat).toUpperCase();
+    const returnScope =
+      originalFormat === 'BOTH' && (rawScope === 'DIGITAL' || rawScope === 'PHYSICAL' || rawScope === 'BOTH')
+        ? rawScope
+        : originalFormat;
+    const itemFormat = returnScope;
+    const isDigital = returnScope === 'DIGITAL';
+    const hasDigitalPart = returnScope === 'DIGITAL' || returnScope === 'BOTH';
+    const hasPhysicalPart = returnScope === 'PHYSICAL' || returnScope === 'BOTH';
+    const requiresShipping = hasPhysicalPart && targetSellerOrder?.requiresShipping !== false;
 
     const evidenceImages = Array.isArray(dto.evidenceImages) ? dto.evidenceImages : dto.customerEvidence?.images || [];
     const evidenceVideos = Array.isArray(dto.evidenceVideos) ? dto.evidenceVideos : dto.customerEvidence?.videos || [];
@@ -3786,8 +3795,10 @@ export class OrdersService {
       videos: evidenceVideos,
       documents: evidenceDocuments,
       format: itemFormat,
+      originalFormat,
+      returnScope,
       requiresShipping,
-      shippingMethod: isDigital ? 'NO_SHIPPING_REQUIRED' : ((dto as any).shippingMethod || 'PICKUP_BY_SHIPPER'),
+      shippingMethod: !hasPhysicalPart ? 'NO_SHIPPING_REQUIRED' : ((dto as any).shippingMethod || 'PICKUP_BY_SHIPPER'),
       bankAccount: (dto as any).bankAccount || null,
     };
 
@@ -4093,23 +4104,23 @@ export class OrdersService {
       });
     }
     const custEv = (req.customerEvidence as any) || {};
-    const isDigital =
-      linkedOrderItem?.format === 'DIGITAL' ||
-      linkedOrderItem?.sellerOrder?.requiresShipping === false ||
-      custEv.format === 'DIGITAL' ||
-      custEv.requiresShipping === false ||
-      String(req.bookTitle || '').toLowerCase().includes('ebook');
+    const effectiveFormat = String(
+      custEv.returnScope || custEv.format || linkedOrderItem?.format ||
+      (String(req.bookTitle || '').toLowerCase().includes('ebook') ? 'DIGITAL' : 'PHYSICAL'),
+    ).toUpperCase();
+    const isDigitalOnly = effectiveFormat === 'DIGITAL' || (!custEv.returnScope && linkedOrderItem?.sellerOrder?.requiresShipping === false && effectiveFormat !== 'BOTH');
+    const hasDigitalPart = effectiveFormat === 'DIGITAL' || effectiveFormat === 'BOTH';
 
     const updated = await this.prisma.returnRequest.update({
       where: { id: returnRequestId },
       data: {
         status: ReturnRequestStatus.SELLER_ACCEPTED,
-        replacementStatus: isDigital ? 'NO_SHIPPING_REQUIRED' : 'PENDING_PICKUP',
+        replacementStatus: isDigitalOnly ? 'NO_SHIPPING_REQUIRED' : 'PENDING_PICKUP',
       },
     });
 
-    // If Ebook is accepted for return, revoke DRM bookAccess immediately
-    if (isDigital && req.bookId && req.userId) {
+    // If Ebook (or Combo with Ebook) is accepted for return, revoke DRM bookAccess immediately
+    if (hasDigitalPart && req.bookId && req.userId) {
       try {
         await this.prisma.bookAccess?.updateMany({
           where: { userId: req.userId, bookId: req.bookId },
@@ -4135,14 +4146,15 @@ export class OrdersService {
             ownerUserId: linkedOrderItem?.sellerOrder?.ownerUserId || actor.sub,
             userId: req.userId,
             bookTitle: req.bookTitle,
-            format: isDigital ? 'DIGITAL' : 'PHYSICAL',
-            requiresShipping: !isDigital,
+            format: effectiveFormat,
+            returnScope: effectiveFormat,
+            requiresShipping: !isDigitalOnly,
             status: 'SELLER_ACCEPTED',
           },
           status: 'PENDING',
         },
       });
-      if (!isDigital) {
+      if (!isDigitalOnly) {
         await this.prisma.outboxEvent.create({
           data: {
             eventId: randomBytes(16).toString('hex'),
@@ -4152,6 +4164,7 @@ export class OrdersService {
               returnRequestId: req.id,
               orderId: req.orderId,
               orderType: 'RETURN',
+              format: effectiveFormat,
               status: 'AVAILABLE',
             },
             status: 'PENDING',
@@ -4169,12 +4182,16 @@ export class OrdersService {
           sellerOrderId: req.sellerOrderId,
           fromStatus: req.status,
           toStatus: 'RETURN_ACCEPTED',
-          title: isDigital
+          title: isDigitalOnly
             ? 'Shop đã đồng ý hoàn tiền Ebook (Chờ Sàn hoàn tiền)'
-            : 'Shop đã đồng ý yêu cầu đổi trả / hoàn tiền',
-          description: isDigital
+            : effectiveFormat === 'BOTH'
+              ? 'Shop đã đồng ý hoàn Combo (Ebook chờ hoàn tiền · Sách In điều phối bưu tá)'
+              : 'Shop đã đồng ý yêu cầu đổi trả / hoàn tiền',
+          description: isDigitalOnly
             ? 'Người bán đã chấp thuận hoàn tiền Ebook. Đã chuyển sang trạng thái Chờ hoàn tiền tại Sàn HUKI (không cần bưu tá thu hồi).'
-            : 'Người bán đã chấp thuận yêu cầu. Đang điều phối Bưu tá HuKi Express đến nhận sách hoàn tại nhà khách hàng.',
+            : effectiveFormat === 'BOTH'
+              ? 'Phần Ebook đã thu hồi bản quyền & chuyển chờ hoàn tiền. Phần Sách In đang điều phối Bưu tá HuKi Express đến nhận hàng hoàn.'
+              : 'Người bán đã chấp thuận yêu cầu. Đang điều phối Bưu tá HuKi Express đến nhận sách hoàn tại nhà khách hàng.',
           actorType: 'SELLER',
           actorId: actor.sub,
           metadata: {
@@ -4182,8 +4199,8 @@ export class OrdersService {
             orderItemId: req.orderItemId,
             bookId: req.bookId,
             bookTitle: req.bookTitle,
-            format: isDigital ? 'DIGITAL' : 'PHYSICAL',
-            status: isDigital ? 'NO_SHIPPING_REQUIRED' : 'PENDING_PICKUP',
+            format: effectiveFormat,
+            status: isDigitalOnly ? 'NO_SHIPPING_REQUIRED' : 'PENDING_PICKUP',
           },
         },
       });

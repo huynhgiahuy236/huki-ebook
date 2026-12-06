@@ -59,6 +59,7 @@ export default function ReturnRequestModal({
   const [reason, setReason] = useState<ReturnReasonType>('NOT_AS_DESCRIBED');
   const [reasonDetail, setReasonDetail] = useState('');
   const [returnType, setReturnType] = useState<ReturnMethodType>('REFUND');
+  const [returnScope, setReturnScope] = useState<'DIGITAL' | 'PHYSICAL' | 'BOTH'>('BOTH');
 
   // Shipping return method (Sticky Shipper Pickup vs Drop-off)
   const [shippingMethod, setShippingMethod] = useState<'PICKUP_BY_SHIPPER' | 'DROP_OFF_AT_POST_OFFICE'>('PICKUP_BY_SHIPPER');
@@ -93,7 +94,13 @@ export default function ReturnRequestModal({
 
   if (!isOpen) return null;
 
-  const isDigital = orderItem.format === 'DIGITAL';
+  const isCombo = orderItem.format === 'BOTH';
+  const effectiveFormat: 'DIGITAL' | 'PHYSICAL' | 'BOTH' = isCombo
+    ? returnScope
+    : orderItem.format === 'DIGITAL'
+      ? 'DIGITAL'
+      : 'PHYSICAL';
+  const isDigital = effectiveFormat === 'DIGITAL';
   const effectiveReturnType: ReturnMethodType = isDigital ? 'REFUND' : returnType;
   const hasEvidence = images.length > 0 || videos.length > 0 || documents.length > 0;
   const isOtherValid = reason !== 'OTHER' || reasonDetail.trim().length > 5;
@@ -250,7 +257,9 @@ export default function ReturnRequestModal({
         amount: Number(orderItem.price || 0) * Number(orderItem.quantity || 1),
         quantity: Number(orderItem.quantity || 1),
         shippingMethod: isDigital ? 'NO_SHIPPING_REQUIRED' : shippingMethod,
-        format: isDigital ? 'DIGITAL' : 'PHYSICAL',
+        format: effectiveFormat,
+        originalFormat: (orderItem.format as any) || effectiveFormat,
+        returnScope: effectiveFormat,
         storeName,
         bankAccount:
           effectiveReturnType === 'REFUND'
@@ -540,6 +549,44 @@ export default function ReturnRequestModal({
               )}
             </div>
           </div>
+
+          {/* Phạm vi hoàn cho Combo (BOTH) */}
+          {isCombo && (
+            <div className="p-3.5 rounded-2xl bg-purple-50/50 border border-purple-200/80 space-y-2.5">
+              <label className="block text-xs font-black uppercase tracking-wider text-purple-950">
+                Phạm vi hoàn / đổi trong Combo <span className="text-red-500">*</span>
+              </label>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                {[
+                  { id: 'BOTH', label: 'Cả Combo (Ebook + Sách In)', sub: 'Tách 2 luồng xử lý' },
+                  { id: 'DIGITAL', label: 'Chỉ phần Ebook', sub: 'Hoàn tiền, không Shipper' },
+                  { id: 'PHYSICAL', label: 'Chỉ phần Sách In', sub: 'Bưu tá đến lấy hàng' },
+                ].map((opt) => (
+                  <label
+                    key={opt.id}
+                    className={`p-2.5 rounded-xl border cursor-pointer transition-all text-xs ${
+                      returnScope === opt.id
+                        ? 'border-purple-700 bg-white text-purple-950 font-semibold shadow-2xs'
+                        : 'border-purple-200/70 bg-white/60 text-slate-700 hover:bg-white'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="radio"
+                        name="return_scope"
+                        value={opt.id}
+                        checked={returnScope === opt.id}
+                        onChange={() => setReturnScope(opt.id as any)}
+                        className="accent-purple-700"
+                      />
+                      <span>{opt.label}</span>
+                    </div>
+                    <p className="text-[10.5px] text-slate-500 mt-0.5 pl-5">{opt.sub}</p>
+                  </label>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* 3. Hình thức đổi trả */}
           <div>

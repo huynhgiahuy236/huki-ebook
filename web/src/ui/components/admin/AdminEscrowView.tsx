@@ -1115,6 +1115,20 @@ export function AdminEscrowView() {
                               Mã SP: {item.bookId}
                             </span>
 
+                            {/* Tách phần con cho Combo (BOTH) */}
+                            {item.format === 'BOTH' && (
+                              <div className="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[10.5px]">
+                                <div className="px-2 py-1 rounded-md bg-indigo-50/70 border border-indigo-200/70 text-indigo-800 flex items-center justify-between gap-1">
+                                  <span className="font-semibold">Phần Ebook:</span>
+                                  <span>0đ ship · Không Shipper</span>
+                                </div>
+                                <div className="px-2 py-1 rounded-md bg-amber-50/70 border border-amber-200/70 text-amber-800 flex items-center justify-between gap-1">
+                                  <span className="font-semibold">Phần Sách In:</span>
+                                  <span>Thu hồi bưu tá (30.000đ Shop chịu)</span>
+                                </div>
+                              </div>
+                            )}
+
                             {/* Thông Tin Đổi Trả Gọn (STK xem trong popup Hoàn Tiền) */}
                             {((!isDigital && item.reverseTrackingCode) || item.returnReason) && (
                               <div className="mt-1.5 text-[10.5px] text-slate-500 flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
