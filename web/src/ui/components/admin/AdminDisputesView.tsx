@@ -799,6 +799,86 @@ export function AdminDisputesView() {
                       </div>
                     )}
 
+                    {/* Đối chiếu chứng cứ 2 bên: Buyer vs Seller */}
+                    {(() => {
+                      const d = selectedDispute as any;
+                      const custEv = d.customerEvidence || {};
+                      const sellerEv = d.sellerEvidence || {};
+                      const custImages: string[] = Array.isArray(custEv.images) ? custEv.images : Array.isArray(custEv.imageUrls) ? custEv.imageUrls : [];
+                      const sellerImages: string[] = Array.isArray(sellerEv.images) ? sellerEv.images : Array.isArray(sellerEv.imageUrls) ? sellerEv.imageUrls : [];
+
+                      return (
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                          {/* Phía Người Mua (Buyer) */}
+                          <div className="rounded-xl border border-sky-200 bg-sky-50/40 p-4 space-y-2.5">
+                            <div className="flex items-center justify-between">
+                              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-sky-900">
+                                <span className="material-symbols-outlined text-[16px] text-sky-600">person</span>
+                                Phía Người Mua (Buyer)
+                              </span>
+                              <span className="text-[11px] font-semibold text-sky-700">
+                                Giá trị: {(d.targetSellerOrder?.grandTotal || d.orderGrandTotal || 0).toLocaleString('vi-VN')} đ
+                              </span>
+                            </div>
+                            <div className="text-xs text-gray-800 bg-white rounded-lg p-2.5 border border-sky-100">
+                              <div className="text-[11px] font-bold text-gray-500 mb-0.5">Lý do khiếu nại:</div>
+                              <p>{d.description || custEv.notes || custEv.note || custEv.reason || 'Không có mô tả chi tiết'}</p>
+                            </div>
+                            {custImages.length > 0 && (
+                              <div className="flex flex-wrap gap-2">
+                                {custImages.map((imgUrl: string, i: number) => (
+                                  <a key={i} href={imgUrl} target="_blank" rel="noreferrer" className="block w-16 h-16 rounded-lg overflow-hidden border border-sky-200 bg-white">
+                                    <img src={imgUrl} alt={`Buyer evidence ${i + 1}`} className="w-full h-full object-cover" />
+                                  </a>
+                                ))}
+                              </div>
+                            )}
+                            {custEv.videoUrl && (
+                              <a href={custEv.videoUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 text-xs font-bold text-sky-700 hover:underline">
+                                <span className="material-symbols-outlined text-[16px]">videocam</span>
+                                Xem video mở hộp của Buyer
+                              </a>
+                            )}
+                            {custImages.length === 0 && !custEv.videoUrl && (
+                              <p className="text-[11px] text-gray-500 italic">Buyer chưa đính kèm ảnh/video.</p>
+                            )}
+                          </div>
+
+                          {/* Phía Người Bán (Seller) */}
+                          <div className="rounded-xl border border-amber-200 bg-amber-50/40 p-4 space-y-2.5">
+                            <div className="flex items-center justify-between">
+                              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-900">
+                                <span className="material-symbols-outlined text-[16px] text-amber-600">storefront</span>
+                                Phía Người Bán (Seller)
+                              </span>
+                            </div>
+                            <div className="text-xs text-gray-800 bg-white rounded-lg p-2.5 border border-amber-100">
+                              <div className="text-[11px] font-bold text-gray-500 mb-0.5">Nội dung phản biện:</div>
+                              <p>{sellerEv.reason || sellerEv.notes || sellerEv.note || sellerEv.message || 'Shop chưa gửi nội dung phản biện chi tiết'}</p>
+                            </div>
+                            {sellerImages.length > 0 && (
+                              <div className="flex flex-wrap gap-2">
+                                {sellerImages.map((imgUrl: string, i: number) => (
+                                  <a key={i} href={imgUrl} target="_blank" rel="noreferrer" className="block w-16 h-16 rounded-lg overflow-hidden border border-amber-200 bg-white">
+                                    <img src={imgUrl} alt={`Seller evidence ${i + 1}`} className="w-full h-full object-cover" />
+                                  </a>
+                                ))}
+                              </div>
+                            )}
+                            {sellerEv.videoUrl && (
+                              <a href={sellerEv.videoUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-700 hover:underline">
+                                <span className="material-symbols-outlined text-[16px]">videocam</span>
+                                Xem video đóng gói / đối chứng của Shop
+                              </a>
+                            )}
+                            {sellerImages.length === 0 && !sellerEv.videoUrl && (
+                              <p className="text-[11px] text-gray-500 italic">Shop chưa đính kèm ảnh/video đối chứng.</p>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })()}
+
                     {/* Arbitration form if not finalized */}
                     {!selectedDispute.isFinalized && (
                       <form onSubmit={handleArbitrate} className="space-y-4 pt-2 border-t border-gray-200">

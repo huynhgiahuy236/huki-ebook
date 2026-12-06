@@ -73,10 +73,12 @@ export default function SellerReturnsPage() {
   // Lắng nghe cập nhật khiếu nại, vận chuyển thu hồi & phán quyết trọng tài realtime
   useEffect(() => {
     const unsub = realtimeSyncBus.subscribe((msg) => {
-      if (msg.type === 'RETURN_REQUESTED' || msg.type === 'RETURN_FORWARDED') {
+      if (msg.type === 'RETURN_REQUESTED' || msg.type === 'RETURN_FORWARDED' || msg.type === 'NOTIFICATIONS_UPDATED') {
         fetchReturns();
-        playSellerOrderChimeSound();
-        showToast('Có yêu cầu đổi trả / hoàn tiền mới từ khách hàng!', 'warning');
+        if (msg.type === 'RETURN_REQUESTED' || msg.type === 'RETURN_FORWARDED') {
+          playSellerOrderChimeSound();
+          showToast('Có yêu cầu đổi trả / hoàn tiền mới từ khách hàng!', 'warning');
+        }
       } else if (msg.type === 'DISPUTE_ARBITRATED') {
         fetchReturns();
         const payload: any = msg.payload || {};

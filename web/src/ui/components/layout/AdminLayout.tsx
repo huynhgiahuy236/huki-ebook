@@ -649,7 +649,7 @@ export function AdminLayout({ children }: AdminLayoutProps) {
                                 </div>
                                 {item.count && (
                                   <span
-                                    className={`text-[9px] px-1.5 py-0.2 rounded-full font-black whitespace-nowrap shrink-0 ${item.badgeColor || (isActive ? 'bg-[#003B2B]/15 text-[#003B2B]' : 'bg-rose-500 text-white animate-pulse')
+                                    className={`text-[11px] px-2 py-0.5 rounded-full font-extrabold whitespace-nowrap shrink-0 shadow-2xs ${item.badgeColor || (isActive ? 'bg-[#003B2B]/15 text-[#003B2B]' : 'bg-rose-600 text-white')
                                       }`}
                                   >
                                     {item.count}
