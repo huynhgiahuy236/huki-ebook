@@ -3,12 +3,13 @@
 import React, { useEffect, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/ui/context/AuthContext';
+import { tokenStorage } from '@/ui/api/tokenStorage';
 import { maintenanceService, SystemMaintenanceConfig, DEFAULT_MAINTENANCE_CONFIG } from '@/ui/services/maintenanceService';
 import { HukiLogo } from '@/components/brand/HukiLogo';
 
 export default function MaintenancePage() {
   const router = useRouter();
-  const { user, isLoggedIn } = useAuth();
+  const { user, isLoggedIn, logout } = useAuth();
   const [, startTransition] = useTransition();
   const [config, setConfig] = useState<SystemMaintenanceConfig>(maintenanceService.getConfig());
   const [timeLeft, setTimeLeft] = useState<{ hours: number; minutes: number; seconds: number }>({
@@ -169,13 +170,15 @@ export default function MaintenancePage() {
       const isValid = await maintenanceService.verifyAndSaveBypassKey(bypassInputKey.trim());
       if (isValid) {
         setBypassSuccess(true);
+        // Clear any existing non-admin/seller/buyer session before going to Admin Login
+        try {
+          tokenStorage.clearTokens();
+          await logout();
+        } catch {}
         setTimeout(() => {
           const adminMaintenancePath = '/admin/maintenance';
-          const target = isLoggedIn && user?.role === 'PLATFORM_ADMIN'
-            ? adminMaintenancePath
-            : `/auth/login?redirect=${encodeURIComponent(adminMaintenancePath)}`;
-          router.replace(target);
-        }, 700);
+          router.replace(`/auth/login?redirect=${encodeURIComponent(adminMaintenancePath)}`);
+        }, 600);
       } else {
         setBypassError('Mã khóa kỹ thuật không chính xác. Quyền truy cập bị từ chối.');
       }

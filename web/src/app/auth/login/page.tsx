@@ -9,11 +9,12 @@ import { loginSchema } from '@/ui/utils/authValidation';
 import { formatAuthError, authApi } from '@/ui/api/authApi';
 import { useGoogleAuth } from '@/hooks/useGoogleAuth';
 import { AuthEditorialPanel } from '@/components/auth/AuthEditorialPanel';
+import { maintenanceService } from '@/ui/services/maintenanceService';
 
 function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { login, loginWithGoogle, user, isLoggedIn } = useAuth();
+  const { login, loginWithGoogle, logout, user, isLoggedIn } = useAuth();
   const { showToast } = useToast();
 
   const rawParamRedirect = searchParams.get('redirect') || searchParams.get('from') || '/';
@@ -134,6 +135,20 @@ function LoginForm() {
     setIsLoading(false);
 
     if (res.success && res.user) {
+      // Strictly block non-admin logins while platform maintenance is active
+      const liveMaintenance = await maintenanceService.syncFromServer().catch(() => maintenanceService.getConfig());
+      const userRole = String((res.user as any).role || '').toUpperCase();
+      const isPlatformAdmin = userRole === 'PLATFORM_ADMIN' || userRole === 'ADMIN' || userRole === 'SUPER_ADMIN';
+      if (liveMaintenance?.isActive && !isPlatformAdmin) {
+        await logout().catch(() => {});
+        showToast({
+          title: 'Hệ thống đang bảo trì',
+          message: 'Chỉ tài khoản Quản trị viên (Admin) mới được phép đăng nhập trong thời gian bảo trì.',
+          type: 'error',
+        });
+        return;
+      }
+
       showToast({
         title: 'Đăng nhập thành công',
         message: `Chào mừng trở lại, ${res.user.fullName || res.user.email}!`,

@@ -115,12 +115,12 @@ export default function AppRouteShell({ children }: AppRouteShellProps) {
     user?.email === 'adminhuki@gmail.com'
   );
 
-  const hasAdminBypass = isAdminUser || hasMaintenanceBypass;
+  const hasAdminBypass = isAdminUser;
 
   // Route classifications
   const isMaintenanceRoute = pathname.startsWith('/maintenance');
   const isAdminRoute = pathname.startsWith('/admin');
-  const isBypassLoginRoute = pathname === '/auth/login' && hasMaintenanceBypass;
+  const isBypassLoginRoute = pathname === '/auth/login' && hasMaintenanceBypass && !isLoggedIn;
   const isForbiddenPortalForAdmin = pathname.startsWith('/seller') || pathname.startsWith('/shipper');
 
   // Hook 6: Maintenance redirect effect
