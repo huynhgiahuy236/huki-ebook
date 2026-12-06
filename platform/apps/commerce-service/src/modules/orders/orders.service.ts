@@ -534,6 +534,16 @@ export class OrdersService {
         throwConflict(ErrorCode.ORDER_CANNOT_CANCEL);
       }
 
+      if (o.paymentStatus === PaymentStatus.SUCCEEDED) {
+        const bank = dto.bankAccount;
+        if (!bank?.bankName?.trim() || !bank?.accountNumber?.trim() || !bank?.accountHolderName?.trim()) {
+          throwConflict(
+            ErrorCode.ORDER_CANNOT_CANCEL,
+            "Đơn hàng đã thanh toán, vui lòng nhập đầy đủ thông tin tài khoản ngân hàng để hoàn tiền.",
+          );
+        }
+      }
+
       const now = new Date();
       const itemIds = sOrder.items.map((item) => item.id);
       flashSaleBookIds.push(...sOrder.items.map((item) => item.bookId));

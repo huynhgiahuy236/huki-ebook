@@ -244,9 +244,24 @@ export default function OrderDetailPage() {
 
   const handleCancelSubOrder = async () => {
     if (!cancelSubOrderModal.subOrder || !order) return;
+    const isPaid = order.paymentStatus === 'SUCCEEDED';
+    if (
+      isPaid &&
+      (!cancelOrderModal.bankName?.trim() ||
+        !cancelOrderModal.accountNumber?.trim() ||
+        !cancelOrderModal.accountHolderName?.trim())
+    ) {
+      showToast(
+        {
+          title: 'Thiếu thông tin hoàn tiền',
+          message: 'Vui lòng chọn ngân hàng, nhập số tài khoản và tên chủ tài khoản nhận tiền hoàn.',
+        },
+        'warning'
+      );
+      return;
+    }
     try {
       setIsSubmittingCancel(true);
-      const isPaid = order.paymentStatus === 'SUCCEEDED';
       const res: any = await orderApi.cancelBuyerSubOrder(order.id, cancelSubOrderModal.subOrder.id, {
         reason: cancelSubOrderModal.reason || 'Người mua yêu cầu hủy kiện hàng này',
         ...(isPaid
@@ -293,9 +308,24 @@ export default function OrderDetailPage() {
 
   const handleCancelMasterOrder = async () => {
     if (!order) return;
+    const isPaid = order.paymentStatus === 'SUCCEEDED';
+    if (
+      isPaid &&
+      (!cancelOrderModal.bankName?.trim() ||
+        !cancelOrderModal.accountNumber?.trim() ||
+        !cancelOrderModal.accountHolderName?.trim())
+    ) {
+      showToast(
+        {
+          title: 'Thiếu thông tin hoàn tiền',
+          message: 'Vui lòng chọn ngân hàng, nhập số tài khoản và tên chủ tài khoản nhận tiền hoàn.',
+        },
+        'warning'
+      );
+      return;
+    }
     try {
       setIsSubmittingCancel(true);
-      const isPaid = order.paymentStatus === 'SUCCEEDED';
       const res: any = await orderApi.cancelBuyerOrder(order.id, {
         reason: cancelOrderModal.reason || 'Người mua yêu cầu hủy toàn bộ đơn hàng',
         ...(isPaid
