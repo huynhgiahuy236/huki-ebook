@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import Link from 'next/link';
 import { adminApi, type DisputeItem, type DisputeDetailData, type ArbitrationRuling } from '@/ui/api/adminApi';
 import { useToast } from '@/ui/context/ToastContext';
 import { useSmartFormCollapse } from '@/ui/utils/formHooks';
@@ -411,13 +412,13 @@ export function AdminDisputesView() {
         width: 110,
         align: 'right',
         render: (_val, item) => (
-          <button
-            onClick={() => handleOpenDetail(item.id)}
+          <Link
+            href={`/admin/disputes/${item.id}`}
             className="inline-flex items-center gap-1 px-3 py-1.5 bg-[#00875A] hover:bg-[#00734c] text-white rounded-xl text-xs font-bold transition shadow-2xs cursor-pointer active:scale-95"
           >
             <span className="material-symbols-outlined text-[14px]">gavel</span>
             <span>Xử lý</span>
-          </button>
+          </Link>
         ),
       },
     ],
