@@ -35,6 +35,8 @@ export interface EscrowTableItem {
   bookId: string;
   bookTitle: string;
   coverUrl?: string | null;
+  bookCoverUrl?: string | null;
+  bookCoverImage?: string | null;
   quantity: number;
   unitPrice: number;
   subtotal: number;
@@ -1021,9 +1023,11 @@ export function AdminEscrowView() {
                       {/* 1. Tên Sản Phẩm */}
                       <td className="py-3.5 px-4">
                         <div className="flex items-center gap-2.5">
-                          {item.coverUrl ? (
+                          {(() => {
+                            const thumb = item.coverUrl || item.bookCoverUrl || item.bookCoverImage;
+                            return thumb ? (
                             <img
-                              src={item.coverUrl}
+                              src={thumb}
                               alt={item.bookTitle}
                               className="w-8 h-11 object-cover rounded border border-slate-200 shrink-0 shadow-2xs"
                               onError={(e) => {
@@ -1034,7 +1038,8 @@ export function AdminEscrowView() {
                             <div className="w-8 h-11 bg-slate-100 rounded border border-slate-200 flex items-center justify-center shrink-0 text-slate-400">
                               <span className="material-symbols-outlined text-sm">menu_book</span>
                             </div>
-                          )}
+                          );
+                          })()}
                           <div className="flex flex-col min-w-0">
                             <div className="flex items-center gap-1.5">
                               {isDigital ? (
