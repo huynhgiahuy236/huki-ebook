@@ -66,6 +66,8 @@ export default function AdminSellerFeaturesView() {
 
   // Bulk feature action modal
   const [selectedFeatureIds, setSelectedFeatureIds] = useState<string[]>([]);
+  const [currentPage, setCurrentPage] = useState<number>(1);
+  const pageSize = 10;
   const [isBulkOverrideOpen, setIsBulkOverrideOpen] = useState(false);
   const [bulkSelectedBusinessIds, setBulkSelectedBusinessIds] = useState<string[]>([]);
   const [bulkActionType, setBulkActionType] = useState<'BLOCK' | 'UNBLOCK'>('BLOCK');
@@ -426,7 +428,10 @@ export default function AdminSellerFeaturesView() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-xs">
-                {filteredFeatures.map((feature, idx) => {
+                {filteredFeatures
+                  .slice((currentPage - 1) * pageSize, currentPage * pageSize)
+                  .map((feature, idx) => {
+                  const rowIndex = (currentPage - 1) * pageSize + idx + 1;
                   const isSelected = selectedFeatureIds.includes(feature.id);
                   const catInfo = CATEGORY_MAP[feature.category] || CATEGORY_MAP.all;
                   const disabledCount = (feature.disabledBusinesses || []).length;
@@ -454,7 +459,7 @@ export default function AdminSellerFeaturesView() {
                           className="w-4 h-4 rounded border-slate-300 text-[#003B2B] focus:ring-[#003B2B] cursor-pointer"
                         />
                       </td>
-                      <td className="py-3.5 px-3 text-center font-medium text-slate-500">{idx + 1}</td>
+                      <td className="py-3.5 px-3 text-center font-medium text-slate-500">{rowIndex}</td>
                       <td className="py-3.5 px-4 max-w-md">
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="font-bold text-slate-900">{feature.name}</span>
@@ -557,9 +562,52 @@ export default function AdminSellerFeaturesView() {
               </tbody>
             </table>
           </div>
-          <div className="px-4 py-3 border-t border-slate-100 text-xs text-slate-500 flex items-center justify-between bg-slate-50/50">
-            <span>Hiển thị <strong className="text-slate-800">1 - {filteredFeatures.length}</strong> / {filteredFeatures.length} tính năng</span>
-          </div>
+          {(() => {
+            const totalItems = filteredFeatures.length;
+            const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
+            const safePage = Math.min(currentPage, totalPages);
+            const startItem = totalItems === 0 ? 0 : (safePage - 1) * pageSize + 1;
+            const endItem = Math.min(safePage * pageSize, totalItems);
+            return (
+              <div className="px-4 py-3 border-t border-slate-100 text-xs text-slate-500 flex items-center justify-between flex-wrap gap-2 bg-slate-50/50">
+                <span>
+                  Hiển thị <strong className="text-slate-800">{startItem} - {endItem}</strong> / {totalItems} mục
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={safePage <= 1}
+                    onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                    className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-600 font-semibold hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+                  >
+                    &lt; Trang trước
+                  </button>
+                  {Array.from({ length: totalPages }, (_, i) => i + 1).map((pageNum) => (
+                    <button
+                      key={pageNum}
+                      type="button"
+                      onClick={() => setCurrentPage(pageNum)}
+                      className={`w-8 h-8 rounded-lg font-bold transition-colors cursor-pointer ${
+                        pageNum === safePage
+                          ? 'bg-[#003B2B] text-white'
+                          : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      {pageNum}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    disabled={safePage >= totalPages}
+                    onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                    className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-600 font-semibold hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+                  >
+                    Trang sau &gt;
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
         </div>
       )}
 
