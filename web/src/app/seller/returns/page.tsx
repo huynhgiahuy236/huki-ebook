@@ -14,6 +14,8 @@ import {
   SellerPagination,
   SellerTableContainer,
   SellerActionButton,
+  BookFormatBadge,
+  resolveBookFormat,
 } from '@/ui/components/seller/SellerUI';
 import {
   DataTableFilterBar,
@@ -38,6 +40,7 @@ export default function SellerReturnsPage() {
   const [returns, setReturns] = useState<ReturnRequestData[]>([]);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState('ALL');
+  const [formatFilter, setFormatFilter] = useState<'ALL' | 'PHYSICAL' | 'DIGITAL' | 'BOTH'>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -157,6 +160,15 @@ export default function SellerReturnsPage() {
       // Multi-tier Date filter
       if (!matchesDateFilter(it.createdAt, dateFilter)) return false;
 
+      if (formatFilter !== 'ALL') {
+        const itemFmt = resolveBookFormat(
+          it.originalFormat || it.format || (it as any).orderItem?.format,
+          it.orderItem?.title || it.bookTitle,
+          it.requiresShipping,
+        );
+        if (itemFmt !== formatFilter) return false;
+      }
+
       if (!searchQuery.trim()) return true;
 
       const q = searchQuery.toLowerCase();
@@ -166,7 +178,7 @@ export default function SellerReturnsPage() {
 
       return code.includes(q) || title.includes(q) || customer.includes(q);
     });
-  }, [returns, activeTab, searchQuery, dateFilter]);
+  }, [returns, activeTab, formatFilter, searchQuery, dateFilter]);
 
   const totalItems = filteredReturns.length;
   const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
@@ -359,7 +371,12 @@ export default function SellerReturnsPage() {
               <span className="font-medium text-slate-900 block break-words line-clamp-2 leading-snug" title={bookTitle}>
                 {bookTitle}
               </span>
-              <div className="flex items-center gap-1.5 mt-0.5">
+              <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
+                <BookFormatBadge
+                  format={item.originalFormat || item.format || (item as any).orderItem?.format}
+                  bookTitle={bookTitle}
+                  requiresShipping={item.requiresShipping}
+                />
                 {item.type === 'REFUND' ? (
                   <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200">
                     <span className="material-symbols-outlined text-[11px]">payments</span>
@@ -602,6 +619,21 @@ export default function SellerReturnsPage() {
         onClearSelection={() => setSelectedIds([])}
         bulkLoading={bulkLoading}
         itemName="yêu cầu đổi trả"
+        extraFilters={
+          <select
+            value={formatFilter}
+            onChange={(e) => {
+              setFormatFilter(e.target.value as any);
+              setCurrentPage(1);
+            }}
+            className="h-9 px-3 rounded-xl border border-slate-200 bg-slate-50 text-xs font-medium text-slate-700 focus:border-[#00875A] focus:outline-none"
+          >
+            <option value="ALL">Tất cả loại sách</option>
+            <option value="PHYSICAL">Sách In</option>
+            <option value="DIGITAL">Ebook</option>
+            <option value="BOTH">Combo (In + Ebook)</option>
+          </select>
+        }
       />
 
       {/* 3. Bảng Dữ Liệu Chuẩn Hóa GroupedDataTable */}

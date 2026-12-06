@@ -8,6 +8,7 @@ import { orderApi, ReturnRequestData } from '@/ui/api/orderApi';
 import { useAuth } from '@/ui/context/AuthContext';
 import { useToast } from '@/ui/context/ToastContext';
 import { realtimeSyncBus } from '@/ui/services/realtimeSyncBus';
+import { BookFormatBadge } from '@/ui/components/seller/SellerUI';
 
 function ReturnProgressContent() {
   const router = useRouter();
@@ -476,7 +477,12 @@ function ReturnProgressContent() {
                   <span>•</span>
                   <span>Đơn giá: <b className="text-slate-800">{Number(returnReq.amount || 0).toLocaleString('vi-VN')}₫</b></span>
                 </div>
-                <div className="flex items-center gap-2 pt-1">
+                <div className="flex items-center gap-2 pt-1 flex-wrap">
+                  <BookFormatBadge
+                    format={returnReq.originalFormat || returnReq.format || (returnReq as any).orderItem?.format}
+                    bookTitle={returnReq.orderItem?.title || returnReq.bookTitle}
+                    requiresShipping={returnReq.requiresShipping}
+                  />
                   {isRefund ? (
                     <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
                       <span className="material-symbols-outlined text-xs">payments</span>

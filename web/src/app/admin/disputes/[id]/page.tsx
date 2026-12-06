@@ -6,6 +6,7 @@ import { useParams, useRouter } from 'next/navigation';
 import { adminApi, DisputeDetailData, ArbitrationRuling } from '@/ui/api/adminApi';
 import { useToast } from '@/ui/context/ToastContext';
 import { realtimeSyncBus } from '@/ui/services/realtimeSyncBus';
+import { BookFormatBadge } from '@/ui/components/seller/SellerUI';
 
 const RULING_OPTIONS: Array<{ key: ArbitrationRuling; label: string; desc: string }> = [
   {
@@ -143,9 +144,12 @@ export default function AdminDisputeDetailPage() {
             <span className="material-symbols-outlined text-lg">arrow_back</span>
           </button>
           <div>
-            <h1 className="text-base font-bold text-slate-900">
-              Hồ Sơ Trọng Tài Khiếu Nại — #{dispute.orderCode}
-            </h1>
+            <div className="flex items-center gap-2 flex-wrap">
+              <h1 className="text-base font-bold text-slate-900">
+                Hồ Sơ Trọng Tài Khiếu Nại — #{dispute.orderCode}
+              </h1>
+              <BookFormatBadge format={d.format} bookTitle={d.bookTitle} />
+            </div>
             <p className="text-xs text-slate-500 font-mono">Mã tranh chấp: {dispute.disputeId}</p>
           </div>
         </div>

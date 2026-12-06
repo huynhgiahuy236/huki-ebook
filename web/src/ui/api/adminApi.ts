@@ -125,6 +125,8 @@ export interface DisputeItem {
   adminEmail?: string | null;
   isReturnRequest?: boolean;
   bookTitle?: string;
+  format?: 'PHYSICAL' | 'DIGITAL' | 'BOTH' | string;
+  returnScope?: string;
   storeName?: string;
   customerName?: string;
   customerEvidence?: { images?: string[]; videos?: string[]; reason?: string; reasonDetail?: string; type?: string };
@@ -141,6 +143,8 @@ export interface DisputeDetailData {
   storeName?: string;
   bookTitle?: string;
   bookCoverUrl?: string;
+  format?: 'PHYSICAL' | 'DIGITAL' | 'BOTH' | string;
+  returnScope?: string;
   isReturnRequest?: boolean;
   customerEvidence?: { images?: string[]; videos?: string[]; reason?: string; reasonDetail?: string; type?: string };
   sellerEvidence?: { images?: string[]; videos?: string[]; note?: string };

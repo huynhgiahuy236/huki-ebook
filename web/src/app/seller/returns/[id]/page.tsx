@@ -8,7 +8,7 @@ import { useToast } from '@/ui/context/ToastContext';
 import { realtimeSyncBus } from '@/ui/services/realtimeSyncBus';
 import { playChatChimeSound } from '@/ui/utils/chatSound';
 
-import { SellerStatusBadge, SellerActionButton } from '@/ui/components/seller/SellerUI';
+import { SellerStatusBadge, SellerActionButton, BookFormatBadge } from '@/ui/components/seller/SellerUI';
 
 export default function SellerReturnDetailPage() {
   const params = useParams();
@@ -408,6 +408,11 @@ export default function SellerReturnDetailPage() {
               <h2 className="text-base font-bold text-slate-900">
                 Yêu Cầu Đổi Trả · Đơn #{returnReq.order?.code || returnReq.orderId}
               </h2>
+              <BookFormatBadge
+                format={returnReq.originalFormat || returnReq.format || (returnReq as any).orderItem?.format}
+                bookTitle={returnReq.orderItem?.title}
+                requiresShipping={returnReq.requiresShipping}
+              />
               {returnReq.type === 'REFUND' ? (
                 <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
                   Hoàn tiền 100%

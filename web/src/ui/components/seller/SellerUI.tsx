@@ -580,3 +580,50 @@ export function SellerActionButton({
     </button>
   );
 }
+
+export type BookFormatKind = 'PHYSICAL' | 'DIGITAL' | 'BOTH';
+
+export function resolveBookFormat(
+  format?: string | null,
+  bookTitle?: string | null,
+  requiresShipping?: boolean | null,
+): BookFormatKind {
+  const f = String(format || '').toUpperCase();
+  if (f === 'BOTH') return 'BOTH';
+  if (f === 'DIGITAL') return 'DIGITAL';
+  if (f === 'PHYSICAL') return 'PHYSICAL';
+  if (requiresShipping === false) return 'DIGITAL';
+  if ((bookTitle || '').toLowerCase().includes('ebook')) return 'DIGITAL';
+  return 'PHYSICAL';
+}
+
+export function BookFormatBadge({
+  format,
+  bookTitle,
+  requiresShipping,
+}: {
+  format?: string | null;
+  bookTitle?: string | null;
+  requiresShipping?: boolean | null;
+}) {
+  const kind = resolveBookFormat(format, bookTitle, requiresShipping);
+  if (kind === 'DIGITAL') {
+    return (
+      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200/80 shrink-0">
+        Ebook
+      </span>
+    );
+  }
+  if (kind === 'BOTH') {
+    return (
+      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-purple-50 text-purple-700 border border-purple-200/80 shrink-0">
+        Combo (In + Ebook)
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200/80 shrink-0">
+      Sách In
+    </span>
+  );
+}

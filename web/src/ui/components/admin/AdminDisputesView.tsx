@@ -10,6 +10,7 @@ import { playAdminAlertSound } from '@/ui/utils/chatSound';
 import GroupedDataTable, { Column } from '../common/GroupedDataTable';
 import AuditHistoryTimeline, { AuditLogItem } from '../common/AuditHistoryTimeline';
 import { AdminStatusBadge, AdminFilterTabs } from './AdminUI';
+import { BookFormatBadge, resolveBookFormat } from '../seller/SellerUI';
 import {
   DataTableFilterBar,
   DateFilterValue,
@@ -44,6 +45,7 @@ export function AdminDisputesView() {
   const [disputes, setDisputes] = useState<DisputeItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [filterStatus, setFilterStatus] = useState<string>('ALL');
+  const [formatFilter, setFormatFilter] = useState<'ALL' | 'PHYSICAL' | 'DIGITAL' | 'BOTH'>('ALL');
   const [filterType, setFilterType] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [dateFilter, setDateFilter] = useState<DateFilterValue>({ mode: 'ALL_TIME' });
@@ -200,6 +202,10 @@ export function AdminDisputesView() {
   // Filtered & Paginated Disputes
   const filteredDisputes = useMemo(() => {
     return dateMatchedDisputes.filter((d) => {
+      if (formatFilter !== 'ALL') {
+        const kind = resolveBookFormat(d.format, d.bookTitle);
+        if (kind !== formatFilter) return false;
+      }
       if (filterStatus === 'DISPUTE_OPENED') {
         return d.status === 'DISPUTE_OPENED' || d.status === 'UNDER_PLATFORM_REVIEW';
       }
@@ -211,7 +217,7 @@ export function AdminDisputesView() {
       }
       return true;
     });
-  }, [dateMatchedDisputes, filterStatus]);
+  }, [dateMatchedDisputes, filterStatus, formatFilter]);
 
   const totalPages = Math.ceil(filteredDisputes.length / pageSize) || 1;
   const paginatedDisputes = useMemo(() => {
@@ -314,10 +320,10 @@ export function AdminDisputesView() {
         sortable: true,
         render: (_val, item) => (
           <div className="flex flex-col gap-0.5 py-1">
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1.5 flex-wrap">
               <span className="material-symbols-outlined text-[#00875A] text-[15px]">shopping_bag</span>
               <span className="font-mono font-bold text-gray-900 text-xs">#{item.orderCode}</span>
-              
+              <BookFormatBadge format={item.format} bookTitle={item.bookTitle} />
             </div>
             <span className="text-gray-600 text-[11.5px] break-words" title={item.bookTitle}>
               {item.bookTitle ? `${item.bookTitle}` : '—'}
@@ -492,22 +498,37 @@ export function AdminDisputesView() {
           onSelectAction: handleExecuteDisputeBulkAction,
         }}
         leftCustomActions={
-          <select
-            value={filterType}
-            onChange={(e) => {
-              setFilterType(e.target.value);
-              setCurrentPage(1);
-            }}
-            className="text-xs bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl px-3 py-1.5 focus:border-[#00875A] focus:outline-none text-gray-700"
-          >
-            <option value="ALL">Tất cả phân loại</option>
-            <option value="DAMAGED">Hư hỏng / Rách vỡ</option>
-            <option value="WRONG_PRODUCT">Giao sai sản phẩm</option>
-            <option value="NOT_AS_DESCRIBED">Sai mô tả</option>
-            <option value="NOT_RECEIVED">Chưa nhận hàng</option>
-            <option value="COUNTERFEIT">Nghi vấn sách giả</option>
-            <option value="OTHER">Khác</option>
-          </select>
+          <div className="flex items-center gap-2 flex-wrap">
+            <select
+              value={formatFilter}
+              onChange={(e) => {
+                setFormatFilter(e.target.value as any);
+                setCurrentPage(1);
+              }}
+              className="text-xs bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl px-3 py-1.5 focus:border-[#00875A] focus:outline-none text-gray-700"
+            >
+              <option value="ALL">Tất cả loại sách</option>
+              <option value="PHYSICAL">Sách In</option>
+              <option value="DIGITAL">Ebook</option>
+              <option value="BOTH">Combo (In + Ebook)</option>
+            </select>
+            <select
+              value={filterType}
+              onChange={(e) => {
+                setFilterType(e.target.value);
+                setCurrentPage(1);
+              }}
+              className="text-xs bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl px-3 py-1.5 focus:border-[#00875A] focus:outline-none text-gray-700"
+            >
+              <option value="ALL">Tất cả phân loại lỗi</option>
+              <option value="DAMAGED">Hư hỏng / Rách vỡ</option>
+              <option value="WRONG_PRODUCT">Giao sai sản phẩm</option>
+              <option value="NOT_AS_DESCRIBED">Sai mô tả</option>
+              <option value="NOT_RECEIVED">Chưa nhận hàng</option>
+              <option value="COUNTERFEIT">Nghi vấn sách giả</option>
+              <option value="OTHER">Khác</option>
+            </select>
+          </div>
         }
       />
 

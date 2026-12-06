@@ -1706,10 +1706,18 @@ export class OrdersService {
       });
 
       const orderIds = Array.from(new Set(disputedReturns.map((r) => r.orderId)));
-      const orders = await this.prisma.order.findMany({
-        where: { id: { in: orderIds } },
-      });
+      const itemIds = Array.from(new Set(disputedReturns.map((r) => r.orderItemId).filter((id) => /^[0-9a-f-]{36}$/i.test(id || ''))));
+      const [orders, orderItems] = await Promise.all([
+        this.prisma.order.findMany({ where: { id: { in: orderIds } } }),
+        itemIds.length > 0
+          ? this.prisma.orderItem.findMany({
+              where: { id: { in: itemIds } },
+              select: { id: true, format: true },
+            })
+          : Promise.resolve([]),
+      ]);
       const orderMap = new Map(orders.map((o) => [o.id, o]));
+      const itemFormatMap = new Map((orderItems as any[]).map((it) => [it.id, it.format]));
       const uniqueDisputeStoreIds = Array.from(new Set(disputedReturns.map((r) => r.storeId).filter(Boolean)));
       const disputeStoreNameMap = new Map<string, string>();
       await Promise.all(
@@ -1753,6 +1761,11 @@ export class OrdersService {
           storeId: r.storeId,
           storeName: resolvedDisputeStoreName,
           bookTitle: r.bookTitle,
+          format:
+            itemFormatMap.get(r.orderItemId) ||
+            custEv.format ||
+            (String(r.bookTitle || '').toLowerCase().includes('ebook') ? 'DIGITAL' : 'PHYSICAL'),
+          returnScope: custEv.returnScope || itemFormatMap.get(r.orderItemId) || custEv.format || 'PHYSICAL',
           grandTotal: order ? Number(order.grandTotal) : 0,
           paymentMethod: order?.paymentMethod,
           paymentStatus: order?.paymentStatus,
@@ -1963,6 +1976,11 @@ export class OrdersService {
         storeName: resolvedDetailStoreName,
         bookTitle: returnReq.bookTitle,
         bookCoverUrl: returnReq.bookCoverUrl,
+        format:
+          targetSellerOrder?.items.find((it) => it.id === returnReq.orderItemId)?.format ||
+          custEv.format ||
+          (String(returnReq.bookTitle || '').toLowerCase().includes('ebook') ? 'DIGITAL' : 'PHYSICAL'),
+        returnScope: custEv.returnScope || custEv.format || 'PHYSICAL',
         targetSellerOrder: targetSellerOrder
           ? {
             id: targetSellerOrder.id,
@@ -3470,6 +3488,8 @@ export class OrdersService {
       storeId: req.storeId,
       storeName: cleanStoreName,
       format: inferredFormat,
+      originalFormat: itemMeta?.format || customerEvidence.originalFormat || inferredFormat,
+      returnScope: customerEvidence.returnScope || inferredFormat,
       requiresShipping,
       bankAccount: customerEvidence.bankAccount || null,
       type: req.returnType === 'REPLACE' || req.returnType === 'REPLACEMENT' ? 'REPLACEMENT' : 'REFUND',

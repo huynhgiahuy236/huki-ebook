@@ -15,6 +15,7 @@ import {
 import { realtimeSyncBus, type SyncMessage } from '../../services/realtimeSyncBus';
 import { playAdminAlertSound } from '@/ui/utils/chatSound';
 import { ESCROW_CONFIG } from '@/ui/constants/escrowConfig';
+import { BookFormatBadge, resolveBookFormat } from '@/ui/components/seller/SellerUI';
 
 export interface EscrowTableItem {
   id: string; // order item id
@@ -147,6 +148,7 @@ export function AdminEscrowView() {
   const [items, setItems] = useState<EscrowTableItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [activeTab, setActiveTab] = useState<string>(() => searchParams?.get('status') || 'ALL');
+  const [formatFilter, setFormatFilter] = useState<'ALL' | 'PHYSICAL' | 'DIGITAL' | 'BOTH'>('ALL');
   const [searchQuery, setSearchQuery] = useState(() => searchParams?.get('q') || '');
   const [dateFilter, setDateFilter] = useState<DateFilterValue>(() => {
     const mode = searchParams?.get('dateMode');
@@ -648,6 +650,10 @@ export function AdminEscrowView() {
       if (!matchesDateFilter(it.orderCreatedAt, dateFilter)) {
         return false;
       }
+      if (formatFilter !== 'ALL') {
+        const kind = resolveBookFormat(it.format, it.bookTitle, it.requiresShipping);
+        if (kind !== formatFilter) return false;
+      }
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
         const matchStore = (it.storeName || '').toLowerCase().includes(q) || (it.storeId || '').toLowerCase().includes(q);
@@ -658,7 +664,7 @@ export function AdminEscrowView() {
       }
       return true;
     });
-  }, [items, activeTab, dateFilter, searchQuery]);
+  }, [items, activeTab, formatFilter, dateFilter, searchQuery]);
 
   const escrowBulkActionGroups: BulkActionGroup[] = useMemo(() => [], []);
 
@@ -1096,15 +1102,11 @@ export function AdminEscrowView() {
                           })()}
                           <div className="flex flex-col min-w-0">
                             <div className="flex items-center gap-1.5">
-                              {isDigital ? (
-                                <span className="px-1.5 py-0.2 rounded text-[9.5px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-100 shrink-0 tracking-wide">
-                                  EBOOK
-                                </span>
-                              ) : (
-                                <span className="px-1.5 py-0.2 rounded text-[9.5px] font-bold bg-amber-50 text-amber-800 border border-amber-200/60 shrink-0 tracking-wide">
-                                  SÁCH IN
-                                </span>
-                              )}
+                              <BookFormatBadge
+                                format={item.format}
+                                bookTitle={item.bookTitle}
+                                requiresShipping={item.requiresShipping}
+                              />
                               <span className="font-semibold text-theme-text text-[12.5px] leading-snug line-clamp-1" title={item.bookTitle}>
                                 {item.bookTitle}
                               </span>
@@ -1517,6 +1519,18 @@ export function AdminEscrowView() {
         selectedCount={selectedOrderCodes.length}
         bulkActionGroups={escrowBulkActionGroups}
         onExecuteBulkAction={handleExecuteEscrowBulkAction}
+        extraFilters={
+          <select
+            value={formatFilter}
+            onChange={(e) => setFormatFilter(e.target.value as any)}
+            className="h-9 px-3 rounded-xl border border-slate-200 bg-slate-50 text-xs font-medium text-slate-700 focus:border-[#00875A] focus:outline-none"
+          >
+            <option value="ALL">Tất cả loại sách</option>
+            <option value="PHYSICAL">Sách In</option>
+            <option value="DIGITAL">Ebook</option>
+            <option value="BOTH">Combo (In + Ebook)</option>
+          </select>
+        }
       />
 
       {/* 4. Grouped Data Table */}

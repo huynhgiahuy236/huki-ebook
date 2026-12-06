@@ -582,7 +582,9 @@ export const orderApi = {
       amount?: number;
       quantity?: number;
       shippingMethod?: 'PICKUP_BY_SHIPPER' | 'DROP_OFF_AT_POST_OFFICE' | 'NO_SHIPPING_REQUIRED';
-      format?: 'DIGITAL' | 'PHYSICAL';
+      format?: 'DIGITAL' | 'PHYSICAL' | 'BOTH';
+      originalFormat?: 'DIGITAL' | 'PHYSICAL' | 'BOTH';
+      returnScope?: 'DIGITAL' | 'PHYSICAL' | 'BOTH';
       storeName?: string;
       bankAccount?: {
         bankName: string;
@@ -898,6 +900,10 @@ export interface ReturnRequestData {
   userId: string;
   storeId: string;
   type: 'REFUND' | 'REPLACEMENT';
+  format?: 'PHYSICAL' | 'DIGITAL' | 'BOTH' | string;
+  originalFormat?: 'PHYSICAL' | 'DIGITAL' | 'BOTH' | string;
+  returnScope?: 'PHYSICAL' | 'DIGITAL' | 'BOTH' | string;
+  requiresShipping?: boolean;
   reason: 'NOT_AS_DESCRIBED' | 'DAMAGED_TORN' | 'OTHER';
   reasonDetail?: string | null;
   evidenceImages: string[];
