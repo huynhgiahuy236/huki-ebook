@@ -109,6 +109,15 @@ export default function SellerFinancePage() {
   const [isWithdrawalModalOpen, setIsWithdrawalModalOpen] = useState(false);
   const [isBankModalOpen, setIsBankModalOpen] = useState(false);
   const [isPinModalOpen, setIsPinModalOpen] = useState(false);
+  const [isForgotPinModalOpen, setIsForgotPinModalOpen] = useState(false);
+  const [forgotStep, setForgotStep] = useState<1 | 2>(1);
+  const [forgotChallengeId, setForgotChallengeId] = useState('');
+  const [forgotMaskedEmail, setForgotMaskedEmail] = useState('');
+  const [forgotOtp, setForgotOtp] = useState('');
+  const [forgotNewPin, setForgotNewPin] = useState('');
+  const [forgotConfirmPin, setForgotConfirmPin] = useState('');
+  const [forgotError, setForgotError] = useState('');
+  const [isForgotSubmitting, setIsForgotSubmitting] = useState(false);
 
   // PIN & Security Status (90 days rotation)
   const [securityStatus, setSecurityStatus] = useState<WalletSecurityStatus | null>(null);
@@ -621,26 +630,15 @@ export default function SellerFinancePage() {
               </button>
               <button
                 type="button"
-                onClick={async () => {
-                  if (!storeId) return;
-                  try {
-                    const res = await walletApi.forgotPin(storeId);
-                    const challengeId = res.data?.challengeId;
-                    if (!challengeId) throw new Error('Không lấy được mã phiên OTP');
-                    const otpCode = window.prompt(res.data?.message || 'Nhập mã OTP 6 số đã gửi về Email:');
-                    if (!otpCode) return;
-                    const newPin = window.prompt('Nhập mã PIN mới (6 chữ số):');
-                    if (!newPin) return;
-                    const resetRes = await walletApi.resetPin(storeId, { challengeId, otpCode, newPin });
-                    if (resetRes.success) {
-                      showToast({ title: 'Thành công', message: resetRes.data?.message || 'Đặt lại mã PIN thành công.' }, 'success');
-                      fetchSecurityStatus();
-                    } else {
-                      showToast({ title: 'Lỗi', message: (resetRes as any).error?.message || 'Không thể đặt lại mã PIN.' }, 'error');
-                    }
-                  } catch (err: any) {
-                    showToast({ title: 'Lỗi', message: err?.message || 'Không thể gửi OTP đặt lại PIN.' }, 'error');
-                  }
+                onClick={() => {
+                  setForgotStep(1);
+                  setForgotChallengeId('');
+                  setForgotMaskedEmail('');
+                  setForgotOtp('');
+                  setForgotNewPin('');
+                  setForgotConfirmPin('');
+                  setForgotError('');
+                  setIsForgotPinModalOpen(true);
                 }}
                 className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-semibold text-slate-600 hover:text-emerald-700 hover:bg-emerald-50 dark:text-slate-300 dark:hover:bg-emerald-950/40 transition-colors cursor-pointer"
                 title="Quên mã PIN? Gửi OTP xác thực về Email"
@@ -855,6 +853,174 @@ export default function SellerFinancePage() {
         hasPin={securityStatus?.hasPin ?? false}
         onSuccess={handleRefreshAll}
       />
+
+      {/* MODAL QUÊN MÃ PIN (XÁC THỰC EMAIL OTP -> ĐẶT PIN MỚI) */}
+      {isForgotPinModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
+          <div className="bg-theme-surface rounded-3xl border border-theme-border p-6 max-w-md w-full shadow-2xl space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-theme-border">
+              <div className="flex items-center gap-2.5">
+                <span className="w-9 h-9 rounded-xl bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 flex items-center justify-center">
+                  <span className="material-symbols-outlined text-[20px]">mark_email_read</span>
+                </span>
+                <div>
+                  <h3 className="text-sm font-bold text-on-surface">Khôi Phục Mã PIN Ví</h3>
+                  <p className="text-[11px] text-on-surface-variant">
+                    {forgotStep === 1 ? 'Bước 1/2: Gửi mã OTP qua Email' : 'Bước 2/2: Nhập OTP & PIN mới'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsForgotPinModalOpen(false)}
+                className="p-1 rounded-lg hover:bg-theme-surface-subtle text-on-surface-variant cursor-pointer"
+              >
+                <span className="material-symbols-outlined text-lg">close</span>
+              </button>
+            </div>
+
+            {forgotError && (
+              <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800/50 text-xs text-rose-700 dark:text-rose-300 font-medium">
+                {forgotError}
+              </div>
+            )}
+
+            {forgotStep === 1 ? (
+              <div className="space-y-4">
+                <p className="text-xs text-on-surface-variant leading-relaxed">
+                  Hệ thống sẽ gửi mã xác thực OTP gồm 6 chữ số tới địa chỉ Email đã đăng ký của tài khoản Seller để đảm bảo an toàn tài chính.
+                </p>
+                <div className="flex items-center justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsForgotPinModalOpen(false)}
+                    className="px-4 py-2 rounded-xl border border-theme-border text-xs font-semibold text-on-surface hover:bg-theme-surface-subtle cursor-pointer"
+                  >
+                    Hủy
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isForgotSubmitting || !storeId}
+                    onClick={async () => {
+                      if (!storeId) return;
+                      setForgotError('');
+                      setIsForgotSubmitting(true);
+                      try {
+                        const res = await walletApi.forgotPin(storeId);
+                        if (!res.success || !res.data?.challengeId) {
+                          throw new Error((res as any)?.error?.message || (res as any)?.message || 'Không thể gửi mã OTP.');
+                        }
+                        setForgotChallengeId(res.data.challengeId);
+                        setForgotMaskedEmail(res.data.maskedEmail || '');
+                        setForgotStep(2);
+                        showToast({ title: 'Đã gửi OTP', message: res.data.message || 'Vui lòng kiểm tra Email.' }, 'success');
+                      } catch (err: any) {
+                        setForgotError(err?.message || 'Không thể gửi mã OTP.');
+                      } finally {
+                        setIsForgotSubmitting(false);
+                      }
+                    }}
+                    className="px-5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                  >
+                    {isForgotSubmitting ? 'Đang gửi OTP...' : 'Gửi Mã OTP'}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {forgotMaskedEmail && (
+                  <p className="text-[11px] text-emerald-700 dark:text-emerald-300 font-medium">
+                    Mã OTP đã được gửi đến: <span className="font-bold">{forgotMaskedEmail}</span>
+                  </p>
+                )}
+                <div>
+                  <label className="block text-xs font-semibold text-on-surface mb-1">Mã OTP (6 chữ số)</label>
+                  <input
+                    type="text"
+                    maxLength={6}
+                    value={forgotOtp}
+                    onChange={(e) => setForgotOtp(e.target.value.replace(/\D/g, ''))}
+                    placeholder="Nhập 6 số OTP từ Email"
+                    className="w-full px-3 py-2 rounded-xl border border-theme-border bg-theme-bg text-xs font-mono tracking-widest focus:outline-none focus:border-emerald-600"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-on-surface mb-1">Mã PIN mới (6 chữ số)</label>
+                  <input
+                    type="password"
+                    maxLength={6}
+                    value={forgotNewPin}
+                    onChange={(e) => setForgotNewPin(e.target.value.replace(/\D/g, ''))}
+                    placeholder="••••••"
+                    className="w-full px-3 py-2 rounded-xl border border-theme-border bg-theme-bg text-xs font-mono tracking-widest focus:outline-none focus:border-emerald-600"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-on-surface mb-1">Xác nhận mã PIN mới</label>
+                  <input
+                    type="password"
+                    maxLength={6}
+                    value={forgotConfirmPin}
+                    onChange={(e) => setForgotConfirmPin(e.target.value.replace(/\D/g, ''))}
+                    placeholder="••••••"
+                    className="w-full px-3 py-2 rounded-xl border border-theme-border bg-theme-bg text-xs font-mono tracking-widest focus:outline-none focus:border-emerald-600"
+                  />
+                </div>
+                <div className="flex items-center justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setForgotStep(1)}
+                    className="px-4 py-2 rounded-xl border border-theme-border text-xs font-semibold text-on-surface hover:bg-theme-surface-subtle cursor-pointer"
+                  >
+                    Gửi lại OTP
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isForgotSubmitting}
+                    onClick={async () => {
+                      if (!storeId) return;
+                      if (forgotOtp.length !== 6) {
+                        setForgotError('Vui lòng nhập đủ 6 chữ số OTP.');
+                        return;
+                      }
+                      if (!/^\d{6}$/.test(forgotNewPin)) {
+                        setForgotError('Mã PIN mới phải gồm đúng 6 chữ số.');
+                        return;
+                      }
+                      if (forgotNewPin !== forgotConfirmPin) {
+                        setForgotError('Mã PIN xác nhận không khớp.');
+                        return;
+                      }
+                      setForgotError('');
+                      setIsForgotSubmitting(true);
+                      try {
+                        const res = await walletApi.resetPin(storeId, {
+                          challengeId: forgotChallengeId,
+                          otpCode: forgotOtp,
+                          newPin: forgotNewPin,
+                        });
+                        if (!res.success) {
+                          throw new Error((res as any)?.error?.message || (res as any)?.message || 'Không thể đặt lại mã PIN.');
+                        }
+                        showToast({ title: 'Thành công', message: res.data?.message || 'Đặt lại mã PIN thành công.' }, 'success');
+                        setIsForgotPinModalOpen(false);
+                        handleRefreshAll();
+                      } catch (err: any) {
+                        setForgotError(err?.message || 'Không thể đặt lại mã PIN.');
+                      } finally {
+                        setIsForgotSubmitting(false);
+                      }
+                    }}
+                    className="px-5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                  >
+                    {isForgotSubmitting ? 'Đang xử lý...' : 'Xác Nhận Đổi PIN'}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

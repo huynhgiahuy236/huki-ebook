@@ -474,11 +474,16 @@ export class WalletSecurityService {
       this.CHALLENGE_TTL_SECONDS,
     );
 
-    const userEmail = (actor as any).email || 'seller@huki.vn';
+    const userEmail = String((actor as any)?.email || '').trim();
+    if (!userEmail || !userEmail.includes('@')) {
+      throw new BadRequestException('Tài khoản của bạn chưa có địa chỉ Email hợp lệ để nhận mã OTP.');
+    }
+
     try {
       await this.emailService.sendVerificationEmail(userEmail, otpCode);
-    } catch (err) {
-      this.logger.warn(`Failed to dispatch PIN reset OTP email for ${challengeId}`, err);
+    } catch (err: any) {
+      this.logger.error(`Failed to dispatch PIN reset OTP email to ${userEmail} for ${challengeId}`, err);
+      throw new BadRequestException('Không thể gửi mã OTP qua Email lúc này. Vui lòng thử lại sau.');
     }
 
     const maskedEmail = userEmail.replace(/(.{2})(.*)(@.*)/, '$1***$3');

@@ -200,6 +200,18 @@ export class OrderCompletionService {
     if (!order || order.status === 'COMPLETED' || order.status === 'CANCELLED')
       return false;
 
+    const sellerOrders = order.sellerOrders || [];
+    if (
+      sellerOrders.length > 0 &&
+      sellerOrders.every((so) => so.status === SellerOrderStatus.CANCELLED)
+    ) {
+      await tx.order.update({
+        where: { id: orderId },
+        data: { status: 'CANCELLED' },
+      });
+      return false;
+    }
+
     // Check if there is an active frozen escrow due to dispute (Task 65 / POL-14 / POL-12)
     const activeDisputeHistory = await tx.orderStatusHistory.findFirst({
       where: {
