@@ -152,6 +152,9 @@ export default function OrderReviewPage() {
     status: orderDetail?.status || 'COMPLETED',
   };
 
+  const canReviewCurrentItem =
+    currentItem.status === 'COMPLETED' || currentItem.status === 'DELIVERED';
+
   const existingReview = useMemo(() => {
     if (!currentItem?.bookId) return null;
     const fromBackend = myReviews.find(
@@ -231,6 +234,11 @@ export default function OrderReviewPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+
+    if (!canReviewCurrentItem) {
+      showToast('Sản phẩm thuộc gian hàng này chưa giao hoàn tất, chưa thể gửi đánh giá.', 'warning');
+      return;
+    }
 
     if (!reviewContent.trim() || reviewContent.trim().length < 10) {
       showToast('Nội dung đánh giá cần tối thiểu 10 ký tự.', 'warning');
@@ -738,9 +746,14 @@ export default function OrderReviewPage() {
                   >
                     Quay Lại
                   </button>
+                  {!canReviewCurrentItem && (
+                    <span className="text-[11px] text-amber-700 font-medium mr-auto">
+                      Gian hàng của sản phẩm này chưa giao hoàn tất.
+                    </span>
+                  )}
                   <button
                     type="submit"
-                    disabled={isLoading || isUploading}
+                    disabled={isLoading || isUploading || !canReviewCurrentItem}
                     className="px-8 py-3 rounded-xl bg-[#006953] hover:bg-[#00523c] text-white text-xs sm:text-sm font-bold transition-all shadow-sm flex items-center gap-2 cursor-pointer disabled:opacity-50"
                   >
                     {isLoading ? (

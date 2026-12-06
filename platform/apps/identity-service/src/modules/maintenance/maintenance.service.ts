@@ -1,4 +1,5 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
+import { EmailService } from '@huki/shared';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
 import { UpdateMaintenanceDto } from './maintenance.dto';
@@ -12,6 +13,7 @@ export class MaintenanceService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly redis: RedisService,
+    @Optional() private readonly emailService?: EmailService,
   ) {}
 
   async getConfig() {
@@ -130,6 +132,20 @@ export class MaintenanceService {
       await this.redis.set(CACHE_KEY, JSON.stringify(updated), 600);
     } catch (err: any) {
       this.logger.warn(`Redis set failed: ${err.message}`);
+    }
+
+    // Send Master Bypass Key to configured Admin Email when enabling maintenance
+    const notifyEmail = (dto.adminNotifyEmail || '').trim();
+    if (updated.isActive && notifyEmail && this.emailService) {
+      const bypassKey = process.env.MAINTENANCE_BYPASS_KEY || 'HUKI-ADMIN-BYPASS-2026';
+      try {
+        await this.emailService.sendVerificationEmail(
+          notifyEmail,
+          `[HUKI BẢO TRÌ] Mã Master Bypass Key của bạn là: ${bypassKey}`,
+        );
+      } catch (err: any) {
+        this.logger.warn(`Failed to send maintenance bypass key email to ${notifyEmail}: ${err.message}`);
+      }
     }
 
     return updated;

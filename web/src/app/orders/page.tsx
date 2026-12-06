@@ -833,7 +833,7 @@ export default function OrdersPage() {
                                   <span className="material-symbols-outlined text-[15px]">menu_book</span>
                                   <span>Đọc Sách Ngay</span>
                                 </Link>
-                              ) : isCompleted ? (
+                              ) : (isCompleted || ord.sellerOrders?.some((so: any) => so.status === 'COMPLETED' || so.status === 'DELIVERED')) ? (
                                 <Link
                                   href={`/orders/${ord.id}/review`}
                                   className="h-9 px-4 py-1.5 rounded-xl bg-[#003B2B] hover:bg-[#00241A] text-white transition-colors text-xs font-bold shadow-xs inline-flex items-center gap-1.5 cursor-pointer"

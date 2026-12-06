@@ -22,6 +22,7 @@ export interface SystemMaintenanceConfig {
   allowShipperOfflineCod: boolean;
   supportHotline: string;
   supportEmail: string;
+  adminNotifyEmail?: string;
   whitelistIps: string[];
   updatedAt: string;
   updatedBy: string;
@@ -131,7 +132,7 @@ class MaintenanceService {
       const headers: Record<string, string> = {};
       if (token) headers['Authorization'] = `Bearer ${token}`;
 
-      const res = await fetch('/api/system/maintenance', { headers, cache: 'no-store' });
+      const res = await fetch('/api/v1/system/maintenance', { headers, cache: 'no-store' });
       if (!res.ok) {
         console.warn(`[MaintenanceService] Server sync failed with status ${res.status}.`);
         return this.config;
@@ -237,6 +238,7 @@ class MaintenanceService {
         'allowShipperOfflineCod',
         'supportHotline',
         'supportEmail',
+        'adminNotifyEmail',
         'whitelistIps',
         'updatedBy',
       ];

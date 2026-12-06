@@ -28,11 +28,20 @@ export default function AppRouteShell({ children }: AppRouteShellProps) {
 
   useEffect(() => {
     setHasMounted(true);
-    setMaintenanceState({
-      isActive: maintenanceService.isMaintenanceActive(),
-      isDrain: maintenanceService.isUnderGracefulDrain(),
-      drainSec: maintenanceService.getRemainingDrainSeconds(),
-    });
+    const updateFromService = () => {
+      setMaintenanceState({
+        isActive: maintenanceService.isMaintenanceActive(),
+        isDrain: maintenanceService.isUnderGracefulDrain(),
+        drainSec: maintenanceService.getRemainingDrainSeconds(),
+      });
+    };
+    updateFromService();
+    void maintenanceService.syncFromServer();
+
+    window.addEventListener('huki_system_maintenance_changed', updateFromService);
+    return () => {
+      window.removeEventListener('huki_system_maintenance_changed', updateFromService);
+    };
   }, []);
 
   useEffect(() => {
@@ -117,7 +126,7 @@ export default function AppRouteShell({ children }: AppRouteShellProps) {
   // Hook 6: Maintenance redirect effect
   useEffect(() => {
     if (maintenanceState.isActive && !isBypassStatusLoading) {
-      if (isAdminRoute && hasAdminBypass) {
+      if (hasAdminBypass) {
         return;
       }
       if (isBypassLoginRoute) {
@@ -130,7 +139,6 @@ export default function AppRouteShell({ children }: AppRouteShellProps) {
   }, [
     maintenanceState.isActive,
     isBypassStatusLoading,
-    isAdminRoute,
     hasAdminBypass,
     isBypassLoginRoute,
     isMaintenanceRoute,

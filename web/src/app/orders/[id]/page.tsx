@@ -783,7 +783,9 @@ export default function OrderDetailPage() {
                 <span>In Biên Lai</span>
               </button>
 
-              {(order.status === 'COMPLETED' || order.status === 'DELIVERED') && (
+              {(order.status === 'COMPLETED' ||
+                order.status === 'DELIVERED' ||
+                order.sellerOrders?.some((so: any) => so.status === 'COMPLETED' || so.status === 'DELIVERED')) && (
                 isOrderReviewed ? (
                   <Link
                     href={`/orders/${order.id}/review`}

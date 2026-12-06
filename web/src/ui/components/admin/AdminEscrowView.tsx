@@ -52,7 +52,7 @@ export interface EscrowTableItem {
   platformFee?: number;
   affiliateCommission?: number;
   sellerNet?: number;
-  escrowStatus: 'HOLDING' | 'FROZEN' | 'RELEASED' | 'REFUNDED' | 'PENDING_PAYMENT';
+  escrowStatus: 'HOLDING' | 'FROZEN' | 'RELEASED' | 'REFUNDED' | 'PENDING_PAYMENT' | 'CANCELLED';
   releasedAt?: string | null;
   refundedAt?: string | null;
   frozenReason?: string | null;
@@ -480,6 +480,18 @@ export function AdminEscrowView() {
       const isCod = item.paymentMethod === 'COD';
       const isRemitted = Boolean(item.remittanceInfo?.isRemitted || item.paymentStatus === 'SUCCEEDED');
 
+      if (item.escrowStatus === 'CANCELLED' || item.orderStatus === 'CANCELLED') {
+        return {
+          type: 'CANCELLED',
+          isExpired: false,
+          canRelease: false,
+          remainingSec: 0,
+          formattedTime: '--:--',
+          text: 'Đã hủy đơn',
+          reason: 'Đơn hàng đã bị hủy',
+        };
+      }
+
       // Sách giấy chưa giao hàng -> Luôn là Chờ giao hàng, không được giải ngân
       if (isPhysical && !isDelivered) {
         return {
@@ -883,6 +895,8 @@ export function AdminEscrowView() {
         width: 140,
         minWidth: 130,
         render: (_, row) => {
+          const allCancelled = row.items.every((i) => i.escrowStatus === 'CANCELLED' || i.orderStatus === 'CANCELLED');
+          const hasPaidCancelled = row.items.some((i) => (i.escrowStatus === 'CANCELLED' || i.orderStatus === 'CANCELLED') && i.paymentMethod !== 'COD' && i.paymentStatus === 'SUCCEEDED');
           const allReleased = row.items.every((i) => i.escrowStatus === 'RELEASED');
           const anyFrozen = row.items.some((i) => i.escrowStatus === 'FROZEN');
           const anyPending = row.items.some((i) => i.escrowStatus === 'PENDING_PAYMENT');
@@ -890,7 +904,17 @@ export function AdminEscrowView() {
 
           return (
             <div className="flex justify-center">
-              {anyFrozen ? (
+              {hasPaidCancelled ? (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-orange-50 text-orange-800 border border-orange-200/80">
+                  <span className="w-1.5 h-1.5 rounded-full bg-orange-500 animate-pulse"></span>
+                  <span>Chờ hoàn tiền Buyer</span>
+                </span>
+              ) : allCancelled ? (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-600 border border-slate-200/80">
+                  <span className="w-1.5 h-1.5 rounded-full bg-slate-400"></span>
+                  <span>Đã hủy (Không thu)</span>
+                </span>
+              ) : anyFrozen ? (
                 <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-rose-50 text-rose-800 border border-rose-200/80">
                   <span className="w-1.5 h-1.5 rounded-full bg-rose-500"></span>
                   <span>Đóng băng</span>
@@ -978,11 +1002,13 @@ export function AdminEscrowView() {
 
               <tbody className="divide-y divide-theme-border/40 bg-theme-surface">
                 {order.items.map((item) => {
-                  const isReleased = item.escrowStatus === 'RELEASED';
+                  const isCancelledItem = item.escrowStatus === 'CANCELLED' || item.orderStatus === 'CANCELLED';
+                  const isPaidCancelled = isCancelledItem && item.paymentMethod !== 'COD' && item.paymentStatus === 'SUCCEEDED';
+                  const isReleased = !isCancelledItem && item.escrowStatus === 'RELEASED';
                   const isRefunded = item.escrowStatus === 'REFUNDED';
-                  const isFrozen = item.escrowStatus === 'FROZEN';
-                  const isHolding = item.escrowStatus === 'HOLDING';
-                  const isPendingPayment = item.escrowStatus === 'PENDING_PAYMENT';
+                  const isFrozen = !isCancelledItem && item.escrowStatus === 'FROZEN';
+                  const isHolding = !isCancelledItem && item.escrowStatus === 'HOLDING';
+                  const isPendingPayment = !isCancelledItem && item.escrowStatus === 'PENDING_PAYMENT';
                   const returnInfo = getReturnStatusInfo(item);
                   const isDigital = item.format === 'DIGITAL' || item.bookTitle.toLowerCase().includes('ebook');
                   const canRefund =
@@ -1110,6 +1136,18 @@ export function AdminEscrowView() {
 
                       {/* 5. Trạng Thái Dòng Tiền */}
                       <td className="py-3.5 px-4 text-center whitespace-nowrap">
+                        {isPaidCancelled && (
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-orange-50 text-orange-800 border border-orange-200/60">
+                            <span className="w-1.5 h-1.5 rounded-full bg-orange-500 animate-pulse"></span>
+                            <span>Chờ hoàn tiền Buyer</span>
+                          </span>
+                        )}
+                        {isCancelledItem && !isPaidCancelled && (
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-slate-100 text-slate-600 border border-slate-200/80">
+                            <span className="w-1.5 h-1.5 rounded-full bg-slate-400"></span>
+                            <span>Đã hủy (Không thu)</span>
+                          </span>
+                        )}
                         {isPendingPayment && (
                           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-blue-50 text-blue-800 border border-blue-200/60">
                             <span className="w-1.5 h-1.5 rounded-full bg-blue-500 animate-pulse"></span>
@@ -1160,6 +1198,11 @@ export function AdminEscrowView() {
                             <span className="material-symbols-outlined text-[14px] text-theme-text-muted">replay</span>
                             <span>Đã hoàn tiền</span>
                           </span>
+                        ) : returnInfo.type === 'CANCELLED' ? (
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium text-slate-600 bg-slate-100 border border-slate-200">
+                            <span className="material-symbols-outlined text-[14px]">cancel</span>
+                            <span>Đã hủy đơn</span>
+                          </span>
                         ) : returnInfo.type === 'WAITING_DELIVERY' ? (
                           <span
                             className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium text-theme-text-muted bg-theme-surface-subtle border border-theme-border"
@@ -1198,7 +1241,21 @@ export function AdminEscrowView() {
 
                       {/* 7. Chuyển Trạng Thái Tự Động & Xử Lý Hoàn Tiền */}
                       <td className="py-3.5 px-4 text-center whitespace-nowrap">
-                        {isReleased ? (
+                        {isPaidCancelled ? (
+                          <button
+                            type="button"
+                            onClick={() => setRefundTargetItem(item)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-orange-600 hover:bg-orange-700 text-white transition-colors cursor-pointer shadow-2xs"
+                          >
+                            <span className="material-symbols-outlined text-[13px]">account_balance_wallet</span>
+                            <span>Hoàn tiền Buyer</span>
+                          </button>
+                        ) : isCancelledItem ? (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-slate-100 text-slate-600 border border-slate-200/70">
+                            <span className="material-symbols-outlined text-[13px]">block</span>
+                            <span>Không thu tiền COD</span>
+                          </span>
+                        ) : isReleased ? (
                           <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200/70">
                             <span className="material-symbols-outlined text-[13px]">check_circle</span>
                             <span>Tự động bàn giao</span>

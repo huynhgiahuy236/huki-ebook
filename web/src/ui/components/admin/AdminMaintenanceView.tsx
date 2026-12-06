@@ -15,6 +15,7 @@ export default function AdminMaintenanceView() {
   );
   const [hotlineInput, setHotlineInput] = useState<string>(config.supportHotline);
   const [emailInput, setEmailInput] = useState<string>(config.supportEmail);
+  const [adminNotifyEmailInput, setAdminNotifyEmailInput] = useState<string>(config.adminNotifyEmail || 'adminhuki@gmail.com');
   const [whitelistInput, setWhitelistInput] = useState<string>(config.whitelistIps.join(', '));
   const [allowOfflineDrm, setAllowOfflineDrm] = useState<boolean>(config.allowOfflineDrm);
   const [allowShipperCod, setAllowShipperCod] = useState<boolean>(config.allowShipperOfflineCod);
@@ -113,6 +114,7 @@ export default function AdminMaintenanceView() {
         scheduledEndTime: endTimeInput ? new Date(endTimeInput).toISOString() : undefined,
         supportHotline: hotlineInput,
         supportEmail: emailInput,
+        adminNotifyEmail: adminNotifyEmailInput,
         whitelistIps: ips,
         allowOfflineDrm,
         allowShipperOfflineCod: allowShipperCod,
@@ -613,6 +615,19 @@ export default function AdminMaintenanceView() {
               onChange={(e) => setEmailInput(e.target.value)}
               className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 text-xs focus:outline-none focus:border-emerald-600 focus:bg-white"
               placeholder="hotro@huki.vn"
+            />
+          </div>
+
+          <div className="md:col-span-2">
+            <label className="block text-xs font-bold text-slate-700 mb-1.5">
+              Email Admin Nhận Master Bypass Key (Tự động gửi Key khi bật bảo trì)
+            </label>
+            <input
+              type="email"
+              value={adminNotifyEmailInput}
+              onChange={(e) => setAdminNotifyEmailInput(e.target.value)}
+              className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 text-xs focus:outline-none focus:border-emerald-600 focus:bg-white"
+              placeholder="adminhuki@gmail.com"
             />
           </div>
         </div>
