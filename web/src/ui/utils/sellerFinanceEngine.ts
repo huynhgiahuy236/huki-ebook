@@ -110,7 +110,9 @@ export function calculateSellerFinancials(options: CalculateFinanceOptions): Sel
       it.paymentStatus === 'CANCELLED';
     const isRefunded =
       it.escrowStatus === 'REFUNDED' ||
-      it.paymentStatus === 'REFUNDED';
+      it.paymentStatus === 'REFUNDED' ||
+      (it as any).refundStatus === 'SUCCEEDED' ||
+      (it as any).returnRequestStatus === 'REFUNDED';
     return !isCancelled && !isRefunded;
   });
 
@@ -165,15 +167,8 @@ export function calculateSellerFinancials(options: CalculateFinanceOptions): Sel
       payosCount += 1;
     }
 
-    // Phân loại giai đoạn dòng tiền (Tự động chuyển RELEASED nếu hết hạn đổi trả)
-    let effectiveStatus = it.escrowStatus;
-    const isDelivered = it.orderStatus === 'DELIVERED' || it.orderStatus === 'COMPLETED' || Boolean(it.deliveredAt);
-    if (effectiveStatus === 'HOLDING' && isDelivered) {
-      const startMs = new Date(it.deliveredAt || it.orderCreatedAt).getTime();
-      if (!isNaN(startMs) && startMs > 0 && (Date.now() - startMs) >= ESCROW_CONFIG.HOLD_DURATION_SECONDS * 1000) {
-        effectiveStatus = 'RELEASED';
-      }
-    }
+    // Phân loại giai đoạn dòng tiền (SSOT từ Backend, không tự suy diễn RELEASED theo đồng hồ client)
+    const effectiveStatus = it.escrowStatus;
 
     if (effectiveStatus === 'PENDING_PAYMENT') {
       // Đang giao hàng / Chờ shipper thu COD / Vận chuyển

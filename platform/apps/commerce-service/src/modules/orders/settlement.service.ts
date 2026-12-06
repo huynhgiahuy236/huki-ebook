@@ -287,6 +287,58 @@ export class SettlementService implements OnApplicationBootstrap, OnModuleDestro
       };
     }
 
+    // 3b. Active / Refunded ReturnRequest & Refund Guard
+    const returnRequests =
+      (await (this.prisma as any).returnRequest?.findMany?.({
+        where: {
+          orderId: order.id,
+        },
+        select: { id: true, status: true, orderItemId: true, sellerOrderId: true },
+      })) || [];
+
+    const blockingReturn = returnRequests.find(
+      (r: any) =>
+        (!r.sellerOrderId || r.sellerOrderId === sellerOrderId) &&
+        !['REJECTED', 'ARBITRATED_SELLER_WINS', 'REPLACED'].includes(r.status),
+    );
+    if (blockingReturn) {
+      return {
+        sellerOrderId,
+        isEligible: false,
+        isFrozen: blockingReturn.status !== 'REFUNDED',
+        orderStatus: order.status,
+        sellerOrderStatus: sellerOrder.status,
+        reason:
+          blockingReturn.status === 'REFUNDED'
+            ? 'Seller order has been refunded via return request'
+            : `Active return request (${blockingReturn.status}) blocks settlement`,
+      };
+    }
+
+    const itemIds = items.map((i: any) => i.id);
+    const succeededRefunds =
+      itemIds.length > 0
+        ? (await (this.prisma as any).refund?.findMany?.({
+            where: {
+              orderItemId: { in: itemIds },
+              status: { in: ['PENDING', 'PROCESSING', 'SUCCEEDED'] },
+            },
+            select: { orderItemId: true },
+          })) || []
+        : [];
+    const refundedItemIds = new Set(succeededRefunds.map((r: any) => r.orderItemId).filter(Boolean));
+    const nonCancelledNonRefundedItems = activeItems.filter((i: any) => !refundedItemIds.has(i.id));
+    if (nonCancelledNonRefundedItems.length === 0) {
+      return {
+        sellerOrderId,
+        isEligible: false,
+        orderStatus: order.status,
+        paymentStatus: order.paymentStatus,
+        sellerOrderStatus: sellerOrder.status,
+        reason: 'All items in seller order have been cancelled or refunded',
+      };
+    }
+
     // 4. Idempotency Check: Already Settled
     const alreadyReleased = histories.some(
       (h) =>

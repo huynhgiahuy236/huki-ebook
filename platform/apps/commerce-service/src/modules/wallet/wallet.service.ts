@@ -165,14 +165,61 @@ export class WalletService {
           order: {
             include: {
               statusHistory: { orderBy: { createdAt: 'desc' } },
+              refunds: {
+                select: { orderItemId: true, status: true, amount: true },
+              },
             },
           },
         },
       })) || [];
 
+      const orderIds = Array.from(new Set(sellerOrders.map((so) => so.orderId).filter(Boolean)));
+      const sellerOrderIds = sellerOrders.map((so) => so.id);
+      const returnRequests =
+        orderIds.length > 0
+          ? (await (this.prisma as any).returnRequest?.findMany?.({
+              where: { orderId: { in: orderIds } },
+              select: {
+                id: true,
+                orderId: true,
+                sellerOrderId: true,
+                orderItemId: true,
+                bookId: true,
+                status: true,
+              },
+            })) || []
+          : [];
+
+      const settledSellerOrderIds = new Set<string>();
+      if (sellerOrderIds.length > 0) {
+        const ledgerRows =
+          (await (this.prisma as any).ledgerTransaction?.findMany?.({
+            where: {
+              referenceType: 'ESCROW_SETTLEMENT',
+              referenceId: { in: sellerOrderIds },
+            },
+            select: { referenceId: true },
+          })) || [];
+        ledgerRows.forEach((r: any) => {
+          if (r?.referenceId) settledSellerOrderIds.add(r.referenceId);
+        });
+
+        const walletRows =
+          (await (this.prisma as any).walletTransaction?.findMany?.({
+            where: {
+              referenceType: 'SETTLEMENT',
+              referenceId: { in: sellerOrderIds },
+            },
+            select: { referenceId: true },
+          })) || [];
+        walletRows.forEach((r: any) => {
+          if (r?.referenceId) settledSellerOrderIds.add(r.referenceId);
+        });
+      }
+
       let totalDeliveredNet = 0;
       let totalPendingNet = 0;
-      const now = Date.now();
+      let totalFrozenNet = 0;
 
       sellerOrders.forEach((so) => {
         const order = so.order;
@@ -180,93 +227,164 @@ export class WalletService {
         const isCancelled =
           so.status === 'CANCELLED' ||
           order?.status === 'CANCELLED' ||
-          order?.status === 'REFUNDED';
+          order?.status === 'REFUNDED' ||
+          order?.paymentStatus === 'REFUNDED' ||
+          order?.paymentStatus === 'REFUND_PENDING';
 
         if (isCancelled) return;
+
+        const orderRefunds = (order as any)?.refunds || [];
+        const orderReturns = returnRequests.filter((r: any) => r.orderId === so.orderId);
+
+        const allItems = so.items || [];
+        const activeItems = allItems.filter((it: any) => {
+          if (it.cancelledAt) return false;
+          const itemRefunded = orderRefunds.some(
+            (rf: any) => rf.orderItemId === it.id && rf.status === 'SUCCEEDED',
+          );
+          if (itemRefunded) return false;
+          const itemHistoryRefunded = histories.some(
+            (h) =>
+              h.toStatus === 'ESCROW_REFUNDED' &&
+              (h.metadata as any)?.orderItemId === it.id,
+          );
+          if (itemHistoryRefunded) return false;
+          const itemReturn = orderReturns.find(
+            (r: any) =>
+              r.orderItemId === it.id ||
+              (r.sellerOrderId === so.id && r.bookId === it.bookId),
+          );
+          if (itemReturn && itemReturn.status === 'REFUNDED') return false;
+          return true;
+        });
+
+        if (allItems.length > 0 && activeItems.length === 0) {
+          return;
+        }
 
         const subtotal = Number(so.itemSubtotal) || 0;
         const shippingFee = Number(so.shippingFee) || 0;
         const grandTotal = Number(so.grandTotal) || 0;
-        const merchandiseNet = grandTotal > 0 ? Math.max(0, grandTotal - shippingFee) : subtotal;
+        let merchandiseNet = grandTotal > 0 ? Math.max(0, grandTotal - shippingFee) : subtotal;
+        if (allItems.length > 0 && activeItems.length < allItems.length) {
+          merchandiseNet = activeItems.reduce(
+            (sum: number, it: any) => sum + (Number(it.subtotal) || 0),
+            0,
+          );
+        }
         const fee = Math.round(merchandiseNet * 0.05);
         const net = Math.max(0, merchandiseNet - fee);
 
-        const freezeEntry = histories.find(
+        const isSettled = settledSellerOrderIds.has(so.id);
+        const isEscrowReleased = histories.some(
           (h) =>
-            (h.toStatus === 'ESCROW_FROZEN' || h.toStatus === 'DISPUTE_OPENED') &&
+            (h.toStatus === 'ESCROW_RELEASED' || h.toStatus === 'SETTLED') &&
             (!h.sellerOrderId || h.sellerOrderId === so.id),
         );
-        const unfreezeEntry = histories.find(
+        const isBuyerConfirmed = histories.some(
           (h) =>
-            (h.toStatus === 'ESCROW_UNFROZEN' || h.toStatus === 'ESCROW_RELEASED' || h.toStatus.startsWith('RULING_')) &&
+            (h.toStatus === 'BUYER_CONFIRMED' ||
+              h.toStatus === 'ORDER_CONFIRMED' ||
+              (h.toStatus === 'COMPLETED' && h.actorType === 'USER')) &&
             (!h.sellerOrderId || h.sellerOrderId === so.id),
         );
-        const isFrozen = !!freezeEntry && (!unfreezeEntry || new Date(freezeEntry.createdAt) > new Date(unfreezeEntry.createdAt));
 
-        if (isFrozen) return;
+        const isOrderLevelFrozen = (() => {
+          const freezeEntry = histories.find(
+            (h) =>
+              (h.toStatus === 'ESCROW_FROZEN' || h.toStatus === 'DISPUTE_OPENED') &&
+              (!h.sellerOrderId || h.sellerOrderId === so.id) &&
+              !(h.metadata as any)?.orderItemId,
+          );
+          const unfreezeEntry = histories.find(
+            (h) =>
+              (h.toStatus === 'ESCROW_UNFROZEN' || h.toStatus === 'ESCROW_RELEASED' || h.toStatus.startsWith('RULING_')) &&
+              (!h.sellerOrderId || h.sellerOrderId === so.id) &&
+              !(h.metadata as any)?.orderItemId,
+          );
+          return !!freezeEntry && (!unfreezeEntry || new Date(freezeEntry.createdAt) > new Date(unfreezeEntry.createdAt));
+        })();
+
+        const isItemFrozen = (it: any): boolean => {
+          if (isOrderLevelFrozen) return true;
+          const itemReturns = orderReturns.filter(
+            (r: any) =>
+              r.orderItemId === it.id ||
+              (!r.orderItemId && r.sellerOrderId === so.id && r.bookId === it.bookId),
+          );
+          if (
+            itemReturns.some(
+              (r: any) => !['REJECTED', 'ARBITRATED_SELLER_WINS', 'REPLACED', 'REFUNDED'].includes(r.status),
+            )
+          ) {
+            return true;
+          }
+          const isSellerWon = itemReturns.some((r: any) => r.status === 'ARBITRATED_SELLER_WINS');
+          if (isSellerWon) return false;
+          const freezeEntry = histories.find(
+            (h) =>
+              (h.toStatus === 'ESCROW_FROZEN' || h.toStatus === 'DISPUTE_OPENED') &&
+              (!h.sellerOrderId || h.sellerOrderId === so.id) &&
+              (h.metadata as any)?.orderItemId === it.id,
+          );
+          const unfreezeEntry = histories.find(
+            (h) =>
+              (h.toStatus === 'ESCROW_UNFROZEN' || h.toStatus === 'ESCROW_RELEASED' || h.toStatus.startsWith('RULING_')) &&
+              (!h.sellerOrderId || h.sellerOrderId === so.id) &&
+              (h.metadata as any)?.orderItemId === it.id,
+          );
+          return !!freezeEntry && (!unfreezeEntry || new Date(freezeEntry.createdAt) > new Date(unfreezeEntry.createdAt));
+        };
+
+        const frozenItems = allItems.length > 0 ? activeItems.filter(isItemFrozen) : [];
+        const cleanItems = allItems.length > 0 ? activeItems.filter((it: any) => !isItemFrozen(it)) : [];
+
+        const calcNetForItems = (subset: any[]): number => {
+          if (allItems.length === 0) return net;
+          if (subset.length === 0) return 0;
+          if (subset.length === allItems.length) return net;
+          const subMerch = subset.reduce((s: number, it: any) => s + (Number(it.subtotal) || 0), 0);
+          return Math.max(0, subMerch - Math.round(subMerch * 0.05));
+        };
+
+        const frozenNet = allItems.length > 0 ? calcNetForItems(frozenItems) : (isOrderLevelFrozen ? net : 0);
+        const cleanNet = allItems.length > 0 ? calcNetForItems(cleanItems) : (isOrderLevelFrozen ? 0 : net);
+
+        if (frozenNet > 0) {
+          totalFrozenNet += frozenNet;
+        }
+        if (cleanNet <= 0) {
+          return;
+        }
 
         const hasPhysical =
-          so.items?.some(
+          cleanItems.some(
             (it) => it.format === 'PHYSICAL' || it.format === 'BOTH',
-          ) ?? so.requiresShipping;
+          ) || (allItems.length === 0 && so.requiresShipping);
 
         if (!hasPhysical) {
-          // Digital book: released upon successful payment
-          const isPaid = order?.paymentStatus === 'SUCCEEDED' || so.status === 'COMPLETED';
-          if (isPaid) {
-            totalDeliveredNet += net;
-          } else {
-            totalPendingNet += net;
+          const isPaid =
+            order?.paymentStatus === 'SUCCEEDED' ||
+            order?.paymentStatus === 'PARTIAL_REFUND' ||
+            so.status === 'COMPLETED';
+          if (isSettled || isEscrowReleased || isBuyerConfirmed) {
+            totalDeliveredNet += cleanNet;
+          } else if (isPaid) {
+            totalPendingNet += cleanNet;
           }
         } else {
-          // Physical book: requires delivery AND (buyer confirmation OR admin escrow release OR expired return window)
           const isPhysicalDelivered = so.status === 'DELIVERED' || so.status === 'COMPLETED' || !!so.completedAt;
           const isCodOrder = order?.paymentMethod === 'COD';
           const isCodRemitted = histories.some((h) => h.orderId === order?.id && h.toStatus === 'COD_REMITTANCE');
 
           if (!isPhysicalDelivered) {
-            totalPendingNet += net;
+            totalPendingNet += cleanNet;
           } else if (isCodOrder && !isCodRemitted) {
             // Tiền COD shipper thu nhưng CHƯA nộp về sàn -> Chưa thể giữ ký quỹ hay giải ngân cho seller
+          } else if (isSettled || isEscrowReleased || isBuyerConfirmed) {
+            totalDeliveredNet += cleanNet;
           } else {
-            // Đã giao và tiền đã về sàn (COD đã nộp hoặc Online):
-            const isBuyerConfirmed = histories.some(
-              (h) =>
-                (h.toStatus === 'BUYER_CONFIRMED' ||
-                  h.toStatus === 'ORDER_CONFIRMED' ||
-                  (h.toStatus === 'COMPLETED' && h.actorType === 'USER')) &&
-                (!h.sellerOrderId || h.sellerOrderId === so.id),
-            );
-
-            const isEscrowReleased = histories.some(
-              (h) =>
-                (h.toStatus === 'ESCROW_RELEASED' || h.toStatus === 'SETTLED') &&
-                (!h.sellerOrderId || h.sellerOrderId === so.id),
-            );
-
-            const deliveredHistory = histories.find(
-              (h) =>
-                (h.toStatus === 'DELIVERED' || h.toStatus === 'COMPLETED') &&
-                (!h.sellerOrderId || h.sellerOrderId === so.id),
-            );
-            const deliveredTimestamp = so.completedAt
-              ? new Date(so.completedAt).getTime()
-              : deliveredHistory
-              ? new Date(deliveredHistory.createdAt).getTime()
-              : (so.status === 'DELIVERED' || so.status === 'COMPLETED')
-              ? new Date(so.updatedAt || order?.updatedAt || 0).getTime()
-              : 0;
-
-            // Holding window: 3 minutes in UAT mode / 180,000 ms
-            const isReturnWindowPassed = deliveredTimestamp > 0 && (now - deliveredTimestamp) >= 3 * 60 * 1000;
-
-            const isReleased = isPhysicalDelivered && (isBuyerConfirmed || isEscrowReleased || isReturnWindowPassed);
-
-            if (isReleased) {
-              totalDeliveredNet += net;
-            } else {
-              totalPendingNet += net;
-            }
+            totalPendingNet += cleanNet;
           }
         }
       });
@@ -286,16 +404,19 @@ export class WalletService {
 
       const calculatedAvailable = Math.max(0, totalDeliveredNet - totalWithdrawn);
       const calculatedPending = Math.max(0, totalPendingNet);
+      const calculatedFrozen = Math.max(0, totalFrozenNet);
 
       if (
         wallet.availableBalance.toNumber() !== calculatedAvailable ||
-        wallet.pendingBalance.toNumber() !== calculatedPending
+        wallet.pendingBalance.toNumber() !== calculatedPending ||
+        wallet.frozenBalance.toNumber() !== calculatedFrozen
       ) {
         wallet = await this.prisma.wallet.update({
           where: { id: wallet.id },
           data: {
             availableBalance: new Decimal(calculatedAvailable),
             pendingBalance: new Decimal(calculatedPending),
+            frozenBalance: new Decimal(calculatedFrozen),
           },
         });
       }
@@ -405,7 +526,58 @@ export class WalletService {
       }
     }
 
+    const settledRefIds = new Set(
+      rawItems
+        .filter((tx) => tx.referenceType === 'SETTLEMENT' && tx.referenceId)
+        .map((tx) => String(tx.referenceId)),
+    );
+    const pendingOrderPaymentIds = rawItems
+      .filter((tx) => tx.referenceType === 'ORDER_PAYMENT' && tx.referenceId && !settledRefIds.has(String(tx.referenceId)))
+      .map((tx) => String(tx.referenceId));
+
+    const voidedSellerOrderIds = new Set<string>();
+    if (pendingOrderPaymentIds.length > 0 && this.prisma.sellerOrder?.findMany) {
+      const relatedSellerOrders = await this.prisma.sellerOrder.findMany({
+        where: { id: { in: pendingOrderPaymentIds } },
+        select: {
+          id: true,
+          status: true,
+          items: { select: { id: true, cancelledAt: true } },
+          order: {
+            select: {
+              status: true,
+              paymentStatus: true,
+              refunds: { select: { orderItemId: true, status: true } },
+            },
+          },
+        },
+      });
+      for (const so of relatedSellerOrders) {
+        const order = so.order;
+        const isTerminal =
+          so.status === 'CANCELLED' ||
+          order?.status === 'CANCELLED' ||
+          order?.status === 'REFUNDED' ||
+          order?.paymentStatus === 'REFUNDED';
+        const allItemsCancelledOrRefunded =
+          so.items.length > 0 &&
+          so.items.every(
+            (it) =>
+              Boolean(it.cancelledAt) ||
+              (order?.refunds || []).some(
+                (rf) => rf.orderItemId === it.id && rf.status === 'SUCCEEDED',
+              ),
+          );
+        if (isTerminal || allItemsCancelledOrRefunded) {
+          voidedSellerOrderIds.add(so.id);
+        }
+      }
+    }
+
     const items = rawItems.filter((tx) => {
+      if (tx.referenceType === 'ORDER_PAYMENT' && tx.referenceId && voidedSellerOrderIds.has(String(tx.referenceId))) {
+        return false;
+      }
       if (tx.referenceType !== 'ORDER_ITEM') return true;
       const itemCodes = extractOrderCodes(tx);
       return !itemCodes.some((c) => canonicalOrderCodes.has(c));

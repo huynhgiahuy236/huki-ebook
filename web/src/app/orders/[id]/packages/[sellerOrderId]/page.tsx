@@ -7,6 +7,7 @@ import { orderApi, type ReturnRequestData } from '@/ui/api/orderApi';
 import CancelOrderItemsModal, {
   type CancelOrderItemsPayload,
 } from '@/ui/components/order/CancelOrderItemsModal';
+import EscrowCountdown from '@/ui/components/order/EscrowCountdown';
 import OrderProgressStepper, {
   type OrderProgressStep,
 } from '@/ui/components/order/OrderProgressStepper';
@@ -201,11 +202,13 @@ export default function SellerOrderDetailPage() {
   const { showToast } = useToast();
   const [order, setOrder] = useState<any>(null);
   const [returnRequests, setReturnRequests] = useState<ReturnRequestData[]>([]);
+  const [replacements, setReplacements] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [cancelModalOpen, setCancelModalOpen] = useState(false);
   const [isSubmittingCancel, setIsSubmittingCancel] = useState(false);
   const [returnItem, setReturnItem] = useState<any>(null);
+  const [settledEscrowFlows, setSettledEscrowFlows] = useState<Record<string, boolean>>({});
 
   const fetchDetails = useCallback(async (silent = false) => {
     if (!orderId || !sellerOrderId) return;
@@ -262,11 +265,49 @@ export default function SellerOrderDetailPage() {
     };
   }, [fetchDetails, orderId, sellerOrderId]);
 
+  useEffect(() => {
+    if (!isLoggedIn || !orderId) return;
+    setReplacements([]);
+    let active = true;
+    const fetchReplacements = async () => {
+      try {
+        const response = await orderApi.getBuyerReplacements();
+        if (!response.success || !Array.isArray(response.data)) {
+          throw new Error(response.error?.message || 'Không thể tải thông tin sách đổi.');
+        }
+        if (active) setReplacements(response.data);
+      } catch (error) {
+        if (active) {
+          showToast({
+            title: 'Không thể tải thông tin sách đổi',
+            message: error instanceof Error ? error.message : 'Vui lòng thử tải lại trang.',
+          }, 'error');
+        }
+      }
+    };
+    void fetchReplacements();
+    return () => {
+      active = false;
+    };
+  }, [isLoggedIn, orderId, showToast]);
+
   const sellerOrder = useMemo(
     () => order?.sellerOrders?.find((candidate: any) => candidate.id === sellerOrderId) || null,
     [order, sellerOrderId],
   );
   const items = sellerOrder?.items || [];
+  const ebookItems = items.filter((item: any) => {
+    const format = String(item.format || '').toUpperCase();
+    return format === 'DIGITAL' || format.includes('EBOOK');
+  });
+  const physicalItems = items.filter((item: any) => {
+    const format = String(item.format || '').toUpperCase();
+    return format !== 'DIGITAL' && format !== 'BOTH' && !format.includes('EBOOK');
+  });
+  const getItemAmount = (item: any) =>
+    Number(item.netAmount ?? item.subtotal ?? Number(item.unitPrice ?? item.price ?? 0) * Number(item.quantity || 1));
+  const ebookSubtotal = ebookItems.reduce((sum: number, item: any) => sum + getItemAmount(item), 0);
+  const physicalSubtotal = physicalItems.reduce((sum: number, item: any) => sum + getItemAmount(item), 0);
   const packageSummary = summarizePackageItems(items);
   const isPackageCancelled = packageSummary.isFullyCancelled ||
     (items.length === 0 && sellerOrder?.status === 'CANCELLED');
@@ -291,15 +332,6 @@ export default function SellerOrderDetailPage() {
   const packageStatusLabel = isPackageCancelled
     ? 'Đã hủy toàn bộ kiện'
     : PACKAGE_STATUS_LABELS[String(sellerOrder?.status || '').toUpperCase()] || 'Đang cập nhật';
-  const packageStatusClass = isPackageCancelled
-    ? 'border-rose-200 bg-rose-50 text-rose-700'
-    : isDelivered
-      ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-      : String(sellerOrder?.status || '').toUpperCase() === 'SHIPPED'
-        ? 'border-purple-200 bg-purple-50 text-purple-700'
-        : ['CONFIRMED', 'PREPARING', 'PROCESSING'].includes(String(sellerOrder?.status || '').toUpperCase())
-          ? 'border-blue-200 bg-blue-50 text-blue-700'
-          : 'border-amber-200 bg-amber-50 text-amber-800';
   const progress = useMemo(
     () => order && sellerOrder ? buildProgress(order, sellerOrder, isDigitalPackage) : null,
     [isDigitalPackage, order, sellerOrder],
@@ -374,6 +406,10 @@ export default function SellerOrderDetailPage() {
     .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
   const orderPaidAt = order.paidAt || sellerOrder.completedAt || sellerOrder.updatedAt || order.createdAt;
   const deliveredAt = sellerOrder.completedAt || sellerOrder.deliveredAt || sellerOrder.updatedAt;
+  const packageReplacements = replacements.filter(
+    (replacement) =>
+      replacement.orderId === order.id || replacement.sellerOrderId === sellerOrder.id,
+  );
   const formatForReturn = (item: any): 'DIGITAL' | 'PHYSICAL' | 'BOTH' => {
     const format = String(item.format || '').toUpperCase();
     return format === 'BOTH' ? 'BOTH' : format === 'DIGITAL' ? 'DIGITAL' : 'PHYSICAL';
@@ -381,6 +417,8 @@ export default function SellerOrderDetailPage() {
   const canRequestReturn = (item: any, requests: ReturnRequestData[]) => {
     if (item.cancelledAt || !isPaid || requests.some((request) => request.status !== 'REJECTED')) return false;
     const format = formatForReturn(item);
+    const escrowFlowId = `${sellerOrder?.id}_${format === 'DIGITAL' ? 'ebook' : 'physical'}`;
+    if (settledEscrowFlows[escrowFlowId]) return false;
     if (format === 'DIGITAL') return isWithinReturnWindow(orderPaidAt);
     return isDelivered && isWithinReturnWindow(deliveredAt);
   };
@@ -388,34 +426,56 @@ export default function SellerOrderDetailPage() {
     const format = formatForReturn(item);
     if (!isPaid) return 'Chỉ có thể gửi yêu cầu sau khi thanh toán thành công.';
     if (format !== 'DIGITAL' && !isDelivered) return 'Chờ sách giấy giao thành công mới mở yêu cầu hoàn.';
+    const escrowFlowId = `${sellerOrder.id}_${format === 'DIGITAL' ? 'ebook' : 'physical'}`;
+    if (settledEscrowFlows[escrowFlowId]) return 'Thời hạn đổi trả đã kết thúc.';
     const startTime = format === 'DIGITAL' ? orderPaidAt : deliveredAt;
     return isWithinReturnWindow(startTime)
       ? 'Đã có yêu cầu hoàn đang xử lý.'
       : `Đã hết thời hạn đổi trả ${ESCROW_CONFIG.DURATION_LABEL}.`;
   };
+  const handleEscrowRelease = async ({ subOrderId, auto }: { subOrderId?: string; auto: boolean }) => {
+    if (!order || !subOrderId) return;
+    try {
+      const response = await orderApi.confirmDelivered(order.id, subOrderId);
+      if (!response.success) {
+        throw new Error(response.error?.message || 'Không thể xác nhận hoàn tất ký quỹ.');
+      }
+      setSettledEscrowFlows((current) => ({ ...current, [subOrderId]: true }));
+      const isEbookFlow = subOrderId.endsWith('_ebook');
+      const amount = isEbookFlow
+        ? ebookSubtotal
+        : physicalSubtotal + Number(sellerOrder.shippingFee || 0);
+      showToast({
+        title: auto ? `Hết hạn ký quỹ ${ESCROW_CONFIG.DURATION_LABEL}` : 'Xác nhận thành công!',
+        message: `Đã giải ngân phần ${isEbookFlow ? 'Ebook' : 'Sách giấy'} (${amount.toLocaleString('vi-VN')}đ) cho gian hàng #${sellerOrder.code}.`,
+      }, 'success');
+      await fetchDetails(true);
+    } catch (error) {
+      showToast({
+        title: 'Xác nhận nhận hàng thất bại',
+        message: error instanceof Error ? error.message : 'Không thể xác nhận hoàn tất ký quỹ.',
+      }, 'error');
+    }
+  };
 
   return (
-    <main className="min-h-screen bg-theme-bg py-6 md:py-10 text-on-surface">
-      <div className="max-w-5xl mx-auto px-4 sm:px-6 space-y-6">
+    <main className="min-h-screen bg-theme-bg py-5 md:py-8 text-on-surface">
+      <div className="max-w-4xl mx-auto px-4 sm:px-6 space-y-4">
         <nav className="flex items-center gap-2 text-xs text-on-surface-variant">
-          <Link href="/" className="hover:text-theme-primary">Trang chủ</Link>
+          <Link href={`/orders/${order.id}`} className="hover:text-theme-primary">Đơn hàng #{order.code}</Link>
           <span>/</span>
-          <Link href="/orders" className="hover:text-theme-primary">Đơn hàng</Link>
-          <span>/</span>
-          <Link href={`/orders/${order.id}`} className="hover:text-theme-primary">#{order.code}</Link>
-          <span>/</span>
-          <span className="font-semibold text-on-surface">Kiện #{sellerOrder.code}</span>
+          <span className="font-medium text-on-surface">Kiện #{sellerOrder.code}</span>
         </nav>
 
-        <header className="rounded-3xl border border-theme-border bg-theme-surface p-5 sm:p-7">
-          <div className="flex flex-wrap items-start justify-between gap-4">
+        <header className="rounded-2xl border border-theme-border bg-theme-surface p-4 sm:p-6">
+          <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
-              <p className="text-xs text-on-surface-variant">Đơn hàng #{order.code}</p>
-              <h1 className="mt-1 text-2xl font-bold font-editorial">Chi tiết kiện hàng</h1>
-              <p className="mt-2 text-sm text-on-surface-variant">{storeName} · {items.length} mặt hàng</p>
+              <p className="text-xs text-on-surface-variant">{storeName}</p>
+              <h1 className="mt-1 text-xl font-semibold">Chi tiết kiện hàng</h1>
+              <p className="mt-1 text-xs text-on-surface-variant">Đơn hàng #{order.code}</p>
             </div>
-            <div className="flex flex-wrap gap-2">
-              <span className={`rounded-full border px-3 py-1 text-xs font-bold ${packageStatusClass}`}>
+            <div className="flex flex-wrap items-center gap-3">
+              <span className="border-l-2 border-theme-border pl-2 text-xs font-medium text-on-surface-variant">
                 {isPackageCancelled
                   ? 'Đã hủy toàn bộ kiện'
                   : isDelivered
@@ -426,7 +486,7 @@ export default function SellerOrderDetailPage() {
                 <button
                   type="button"
                   onClick={() => setCancelModalOpen(true)}
-                  className="rounded-xl border border-rose-200 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-50"
+                  className="rounded-lg border border-theme-border px-3 py-2 text-xs font-medium hover:bg-theme-bg"
                 >
                   Chọn mặt hàng để hủy
                 </button>
@@ -434,42 +494,43 @@ export default function SellerOrderDetailPage() {
             </div>
           </div>
 
-          <div className="mt-5 grid grid-cols-2 sm:grid-cols-3 gap-3">
-            <div className="rounded-xl bg-theme-bg p-3">
+          <div className="mt-5 grid grid-cols-2 border-y border-theme-border sm:grid-cols-4">
+            <div className="py-3 pr-3">
+              <p className="text-[11px] text-on-surface-variant">Mặt hàng</p>
+              <p className="mt-1 text-sm font-medium">{items.length} sản phẩm</p>
+            </div>
+            <div className="border-l border-theme-border px-3 py-3">
               <p className="text-[11px] text-on-surface-variant">Còn hoạt động</p>
-              <p className="mt-1 font-bold">{packageSummary.activeCount} mặt hàng</p>
+              <p className="mt-1 text-sm font-medium">{packageSummary.activeCount} sản phẩm</p>
             </div>
-            <div className="rounded-xl bg-theme-bg p-3">
+            <div className="border-t border-theme-border py-3 pr-3 sm:border-l sm:border-t-0 sm:pl-3">
               <p className="text-[11px] text-on-surface-variant">Đã hủy riêng</p>
-              <p className="mt-1 font-bold">{packageSummary.cancelledCount} mặt hàng</p>
+              <p className="mt-1 text-sm font-medium">{packageSummary.cancelledCount} sản phẩm</p>
             </div>
-            <div className="col-span-2 sm:col-span-1 rounded-xl bg-theme-bg p-3">
+            <div className="border-l border-t border-theme-border px-3 py-3 sm:border-t-0 sm:pl-3">
               <p className="text-[11px] text-on-surface-variant">Phí giao hàng</p>
-              <p className="mt-1 font-bold">{Number(sellerOrder.shippingFee || 0).toLocaleString('vi-VN')}đ</p>
+              <p className="mt-1 text-sm font-medium">{Number(sellerOrder.shippingFee || 0).toLocaleString('vi-VN')}đ</p>
             </div>
           </div>
 
           {sellerOrder.trackingCode && (
-            <div className="mt-4 rounded-xl border border-theme-border p-3 text-xs">
-              <span className="text-on-surface-variant">Vận chuyển: </span>
-              <b>{sellerOrder.carrier || 'Đơn vị vận chuyển'}</b>
-              <span className="mx-2">·</span>
-              <span className="font-mono font-bold">{sellerOrder.trackingCode}</span>
+            <div className="mt-3 text-xs">
+              <span className="text-on-surface-variant">Vận chuyển · </span>
+              <span>{sellerOrder.carrier || 'Đơn vị vận chuyển'}</span>
+              <span className="mx-2 text-on-surface-variant">·</span>
+              <span className="font-mono">{sellerOrder.trackingCode}</span>
             </div>
           )}
         </header>
 
         {!isPackageCancelled && progress && (
-          <section className="rounded-3xl border border-theme-border bg-theme-surface p-5 sm:p-7">
-            <h2 className="mb-6 flex items-center gap-2 font-bold">
-              <span className="material-symbols-outlined text-theme-primary">
-                {isDigitalPackage ? 'menu_book' : 'local_shipping'}
-              </span>
+          <section className="rounded-2xl border border-theme-border bg-theme-surface p-4 sm:p-6">
+            <h2 className="mb-5 text-sm font-semibold">
               {isDigitalPackage ? 'Tiến trình Ebook' : 'Tiến trình kiện hàng'}
             </h2>
-            <OrderProgressStepper steps={progress.steps} progressLineWidth={progress.width} />
+            <OrderProgressStepper steps={progress.steps} progressLineWidth={progress.width} minimal />
             {packageSummary.cancelledCount > 0 && packageSummary.activeCount > 0 && (
-              <p className="mt-5 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-800">
+              <p className="mt-4 border-l-2 border-theme-border pl-3 text-xs text-on-surface-variant">
                 {packageSummary.cancelledCount} mặt hàng đã hủy riêng; tiến trình kiện tiếp tục theo {packageSummary.activeCount} mặt hàng còn lại.
               </p>
             )}
@@ -477,20 +538,31 @@ export default function SellerOrderDetailPage() {
         )}
 
         {isPackageCancelled && (
-          <section className="rounded-3xl border border-rose-200 bg-rose-50 p-5 text-rose-800">
-            <h2 className="font-bold">Kiện hàng đã hủy hết</h2>
-            <p className="mt-1 text-xs">Không còn mặt hàng hoạt động trong kiện này nên không hiển thị tiến trình giao hàng.</p>
+          <section className="rounded-2xl border border-theme-border bg-theme-surface p-4 sm:p-5">
+            <h2 className="text-sm font-semibold">Kiện hàng đã hủy hết</h2>
+            <p className="mt-1 text-xs text-on-surface-variant">Không còn mặt hàng hoạt động trong kiện này nên không hiển thị tiến trình giao hàng.</p>
           </section>
         )}
 
-        <section className="rounded-3xl border border-theme-border bg-theme-surface p-5 sm:p-7">
-          <div className="mb-4 flex items-center justify-between gap-3 border-b border-theme-border pb-4">
-            <div>
-              <h2 className="font-bold">Mặt hàng trong kiện</h2>
-              <p className="mt-1 text-xs text-on-surface-variant">Trạng thái hủy, hoàn tiền và đổi trả được hiển thị riêng cho từng mặt hàng.</p>
-            </div>
+        <section className="rounded-2xl border border-theme-border bg-theme-surface p-4 sm:p-6">
+          <div className="mb-2 flex items-center justify-between gap-3 border-b border-theme-border pb-3">
+            <h2 className="text-sm font-semibold">Mặt hàng trong kiện</h2>
             <span className="text-xs font-semibold text-on-surface-variant">{items.length} dòng hàng</span>
           </div>
+
+          {packageReplacements.length > 0 && (
+            <div className="mb-2 space-y-1 border-b border-theme-border pb-3 text-xs text-on-surface-variant">
+              {packageReplacements.map((replacement) => (
+                <p key={replacement.id}>
+                  Sách đổi: <b className="text-on-surface">{replacement.orderItem?.title || 'Sách in mới'}</b>
+                  {' · '}
+                  {replacement.replacementTrackingCode
+                    ? `${replacement.replacementCarrier || 'Vận chuyển'}: ${replacement.replacementTrackingCode}`
+                    : 'Shop đang chuẩn bị gửi hàng đổi'}
+                </p>
+              ))}
+            </div>
+          )}
 
           <div className="divide-y divide-theme-border">
             {items.map((item: any) => {
@@ -508,59 +580,44 @@ export default function SellerOrderDetailPage() {
                     : 'Đang xử lý theo kiện';
 
               return (
-                <article key={item.id} className="py-5">
-                  <div className="flex flex-col sm:flex-row sm:items-start gap-4">
-                    <div className="h-20 w-14 shrink-0 overflow-hidden rounded-lg border border-theme-border bg-theme-bg flex items-center justify-center">
+                <article key={item.id} className="py-4">
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:gap-4">
+                    <div className="h-16 w-12 shrink-0 overflow-hidden rounded border border-theme-border bg-theme-bg">
                       {item.bookCoverUrl || item.coverUrl
                         ? <img src={item.bookCoverUrl || item.coverUrl} alt={item.bookTitle || item.title || 'Sách'} className="h-full w-full object-cover" />
-                        : <span className="material-symbols-outlined text-on-surface-variant">menu_book</span>}
+                        : null}
                     </div>
                     <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h3 className="font-semibold">{item.bookTitle || item.title || 'Sách'}</h3>
-                        <span className={`rounded px-2 py-0.5 text-[10px] font-bold ${
-                          format === 'BOTH'
-                            ? 'bg-purple-100 text-purple-800'
-                            : format === 'DIGITAL'
-                              ? 'bg-indigo-100 text-indigo-800'
-                              : 'bg-amber-100 text-amber-800'
-                        }`}>
+                      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                        <h3 className="text-sm font-medium">{item.bookTitle || item.title || 'Sách'}</h3>
+                        <span className="text-[11px] text-on-surface-variant">
                           {getFormatLabel(item.format)}
                         </span>
-                        {item.cancelledAt ? (
-                          <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-800">Đã hủy</span>
-                        ) : (
-                          <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                            format === 'DIGITAL'
-                              ? isPaid ? 'bg-indigo-100 text-indigo-800' : 'bg-amber-100 text-amber-800'
-                              : isDelivered ? 'bg-emerald-100 text-emerald-800' : 'bg-blue-100 text-blue-800'
-                          }`}>{itemStateLabel}</span>
-                        )}
+                        <span className={`text-[11px] ${item.cancelledAt ? 'text-rose-700' : 'text-on-surface-variant'}`}>
+                          · {itemStateLabel}
+                        </span>
                       </div>
                       <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-on-surface-variant">
                         <span>Số lượng: {item.quantity || 1}</span>
                         {item.bookIsbn && <span>ISBN: {item.bookIsbn}</span>}
-                        <span className="font-semibold text-on-surface">{displayAmount.toLocaleString('vi-VN')}đ đã thanh toán</span>
                       </div>
                       {item.cancelledAt && (
-                        <div className="mt-3 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800">
-                          <p className="font-bold">Mặt hàng này đã hủy riêng</p>
+                        <div className="mt-3 border-l-2 border-theme-border pl-3 text-xs text-on-surface-variant">
+                          <p className="font-medium text-on-surface">Thông tin hủy</p>
                           {item.cancelReason && <p className="mt-1">Lý do: {item.cancelReason}</p>}
                           <p className="mt-1">{getCancellationLabel(item.id, order.refunds || [])}</p>
                         </div>
                       )}
 
                       {requests.map((request) => (
-                        <div key={request.id} className="mt-3 rounded-xl border border-blue-200 bg-blue-50 p-3 text-xs text-blue-900">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <p className="font-bold">
+                        <div key={request.id} className="mt-3 border-l-2 border-theme-border pl-3 text-xs text-on-surface-variant">
+                          <div className="flex flex-wrap items-center gap-x-1">
+                            <p className="font-medium text-on-surface">
                               {request.type === 'REPLACEMENT' ? 'Yêu cầu đổi sách' : 'Yêu cầu hoàn'}
                               {' · '}
                               {getFormatLabel(request.returnScope || request.format || item.format)}
                             </p>
-                            <span className="rounded-full bg-white/80 px-2 py-1 font-semibold">
-                              {getReturnStatusLabel(request)}
-                            </span>
+                            <span>{getReturnStatusLabel(request)}</span>
                           </div>
                           {request.type === 'REFUND' && Number(request.amount || 0) > 0 && (
                             <p className="mt-2">
@@ -585,28 +642,34 @@ export default function SellerOrderDetailPage() {
                         </div>
                       ))}
 
-                      {!item.cancelledAt && !activeRequest && (
-                        <div className="mt-3">
-                          {canReturn ? (
+                      <div className="mt-3 flex flex-wrap items-center gap-2">
+                        {format === 'DIGITAL' && isPaid && !item.cancelledAt && item.bookId && (
+                          <Link
+                            href={`/reader/${item.bookId}`}
+                            className="rounded-lg bg-theme-primary px-3 py-2 text-xs font-medium text-white hover:opacity-90"
+                          >
+                            Đọc Ebook
+                          </Link>
+                        )}
+                        {!item.cancelledAt && !activeRequest && (
+                          canReturn ? (
                             <button
                               type="button"
                               onClick={() => setReturnItem(item)}
-                              className="inline-flex items-center gap-1.5 rounded-xl border border-theme-border px-3 py-2 text-xs font-semibold hover:bg-theme-surface-subtle"
+                              className="rounded-lg border border-theme-border px-3 py-2 text-xs font-medium hover:bg-theme-bg"
                             >
-                              <span className="material-symbols-outlined text-base">assignment_return</span>
                               Yêu cầu hoàn {format === 'BOTH' ? 'Combo' : format === 'DIGITAL' ? 'Ebook' : 'sách giấy'}
                             </button>
                           ) : (
                             <p className="text-[11px] text-on-surface-variant">
                               {returnDisabledReason(item)}
                             </p>
-                          )}
-                        </div>
-                      )}
+                          )
+                        )}
+                      </div>
                     </div>
-                    <div className="shrink-0 text-right">
-                      <p className="font-bold">{displayAmount.toLocaleString('vi-VN')}đ</p>
-                      <p className="text-[11px] text-on-surface-variant">đã phân bổ cho dòng hàng</p>
+                    <div className="shrink-0 text-left sm:min-w-28 sm:text-right">
+                      <p className="text-sm font-medium">{displayAmount.toLocaleString('vi-VN')}đ</p>
                     </div>
                   </div>
                 </article>
@@ -615,12 +678,101 @@ export default function SellerOrderDetailPage() {
           </div>
         </section>
 
-        <div className="flex justify-between gap-3">
-          <Link href={`/orders/${order.id}`} className="rounded-xl border border-theme-border px-4 py-2.5 text-xs font-semibold hover:bg-theme-surface">
+        {isPaid && ebookItems.length > 0 && (() => {
+          const isItemFrozenOrReturned = (item: any) =>
+            returnRequests.some(
+              (r) =>
+                r.orderItemId === item.id &&
+                !['REJECTED', 'ARBITRATED_SELLER_WINS', 'REPLACED'].includes(String(r.status || '').toUpperCase()),
+            );
+          const frozenEbookItems = ebookItems.filter(isItemFrozenOrReturned);
+          const activeEbookItems = ebookItems.filter((it: any) => !it.cancelledAt && !isItemFrozenOrReturned(it));
+          const activeEbookAmount = activeEbookItems.reduce((s: number, it: any) => s + Number(it.subtotal || 0), 0);
+
+          return (
+            <section className="rounded-2xl border border-theme-border bg-theme-surface p-4 sm:p-6 space-y-3">
+              <h2 className="text-sm font-semibold">Ký quỹ Ebook</h2>
+              {activeEbookItems.length > 0 && (
+                <EscrowCountdown
+                  orderId={order.id}
+                  subOrderId={`${sellerOrder.id}_ebook`}
+                  storeName={`${storeName} (Ebook)`}
+                  amount={activeEbookAmount}
+                  startTime={order.paidAt || sellerOrder.completedAt || sellerOrder.updatedAt || order.updatedAt || order.createdAt}
+                  isEbook
+                  hideConfirmButton
+                  isFrozen={false}
+                  onReleaseEscrow={handleEscrowRelease}
+                />
+              )}
+              {frozenEbookItems.map((it: any) => (
+                <EscrowCountdown
+                  key={it.id}
+                  orderId={order.id}
+                  subOrderId={`${sellerOrder.id}_ebook_${it.id}`}
+                  storeName={`${it.bookTitle || 'Ebook'}`}
+                  amount={Number(it.subtotal || 0)}
+                  startTime={order.paidAt || sellerOrder.completedAt || sellerOrder.updatedAt || order.updatedAt || order.createdAt}
+                  isEbook
+                  hideConfirmButton
+                  isFrozen
+                />
+              ))}
+            </section>
+          );
+        })()}
+
+        {isPaid && physicalItems.length > 0 && (() => {
+          const isItemFrozenOrReturned = (item: any) =>
+            returnRequests.some(
+              (r) =>
+                r.orderItemId === item.id &&
+                !['REJECTED', 'ARBITRATED_SELLER_WINS', 'REPLACED'].includes(String(r.status || '').toUpperCase()),
+            );
+          const frozenPhysicalItems = physicalItems.filter(isItemFrozenOrReturned);
+          const activePhysicalItems = physicalItems.filter((it: any) => !it.cancelledAt && !isItemFrozenOrReturned(it));
+          const activePhysicalAmount = activePhysicalItems.reduce((s: number, it: any) => s + Number(it.subtotal || 0), 0);
+
+          return (
+            <section className="rounded-2xl border border-theme-border bg-theme-surface p-4 sm:p-6 space-y-3">
+              <h2 className="text-sm font-semibold">Ký quỹ sách giấy &amp; Combo</h2>
+              {isDelivered ? (
+                <>
+                  {activePhysicalItems.length > 0 && (
+                    <EscrowCountdown
+                      orderId={order.id}
+                      subOrderId={`${sellerOrder.id}_physical`}
+                      storeName={`${storeName} (Sách giấy)`}
+                      amount={activePhysicalAmount + Number(sellerOrder.shippingFee || 0)}
+                      startTime={sellerOrder.deliveredAt || sellerOrder.completedAt || order.deliveredAt || sellerOrder.updatedAt || order.updatedAt}
+                      isFrozen={false}
+                      onReleaseEscrow={handleEscrowRelease}
+                    />
+                  )}
+                  {frozenPhysicalItems.map((it: any) => (
+                    <EscrowCountdown
+                      key={it.id}
+                      orderId={order.id}
+                      subOrderId={`${sellerOrder.id}_physical_${it.id}`}
+                      storeName={`${it.bookTitle || 'Sách giấy'}`}
+                      amount={Number(it.subtotal || 0)}
+                      startTime={sellerOrder.deliveredAt || sellerOrder.completedAt || order.deliveredAt || sellerOrder.updatedAt || order.updatedAt}
+                      isFrozen
+                    />
+                  ))}
+                </>
+              ) : (
+                <p className="text-xs text-on-surface-variant">
+                  Thời hạn đổi trả bắt đầu sau khi sách giấy được giao.
+                </p>
+              )}
+            </section>
+          );
+        })()}
+
+        <div>
+          <Link href={`/orders/${order.id}`} className="text-xs font-medium text-on-surface-variant hover:text-theme-primary">
             Quay lại đơn hàng
-          </Link>
-          <Link href="/orders" className="rounded-xl bg-theme-primary px-4 py-2.5 text-xs font-bold text-white">
-            Danh sách đơn hàng
           </Link>
         </div>
       </div>

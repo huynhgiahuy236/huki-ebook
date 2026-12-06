@@ -216,25 +216,9 @@ export default function SellerEscrowPage() {
     };
   }, [storeId, fetchEscrowItems, showToast]);
 
-  const handleAutoReleaseItem = useCallback((item: SellerEscrowItem) => {
-    realtimeSyncBus.publish('ESCROW_RELEASED', {
-      storeId,
-      amount: item.sellerNet,
-      orderId: item.orderId,
-      orderCode: item.orderCode,
-    });
-
-    setEscrowItems((prev) =>
-      prev.map((it) => (it.id === item.id ? { ...it, escrowStatus: 'RELEASED' } : it))
-    );
-
-    showToast?.(
-      `Đơn #${item.orderCode} đã hoàn tất ${ESCROW_CONFIG.DURATION_LABEL} đổi trả! Tiền đã được giải ngân sang Số Dư Khả Dụng!`,
-      'success'
-    );
-
+  const handleAutoReleaseItem = useCallback((_item: SellerEscrowItem) => {
     fetchEscrowItems(true);
-  }, [storeId, fetchEscrowItems, showToast]);
+  }, [fetchEscrowItems]);
 
   // Comprehensive stats (Excluding cancelled orders) via Centralized Engine
   const stats = useMemo(() => {

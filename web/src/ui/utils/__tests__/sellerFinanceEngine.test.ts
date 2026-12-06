@@ -71,4 +71,38 @@ describe('sellerFinanceEngine commission and revenue split defaults (BUG-19)', (
     expect(metrics.totalReleasedCount).toBe(1);
     expect(metrics.totalCount).toBe(1);
   });
+
+  it('keeps HOLDING items in holdingEscrowAmount even after hold window elapses until backend settles to RELEASED', () => {
+    const tenMinutesAgo = new Date(Date.now() - 600_000).toISOString();
+    const metrics = calculateSellerFinancials({
+      escrowItems: [
+        {
+          id: 'holding-item',
+          subtotal: 108500,
+          platformFee: 5425,
+          sellerNet: 103075,
+          orderStatus: 'COMPLETED',
+          paymentStatus: 'SUCCEEDED',
+          escrowStatus: 'HOLDING',
+          deliveredAt: tenMinutesAgo,
+          orderCreatedAt: tenMinutesAgo,
+        },
+        {
+          id: 'refunded-by-flag',
+          subtotal: 108500,
+          platformFee: 5425,
+          sellerNet: 103075,
+          orderStatus: 'COMPLETED',
+          paymentStatus: 'PARTIAL_REFUND',
+          escrowStatus: 'HOLDING',
+          refundStatus: 'SUCCEEDED',
+        },
+      ] as any,
+    });
+
+    expect(metrics.holdingEscrowAmount).toBe(103075);
+    expect(metrics.holdingEscrowCount).toBe(1);
+    expect(metrics.totalReleasedAmount).toBe(0);
+    expect(metrics.releasedCount).toBe(0);
+  });
 });

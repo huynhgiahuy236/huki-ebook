@@ -167,10 +167,10 @@ export default function EscrowCountdown({
           </span>
           <div className="text-xs">
             <span className="font-semibold text-amber-900 dark:text-amber-200">
-              Đang tạm giữ ký quỹ ({Number(amount).toLocaleString('vi-VN')}đ):
+              Đang đóng băng ký quỹ {storeName ? `"${storeName}" ` : ''}({Number(amount).toLocaleString('vi-VN')}đ):
             </span>{' '}
             <span className="text-amber-800/85 dark:text-amber-300/85">
-              Đơn hàng đang có yêu cầu đổi trả — tiền được Sàn bảo vệ trong lúc xử lý.
+              Sản phẩm này đang có yêu cầu đổi trả — tiền được Sàn bảo vệ trong lúc xử lý.
             </span>
           </div>
         </div>

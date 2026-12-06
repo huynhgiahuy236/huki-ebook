@@ -44,26 +44,14 @@ export default function EscrowTableBadge({ item, onAutoRelease }: EscrowTableBad
   };
 
   const [secondsLeft, setSecondsLeft] = useState<number>(calculateRemaining);
-  const [isCompleted, setIsCompleted] = useState<boolean>(
-    item.escrowStatus === 'RELEASED' || (isDelivered && calculateRemaining() <= 0)
-  );
   const autoTriggeredRef = useRef(false);
 
   useEffect(() => {
-    if (item.escrowStatus === 'RELEASED') {
-      setIsCompleted(true);
-      setSecondsLeft(0);
-    } else {
-      const remaining = calculateRemaining();
-      setSecondsLeft(remaining);
-      if (isDelivered && remaining <= 0) {
-        setIsCompleted(true);
-      }
-    }
-  }, [item.escrowStatus, item.orderStatus, item.deliveredAt, isDelivered]);
+    setSecondsLeft(calculateRemaining());
+  }, [item.escrowStatus, item.orderStatus, item.deliveredAt, item.paidAt, isDelivered]);
 
   useEffect(() => {
-    if (isCompleted || !isDelivered || item.escrowStatus !== 'HOLDING') {
+    if (!isDelivered || item.escrowStatus !== 'HOLDING') {
       return;
     }
 
@@ -73,7 +61,6 @@ export default function EscrowTableBadge({ item, onAutoRelease }: EscrowTableBad
 
       if (remaining <= 0) {
         clearInterval(timer);
-        setIsCompleted(true);
         if (!autoTriggeredRef.current) {
           autoTriggeredRef.current = true;
           onAutoRelease?.(item);
@@ -82,85 +69,89 @@ export default function EscrowTableBadge({ item, onAutoRelease }: EscrowTableBad
     }, 1000);
 
     return () => clearInterval(timer);
-  }, [isCompleted, isDelivered, item.escrowStatus, onAutoRelease, item]);
+  }, [isDelivered, item.escrowStatus, onAutoRelease, item]);
+
+  const renderPill = (label: string, className: string, title?: string) => (
+    <span
+      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold whitespace-nowrap ${className}`}
+      title={title}
+    >
+      <span className="w-1.5 h-1.5 rounded-full bg-current opacity-80 shrink-0"></span>
+      <span>{label}</span>
+    </span>
+  );
 
   // 0. ĐƠN ĐÃ HỦY
-  if (item.escrowStatus === 'CANCELLED' || item.orderStatus === 'CANCELLED') {
+  if (item.escrowStatus === 'CANCELLED' || item.orderStatus === 'CANCELLED' || Boolean(item.cancelledAt)) {
     const label = item.orderStatus === 'CANCELLED' ? 'Đơn đã hủy' : 'Sản phẩm đã hủy';
-    return (
-      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-slate-100 text-slate-600 border border-slate-200">
-        <span className="material-symbols-outlined text-[13px]">cancel</span>
-        <span>{label}</span>
-      </span>
-    );
+    return renderPill(label, 'bg-slate-100 text-slate-600');
   }
 
-  // 1. ĐÃ GIẢI NGÂN (Hoàn tất đổi trả hoặc hết thời hạn bảo chứng)
-  if (isCompleted || item.escrowStatus === 'RELEASED') {
-    return (
-      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
-        <span className="material-symbols-outlined text-[13px]">check_circle</span>
-        <span>Đã Vào Ví</span>
-      </span>
-    );
+  // 1. ĐÃ HOÀN TIỀN
+  if (
+    item.escrowStatus === 'REFUNDED' ||
+    (item as any).refundStatus === 'SUCCEEDED' ||
+    (item as any).returnRequestStatus === 'REFUNDED' ||
+    item.paymentStatus === 'REFUNDED'
+  ) {
+    return renderPill('Đã hoàn tiền', 'bg-sky-50 text-sky-700');
   }
 
-  // 2. CHỜ SHOP XÁC NHẬN / ĐÓNG GÓI
+  // 2. ĐÃ GIẢI NGÂN (SSOT: Đã có bút toán SETTLEMENT vào ví Seller)
+  if (item.escrowStatus === 'RELEASED') {
+    return renderPill('Đã vào ví', 'bg-emerald-50 text-emerald-700');
+  }
+
+  // 3. KHIẾU NẠI / ĐỔI TRẢ ĐÓNG BĂNG
+  if (item.escrowStatus === 'FROZEN') {
+    const retStatus = (item as any).returnRequestStatus;
+    if (retStatus === 'ARBITRATED_BUYER_WINS') {
+      return renderPill('Chờ hoàn tiền khách', 'bg-amber-50 text-amber-700');
+    }
+    if (retStatus === 'SELLER_ACCEPTED') {
+      return renderPill('Chờ thu hồi & hoàn tiền', 'bg-amber-50 text-amber-700');
+    }
+    if (retStatus) {
+      return renderPill('Đang xử lý đổi trả', 'bg-rose-50 text-rose-700');
+    }
+    return renderPill('Đóng băng khiếu nại', 'bg-rose-50 text-rose-700');
+  }
+
+  // 4. CHỜ SHOP XÁC NHẬN / ĐÓNG GÓI
   if (
     item.escrowStatus === 'PENDING_CONFIRMATION' ||
     item.orderStatus === 'PENDING_CONFIRMATION' ||
     item.orderStatus === 'CONFIRMED' ||
     item.orderStatus === 'PREPARING'
   ) {
-    return (
-      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
-        <span className="material-symbols-outlined text-[13px]">inventory_2</span>
-        <span>Chờ Đóng Gói</span>
-      </span>
-    );
+    return renderPill('Chờ đóng gói', 'bg-amber-50 text-amber-700');
   }
 
-  if (item.escrowStatus === 'REFUNDED') {
-    return (
-      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-sky-50 text-sky-800 border border-sky-200">
-        <span className="material-symbols-outlined text-[13px]">replay</span>
-        <span>Đã hoàn tiền Buyer</span>
-      </span>
-    );
-  }
-
-  // 3. ĐANG VẬN CHUYỂN
+  // 5. CHỜ THANH TOÁN / ĐANG VẬN CHUYỂN / CHỜ BƯU TÁ NỘP COD
   if (item.escrowStatus === 'PENDING_PAYMENT') {
-    const isOnlineUnpaid = item.paymentMethod !== 'COD' && item.paymentStatus !== 'SUCCEEDED';
-    return (
-      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-sky-50 text-sky-800 border border-sky-200">
-        <span className="material-symbols-outlined text-[13px]">{isOnlineUnpaid ? 'payment' : 'local_shipping'}</span>
-        <span>{isOnlineUnpaid ? 'Chờ Thanh Toán' : 'Đang Vận Chuyển'}</span>
-      </span>
-    );
+    const isOnlineUnpaid =
+      item.paymentMethod !== 'COD' &&
+      item.paymentStatus !== 'SUCCEEDED' &&
+      item.paymentStatus !== 'PARTIAL_REFUND';
+    if (isOnlineUnpaid) {
+      return renderPill('Chờ thanh toán', 'bg-slate-100 text-slate-600');
+    }
+    if (
+      item.paymentMethod === 'COD' &&
+      !item.isCodRemitted &&
+      (item.orderStatus === 'DELIVERED' || item.orderStatus === 'COMPLETED')
+    ) {
+      return renderPill('Chờ bưu tá nộp COD', 'bg-amber-50 text-amber-700');
+    }
+    return renderPill('Đang vận chuyển', 'bg-sky-50 text-sky-700');
   }
 
-  // 4. KHIẾU NẠI ĐÓNG BĂNG
-  if (item.escrowStatus === 'FROZEN') {
-    return (
-      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-rose-50 text-rose-800 border border-rose-200">
-        <span className="material-symbols-outlined text-[13px]">lock</span>
-        <span>Đóng Băng Khiếu Nại</span>
-      </span>
-    );
-  }
-
-  // 5. HOLDING NHƯNG CHƯA GIAO XONG
+  // 6. HOLDING NHƯNG CHƯA GIAO XONG
   if (!isDelivered) {
-    return (
-      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-sky-50 text-sky-800 border border-sky-200">
-        <span className="material-symbols-outlined text-[13px]">local_shipping</span>
-        <span>Đang Vận Chuyển</span>
-      </span>
-    );
+    return renderPill('Đang vận chuyển', 'bg-sky-50 text-sky-700');
   }
 
-  // 6. ĐÃ GIAO HÀNG VÀ ĐANG ĐẾM NGƯỢC THỜI HẠN BẢO CHỨNG ĐỔI TRẢ
+  // 7. ĐÃ GIAO HÀNG VÀ ĐANG TẠM GIỮ KÝ QUỸ (ĐẾM NGƯỢC HOẶC CHỜ SÀN GIẢI NGÂN)
   const formatRemainingTime = (totalSec: number) => {
     if (totalSec >= 86400) {
       const days = Math.floor(totalSec / 86400);
@@ -172,10 +163,13 @@ export default function EscrowTableBadge({ item, onAutoRelease }: EscrowTableBad
     return `${mm}:${ss}`;
   };
 
-  return (
-    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-purple-50 text-purple-800 border border-purple-200 font-mono shadow-2xs" title={`Đang trong thời hạn bảo chứng ${ESCROW_CONFIG.DURATION_LABEL}`}>
-      <span className="material-symbols-outlined text-[13px] text-purple-600 animate-spin">hourglass_bottom</span>
-      <span>Bảo Chứng ({formatRemainingTime(secondsLeft)})</span>
-    </span>
+  if (secondsLeft <= 0) {
+    return renderPill('Chờ sàn giải ngân', 'bg-indigo-50 text-indigo-700');
+  }
+
+  return renderPill(
+    `Tạm giữ ký quỹ (${formatRemainingTime(secondsLeft)})`,
+    'bg-sky-50 text-sky-700 font-mono',
+    `Đang trong thời hạn bảo chứng ${ESCROW_CONFIG.DURATION_LABEL}`,
   );
 }

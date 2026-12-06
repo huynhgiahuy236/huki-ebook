@@ -1899,6 +1899,109 @@ describe("OrdersService (Prisma)", () => {
       expect(overview.stats.actualEscrowHolding).toBe(10100);
       expect(overview.stats.actualEscrowCount).toBe(101);
     });
+
+    it("marks refunded digital order as REFUNDED with 0 sellerNet in sellerListEscrowItems and keeps unsettled HOLDING items as HOLDING", async () => {
+      const oldPaidAt = new Date(Date.now() - 600_000); // 10 minutes ago
+      prisma.order.findMany = jest.fn().mockResolvedValue([
+        {
+          id: "ord-ref-1",
+          code: "ORD-REF-1",
+          paymentMethod: "ONLINE_PAYMENT",
+          paymentStatus: PaymentStatus.REFUNDED,
+          status: OrderStatus.REFUNDED,
+          shippingAddress: { recipientName: "Huỳnh Gia Huy", phone: "0372212378" },
+          createdAt: oldPaidAt,
+          updatedAt: oldPaidAt,
+          refunds: [{ orderItemId: "oi-ref-1", amount: 108500, status: "SUCCEEDED" }],
+          sellerOrders: [
+            {
+              id: "so-ref-1",
+              orderId: "ord-ref-1",
+              code: "ORD-REF-1-S1",
+              storeId: "store-1",
+              requiresShipping: false,
+              shippingFee: 0,
+              status: SellerOrderStatus.COMPLETED,
+              completedAt: oldPaidAt,
+              updatedAt: oldPaidAt,
+              items: [
+                {
+                  id: "oi-ref-1",
+                  bookId: "book-1",
+                  bookTitle: "Ebook Đã Hoàn",
+                  format: "DIGITAL",
+                  quantity: 1,
+                  unitPrice: 108500,
+                  subtotal: 108500,
+                  cancelledAt: null,
+                },
+              ],
+            },
+          ],
+        },
+        {
+          id: "ord-hold-1",
+          code: "ORD-HOLD-1",
+          paymentMethod: "ONLINE_PAYMENT",
+          paymentStatus: PaymentStatus.SUCCEEDED,
+          status: OrderStatus.COMPLETED,
+          shippingAddress: { recipientName: "Huỳnh Gia Huy", phone: "0372212378" },
+          createdAt: oldPaidAt,
+          updatedAt: oldPaidAt,
+          refunds: [],
+          sellerOrders: [
+            {
+              id: "so-hold-1",
+              orderId: "ord-hold-1",
+              code: "ORD-HOLD-1-S1",
+              storeId: "store-1",
+              requiresShipping: false,
+              shippingFee: 0,
+              status: SellerOrderStatus.COMPLETED,
+              completedAt: oldPaidAt,
+              updatedAt: oldPaidAt,
+              items: [
+                {
+                  id: "oi-hold-1",
+                  bookId: "book-2",
+                  bookTitle: "Ebook Chờ Giải Ngân",
+                  format: "DIGITAL",
+                  quantity: 1,
+                  unitPrice: 100000,
+                  subtotal: 100000,
+                  cancelledAt: null,
+                },
+              ],
+            },
+          ],
+        },
+      ]);
+      prisma.orderStatusHistory.findMany = jest.fn().mockResolvedValue([]);
+      prisma.returnRequest = {
+        findMany: jest.fn().mockResolvedValue([
+          {
+            id: "ret-1",
+            orderId: "ord-ref-1",
+            orderItemId: "oi-ref-1",
+            bookId: "book-1",
+            status: "REFUNDED",
+          },
+        ]),
+      };
+      prisma.ledgerTransaction = { findMany: jest.fn().mockResolvedValue([]) };
+      prisma.walletTransaction = { findMany: jest.fn().mockResolvedValue([]) };
+      prisma.payment = { findMany: jest.fn().mockResolvedValue([]) };
+      prisma.affiliateCommission = { findMany: jest.fn().mockResolvedValue([]) };
+
+      const rows = await service.sellerListEscrowItems({ sub: "admin-1", role: "PLATFORM_ADMIN" } as any);
+      expect(rows).toHaveLength(2);
+      const refundedRow = rows.find((r) => r.id === "oi-ref-1");
+      const holdingRow = rows.find((r) => r.id === "oi-hold-1");
+      expect(refundedRow?.escrowStatus).toBe("REFUNDED");
+      expect(refundedRow?.sellerNet).toBe(0);
+      expect(refundedRow?.platformFee).toBe(0);
+      expect(holdingRow?.escrowStatus).toBe("HOLDING");
+    });
   });
 });
 

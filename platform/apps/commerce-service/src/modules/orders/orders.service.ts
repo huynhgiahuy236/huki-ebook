@@ -513,6 +513,13 @@ export class OrdersService {
       }
 
       const newStatus = OrderStatus.CANCELLED;
+      let succeededPaymentForCancel: any = null;
+      if (isPaidOrder) {
+        succeededPaymentForCancel = await (tx as any).payment?.findFirst?.({
+          where: { orderId: id, status: { in: [PaymentStatus.SUCCEEDED, PaymentStatus.PARTIAL_REFUND] } },
+          orderBy: { paidAt: 'desc' },
+        });
+      }
 
       await tx.order.update({
         where: { id },
@@ -520,25 +527,65 @@ export class OrdersService {
           status: newStatus,
           cancelReason: dto.reason,
           cancelledAt: now,
-          paymentStatus: isPaidOrder ? PaymentStatus.SUCCEEDED : PaymentStatus.CANCELLED,
+          paymentStatus: isPaidOrder ? PaymentStatus.REFUNDED : PaymentStatus.CANCELLED,
         },
       });
 
-      if (isPaidOrder && dto.bankAccount) {
+      if (isPaidOrder) {
+        if (succeededPaymentForCancel) {
+          await (tx as any).payment?.update?.({
+            where: { id: succeededPaymentForCancel.id },
+            data: { status: PaymentStatus.REFUNDED },
+          });
+          await (tx as any).refund?.create?.({
+            data: {
+              orderId: id,
+              paymentId: succeededPaymentForCancel.id,
+              amount: Number(o.grandTotal || 0),
+              reason: `Tự động hoàn tiền do hủy đơn trước khi Shop xác nhận: ${dto.reason}`,
+              status: 'SUCCEEDED',
+              provider: succeededPaymentForCancel.provider || 'AUTO_CANCEL_REFUND',
+              requestedBy: userId,
+              processedAt: now,
+              metadata: {
+                buyerBankAccount: dto.bankAccount || null,
+                autoRefundedOnCancel: true,
+              } as any,
+            },
+          });
+        }
+
         await tx.orderStatusHistory.create({
           data: {
             orderId: id,
             fromStatus: o.status,
-            toStatus: 'CANCELLED_REFUND_PENDING',
-            title: 'Yêu cầu hoàn tiền đơn hàng đã thanh toán khi hủy',
-            actorType: 'USER',
+            toStatus: 'ESCROW_REFUNDED',
+            title: 'Hệ thống tự động hoàn tiền về Buyer do hủy đơn trước khi xác nhận',
+            description: dto.reason,
+            actorType: 'SYSTEM',
             actorId: userId,
             metadata: {
-              buyerBankAccount: dto.bankAccount,
+              buyerBankAccount: dto.bankAccount || null,
               refundAmount: Number(o.grandTotal || 0),
+              targetStatus: 'REFUNDED',
+              autoRefundedOnCancel: true,
             } as any,
           },
         });
+
+        for (const so of o.sellerOrders) {
+          const soWallet = await (tx as any).wallet?.findUnique?.({ where: { storeId: so.storeId } });
+          const soNet = Math.max(0, Number(so.itemSubtotal || 0) - Math.round(Number(so.itemSubtotal || 0) * 0.05));
+          if (soWallet && Number(soWallet.pendingBalance) > 0 && soNet > 0) {
+            const dec = Math.min(Number(soWallet.pendingBalance), soNet);
+            if (dec > 0) {
+              await (tx as any).wallet?.update?.({
+                where: { id: soWallet.id },
+                data: { pendingBalance: { decrement: dec } },
+              });
+            }
+          }
+        }
       }
 
       // RF-004: Thu hồi quyền truy cập DRM Ebook nếu đơn hàng bị hủy
@@ -898,22 +945,45 @@ export class OrdersService {
               paymentId: succeededPayment.id,
               orderItemId: item.id,
               amount,
-              reason: `Người mua hủy "${item.bookTitle}" trước khi Shop xác nhận: ${dto.reason}`,
-              status: "PENDING",
-              provider: succeededPayment.provider || "PAYOS",
+              reason: `Tự động hoàn tiền do hủy "${item.bookTitle}" trước khi Shop xác nhận: ${dto.reason}`,
+              status: "SUCCEEDED",
+              provider: succeededPayment.provider || "AUTO_CANCEL_REFUND",
               requestedBy: userId,
+              processedAt: now,
               metadata: {
                 buyerBankAccount: dto.bankAccount,
                 sellerOrderId: sOrder.id,
                 orderItemId: item.id,
                 bookTitle: item.bookTitle,
+                autoRefundedOnCancel: true,
+              } as Prisma.InputJsonValue,
+            },
+          });
+          await tx.orderStatusHistory.create({
+            data: {
+              orderId: o.id,
+              sellerOrderId: sOrder.id,
+              fromStatus: sOrder.status,
+              toStatus: "ESCROW_REFUNDED",
+              title: `Tự động hoàn tiền về Buyer cho "${item.bookTitle}" (${amount.toLocaleString('vi-VN')} ₫)`,
+              description: dto.reason,
+              actorType: "SYSTEM",
+              actorId: userId,
+              metadata: {
+                orderItemId: item.id,
+                bookId: item.bookId,
+                bookTitle: item.bookTitle,
+                refundAmount: amount,
+                targetStatus: "REFUNDED",
+                buyerBankAccount: dto.bankAccount || null,
+                autoRefundedOnCancel: true,
               } as Prisma.InputJsonValue,
             },
           });
           await tx.outboxEvent.create({
             data: {
               eventId: randomBytes(16).toString("hex"),
-              type: "refund.requested",
+              type: "refund.succeeded",
               aggregateId: o.id,
               payload: {
                 refundId: refund.id,
@@ -921,11 +991,36 @@ export class OrdersService {
                 paymentId: succeededPayment.id,
                 orderItemId: item.id,
                 amount,
-                provider: succeededPayment.provider || "PAYOS",
+                provider: succeededPayment.provider || "AUTO_CANCEL_REFUND",
               },
               status: "PENDING",
             },
           });
+        }
+
+        const totalRefundedAgg = await tx.refund.aggregate({
+          where: { paymentId: succeededPayment.id, status: "SUCCEEDED" },
+          _sum: { amount: true },
+        });
+        const isFullyRefundedNow =
+          Number(totalRefundedAgg?._sum?.amount || 0) >= Number(succeededPayment.amount);
+        await tx.payment.update({
+          where: { id: succeededPayment.id },
+          data: {
+            status: isFullyRefundedNow ? PaymentStatus.REFUNDED : PaymentStatus.PARTIAL_REFUND,
+          },
+        });
+
+        const soWallet = await (tx as any).wallet?.findUnique?.({ where: { storeId: sOrder.storeId } });
+        const canceledSellerNet = Math.max(0, canceledNet - Math.round(canceledNet * 0.05));
+        if (soWallet && Number(soWallet.pendingBalance) > 0 && canceledSellerNet > 0) {
+          const dec = Math.min(Number(soWallet.pendingBalance), canceledSellerNet);
+          if (dec > 0) {
+            await (tx as any).wallet?.update?.({
+              where: { id: soWallet.id },
+              data: { pendingBalance: { decrement: dec } },
+            });
+          }
         }
       }
 
@@ -3165,7 +3260,7 @@ export class OrdersService {
               (!(h.metadata as any)?.orderItemId || (h.metadata as any)?.orderItemId === item.id),
           );
 
-          let escrowStatus: 'HOLDING' | 'FROZEN' | 'RELEASED' | 'REFUNDED' | 'PENDING_PAYMENT' = 'HOLDING';
+          let escrowStatus: 'HOLDING' | 'FROZEN' | 'RELEASED' | 'REFUNDED' | 'PENDING_PAYMENT' | 'PENDING_CONFIRMATION' | 'CANCELLED' = 'HOLDING';
 
           const activeReturn = returnMap.get(item.id) || returnMap.get(`${order.id}_${item.bookId}`);
           const itemRefunds = (order.refunds || []).filter(
@@ -3210,7 +3305,7 @@ export class OrdersService {
           ) {
             escrowStatus = 'REFUNDED';
           } else if (isCancelled) {
-            escrowStatus = 'CANCELLED' as any;
+            escrowStatus = 'CANCELLED';
           } else if (isReturnBlockingFreeze) {
             escrowStatus = 'FROZEN';
           } else if (!isSellerWonDispute && freezeEntry && (!unfreezeEntry || new Date(freezeEntry.createdAt) > new Date(unfreezeEntry.createdAt))) {
@@ -3235,20 +3330,13 @@ export class OrdersService {
           ) {
             escrowStatus = 'RELEASED';
           } else if (isItemDigital) {
-            // Ebook: 3 phút (180 giây) tính từ lúc thanh toán thành công (paidAt || completedAt || order.updatedAt)
-            const digitalStartMs = orderPaidAt
-              ? new Date(orderPaidAt).getTime()
-              : (sellerOrder.completedAt
-                ? new Date(sellerOrder.completedAt).getTime()
-                : new Date(sellerOrder.updatedAt || order.updatedAt || order.createdAt).getTime());
-            const holdMs = (Number(process.env.ESCROW_HOLD_DURATION_SECONDS) > 0 ? Number(process.env.ESCROW_HOLD_DURATION_SECONDS) : 180) * 1000;
-            const isDigitalWindowPassed = digitalStartMs > 0 ? (Date.now() - digitalStartMs) >= holdMs : false;
-            escrowStatus = isDigitalWindowPassed ? 'RELEASED' : 'HOLDING';
+            // Ebook: Giữ ở trạng thái HOLDING cho đến khi Sàn thực sự chốt giải ngân (SETTLEMENT)
+            escrowStatus = 'HOLDING';
           } else {
             // For PHYSICAL book:
             if (!isPhysicalDelivered) {
               if (sellerOrder.status === 'PENDING_CONFIRMATION' || sellerOrder.status === 'CONFIRMED' || sellerOrder.status === 'PREPARING') {
-                escrowStatus = 'PENDING_CONFIRMATION' as any;
+                escrowStatus = 'PENDING_CONFIRMATION';
               } else {
                 escrowStatus = 'PENDING_PAYMENT';
               }
@@ -3256,17 +3344,8 @@ export class OrdersService {
               // Tiền COD shipper thu nhưng CHƯA nộp cho sàn -> Chờ bưu tá nộp COD!
               escrowStatus = 'PENDING_PAYMENT';
             } else {
-              // Đã giao hàng (nếu là COD thì shipper ĐÃ nộp cho sàn, nếu là ONLINE thì đã thanh toán):
-              // Ký quỹ 3 phút (180 giây) tính từ lúc giao hàng
-              const deliveredTimestamp = sellerOrder.completedAt
-                ? new Date(sellerOrder.completedAt).getTime()
-                : (sellerOrder.status === 'DELIVERED' || sellerOrder.status === 'COMPLETED')
-                  ? new Date(sellerOrder.updatedAt || order.updatedAt).getTime()
-                  : 0;
-              const holdMs = (Number(process.env.ESCROW_HOLD_DURATION_SECONDS) > 0 ? Number(process.env.ESCROW_HOLD_DURATION_SECONDS) : 180) * 1000;
-              const isReturnWindowPassed = deliveredTimestamp > 0 ? (Date.now() - deliveredTimestamp) >= holdMs : false;
-
-              escrowStatus = isReturnWindowPassed ? 'RELEASED' : 'HOLDING';
+              // Đã giao hàng và tiền đã vào quỹ sàn -> Giữ HOLDING cho đến khi SETTLEMENT chốt giải ngân vào ví
+              escrowStatus = 'HOLDING';
             }
           }
 
@@ -3354,9 +3433,9 @@ export class OrdersService {
               storeVoucherDiscount,
               platformVoucherDiscount,
               effectiveSubtotal,
-              platformFee,
-              affiliateCommission,
-              sellerNet: item.cancelledAt ? 0 : sellerNet,
+              platformFee: (item.cancelledAt || escrowStatus === 'REFUNDED' || escrowStatus === 'CANCELLED') ? 0 : platformFee,
+              affiliateCommission: (item.cancelledAt || escrowStatus === 'REFUNDED' || escrowStatus === 'CANCELLED') ? 0 : affiliateCommission,
+              sellerNet: (item.cancelledAt || escrowStatus === 'REFUNDED' || escrowStatus === 'CANCELLED') ? 0 : sellerNet,
               voucherInfo: storeVoucherUsages.length > 0 ? {
                 code: storeVoucherUsages[0].voucher?.code || storeVoucherUsages[0].code,
                 name: storeVoucherUsages[0].voucher?.name,
@@ -3450,6 +3529,9 @@ export class OrdersService {
             },
           },
         },
+        refunds: {
+          select: { orderItemId: true, amount: true, status: true },
+        },
       },
       orderBy: { createdAt: 'desc' },
       take: 100,
@@ -3471,6 +3553,22 @@ export class OrdersService {
 
     const orderIds = orders.map((o) => o.id);
     const { settledSellerOrderIds, paidAtMap } = await this.resolveEscrowSSOTContext(orders);
+    const returnRequests = await this.prisma.returnRequest.findMany({
+      where: {
+        orderId: { in: orderIds },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+    const returnMap = new Map<string, any>();
+    for (const ret of returnRequests) {
+      if (ret.orderItemId && !returnMap.has(ret.orderItemId)) {
+        returnMap.set(ret.orderItemId, ret);
+      }
+      const orderBookKey = `${ret.orderId}_${ret.bookId}`;
+      if (!returnMap.has(orderBookKey)) {
+        returnMap.set(orderBookKey, ret);
+      }
+    }
     const voucherUsages = await this.voucherClient.getUsagesByOrderIds(orderIds);
     const voucherMap = new Map<string, any[]>();
     for (const u of voucherUsages) {
@@ -3543,7 +3641,29 @@ export class OrdersService {
               (!(h.metadata as any)?.orderItemId || (h.metadata as any)?.orderItemId === item.id),
           );
 
-          let escrowStatus: 'PENDING_PAYMENT' | 'HOLDING' | 'FROZEN' | 'RELEASED' = 'HOLDING';
+          let escrowStatus: 'PENDING_PAYMENT' | 'PENDING_CONFIRMATION' | 'HOLDING' | 'FROZEN' | 'RELEASED' | 'REFUNDED' | 'CANCELLED' = 'HOLDING';
+
+          const activeReturn = returnMap.get(item.id) || returnMap.get(`${order.id}_${item.bookId}`);
+          const itemRefunds = (order.refunds || []).filter(
+            (refund: any) => refund.orderItemId === item.id,
+          );
+          const latestItemRefund = itemRefunds[0] || null;
+          const isReturnRefunded = Boolean(
+            activeReturn && (activeReturn.status === ReturnRequestStatus.REFUNDED || activeReturn.replacementStatus === 'REFUNDED'),
+          );
+          const isReturnReplaced = Boolean(
+            activeReturn && (activeReturn.status === ReturnRequestStatus.REPLACED || activeReturn.replacementStatus === 'REPLACED'),
+          );
+          const isSellerWonDispute = Boolean(
+            activeReturn && activeReturn.status === ReturnRequestStatus.ARBITRATED_SELLER_WINS,
+          );
+          const isReturnBlockingFreeze = Boolean(
+            activeReturn &&
+            activeReturn.status !== ReturnRequestStatus.REJECTED &&
+            !isSellerWonDispute &&
+            !isReturnRefunded &&
+            !isReturnReplaced,
+          );
 
           const isCodOrder = order.paymentMethod === PaymentMethod.COD;
           const isCodRemitted = Boolean(
@@ -3558,9 +3678,20 @@ export class OrdersService {
           const orderPaidAt = paidAtMap.get(order.id) || (!sellerOrder.requiresShipping ? sellerOrder.completedAt : null);
           const itemHistoryTarget = (itemHistory?.metadata as any)?.targetStatus;
 
-          if (isCancelled) {
-            escrowStatus = 'CANCELLED' as any;
-          } else if (freezeEntry && (!unfreezeEntry || new Date(freezeEntry.createdAt) > new Date(unfreezeEntry.createdAt))) {
+          if (
+            isReturnRefunded ||
+            latestItemRefund?.status === 'SUCCEEDED' ||
+            itemHistory?.toStatus === 'ESCROW_REFUNDED' ||
+            (!activeReturn && itemHistoryTarget === 'REFUNDED') ||
+            (order.status as string) === 'REFUNDED' ||
+            order.paymentStatus === PaymentStatus.REFUNDED
+          ) {
+            escrowStatus = 'REFUNDED';
+          } else if (isCancelled) {
+            escrowStatus = 'CANCELLED';
+          } else if (isReturnBlockingFreeze) {
+            escrowStatus = 'FROZEN';
+          } else if (!isSellerWonDispute && freezeEntry && (!unfreezeEntry || new Date(freezeEntry.createdAt) > new Date(unfreezeEntry.createdAt))) {
             escrowStatus = 'FROZEN';
           } else if (
             !isCodOrder &&
@@ -3569,31 +3700,26 @@ export class OrdersService {
           ) {
             // Đơn online chưa thanh toán qua cổng PayOS -> Chưa có tiền vào sàn!
             escrowStatus = 'PENDING_PAYMENT';
-          } else if (isSettledInWallet || itemHistoryTarget === 'RELEASED') {
+          } else if (isReturnReplaced || isSettledInWallet || itemHistory?.toStatus === 'ESCROW_RELEASED' || itemHistoryTarget === 'RELEASED') {
+            // SSOT: Chỉ khi tiền đã thực sự giải ngân (SETTLEMENT / ESCROW_RELEASED) mới hiển thị Đã Vào Ví
             escrowStatus = 'RELEASED';
-          } else if (itemHistoryTarget === 'FROZEN' || itemHistoryTarget === 'REFUNDED') {
-            escrowStatus = itemHistoryTarget;
+          } else if (!activeReturn && itemHistoryTarget === 'FROZEN') {
+            escrowStatus = 'FROZEN';
           } else if (
             unfreezeEntry &&
             (unfreezeEntry.toStatus === 'ESCROW_RELEASED' ||
               unfreezeEntry.toStatus === 'ESCROW_UNFROZEN' ||
-              unfreezeEntry.toStatus.startsWith('RULING_'))
+              unfreezeEntry.toStatus === 'RULING_SELLER_WINS')
           ) {
             escrowStatus = 'RELEASED';
           } else if (isItemDigital) {
-            const digitalStartMs = orderPaidAt
-              ? new Date(orderPaidAt).getTime()
-              : (sellerOrder.completedAt
-                ? new Date(sellerOrder.completedAt).getTime()
-                : new Date(sellerOrder.updatedAt || order.updatedAt || order.createdAt).getTime());
-            const holdMs = (Number(process.env.ESCROW_HOLD_DURATION_SECONDS) > 0 ? Number(process.env.ESCROW_HOLD_DURATION_SECONDS) : 180) * 1000;
-            const isDigitalWindowPassed = digitalStartMs > 0 ? (Date.now() - digitalStartMs) >= holdMs : false;
-            escrowStatus = isDigitalWindowPassed ? 'RELEASED' : 'HOLDING';
+            // Ebook: Sàn tạm giữ HOLDING cho đến khi Sàn chốt giải ngân thực sự (SETTLEMENT)
+            escrowStatus = 'HOLDING';
           } else {
             // For PHYSICAL book:
             if (!isPhysicalDelivered) {
               if (sellerOrder.status === 'PENDING_CONFIRMATION' || sellerOrder.status === 'CONFIRMED' || sellerOrder.status === 'PREPARING') {
-                escrowStatus = 'PENDING_CONFIRMATION' as any;
+                escrowStatus = 'PENDING_CONFIRMATION';
               } else {
                 escrowStatus = 'PENDING_PAYMENT';
               }
@@ -3601,17 +3727,8 @@ export class OrdersService {
               // Tiền COD shipper thu nhưng CHƯA nộp cho sàn -> Chờ bưu tá nộp COD!
               escrowStatus = 'PENDING_PAYMENT';
             } else {
-              // Đã giao hàng (nếu là COD thì shipper ĐÃ nộp cho sàn, nếu là ONLINE thì đã thanh toán):
-              // Ký quỹ 3 phút (180 giây) tính từ lúc giao hàng
-              const deliveredTimestamp = sellerOrder.completedAt
-                ? new Date(sellerOrder.completedAt).getTime()
-                : (sellerOrder.status === 'DELIVERED' || sellerOrder.status === 'COMPLETED')
-                  ? new Date(sellerOrder.updatedAt || order.updatedAt).getTime()
-                  : 0;
-              const holdMs = (Number(process.env.ESCROW_HOLD_DURATION_SECONDS) > 0 ? Number(process.env.ESCROW_HOLD_DURATION_SECONDS) : 180) * 1000;
-              const isReturnWindowPassed = deliveredTimestamp > 0 ? (Date.now() - deliveredTimestamp) >= holdMs : false;
-
-              escrowStatus = isReturnWindowPassed ? 'RELEASED' : 'HOLDING';
+              // Đã giao hàng và tiền đã vào quỹ sàn -> Giữ HOLDING cho đến khi SETTLEMENT chốt giải ngân vào ví
+              escrowStatus = 'HOLDING';
             }
           }
 
@@ -3675,9 +3792,9 @@ export class OrdersService {
               subtotal,
               storeVoucherDiscount,
               effectiveSubtotal,
-              platformFee,
-              affiliateCommission,
-              sellerNet: item.cancelledAt ? 0 : sellerNet,
+              platformFee: (item.cancelledAt || escrowStatus === 'REFUNDED' || escrowStatus === 'CANCELLED') ? 0 : platformFee,
+              affiliateCommission: (item.cancelledAt || escrowStatus === 'REFUNDED' || escrowStatus === 'CANCELLED') ? 0 : affiliateCommission,
+              sellerNet: (item.cancelledAt || escrowStatus === 'REFUNDED' || escrowStatus === 'CANCELLED') ? 0 : sellerNet,
               voucherInfo: storeVoucherUsages.length > 0 ? {
                 code: storeVoucherUsages[0].voucher?.code || storeVoucherUsages[0].code,
                 name: storeVoucherUsages[0].voucher?.name,
@@ -4042,6 +4159,20 @@ export class OrdersService {
           });
           if (transitionedRequests.count !== returnRequestsToRefund.length) {
             throwConflict(ErrorCode.REFUND_NOT_ALLOWED, 'Trạng thái yêu cầu đã thay đổi, vui lòng tải lại trước khi hoàn tiền.');
+          }
+        }
+
+        // Thu hồi pendingBalance khỏi ví Seller nếu món hàng đã bị hoàn trả (không còn nằm trong ký quỹ)
+        const sellerWallet = await (tx as any).wallet?.findUnique?.({ where: { storeId } });
+        if (sellerWallet && Number(sellerWallet.pendingBalance) > 0 && sellerNet > 0) {
+          const decrementAmount = Math.min(Number(sellerWallet.pendingBalance), sellerNet);
+          if (decrementAmount > 0) {
+            await (tx as any).wallet?.update?.({
+              where: { id: sellerWallet.id },
+              data: {
+                pendingBalance: { decrement: decrementAmount },
+              },
+            });
           }
         }
 
@@ -4715,11 +4846,24 @@ export class OrdersService {
     if (!scope.isPlatformAdmin && scope.storeIds.length === 0 && scope.ownerUserIds.length === 0) {
       throwForbidden(ErrorCode.AUTHZ_ROLE_INSUFFICIENT, 'Chỉ Người bán hoặc Platform Admin mới có quyền truy cập');
     }
-    const storeIds = scope.isPlatformAdmin ? [] : scope.storeIds;
+    const scopeIds = Array.from(
+      new Set([
+        ...(scope.storeIds || []),
+        ...(scope.businessIds || []),
+        ...(scope.ownerUserIds || []),
+      ].filter(Boolean)),
+    );
 
     const where: any = {};
-    if (!scope.isPlatformAdmin && storeIds.length > 0) {
-      where.storeId = { in: storeIds };
+    if (!scope.isPlatformAdmin) {
+      where.AND = [
+        {
+          OR: [
+            ...(scopeIds.length > 0 ? [{ storeId: { in: scopeIds } }] : []),
+            { sellerOrder: { ownerUserId: actor.sub } },
+          ],
+        },
+      ];
     }
 
     if (query?.status && query.status !== 'ALL') {
@@ -4804,6 +4948,145 @@ export class OrdersService {
   }
 
   /**
+   * Auto-refund Ebook (DIGITAL) return request immediately to Buyer when Seller accepts or Admin rules BUYER_WINS.
+   */
+  private async completeDigitalReturnAutoRefund(
+    req: any,
+    linkedOrderItem: any,
+    actor: BookActor,
+    reasonText: string,
+  ) {
+    const orderId = req.orderId;
+    const itemId = req.orderItemId || linkedOrderItem?.id;
+    const refundAmount = Number(req.amount || linkedOrderItem?.subtotal || 0);
+    if (!orderId || refundAmount <= 0) return;
+
+    const payment = await (this.prisma as any).payment?.findFirst?.({
+      where: {
+        orderId,
+        status: { in: [PaymentStatus.SUCCEEDED, PaymentStatus.PARTIAL_REFUND] },
+      },
+      orderBy: { paidAt: 'desc' },
+    });
+
+    const processedAt = new Date();
+    await this.prisma.$transaction(async (tx) => {
+      if (payment) {
+        const existingRefund = await (tx as any).refund?.findFirst?.({
+          where: {
+            returnRequestId: req.id,
+            status: 'SUCCEEDED',
+          },
+        });
+        if (!existingRefund) {
+          const prevAgg = await tx.refund.aggregate({
+            where: { paymentId: payment.id, status: 'SUCCEEDED' },
+            _sum: { amount: true },
+          });
+          const fullyRefunded =
+            Number(prevAgg?._sum?.amount || 0) + refundAmount >= Number(payment.amount);
+
+          await tx.refund.create({
+            data: {
+              orderId,
+              paymentId: payment.id,
+              orderItemId: itemId || null,
+              returnRequestId: req.id,
+              amount: new Prisma.Decimal(refundAmount),
+              reason: reasonText,
+              status: 'SUCCEEDED',
+              provider: 'AUTO_EBOOK_RETURN_REFUND',
+              requestedBy: actor.sub,
+              processedAt,
+              metadata: {
+                returnRequestId: req.id,
+                autoDigitalRefund: true,
+              } as any,
+            },
+          });
+
+          await tx.payment.update({
+            where: { id: payment.id },
+            data: {
+              status: fullyRefunded ? PaymentStatus.REFUNDED : PaymentStatus.PARTIAL_REFUND,
+            },
+          });
+
+          await tx.order.update({
+            where: { id: orderId },
+            data: {
+              paymentStatus: fullyRefunded ? PaymentStatus.REFUNDED : PaymentStatus.PARTIAL_REFUND,
+              ...(fullyRefunded ? { status: OrderStatus.REFUNDED } : {}),
+            },
+          });
+        }
+      }
+
+      const sellerOrderId = req.sellerOrderId || linkedOrderItem?.sellerOrderId;
+      const storeId = req.storeId || linkedOrderItem?.sellerOrder?.storeId;
+      const itemNet = Math.max(0, refundAmount - Math.round(refundAmount * 0.05));
+      if (storeId && itemNet > 0) {
+        const wallet = await (tx as any).wallet?.findUnique?.({ where: { storeId } });
+        if (wallet && Number(wallet.pendingBalance) > 0) {
+          const dec = Math.min(Number(wallet.pendingBalance), itemNet);
+          if (dec > 0) {
+            await (tx as any).wallet?.update?.({
+              where: { id: wallet.id },
+              data: { pendingBalance: { decrement: dec } },
+            });
+          }
+        }
+      }
+
+      await tx.orderStatusHistory.create({
+        data: {
+          orderId,
+          sellerOrderId: sellerOrderId || null,
+          fromStatus: 'ESCROW_FROZEN',
+          toStatus: 'ESCROW_REFUNDED',
+          title: `Tự động hoàn tiền Ebook cho Buyer (${refundAmount.toLocaleString('vi-VN')} ₫)`,
+          description: reasonText,
+          actorType: 'SYSTEM',
+          actorId: actor.sub,
+          metadata: {
+            orderItemId: itemId,
+            bookId: req.bookId,
+            bookTitle: req.bookTitle,
+            refundAmount,
+            targetStatus: 'REFUNDED',
+            returnRequestId: req.id,
+            autoDigitalRefund: true,
+          } as any,
+        },
+      });
+    });
+
+    try {
+      await this.prisma.outboxEvent.create({
+        data: {
+          eventId: randomBytes(16).toString('hex'),
+          type: 'ESCROW_STATUS_UPDATED',
+          aggregateId: orderId,
+          payload: {
+            orderItemId: itemId,
+            orderId,
+            sellerOrderId: req.sellerOrderId,
+            userId: req.userId,
+            storeId: req.storeId,
+            bookId: req.bookId,
+            bookTitle: req.bookTitle,
+            status: 'REFUNDED',
+            amount: refundAmount,
+          },
+          status: 'PENDING',
+        },
+      });
+    } catch {
+      // non-blocking
+    }
+  }
+
+  /**
    * Seller accepts the return request (Customer is right)
    */
   async sellerAcceptReturnRequest(actor: BookActor, returnRequestId: string) {
@@ -4860,7 +5143,7 @@ export class OrdersService {
     const updated = await this.prisma.returnRequest.update({
       where: { id: returnRequestId },
       data: {
-        status: ReturnRequestStatus.SELLER_ACCEPTED,
+        status: isDigitalOnly ? ReturnRequestStatus.REFUNDED : ReturnRequestStatus.SELLER_ACCEPTED,
         returnShipmentStatus: isDigitalOnly ? 'NO_SHIPPING_REQUIRED' : 'PENDING_PICKUP',
       },
     });
@@ -4875,6 +5158,11 @@ export class OrdersService {
       } catch {
         // non-blocking
       }
+    }
+
+    // Ebook: Shop đồng ý => Tự động hoàn tiền về Buyer ngay (không cần Shipper)
+    if (isDigitalOnly) {
+      await this.completeDigitalReturnAutoRefund(updated, linkedOrderItem, actor, 'Shop đồng ý hoàn Ebook — hệ thống tự động hoàn tiền về Buyer');
     }
 
     try {
@@ -5376,7 +5664,7 @@ export class OrdersService {
 
     const newStatus =
       dto.ruling === 'BUYER_WINS'
-        ? ReturnRequestStatus.ARBITRATED_BUYER_WINS
+        ? (isDigital ? ReturnRequestStatus.REFUNDED : ReturnRequestStatus.ARBITRATED_BUYER_WINS)
         : ReturnRequestStatus.ARBITRATED_SELLER_WINS;
 
     const rulingNotes = dto.notes || dto.reason || '';
@@ -5413,6 +5701,14 @@ export class OrdersService {
         }
       } catch (err) {
         console.warn('Could not revoke book access on buyer dispute win:', err);
+      }
+      if (isDigital) {
+        await this.completeDigitalReturnAutoRefund(
+          updated,
+          linkedItem,
+          actor,
+          `Trọng tài phán quyết Buyer thắng cho Ebook — hệ thống tự động hoàn tiền về Buyer`,
+        );
       }
       try {
         await this.prisma.orderStatusHistory.create({
