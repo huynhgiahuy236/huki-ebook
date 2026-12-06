@@ -30,6 +30,8 @@ export class NotificationEventConsumer implements OnApplicationBootstrap {
     ORDER_EVENTS.SELLER_CANCELLED,
     PAYMENT_EVENTS.FAILED,
     PAYMENT_EVENTS.SUCCEEDED,
+    "refund.succeeded",
+    "refund.failed",
     SHIPPING_EVENTS.CREATED,
     SHIPPING_EVENTS.OUT_FOR_DELIVERY,
     SHIPPING_EVENTS.DELIVERED,
@@ -176,6 +178,7 @@ export class NotificationEventConsumer implements OnApplicationBootstrap {
     return (
       eventType.startsWith("ORDER_") ||
       eventType.startsWith("PAYMENT_") ||
+      eventType.startsWith("refund.") ||
       eventType.startsWith("SHIPMENT_") ||
       eventType.startsWith("SHIPPER_") ||
       eventType.startsWith("RETURN_") ||
@@ -372,6 +375,36 @@ export class NotificationEventConsumer implements OnApplicationBootstrap {
           "Thanh toán thất bại",
           `Thanh toán đơn hàng ${code} không thành công.`,
         );
+        break;
+      case "refund.succeeded":
+        buyer(
+          "PAYMENT_SUCCESS",
+          "Hoàn tiền thành công",
+          `Đơn hàng ${code} đã được hoàn ${Number(payload.amount || 0).toLocaleString("vi-VN")}đ.`,
+        );
+        targets.push({
+          recipientId: "admin_channel",
+          recipientType: "ADMIN",
+          type: "PAYMENT_SUCCESS",
+          title: "Hoàn tiền đã hoàn tất",
+          message: `Đơn hàng ${code} đã được hoàn ${Number(payload.amount || 0).toLocaleString("vi-VN")}đ.`,
+          actionUrl: "/admin/escrow",
+        });
+        break;
+      case "refund.failed":
+        buyer(
+          "PAYMENT_FAILED",
+          "Hoàn tiền chưa thành công",
+          `Yêu cầu hoàn tiền cho đơn hàng ${code} chưa thành công. Vui lòng kiểm tra lại hoặc liên hệ hỗ trợ.`,
+        );
+        targets.push({
+          recipientId: "admin_channel",
+          recipientType: "ADMIN",
+          type: "PAYMENT_FAILED",
+          title: "Hoàn tiền thất bại",
+          message: `Yêu cầu hoàn tiền cho đơn hàng ${code} thất bại.`,
+          actionUrl: "/admin/escrow",
+        });
         break;
       case SHIPPING_EVENTS.CREATED:
       case SHIPPING_EVENTS.OUT_FOR_DELIVERY:

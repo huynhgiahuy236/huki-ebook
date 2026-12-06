@@ -51,6 +51,36 @@ describe("NotificationEventConsumer", () => {
     );
   });
 
+  it.each(["refund.succeeded", "refund.failed"])(
+    "notifies the buyer and admin when %s is emitted",
+    (eventType) => {
+      const targets = (consumer as any).targets({
+        eventType,
+        payload: {
+          orderId: "order-1",
+          orderCode: "HUK-001",
+          orderItemId: "item-1",
+          userId: "user-1",
+          amount: 125000,
+        },
+      });
+
+      expect(targets).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            recipientId: "user-1",
+            recipientType: "USER",
+            actionUrl: "/orders/order-1",
+          }),
+          expect.objectContaining({
+            recipientId: "admin_channel",
+            recipientType: "ADMIN",
+          }),
+        ]),
+      );
+    },
+  );
+
   it("preserves participant type for chat recipients", () => {
     const targets = (consumer as any).targets({
       eventType: "chat.message.sent",

@@ -484,6 +484,9 @@ export function useRealtimeNotifications(options: UseRealtimeNotificationsOption
         if (evtType === 'order.paid' || evtType === 'payment.succeeded') {
           realtimeSyncBus.publish('ORDER_PAYMENT_SUCCEEDED' as any, newNoti.payload as any);
         }
+      } else if (evtType.startsWith('refund.')) {
+        realtimeSyncBus.publish('ORDER_STATUS_CHANGED' as any, newNoti.payload as any);
+        realtimeSyncBus.publish('ESCROW_UPDATED' as any, newNoti.payload as any);
       } else if (
         evtType.startsWith('ORDER_') ||
         evtType.startsWith('PAYMENT_') ||

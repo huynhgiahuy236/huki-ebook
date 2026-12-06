@@ -1235,6 +1235,8 @@ export class PaymentsService
           payload: {
             refundId,
             orderId: r.orderId,
+            orderItemId: r.orderItemId,
+            userId: r.order.userId,
             amount: Number(r.amount),
             providerReference: dto.providerReference,
           },

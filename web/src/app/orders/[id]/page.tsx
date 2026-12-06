@@ -10,6 +10,9 @@ import OrderItemBadge from '@/ui/components/common/OrderItemBadge';
 import EscrowCountdown from '@/ui/components/order/EscrowCountdown';
 import DisputeModal from '@/ui/components/order/DisputeModal';
 import ReturnRequestModal, { POPULAR_BANKS } from '@/ui/components/order/ReturnRequestModal';
+import OrderProgressStepper, {
+  type OrderProgressStep,
+} from '@/ui/components/order/OrderProgressStepper';
 import PaymentCountdownModal from '@/ui/components/checkout/PaymentCountdownModal';
 import { paymentApi } from '@/ui/api/paymentApi';
 import { realtimeSyncBus, type SyncMessage } from '@/ui/services/realtimeSyncBus';
@@ -587,99 +590,9 @@ export default function OrderDetailPage() {
     order.sellerOrders?.reduce((sum: number, so: any) => sum + (so.items?.length || 0), 0) || 0;
 
   const primarySellerOrder = order.sellerOrders?.[0];
-  const sellerStatus = (primarySellerOrder?.status || order.status || 'PENDING_CONFIRMATION').toUpperCase();
-
-  const isPendingConfirmation =
-    sellerStatus === 'PENDING_CONFIRMATION' ||
-    sellerStatus === 'PENDING_PAYMENT' ||
-    sellerStatus === 'PENDING';
-  const isConfirmed = sellerStatus === 'CONFIRMED';
-  const isPreparing = sellerStatus === 'PREPARING' || sellerStatus === 'PROCESSING';
-  const isShipped = sellerStatus === 'SHIPPED';
-  const isDelivered = sellerStatus === 'DELIVERED' || sellerStatus === 'COMPLETED';
-
-  const formattedDate = order.createdAt
-    ? new Date(order.createdAt).toLocaleString('vi-VN', {
-        day: '2-digit',
-        month: '2-digit',
-        year: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-      })
-    : new Date().toLocaleDateString('vi-VN');
-
-  const trackingSteps = [
-    {
-      id: 1,
-      title: 'Đặt Hàng Thành Công',
-      time: formattedDate,
-      status: 'completed',
-      icon: 'check',
-    },
-    {
-      id: 2,
-      title: 'Tiếp Nhận Đơn Hàng',
-      time: isConfirmed || isPreparing || isShipped || isDelivered
-        ? (primarySellerOrder?.confirmedAt
-            ? new Date(primarySellerOrder.confirmedAt).toLocaleTimeString('vi-VN', {
-                hour: '2-digit',
-                minute: '2-digit',
-              })
-            : 'Đã tiếp nhận')
-        : 'Chờ xác nhận',
-      status: isConfirmed || isPreparing || isShipped || isDelivered
-        ? 'completed'
-        : isPendingConfirmation
-        ? 'current'
-        : 'upcoming',
-      icon: 'receipt_long',
-    },
-    {
-      id: 3,
-      title: 'NXB Đang Chuẩn Bị',
-      time: isPreparing || isShipped || isDelivered ? 'Đang đóng gói' : 'Chưa xử lý',
-      status: isShipped || isDelivered ? 'completed' : isPreparing ? 'current' : 'upcoming',
-      icon: 'inventory_2',
-    },
-    {
-      id: 4,
-      title: 'Đang Vận Chuyển',
-      time: isShipped || isDelivered
-        ? (primarySellerOrder?.carrier || 'Đang giao tận nơi')
-        : 'Dự kiến 2-3 ngày',
-      status: isDelivered ? 'completed' : isShipped ? 'current' : 'upcoming',
-      icon: 'local_shipping',
-    },
-    {
-      id: 5,
-      title: 'Giao Thành Công',
-      time: isDelivered
-        ? (primarySellerOrder?.completedAt
-            ? new Date(primarySellerOrder.completedAt).toLocaleTimeString('vi-VN', {
-                hour: '2-digit',
-                minute: '2-digit',
-              })
-            : 'Đã giao thành công')
-        : 'Chưa giao',
-      status: isDelivered ? 'completed' : 'upcoming',
-      icon: 'home_pin',
-      returnAlert: isDelivered && (() => {
-        const rawTime = primarySellerOrder?.completedAt || (order as any).deliveredAt;
-        const elapsed = rawTime ? (Date.now() - new Date(rawTime).getTime()) / 1000 : 999999;
-        return elapsed < ESCROW_CONFIG.HOLD_DURATION_SECONDS;
-      })(),
-    },
-  ];
-
-  const progressLineWidth = isDelivered
-    ? 'calc(100% - 6rem)'
-    : isShipped
-    ? '75%'
-    : isPreparing
-    ? '50%'
-    : isConfirmed
-    ? '25%'
-    : '0%';
+  const isDelivered = order.sellerOrders?.some((sellerOrder: any) =>
+    sellerOrder.status === 'DELIVERED' || sellerOrder.status === 'COMPLETED',
+  ) || false;
 
   const hasPhysical = order.sellerOrders?.some((so: any) =>
     so.requiresShipping === true ||
@@ -702,72 +615,6 @@ export default function OrderDetailPage() {
       order.status !== 'PENDING_PAYMENT' &&
       order.status !== 'PENDING' &&
       order.status !== 'CANCELLED');
-
-  const isPendingPayment =
-    (order.status === 'PENDING_PAYMENT' || order.paymentStatus === 'PENDING') && !isPaid;
-
-  const digitalSellerOrder = order.sellerOrders?.find((so: any) =>
-    !so.requiresShipping ||
-    so.items?.some((it: any) => it.format?.toUpperCase().includes('DIGITAL') || it.format?.toLowerCase().includes('ebook'))
-  );
-
-  const digitalSteps = [
-    {
-      id: 1,
-      title: 'Đặt Hàng Thành Công',
-      time: formattedDate,
-      status: 'completed',
-      icon: 'check',
-    },
-    {
-      id: 2,
-      title: 'Xác Nhận Thanh Toán',
-      time: isPaid
-        ? 'Đã thanh toán trực tuyến'
-        : isCancelled
-        ? 'Đã hủy đơn'
-        : 'Chờ thanh toán',
-      status: isPaid ? 'completed' : isPendingPayment ? 'current' : 'upcoming',
-      icon: 'verified',
-    },
-    {
-      id: 3,
-      title: 'Cấp Phép Bản Quyền DRM',
-      time: isDelivered || isPaid
-        ? 'Bảo hộ DRM kích hoạt'
-        : isCancelled
-        ? 'Không cấp phép'
-        : 'Chờ thanh toán',
-      status: isDelivered || isPaid ? 'completed' : 'upcoming',
-      icon: 'lock_person',
-    },
-    {
-      id: 4,
-      title: 'Sẵn Sàng Đọc Sách',
-      time: isDelivered || isPaid
-        ? 'Đã thêm vào Tủ Sách'
-        : 'Chờ hoàn tất',
-      status: isDelivered || isPaid ? 'completed' : 'upcoming',
-      icon: 'auto_stories',
-      returnAlert: (isDelivered || isPaid) && !isCancelled && (() => {
-        const rawTime =
-          (order as any).paidAt ||
-          digitalSellerOrder?.completedAt ||
-          digitalSellerOrder?.updatedAt ||
-          order.updatedAt ||
-          order.createdAt;
-        if (!rawTime) return false;
-        const elapsed = (Date.now() - new Date(rawTime).getTime()) / 1000;
-        return elapsed < ESCROW_CONFIG.HOLD_DURATION_SECONDS;
-      })(),
-    },
-  ];
-
-  const digitalProgressLineWidth = (isDelivered || isPaid)
-    ? 'calc(100% - 4rem)'
-    : isPendingPayment
-    ? '33%'
-    : '0%';
 
   return (
     <div className="w-full min-h-screen flex flex-col font-sans text-on-surface bg-theme-bg py-6 md:py-8">
@@ -972,167 +819,6 @@ export default function OrderDetailPage() {
             </div>
           </div>
 
-          {/* VISUAL STATUS PROGRESS STEPPER (Horizontal Connected Progress Line) */}
-          {isCancelled ? (
-            <div className="mt-6 p-4 rounded-2xl bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 flex items-center gap-3 text-red-700 dark:text-red-300">
-              <span className="material-symbols-outlined text-2xl shrink-0 text-red-500">cancel</span>
-              <div className="text-xs">
-                <p className="font-bold text-sm">
-                  {order.cancelReason?.includes('2 phút') || order.paymentStatus === 'EXPIRED'
-                    ? 'Đơn hàng đã tự động bị hủy do hết hạn thanh toán (2 phút)'
-                    : 'Đơn hàng này đã bị hủy'}
-                </p>
-                <p className="mt-0.5 text-red-600 dark:text-red-400">
-                  Lý do: {order.cancelReason || 'Quá hạn thanh toán 2m hoặc người mua/bán đã yêu cầu hủy.'} {order.cancelReason?.includes('2 phút') ? '(Số lượng sách đã được tự động hoàn trả về kho)' : ''}
-                </p>
-              </div>
-            </div>
-          ) : isPureDigitalOrder ? (
-            <div className="mt-8">
-              <div className="flex items-center justify-between mb-8 pb-3 border-b border-theme-border">
-                <div className="flex items-center gap-2.5">
-                  <span className="material-symbols-outlined text-emerald-600 text-2xl">menu_book</span>
-                  <div>
-                    <h2 className="text-lg sm:text-xl font-bold font-editorial text-on-surface">
-                      Tiến Trình Cấp Phép &amp; Kích Hoạt Ebook DRM
-                    </h2>
-                    <p className="text-[11px] text-on-surface-variant hidden sm:block">
-                      Sản phẩm số tự động kích hoạt vào Tủ Sách cá nhân ngay khi thanh toán thành công
-                    </p>
-                  </div>
-                </div>
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
-                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-                  Bản quyền số tức thì 24/7
-                </span>
-              </div>
-
-              {/* Digital Stepper bar */}
-              <div className="relative flex flex-col md:flex-row items-center justify-between w-full gap-6 md:gap-0 px-2 sm:px-6">
-                <div className="hidden md:block absolute left-12 right-12 top-5 h-1 bg-theme-surface-subtle -z-0"></div>
-                <div
-                  className="hidden md:block absolute left-12 top-5 h-1 bg-emerald-600 -z-0 transition-all duration-700"
-                  style={{ width: digitalProgressLineWidth }}
-                ></div>
-
-                {digitalSteps.map((step) => {
-                  const isCompleted = step.status === 'completed';
-                  const isCurrent = step.status === 'current';
-                  return (
-                    <div
-                      key={step.id}
-                      className="relative z-10 flex flex-row md:flex-col items-center text-left md:text-center gap-3 md:gap-1.5 max-w-[170px] w-full md:w-auto"
-                    >
-                      <div
-                        className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 shadow-xs ring-4 ring-white dark:ring-slate-900 transition-all ${
-                          isCompleted
-                            ? 'bg-emerald-600 text-white'
-                            : isCurrent
-                            ? 'bg-amber-500 text-white ring-4 ring-amber-100 dark:ring-amber-900/40 animate-pulse'
-                            : 'bg-theme-surface-subtle text-on-surface-variant border border-theme-border'
-                        }`}
-                      >
-                        <span className="material-symbols-outlined text-[18px]">
-                          {isCompleted ? 'check' : step.icon}
-                        </span>
-                      </div>
-                      <div>
-                        <span
-                          className={`text-xs font-bold block ${
-                            isCurrent
-                              ? 'text-amber-600 dark:text-amber-400'
-                              : isCompleted
-                              ? 'text-on-surface'
-                              : 'text-on-surface-variant'
-                          }`}
-                        >
-                          {step.title}
-                        </span>
-                        <span className="text-[11px] text-on-surface-variant block">{step.time}</span>
-                        {(step as any).returnAlert && (
-                          <span
-                            className="inline-flex items-center gap-0.5 px-1.5 py-0.5 mt-0.5 rounded-md text-[9.5px] font-black bg-amber-100 dark:bg-amber-950/60 text-amber-900 dark:text-amber-300 border border-amber-300 dark:border-amber-700 animate-pulse"
-                            title={`Đang trong thời hạn đổi trả ${ESCROW_CONFIG.DURATION_LABEL}`}
-                          >
-                            <span className="material-symbols-outlined text-[11px]">history</span>
-                            <span>Hạn Đổi Trả ({ESCROW_CONFIG.DURATION_LABEL})</span>
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          ) : (
-            <div className="mt-8">
-              <div className="flex items-center justify-between mb-8 pb-3 border-b border-theme-border">
-                <div className="flex items-center gap-2.5">
-                  <span className="material-symbols-outlined text-theme-primary text-2xl">local_shipping</span>
-                  <h2 className="text-lg sm:text-xl font-bold font-editorial text-on-surface">
-                    Hành Trình Giao Hàng &amp; Tiến Độ Xử Lý
-                  </h2>
-                </div>
-                <span className="text-xs text-on-surface-variant font-medium hidden sm:inline">
-                  Cập nhật trực tiếp từ hệ thống đối tác
-                </span>
-              </div>
-
-              {/* Stepper bar */}
-              <div className="relative flex flex-col md:flex-row items-center justify-between w-full gap-6 md:gap-0 px-2 sm:px-6">
-                <div className="hidden md:block absolute left-12 right-12 top-5 h-1 bg-theme-surface-subtle -z-0"></div>
-                <div
-                  className="hidden md:block absolute left-12 top-5 h-1 bg-emerald-600 -z-0 transition-all duration-700"
-                  style={{ width: progressLineWidth }}
-                ></div>
-
-                {trackingSteps.map((step) => {
-                  const isCompleted = step.status === 'completed';
-                  const isCurrent = step.status === 'current';
-                  return (
-                    <div
-                      key={step.id}
-                      className="relative z-10 flex flex-row md:flex-col items-center text-left md:text-center gap-3 md:gap-1.5 max-w-[150px] w-full md:w-auto"
-                    >
-                      <div
-                        className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 shadow-xs ring-4 ring-white dark:ring-slate-900 transition-all ${
-                          isCompleted
-                            ? 'bg-emerald-600 text-white'
-                            : isCurrent
-                            ? 'bg-amber-500 text-white ring-4 ring-amber-100 dark:ring-amber-900/40 animate-pulse'
-                            : 'bg-theme-surface-subtle text-on-surface-variant border border-theme-border'
-                        }`}
-                      >
-                        <span className="material-symbols-outlined text-[18px]">
-                          {isCompleted ? 'check' : step.icon}
-                        </span>
-                      </div>
-                      <div>
-                        <span
-                          className={`text-xs font-bold block ${
-                            isCurrent
-                              ? 'text-amber-600 dark:text-amber-400'
-                              : isCompleted
-                              ? 'text-on-surface'
-                              : 'text-on-surface-variant'
-                          }`}
-                        >
-                          {step.title}
-                        </span>
-                        <span className="text-[11px] text-on-surface-variant block">{step.time}</span>
-                        {(step as any).returnAlert && (
-                          <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 mt-0.5 rounded-md text-[9.5px] font-black bg-amber-100 dark:bg-amber-950/60 text-amber-900 dark:text-amber-300 border border-amber-300 dark:border-amber-700 animate-pulse" title={`Đang trong thời hạn đổi trả ${ESCROW_CONFIG.DURATION_LABEL}`}>
-                            <span className="material-symbols-outlined text-[11px] text-amber-700 font-black">priority_high</span>
-                            <span>Hạn Đổi Trả ({ESCROW_CONFIG.DURATION_LABEL})</span>
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
         </section>
 
         {/* MAIN 2-COLUMN LAYOUT */}
@@ -1163,7 +849,7 @@ export default function OrderDetailPage() {
 
             {order.sellerOrders?.map((so: any, sIdx: number) => {
               const isDigitalPackage = !so.requiresShipping || so.items?.every((item: any) => item.format?.toUpperCase().includes('DIGITAL') || item.format?.toLowerCase().includes('ebook'));
-              const isSubOrderCancelled = so.status === 'CANCELLED';
+              const isSubOrderCancelled = so.status === 'CANCELLED' || isCancelled;
               const isSubOrderShipped = so.status === 'SHIPPED';
               const isSubOrderDelivered = so.status === 'DELIVERED' || so.status === 'COMPLETED';
               const isSubOrderConfirmed = so.status === 'CONFIRMED' || so.status === 'PREPARING';
@@ -1178,6 +864,131 @@ export default function OrderDetailPage() {
                 );
 
               const storeDisplayName = so.storeName || so.business?.displayName || so.business?.name || `Gian Hàng #${sIdx + 1}`;
+              const packageStatus = String(so.status || '').toUpperCase();
+              const isPackageConfirmed = ['CONFIRMED', 'PREPARING', 'PROCESSING', 'SHIPPED', 'DELIVERED', 'COMPLETED'].includes(packageStatus);
+              const isPackagePreparing = ['PREPARING', 'PROCESSING'].includes(packageStatus);
+              const isPackageShipped = packageStatus === 'SHIPPED';
+              const isPackageDelivered = packageStatus === 'DELIVERED' || packageStatus === 'COMPLETED';
+              const formatProgressTime = (value?: string | Date | null) =>
+                value
+                  ? new Date(value).toLocaleString('vi-VN', {
+                      day: '2-digit',
+                      month: '2-digit',
+                      year: 'numeric',
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })
+                  : 'Chưa cập nhật';
+              const packageProgressSteps: OrderProgressStep[] = isDigitalPackage
+                ? [
+                    {
+                      id: 1,
+                      title: 'Đặt hàng thành công',
+                      time: formatProgressTime(order.createdAt),
+                      status: 'completed',
+                      icon: 'check',
+                    },
+                    {
+                      id: 2,
+                      title: 'Xác nhận thanh toán',
+                      time: isPaid ? 'Đã thanh toán' : 'Chờ thanh toán',
+                      status: isPaid ? 'completed' : 'current',
+                      icon: 'verified',
+                    },
+                    {
+                      id: 3,
+                      title: 'Kích hoạt bản quyền Ebook',
+                      time: isPaid ? 'Đã kích hoạt DRM' : 'Chờ thanh toán',
+                      status: isPaid ? 'completed' : 'upcoming',
+                      icon: 'lock_person',
+                    },
+                    {
+                      id: 4,
+                      title: 'Sẵn sàng đọc sách',
+                      time: isPaid ? 'Đã thêm vào Tủ Sách' : 'Chờ hoàn tất',
+                      status: isPaid ? 'completed' : 'upcoming',
+                      icon: 'auto_stories',
+                      returnAlert: isPaid && (() => {
+                        const rawTime =
+                          (order as any).paidAt ||
+                          so.completedAt ||
+                          so.updatedAt ||
+                          order.updatedAt ||
+                          order.createdAt;
+                        if (!rawTime) return false;
+                        return (Date.now() - new Date(rawTime).getTime()) / 1000 < ESCROW_CONFIG.HOLD_DURATION_SECONDS;
+                      })(),
+                    },
+                  ]
+                : [
+                    {
+                      id: 1,
+                      title: 'Đặt hàng thành công',
+                      time: formatProgressTime(order.createdAt),
+                      status: 'completed',
+                      icon: 'check',
+                    },
+                    {
+                      id: 2,
+                      title: 'Shop tiếp nhận',
+                      time: so.confirmedAt ? formatProgressTime(so.confirmedAt) : isPackageConfirmed ? 'Đã tiếp nhận' : 'Chờ xác nhận',
+                      status: isPackageConfirmed ? 'completed' : 'current',
+                      icon: 'receipt_long',
+                    },
+                    {
+                      id: 3,
+                      title: 'Chuẩn bị hàng',
+                      time: isPackageShipped || isPackageDelivered
+                        ? 'Đã chuẩn bị hàng'
+                        : isPackagePreparing
+                        ? 'Đang đóng gói'
+                        : 'Chờ xử lý',
+                      status: isPackageShipped || isPackageDelivered
+                        ? 'completed'
+                        : isPackagePreparing
+                        ? 'current'
+                        : 'upcoming',
+                      icon: 'inventory_2',
+                    },
+                    {
+                      id: 4,
+                      title: 'Đang vận chuyển',
+                      time: isPackageShipped || isPackageDelivered
+                        ? so.carrier || 'Đang giao tận nơi'
+                        : 'Chờ gửi hàng',
+                      status: isPackageDelivered ? 'completed' : isPackageShipped ? 'current' : 'upcoming',
+                      icon: 'local_shipping',
+                    },
+                    {
+                      id: 5,
+                      title: 'Giao hàng thành công',
+                      time: isPackageDelivered
+                        ? so.completedAt || so.deliveredAt
+                          ? formatProgressTime(so.completedAt || so.deliveredAt)
+                          : 'Đã giao thành công'
+                        : 'Chưa giao',
+                      status: isPackageDelivered ? 'completed' : 'upcoming',
+                      icon: 'home_pin',
+                      returnAlert: isPackageDelivered && (() => {
+                        const rawTime = so.completedAt || so.deliveredAt;
+                        if (!rawTime) return false;
+                        return (Date.now() - new Date(rawTime).getTime()) / 1000 < ESCROW_CONFIG.HOLD_DURATION_SECONDS;
+                      })(),
+                    },
+                  ];
+              const packageProgressLineWidth = isDigitalPackage
+                ? isPaid
+                  ? 'calc(100% - 4rem)'
+                  : '0%'
+                : isPackageDelivered
+                ? 'calc(100% - 6rem)'
+                : isPackageShipped
+                ? '75%'
+                : isPackagePreparing
+                ? '50%'
+                : isPackageConfirmed
+                ? '25%'
+                : '0%';
 
               return (
                 <div
@@ -1233,6 +1044,13 @@ export default function OrderDetailPage() {
                     </div>
 
                     <div className="flex items-center gap-2 flex-wrap">
+                      <Link
+                        href={`/orders/${order.id}/packages/${so.id}`}
+                        className="h-8 px-3 rounded-xl border border-theme-border text-xs font-semibold text-theme-primary hover:bg-theme-surface-subtle inline-flex items-center gap-1.5"
+                      >
+                        <span className="material-symbols-outlined text-sm">open_in_new</span>
+                        Chi tiết kiện
+                      </Link>
                       {so.carrier && so.trackingCode && (
                         <div className="text-right text-xs bg-theme-surface-subtle px-3 py-1.5 rounded-xl border border-theme-border">
                           <span className="text-on-surface-variant">Vận chuyển: </span>
@@ -1254,6 +1072,31 @@ export default function OrderDetailPage() {
                       )}
                     </div>
                   </div>
+
+                  {isSubOrderCancelled ? (
+                    <div className="mb-5 p-4 rounded-2xl bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 flex items-center gap-3 text-red-700 dark:text-red-300">
+                      <span className="material-symbols-outlined text-xl shrink-0">cancel</span>
+                      <div className="text-xs">
+                        <p className="font-bold text-sm">Kiện hàng này đã bị hủy</p>
+                        <p className="mt-0.5 text-red-600 dark:text-red-400">
+                          Không có tiến trình giao hàng cho kiện đã hủy.
+                        </p>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="mb-6 p-4 sm:p-5 rounded-2xl bg-theme-bg/60 border border-theme-border">
+                      <h4 className="text-sm font-bold text-on-surface mb-5 flex items-center gap-2">
+                        <span className={`material-symbols-outlined ${isDigitalPackage ? 'text-indigo-600' : 'text-theme-primary'}`}>
+                          {isDigitalPackage ? 'menu_book' : 'local_shipping'}
+                        </span>
+                        {isDigitalPackage ? 'Tiến trình Ebook' : 'Tiến trình kiện hàng'}
+                      </h4>
+                      <OrderProgressStepper
+                        steps={packageProgressSteps}
+                        progressLineWidth={packageProgressLineWidth}
+                      />
+                    </div>
+                  )}
 
                   {/* Pure Digital Banner */}
                   {isDigitalPackage && (
@@ -1295,10 +1138,7 @@ export default function OrderDetailPage() {
                       order.status === 'COMPLETED';
                     const isPhysicalDelivered =
                       so.status === 'DELIVERED' ||
-                      so.status === 'COMPLETED' ||
-                      order.status === 'DELIVERED' ||
-                      order.status === 'COMPLETED' ||
-                      isDelivered;
+                      so.status === 'COMPLETED';
 
                     const ebookSubtotal = ebookItems.reduce(
                       (sum: number, it: any) => sum + Number(it.subtotal || it.unitPrice * it.quantity || 0),
