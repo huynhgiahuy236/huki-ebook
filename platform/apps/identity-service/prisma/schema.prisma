@@ -205,6 +205,7 @@ model SystemMaintenanceConfig {
   allowShipperOfflineCod Boolean        @default(true) @map("allow_shipper_offline_cod")
   supportHotline        String          @default("1900 6868") @map("support_hotline")
   supportEmail          String          @default("hotro@huki.vn") @map("support_email")
+  backupKeyEmail        String?         @map("backup_key_email")
   whitelistIps          String[]        @default(["127.0.0.1", "::1"]) @map("whitelist_ips")
   updatedAt             DateTime        @updatedAt @map("updated_at")
   updatedBy             String          @default("Hệ Thống HuKi") @map("updated_by")

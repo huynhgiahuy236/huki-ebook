@@ -72,7 +72,12 @@ export class UpdateMaintenanceDto {
   @IsString()
   supportEmail?: string;
 
-  @ApiPropertyOptional({ description: 'Email Admin nhận Master Bypass Key khi bật bảo trì' })
+  @ApiPropertyOptional({ description: 'Email dự phòng nhận Master Bypass Key khi bật bảo trì (độc lập với tài khoản Admin)' })
+  @IsOptional()
+  @IsString()
+  backupKeyEmail?: string;
+
+  @ApiPropertyOptional({ description: 'Alias tương thích ngược cho backupKeyEmail' })
   @IsOptional()
   @IsString()
   adminNotifyEmail?: string;

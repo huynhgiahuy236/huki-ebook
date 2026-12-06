@@ -104,6 +104,13 @@ export class MaintenanceService {
       drainStartedAt = new Date();
     }
 
+    const incomingBackupEmail =
+      dto.backupKeyEmail !== undefined
+        ? dto.backupKeyEmail.trim() || null
+        : dto.adminNotifyEmail !== undefined
+          ? dto.adminNotifyEmail.trim() || null
+          : existing.backupKeyEmail ?? null;
+
     const updated = await this.prisma.systemMaintenanceConfig.upsert({
       where: { id: 'SYSTEM_DEFAULT' },
       update: {
@@ -119,6 +126,7 @@ export class MaintenanceService {
         allowShipperOfflineCod: dto.allowShipperOfflineCod !== undefined ? dto.allowShipperOfflineCod : existing.allowShipperOfflineCod,
         supportHotline: dto.supportHotline || existing.supportHotline,
         supportEmail: dto.supportEmail || existing.supportEmail,
+        backupKeyEmail: incomingBackupEmail,
         whitelistIps: dto.whitelistIps || existing.whitelistIps,
         updatedBy,
         updatedAt: new Date(),
@@ -137,6 +145,7 @@ export class MaintenanceService {
         allowShipperOfflineCod: dto.allowShipperOfflineCod !== undefined ? dto.allowShipperOfflineCod : true,
         supportHotline: dto.supportHotline || '1900 6868',
         supportEmail: dto.supportEmail || 'hotro@huki.vn',
+        backupKeyEmail: incomingBackupEmail,
         whitelistIps: dto.whitelistIps || ['127.0.0.1', '::1'],
         updatedBy,
       },
@@ -149,9 +158,9 @@ export class MaintenanceService {
       this.logger.warn(`Redis set failed: ${err.message}`);
     }
 
-    // Send Master Bypass Key to configured Admin Email when enabling maintenance
-    const notifyEmail = (dto.adminNotifyEmail || '').trim();
-    if (updated.isActive && notifyEmail && this.emailService) {
+    // Send Master Bypass Key to configured Backup Email (completely decoupled from Admin login/roles)
+    const notifyEmail = (updated.backupKeyEmail || dto.backupKeyEmail || dto.adminNotifyEmail || '').trim();
+    if (updated.isActive && notifyEmail && notifyEmail.includes('@') && this.emailService) {
       const bypassKey = process.env.MAINTENANCE_BYPASS_KEY || 'HUKI-ADMIN-BYPASS-2026';
       try {
         await this.emailService.sendVerificationEmail(

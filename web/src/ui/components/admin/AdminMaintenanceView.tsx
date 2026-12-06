@@ -15,7 +15,7 @@ export default function AdminMaintenanceView() {
   );
   const [hotlineInput, setHotlineInput] = useState<string>(config.supportHotline);
   const [emailInput, setEmailInput] = useState<string>(config.supportEmail);
-  const [adminNotifyEmailInput, setAdminNotifyEmailInput] = useState<string>(config.adminNotifyEmail || 'adminhuki@gmail.com');
+  const [adminNotifyEmailInput, setAdminNotifyEmailInput] = useState<string>(config.backupKeyEmail || config.adminNotifyEmail || '');
   const [whitelistInput, setWhitelistInput] = useState<string>(config.whitelistIps.join(', '));
   const [allowOfflineDrm, setAllowOfflineDrm] = useState<boolean>(config.allowOfflineDrm);
   const [allowShipperCod, setAllowShipperCod] = useState<boolean>(config.allowShipperOfflineCod);
@@ -61,6 +61,7 @@ export default function AdminMaintenanceView() {
       setReasonInput(current.reason);
       setHotlineInput(current.supportHotline);
       setEmailInput(current.supportEmail);
+      setAdminNotifyEmailInput(current.backupKeyEmail || current.adminNotifyEmail || '');
       setWhitelistInput(current.whitelistIps.join(', '));
       setAllowOfflineDrm(current.allowOfflineDrm);
       setAllowShipperCod(current.allowShipperOfflineCod);
@@ -114,7 +115,8 @@ export default function AdminMaintenanceView() {
         scheduledEndTime: endTimeInput ? new Date(endTimeInput).toISOString() : undefined,
         supportHotline: hotlineInput,
         supportEmail: emailInput,
-        adminNotifyEmail: adminNotifyEmailInput,
+        backupKeyEmail: adminNotifyEmailInput.trim(),
+        adminNotifyEmail: adminNotifyEmailInput.trim(),
         whitelistIps: ips,
         allowOfflineDrm,
         allowShipperOfflineCod: allowShipperCod,
@@ -578,15 +580,18 @@ export default function AdminMaintenanceView() {
 
           <div>
             <label className="block text-xs font-bold text-slate-700 mb-1.5">
-              Email Admin Nhận Bypass Key
+              Email Backup Nhận Bypass Key (Nhà sáng lập / Khẩn cấp)
             </label>
             <input
               type="email"
               value={adminNotifyEmailInput}
               onChange={(e) => setAdminNotifyEmailInput(e.target.value)}
               className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 text-xs focus:outline-none focus:border-emerald-600 focus:bg-white"
-              placeholder="adminhuki@gmail.com"
+              placeholder="nhap-email-nhan-key@gmail.com"
             />
+            <p className="text-[11px] text-slate-400 mt-1">
+              Chỉ nhận mã Bypass Key khi bật bảo trì; độc lập với tài khoản đăng nhập và không cấp quyền Admin.
+            </p>
           </div>
         </div>
 

@@ -22,6 +22,7 @@ export interface SystemMaintenanceConfig {
   allowShipperOfflineCod: boolean;
   supportHotline: string;
   supportEmail: string;
+  backupKeyEmail?: string;
   adminNotifyEmail?: string;
   whitelistIps: string[];
   updatedAt: string;
