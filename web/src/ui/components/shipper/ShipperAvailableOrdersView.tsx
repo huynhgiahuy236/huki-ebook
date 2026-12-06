@@ -205,6 +205,11 @@ export default function ShipperAvailableOrdersView() {
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1.5 flex-wrap">
                 <strong className="font-mono text-xs font-bold text-slate-900">{row.code}</strong>
+                {row.orderType === 'RETURN' && (
+                  <span className="px-1.5 py-0.2 rounded text-[9.5px] font-bold bg-purple-100 text-purple-900">
+                    THU HỒI SÁCH IN
+                  </span>
+                )}
                 <span
                   className={`px-1.5 py-0.2 rounded text-[9.5px] font-bold ${
                     isCod ? 'bg-amber-100 text-amber-900' : 'bg-emerald-100 text-emerald-800'

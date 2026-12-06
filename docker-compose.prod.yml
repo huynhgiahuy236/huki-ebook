@@ -161,6 +161,7 @@ services:
       JWT_SECRET: ${JWT_SECRET:-change-this-in-production-min-32-chars-key}
       JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-change-this-refresh-min-32-chars-key}
       INTERNAL_SERVICE_KEY: ${INTERNAL_SERVICE_KEY:-huki-production-internal-key}
+      MAINTENANCE_BYPASS_KEY: ${MAINTENANCE_BYPASS_KEY:?Set MAINTENANCE_BYPASS_KEY}
       COMMERCE_SERVICE_URL: http://commerce-service:3003
       BUSINESS_SERVICE_URL: http://business-service:3002
       GMAIL_USER: ${GMAIL_USER}

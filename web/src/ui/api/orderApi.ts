@@ -799,7 +799,7 @@ export const orderApi = {
    */
   shipperPickup: async (
     id: string,
-    payload?: { carrier?: string; trackingCode?: string }
+    payload?: { carrier?: string; trackingCode?: string; evidenceImages?: string[]; pickupImageUrl?: string; note?: string }
   ): Promise<ApiResponse<any>> => {
     return apiClient(`/orders/shipper/orders/${id}/pickup`, {
       method: 'PATCH',

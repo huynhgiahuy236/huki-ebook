@@ -413,6 +413,11 @@ export default function SellerReturnDetailPage() {
                 bookTitle={returnReq.orderItem?.title}
                 requiresShipping={returnReq.requiresShipping}
               />
+              {Array.isArray((returnReq as any).pickupEvidenceImages) && (returnReq as any).pickupEvidenceImages.length > 0 && (
+                <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-purple-50 text-purple-700 border border-purple-200">
+                  {(returnReq as any).pickupEvidenceImages.length} ảnh minh chứng thu hồi
+                </span>
+              )}
               {returnReq.type === 'REFUND' ? (
                 <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
                   Hoàn tiền 100%

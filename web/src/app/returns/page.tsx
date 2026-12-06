@@ -497,6 +497,12 @@ function ReturnProgressContent() {
                     bookTitle={returnReq.orderItem?.title || returnReq.bookTitle}
                     requiresShipping={returnReq.requiresShipping}
                   />
+                  {Array.isArray((returnReq as any).pickupEvidenceImages) && (returnReq as any).pickupEvidenceImages.length > 0 && (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-purple-50 text-purple-800 border border-purple-200">
+                      <span className="material-symbols-outlined text-xs">photo_camera</span>
+                      <span>{(returnReq as any).pickupEvidenceImages.length} ảnh thu hồi</span>
+                    </span>
+                  )}
                   {isRefund ? (
                     <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
                       <span className="material-symbols-outlined text-xs">payments</span>

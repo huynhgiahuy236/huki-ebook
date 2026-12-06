@@ -52,6 +52,8 @@ class MaintenanceService {
   private initialized = false;
   private isSyncing = false;
   private isSaving = false;
+  private pendingSaves = 0;
+  private saveQueue: Promise<void> = Promise.resolve();
 
   private mergeConfig(value: unknown): SystemMaintenanceConfig {
     const candidate: Partial<SystemMaintenanceConfig> & { masterBypassKey?: unknown } =
@@ -207,99 +209,106 @@ class MaintenanceService {
     partial: Partial<SystemMaintenanceConfig>,
     updatedBy: string = 'Super Admin'
   ): Promise<SystemMaintenanceConfig> {
-    const nextConfig = {
-      ...this.mergeConfig(this.config),
-      ...partial,
-      updatedAt: new Date().toISOString(),
-      updatedBy,
+    const performUpdate = async (): Promise<SystemMaintenanceConfig> => {
+      const nextConfig = {
+        ...this.mergeConfig(this.config),
+        ...partial,
+        updatedAt: new Date().toISOString(),
+        updatedBy,
+      };
+
+      if (typeof window !== 'undefined') {
+        const token = tokenStorage.getAccessToken();
+        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+        if (token) headers['Authorization'] = `Bearer ${token}`;
+
+        const allowedKeys: Array<keyof SystemMaintenanceConfig> = [
+          'isActive',
+          'mode',
+          'scheduledStartTime',
+          'scheduledEndTime',
+          'scheduledMode',
+          'drainStartedAt',
+          'updatedAt',
+          'drainDurationMinutes',
+          'reason',
+          'affectedRoles',
+          'allowOfflineDrm',
+          'allowShipperOfflineCod',
+          'supportHotline',
+          'supportEmail',
+          'adminNotifyEmail',
+          'whitelistIps',
+          'updatedBy',
+        ];
+        const dtoPayload: Record<string, any> = {};
+        for (const key of allowedKeys) {
+          const val = (nextConfig as any)[key];
+          if (val !== undefined) dtoPayload[key] = val;
+        }
+
+        const res = await fetch('/api/v1/system/maintenance', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(dtoPayload),
+        });
+        if (!res.ok) {
+          let detail = `status ${res.status}`;
+          try {
+            const errJson = await res.json();
+            const msg = errJson?.message || errJson?.error?.message;
+            if (msg) detail = Array.isArray(msg) ? msg.join(', ') : String(msg);
+          } catch {}
+          throw new Error(`Không thể lưu cấu hình bảo trì (${detail}).`);
+        }
+
+        const json = await res.json();
+        if (
+          !json?.data ||
+          typeof json.data !== 'object' ||
+          typeof json.data.isActive !== 'boolean'
+        ) {
+          throw new Error('Maintenance service returned an invalid update response.');
+        }
+
+        this.config = this.mergeConfig(json.data);
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(this.config));
+        } catch {}
+        this.syncCookies();
+        this.dispatchLocalEvent();
+
+        realtimeSyncBus.publish({
+          type: 'SYSTEM_MAINTENANCE_CHANGED',
+          payload: this.config,
+        } as any);
+
+        return { ...this.config };
+      }
+
+      this.config = this.mergeConfig(nextConfig);
+      realtimeSyncBus.publish({
+        type: 'SYSTEM_MAINTENANCE_CHANGED',
+        payload: this.config,
+      } as any);
+
+      return { ...this.config };
     };
 
-    if (typeof window !== 'undefined') {
-      if (this.isSaving) {
-        return Promise.reject(new Error('A maintenance update is already in progress.'));
-      }
+    if (typeof window === 'undefined') return performUpdate();
 
-      this.isSaving = true;
-      const token = tokenStorage.getAccessToken();
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      if (token) headers['Authorization'] = `Bearer ${token}`;
+    this.pendingSaves += 1;
+    this.isSaving = true;
+    const queuedUpdate = this.saveQueue.then(performUpdate);
+    this.saveQueue = queuedUpdate.then(
+      () => undefined,
+      () => undefined,
+    );
 
-      const allowedKeys: Array<keyof SystemMaintenanceConfig> = [
-        'isActive',
-        'mode',
-        'scheduledStartTime',
-        'scheduledEndTime',
-        'scheduledMode',
-        'drainStartedAt',
-        'updatedAt',
-        'drainDurationMinutes',
-        'reason',
-        'affectedRoles',
-        'allowOfflineDrm',
-        'allowShipperOfflineCod',
-        'supportHotline',
-        'supportEmail',
-        'adminNotifyEmail',
-        'whitelistIps',
-        'updatedBy',
-      ];
-      const dtoPayload: Record<string, any> = {};
-      for (const key of allowedKeys) {
-        const val = (nextConfig as any)[key];
-        if (val !== undefined) dtoPayload[key] = val;
-      }
-
-      return fetch('/api/v1/system/maintenance', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(dtoPayload),
-      })
-        .then(async (res) => {
-          if (!res.ok) {
-            let detail = `status ${res.status}`;
-            try {
-              const errJson = await res.json();
-              const msg = errJson?.message || errJson?.error?.message;
-              if (msg) detail = Array.isArray(msg) ? msg.join(', ') : String(msg);
-            } catch {}
-            throw new Error(`Không thể lưu cấu hình bảo trì (${detail}).`);
-          }
-
-          const json = await res.json();
-          if (
-            !json?.data ||
-            typeof json.data !== 'object' ||
-            typeof json.data.isActive !== 'boolean'
-          ) {
-            throw new Error('Maintenance service returned an invalid update response.');
-          }
-
-          this.config = this.mergeConfig(json.data);
-          try {
-            localStorage.setItem(STORAGE_KEY, JSON.stringify(this.config));
-          } catch {}
-          this.syncCookies();
-          this.dispatchLocalEvent();
-
-          realtimeSyncBus.publish({
-            type: 'SYSTEM_MAINTENANCE_CHANGED',
-            payload: this.config,
-          } as any);
-
-          return { ...this.config };
-        })
-        .finally(() => {
-          this.isSaving = false;
-        });
-    }
-
-    this.config = this.mergeConfig(nextConfig);
-    realtimeSyncBus.publish({
-      type: 'SYSTEM_MAINTENANCE_CHANGED',
-      payload: this.config,
-    } as any);
-
-    return Promise.resolve({ ...this.config });
+    return queuedUpdate.finally(() => {
+      this.pendingSaves -= 1;
+      this.isSaving = this.pendingSaves > 0;
+    });
   }
 
   public async activateInstantBlackout(

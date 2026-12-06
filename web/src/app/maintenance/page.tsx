@@ -11,7 +11,7 @@ export default function MaintenancePage() {
   const router = useRouter();
   const { user, isLoggedIn, logout } = useAuth();
   const [, startTransition] = useTransition();
-  const [config, setConfig] = useState<SystemMaintenanceConfig>(maintenanceService.getConfig());
+  const [config, setConfig] = useState<SystemMaintenanceConfig>({ ...DEFAULT_MAINTENANCE_CONFIG });
   const [timeLeft, setTimeLeft] = useState<{ hours: number; minutes: number; seconds: number }>({
     hours: 0,
     minutes: 0,
@@ -58,6 +58,8 @@ export default function MaintenancePage() {
     };
 
     window.addEventListener('huki_system_maintenance_changed', handleMaintenanceChange);
+    setConfig(maintenanceService.getConfig());
+    void maintenanceService.syncFromServer();
     return () => {
       window.removeEventListener('huki_system_maintenance_changed', handleMaintenanceChange);
     };

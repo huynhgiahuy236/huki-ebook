@@ -50,13 +50,13 @@ export class ShipperOrdersController {
 
   @Patch(['orders/:id/pickup', ':id/pickup'])
   @ApiOperation({ summary: 'Shipper confirms picking up order from store' })
-  @ApiBody({ required: false, schema: { type: 'object', properties: { carrier: { type: 'string' }, trackingCode: { type: 'string' } } } })
+  @ApiBody({ required: false, schema: { type: 'object', properties: { carrier: { type: 'string' }, trackingCode: { type: 'string' }, evidenceImages: { type: 'array', items: { type: 'string' } }, pickupImageUrl: { type: 'string' }, note: { type: 'string' } } } })
   @ApiSuccessResponse(undefined, { description: 'Order picked up' })
   @ApiStandardErrors(400, 401, 403, 404, 409)
   pickup(
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentBookActor() actor?: BookActor,
-    @Body() body?: { carrier?: string; trackingCode?: string },
+    @Body() body?: { carrier?: string; trackingCode?: string; evidenceImages?: string[]; pickupImageUrl?: string; note?: string },
   ) {
     return this.orders.shipperPickupOrder(actor, id, body);
   }

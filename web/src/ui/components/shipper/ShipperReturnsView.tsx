@@ -12,6 +12,8 @@ import {
 } from '../common';
 import GroupedDataTable, { Column, StandardPaginationBar } from '../common/GroupedDataTable';
 import QuickDispatchNotificationModal from '../common/QuickDispatchNotificationModal';
+import CustomModal from '../common/CustomModal';
+import { compressImageToDataUrl } from '@/ui/utils/imageUtils';
 
 const isUuid = (val?: string) => Boolean(val && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val));
 
@@ -42,6 +44,53 @@ export default function ShipperReturnsView() {
   const [handoverNote, setHandoverNote] = useState('');
   const [handoverError, setHandoverError] = useState('');
   const [handoverSubmitting, setHandoverSubmitting] = useState(false);
+
+  const [pickupModalOrder, setPickupModalOrder] = useState<ShipperOrder | null>(null);
+  const [pickupEvidenceImages, setPickupEvidenceImages] = useState<string[]>([]);
+  const [pickupNote, setPickupNote] = useState('');
+  const [pickupError, setPickupError] = useState('');
+  const [pickupSubmitting, setPickupSubmitting] = useState(false);
+
+  const openPickupModal = (order: ShipperOrder) => {
+    setPickupModalOrder(order);
+    setPickupEvidenceImages([]);
+    setPickupNote('');
+    setPickupError('');
+  };
+
+  const handlePickupImage = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setPickupError('Vui lòng chỉ tải lên file ảnh.');
+      return;
+    }
+    try {
+      const compressed = await compressImageToDataUrl(file, 1200, 1200, 0.82);
+      setPickupEvidenceImages((prev) => [...prev.slice(0, 4), compressed]);
+      setPickupError('');
+    } catch {
+      setPickupError('Không thể đọc ảnh minh chứng. Vui lòng thử lại.');
+    }
+  };
+
+  const handleConfirmPickup = async () => {
+    if (!pickupModalOrder) return;
+    if (pickupEvidenceImages.length === 0) {
+      setPickupError('Cần ít nhất 1 ảnh minh chứng tình trạng sách khi lấy từ khách.');
+      return;
+    }
+    setPickupSubmitting(true);
+    try {
+      await confirmPickup(pickupModalOrder.id, pickupEvidenceImages, pickupNote.trim());
+      setPickupModalOrder(null);
+    } catch (err: any) {
+      setPickupError(err?.message || 'Không thể xác nhận đã lấy sách hoàn.');
+    } finally {
+      setPickupSubmitting(false);
+    }
+  };
 
   const handleOpenHandoverModal = (order: ShipperOrder) => {
     setHandoverModalOrder(order);
@@ -111,15 +160,7 @@ export default function ShipperReturnsView() {
   const handleBulkPickup = async () => {
     const pickingList = filteredOrders.filter((o) => selectedIds[o.id] && o.status === 'PICKING_UP');
     if (pickingList.length === 0) return;
-    setBulkLoading(true);
-    try {
-      for (const ord of pickingList) {
-        await confirmPickup(ord.id);
-      }
-      setSelectedIds({});
-    } finally {
-      setBulkLoading(false);
-    }
+    openPickupModal(pickingList[0]);
   };
 
   const handleBulkComplete = async () => {
@@ -141,11 +182,6 @@ export default function ShipperReturnsView() {
       {
         groupLabel: 'Xử lý hoàn hàng loạt',
         actions: [
-          {
-            value: 'BULK_RETURN_PICKUP',
-            label: 'Đã nhận sách từ khách hàng loạt',
-            confirmMessage: 'Xác nhận đã nhận các kiện sách hoàn từ người mua?',
-          },
           {
             value: 'BULK_RETURN_DELIVER',
             label: 'Đã bàn giao về kho Shop hàng loạt',
@@ -179,6 +215,9 @@ export default function ShipperReturnsView() {
           <div className="space-y-1 py-1">
             <div className="flex items-center gap-1.5 flex-wrap">
               <strong className="font-mono text-xs font-bold text-slate-900">{displayCode}</strong>
+              <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-purple-100 text-purple-900">
+                THU HỒI SÁCH IN
+              </span>
               <span
                 className={`px-2 py-0.5 rounded text-[10px] font-bold ${
                   isStep1
@@ -307,7 +346,7 @@ export default function ShipperReturnsView() {
             {isStep1 ? (
               <button
                 type="button"
-                onClick={() => confirmPickup(row.id)}
+                onClick={() => openPickupModal(row)}
                 className="px-2.5 py-1 rounded-lg bg-purple-700 hover:bg-purple-800 text-white text-xs font-bold shadow-2xs transition-colors flex items-center gap-1 cursor-pointer"
                 title="Bấm sau khi đã nhận sách từ người mua"
               >
@@ -557,7 +596,7 @@ export default function ShipperReturnsView() {
                   {isStep1 ? (
                     <button
                       type="button"
-                      onClick={() => confirmPickup(row.id)}
+                      onClick={() => openPickupModal(row)}
                       className="px-3 py-1.5 bg-purple-700 hover:bg-purple-800 text-white text-xs font-bold rounded-xl shadow-xs transition-colors flex items-center gap-1 cursor-pointer"
                     >
                       <span className="material-symbols-outlined text-[15px]">done</span>
@@ -682,6 +721,83 @@ export default function ShipperReturnsView() {
           itemLabel="kiện hàng hoàn"
         />
       </div>
+
+      {/* Modal bắt buộc ảnh minh chứng khi thu hồi sách từ khách */}
+      {pickupModalOrder && (
+        <CustomModal
+          isOpen
+          onClose={() => !pickupSubmitting && setPickupModalOrder(null)}
+          title={`Ảnh minh chứng thu hồi - ${pickupModalOrder.code}`}
+          size="md"
+          showCloseButton={!pickupSubmitting}
+        >
+          <div className="p-5 space-y-4">
+            <div className="rounded-xl border border-purple-200 bg-purple-50 p-3 text-xs text-purple-950">
+              <strong>THU HỒI SÁCH IN</strong>
+              <div className="mt-1 text-[11px] text-purple-800">
+                Chụp hoặc tải tối thiểu 1 ảnh rõ tình trạng sách tại nhà người mua.
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              {pickupEvidenceImages.map((image, index) => (
+                <div key={image.slice(0, 40) + index} className="relative aspect-square rounded-xl overflow-hidden border border-slate-200 bg-slate-100">
+                  <img src={image} alt={`Ảnh minh chứng ${index + 1}`} className="w-full h-full object-cover" />
+                  <button
+                    type="button"
+                    onClick={() => setPickupEvidenceImages((prev) => prev.filter((_, i) => i !== index))}
+                    className="absolute top-1 right-1 w-6 h-6 rounded-full bg-black/70 text-white flex items-center justify-center"
+                    aria-label="Xóa ảnh minh chứng"
+                  >
+                    <span className="material-symbols-outlined text-[14px]">close</span>
+                  </button>
+                </div>
+              ))}
+              {pickupEvidenceImages.length < 5 && (
+                <label className="aspect-square rounded-xl border-2 border-dashed border-slate-300 hover:border-purple-500 cursor-pointer flex flex-col items-center justify-center gap-1 text-slate-500 hover:text-purple-700">
+                  <span className="material-symbols-outlined text-xl">photo_camera</span>
+                  <span className="text-[10px] font-bold">Thêm ảnh</span>
+                  <input type="file" accept="image/*" capture="environment" onChange={handlePickupImage} className="hidden" />
+                </label>
+              )}
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">Ghi chú tình trạng sách (tùy chọn)</label>
+              <textarea
+                value={pickupNote}
+                onChange={(event) => setPickupNote(event.target.value)}
+                rows={3}
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs focus:outline-none focus:border-purple-600"
+                placeholder="VD: Sách còn nguyên, có rách nhẹ ở gáy..."
+              />
+            </div>
+
+            {pickupError && (
+              <p className="text-xs font-semibold text-rose-600">{pickupError}</p>
+            )}
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setPickupModalOrder(null)}
+                disabled={pickupSubmitting}
+                className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100"
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmPickup}
+                disabled={pickupSubmitting}
+                className="px-5 py-2.5 rounded-xl bg-purple-700 hover:bg-purple-800 disabled:opacity-50 text-white text-xs font-bold"
+              >
+                {pickupSubmitting ? 'Đang lưu...' : 'Xác nhận đã lấy sách'}
+              </button>
+            </div>
+          </div>
+        </CustomModal>
+      )}
 
       {/* Modal Xác Nhận Bàn Giao Hàng Hoàn Cho Shop (SH-006: Không Cần OTP) */}
       {handoverModalOrder && (

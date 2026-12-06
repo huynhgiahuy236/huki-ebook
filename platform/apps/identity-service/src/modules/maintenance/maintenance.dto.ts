@@ -1,4 +1,4 @@
-import { IsOptional, IsBoolean, IsString, IsArray, IsNumber } from 'class-validator';
+import { IsOptional, IsBoolean, IsString, IsArray, IsNumber, IsEmail, ValidateIf } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 
 export class UpdateMaintenanceDto {
@@ -74,12 +74,14 @@ export class UpdateMaintenanceDto {
 
   @ApiPropertyOptional({ description: 'Email dự phòng nhận Master Bypass Key khi bật bảo trì (độc lập với tài khoản Admin)' })
   @IsOptional()
-  @IsString()
+  @ValidateIf((_, value) => value !== '')
+  @IsEmail()
   backupKeyEmail?: string;
 
   @ApiPropertyOptional({ description: 'Alias tương thích ngược cho backupKeyEmail' })
   @IsOptional()
-  @IsString()
+  @ValidateIf((_, value) => value !== '')
+  @IsEmail()
   adminNotifyEmail?: string;
 
   @ApiPropertyOptional()

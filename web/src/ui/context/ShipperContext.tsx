@@ -61,6 +61,7 @@ export interface ShipperOrder {
   shippedAt?: string;
   completedAt?: string;
   failureReason?: string;
+  pickupEvidenceImages?: string[];
 }
 
 export interface WalletTransaction {
@@ -93,7 +94,7 @@ export interface ShipperContextType {
   isLoading: boolean;
   refreshOrders: () => Promise<void>;
   acceptOrder: (orderId: string) => Promise<void> | void;
-  confirmPickup: (orderId: string) => Promise<void> | void;
+  confirmPickup: (orderId: string, evidenceImages?: string[], note?: string) => Promise<void> | void;
   completeDelivery: (orderId: string, note?: string, podImageUrl?: string) => Promise<void> | void;
   failDelivery: (orderId: string, reason: string) => Promise<void> | void;
   remitCodDebt: (amount: number, method: string) => void;
@@ -828,7 +829,7 @@ export const ShipperProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   // 2. Shipper confirms picking up items from seller or buyer (calls DB PATCH pickup)
-  const confirmPickup = async (orderId: string) => {
+  const confirmPickup = async (orderId: string, evidenceImages?: string[], note?: string) => {
     // 2.1 Double-click concurrency lock
     if (updatingPickupIdsRef.current.has(orderId)) {
       return;
@@ -858,9 +859,24 @@ export const ShipperProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     // 2.3 Call backend DB PATCH first
     try {
-      await orderApi.shipperPickup(orderId);
+      const response = await orderApi.shipperPickup(orderId, {
+        evidenceImages: evidenceImages?.filter(Boolean),
+        pickupImageUrl: evidenceImages?.[0],
+        note,
+      });
+      if (!response?.success) {
+        throw new Error(response?.error?.message || 'Không thể xác nhận nhận sách hoàn');
+      }
     } catch (err) {
       console.error('Error updating pickup to DB:', err);
+      setActiveDeliveries((prev) =>
+        prev.map((o) =>
+          o.id === orderId
+            ? { ...o, status: 'PICKING_UP', pickedUpAt: undefined }
+            : o
+        )
+      );
+      throw err;
     } finally {
       updatingPickupIdsRef.current.delete(orderId);
     }
@@ -872,10 +888,6 @@ export const ShipperProvider: React.FC<{ children: React.ReactNode }> = ({ child
         returnRequestId: orderId,
         isReturn: true,
         trackingCode: target?.code,
-      });
-      realtimeSyncBus.publish('ESCROW_REFUNDED', {
-        orderId: target?.orderId || orderId,
-        returnRequestId: orderId,
       });
     } else {
       realtimeSyncBus.publish('SHIPPER_PICKED_UP', {
@@ -889,7 +901,7 @@ export const ShipperProvider: React.FC<{ children: React.ReactNode }> = ({ child
       showToast(
         {
           title: 'Đã nhận sách hoàn từ khách!',
-          message: 'Hệ thống đã kích hoạt hoàn tiền ngay cho người mua. Vui lòng vận chuyển sách về bàn giao cho kho Shop.',
+          message: 'Ảnh minh chứng đã được lưu. Vui lòng vận chuyển sách về bàn giao cho kho Shop.',
         },
         'success'
       );
