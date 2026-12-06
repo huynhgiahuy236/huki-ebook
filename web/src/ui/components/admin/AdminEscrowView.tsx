@@ -185,6 +185,7 @@ export function AdminEscrowView() {
   const [mounted, setMounted] = useState<boolean>(false);
   const [nowTime, setNowTime] = useState<number>(0);
   const [expandedKeys, setExpandedKeys] = useState<(string | number)[]>([]);
+  const [expandedItemIds, setExpandedItemIds] = useState<Record<string, boolean>>({});
 
   // Mount effect to initialize client-side time ticker
   useEffect(() => {
@@ -1157,47 +1158,80 @@ export function AdminEscrowView() {
                                 {item.bookTitle}
                               </span>
                             </div>
-                            <span className="font-mono text-[10px] text-theme-text-muted mt-0.5">
-                              Mã SP: {item.bookId}
-                            </span>
-
-                            {/* Tách phần con cho Combo (BOTH) */}
-                            {item.format === 'BOTH' &&
-                              item.returnRequestId &&
-                              item.returnRequestStatus !== 'REJECTED' && (
-                              <div className="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[10.5px]">
-                                <div className="px-2 py-1 rounded-md bg-indigo-50/70 border border-indigo-200/70 text-indigo-800 flex items-center justify-between gap-1">
-                                  <span className="font-semibold">Phần Ebook:</span>
-                                  <span>0đ ship · Không Shipper</span>
-                                </div>
-                                <div className="px-2 py-1 rounded-md bg-amber-50/70 border border-amber-200/70 text-amber-800 flex items-center justify-between gap-1">
-                                  <span className="font-semibold">Phần Sách In:</span>
-                                  <span>Nếu hoàn sách giấy: phí 30.000đ chỉ phát sinh khi hàng về Shop</span>
-                                </div>
-                              </div>
-                            )}
-
-                            {/* Thông Tin Đổi Trả Gọn (STK xem trong popup Hoàn Tiền) */}
-                            {((!isDigital && item.reverseTrackingCode) || item.returnReason) && (
-                              <div className="mt-1.5 text-[10.5px] text-slate-500 flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
-                                {!isDigital && item.reverseTrackingCode && (
-                                  <span>
-                                    Vận đơn hoàn: <strong className="font-mono text-slate-700">#{item.reverseTrackingCode}</strong>
+                            <div className="flex items-center gap-2 mt-0.5 flex-wrap">
+                              <span className="font-mono text-[10px] text-theme-text-muted">
+                                Mã SP: {item.bookId}
+                              </span>
+                              {((item.format === 'BOTH' &&
+                                item.returnRequestId &&
+                                item.returnRequestStatus !== 'REJECTED') ||
+                                (!isDigital && item.reverseTrackingCode) ||
+                                item.returnReason) && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setExpandedItemIds((prev) => ({
+                                      ...prev,
+                                      [item.id]: !prev[item.id],
+                                    }))
+                                  }
+                                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md text-[10px] font-medium text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition-colors cursor-pointer"
+                                  aria-expanded={Boolean(expandedItemIds[item.id])}
+                                  title="Xem chi tiết đổi trả & vận hoàn"
+                                >
+                                  <span>{expandedItemIds[item.id] ? 'Thu gọn' : 'Chi tiết hoàn'}</span>
+                                  <span
+                                    className={`material-symbols-outlined text-[14px] transition-transform duration-150 ${
+                                      expandedItemIds[item.id] ? 'rotate-90' : ''
+                                    }`}
+                                  >
+                                    chevron_right
                                   </span>
-                                )}
-                                {item.returnReason && (
-                                  <span>
-                                    Lý do:{' '}
-                                    <span className="text-slate-700 font-medium">
-                                      {item.returnReason === 'NOT_AS_DESCRIBED'
-                                        ? 'Hàng không đúng mô tả'
-                                        : item.returnReason === 'DAMAGED_TORN' || item.returnReason === 'DAMAGED'
-                                        ? 'Hàng bị hỏng / rách'
-                                        : item.returnReason === 'WRONG_ITEM'
-                                        ? 'Giao sai sản phẩm'
-                                        : item.returnReason}
+                                </button>
+                              )}
+                            </div>
+
+                            {expandedItemIds[item.id] && (
+                              <div className="mt-1.5 space-y-1">
+                                {/* Thông tin vận chuyển hoàn trả cho Combo (BOTH) */}
+                                {item.format === 'BOTH' &&
+                                  item.returnRequestId &&
+                                  item.returnRequestStatus !== 'REJECTED' && (
+                                  <div className="flex flex-col items-start gap-1 text-[10.5px]">
+                                    <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-indigo-50/80 text-indigo-700">
+                                      <span className="w-1.5 h-1.5 rounded-full bg-indigo-500 shrink-0"></span>
+                                      <span><strong>Phần Ebook:</strong> Không Shipper</span>
                                     </span>
-                                  </span>
+                                    <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-amber-50/80 text-amber-800">
+                                      <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0"></span>
+                                      <span><strong>Phần Sách In:</strong> Ship hoàn do Shop chịu</span>
+                                    </span>
+                                  </div>
+                                )}
+
+                                {/* Thông Tin Đổi Trả Gọn (STK xem trong popup Hoàn Tiền) */}
+                                {((!isDigital && item.reverseTrackingCode) || item.returnReason) && (
+                                  <div className="text-[10.5px] text-slate-500 flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
+                                    {!isDigital && item.reverseTrackingCode && (
+                                      <span>
+                                        Vận đơn hoàn: <strong className="font-mono text-slate-700">#{item.reverseTrackingCode}</strong>
+                                      </span>
+                                    )}
+                                    {item.returnReason && (
+                                      <span>
+                                        Lý do:{' '}
+                                        <span className="text-slate-700 font-medium">
+                                          {item.returnReason === 'NOT_AS_DESCRIBED'
+                                            ? 'Hàng không đúng mô tả'
+                                            : item.returnReason === 'DAMAGED_TORN' || item.returnReason === 'DAMAGED'
+                                            ? 'Hàng bị hỏng / rách'
+                                            : item.returnReason === 'WRONG_ITEM'
+                                            ? 'Giao sai sản phẩm'
+                                            : item.returnReason}
+                                        </span>
+                                      </span>
+                                    )}
+                                  </div>
                                 )}
                               </div>
                             )}
@@ -1333,11 +1367,11 @@ export function AdminEscrowView() {
                           )
                         ) : returnInfo.type === 'REFUNDED' ? (
                           <span
-                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-theme-surface-subtle text-theme-text-muted border border-theme-border"
+                            className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-600"
                             title="Đã hoàn tiền cho người mua"
                           >
-                            <span className="material-symbols-outlined text-[14px] text-theme-text-muted">replay</span>
-                            <span>Đã hoàn tiền</span>
+                            <span className="w-1.5 h-1.5 rounded-full bg-slate-400 shrink-0"></span>
+                            <span>Đã đóng</span>
                           </span>
                         ) : returnInfo.type === 'CANCELLED' ? (
                           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium text-slate-600 bg-slate-100 border border-slate-200">
@@ -1402,9 +1436,9 @@ export function AdminEscrowView() {
                             <span>Tự động bàn giao</span>
                           </span>
                         ) : isRefunded ? (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-sky-50 text-sky-700 border border-sky-200/70">
-                            <span className="material-symbols-outlined text-[13px]">replay</span>
-                            <span>Đã hoàn tiền</span>
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700">
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0"></span>
+                            <span>Hoàn tất</span>
                           </span>
                         ) : isFrozen ? (
                           returnApproved && canRefund ? (

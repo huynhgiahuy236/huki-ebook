@@ -14,81 +14,146 @@ export interface OrderProgressStep {
 
 export default function OrderProgressStepper({
   steps,
-  progressLineWidth,
   minimal = false,
 }: {
   steps: OrderProgressStep[];
-  progressLineWidth: string;
+  progressLineWidth?: string;
   minimal?: boolean;
 }) {
   return (
-    <div className="relative flex flex-col md:flex-row items-center justify-between w-full gap-6 md:gap-0 px-2 sm:px-6">
-      <div className={`hidden md:block absolute left-12 right-12 -z-0 ${minimal ? 'top-3 h-px bg-theme-border' : 'top-5 h-1 bg-theme-surface-subtle'}`}></div>
-      <div
-        className={`hidden md:block absolute left-12 -z-0 transition-all duration-700 ${minimal ? 'top-3 h-px bg-theme-primary' : 'top-5 h-1 bg-emerald-600'}`}
-        style={{ width: progressLineWidth }}
-      ></div>
-      {steps.map((step) => {
-        const isCompleted = step.status === 'completed';
-        const isCurrent = step.status === 'current';
-        return (
-          <div
-            key={step.id}
-            className={`relative z-10 flex flex-row md:flex-col items-center text-left md:text-center max-w-[170px] w-full md:w-auto ${minimal ? 'gap-2' : 'gap-3 md:gap-1.5'}`}
-          >
-            <div
-              className={minimal
-                ? `w-6 h-6 rounded-full flex items-center justify-center shrink-0 text-[10px] font-semibold bg-theme-surface ${
-                  isCompleted
-                    ? 'border border-theme-primary bg-theme-primary text-white'
-                    : isCurrent
-                      ? 'border-2 border-theme-primary text-theme-primary'
-                      : 'border border-theme-border text-on-surface-variant'
-                }`
-                : `w-10 h-10 rounded-full flex items-center justify-center shrink-0 shadow-xs ring-4 ring-white dark:ring-slate-900 transition-all ${
-                  isCompleted
-                    ? 'bg-emerald-600 text-white'
-                    : isCurrent
-                      ? 'bg-amber-500 text-white ring-4 ring-amber-100 dark:ring-amber-900/40 animate-pulse'
-                      : 'bg-theme-surface-subtle text-on-surface-variant border border-theme-border'
-                }`}
-            >
-              {minimal ? step.id : (
-                <span className="material-symbols-outlined text-[18px]">
-                  {isCompleted ? 'check' : step.icon}
-                </span>
-              )}
-            </div>
-            <div>
-              <span
-                className={`block ${minimal ? 'text-[11px] font-medium' : 'text-xs font-bold'} ${
-                  isCurrent
-                    ? minimal ? 'text-theme-primary' : 'text-amber-600 dark:text-amber-400'
-                    : isCompleted
-                      ? 'text-on-surface'
-                      : 'text-on-surface-variant'
-                }`}
-              >
-                {step.title}
-              </span>
-              <span className={`block text-on-surface-variant ${minimal ? 'text-[10px]' : 'text-[11px]'}`}>{step.time}</span>
-              {step.returnAlert && (
-                minimal
-                  ? <span className="mt-1 block text-[10px] text-on-surface-variant" title={`Đang trong thời hạn đổi trả ${ESCROW_CONFIG.DURATION_LABEL}`}>Còn hạn đổi trả</span>
-                  : (
+    <div className="w-full px-1 sm:px-2">
+      {/* Desktop horizontal stepper: connector lines sit strictly between adjacent circles */}
+      <div className="hidden md:flex items-start justify-between w-full">
+        {steps.map((step, idx) => {
+          const isCompleted = step.status === 'completed';
+          const isCurrent = step.status === 'current';
+          const nextStep = steps[idx + 1];
+          const isConnectorActive =
+            isCompleted && (nextStep?.status === 'completed' || nextStep?.status === 'current');
+
+          return (
+            <React.Fragment key={step.id}>
+              <div className="flex flex-col items-center text-center min-w-[100px] max-w-[150px] shrink-0">
+                <div
+                  className={
+                    minimal
+                      ? `w-7 h-7 rounded-full flex items-center justify-center transition-all ${
+                          isCompleted
+                            ? 'bg-[#006B47] text-white shadow-xs'
+                            : isCurrent
+                              ? 'bg-emerald-50 text-[#006B47] border-2 border-[#006B47] ring-4 ring-emerald-50'
+                              : 'bg-slate-100 text-slate-400 border border-slate-200'
+                        }`
+                      : `w-9 h-9 rounded-full flex items-center justify-center transition-all shadow-xs ${
+                          isCompleted
+                            ? 'bg-emerald-600 text-white ring-4 ring-emerald-50'
+                            : isCurrent
+                              ? 'bg-amber-500 text-white ring-4 ring-amber-100 animate-pulse'
+                              : 'bg-slate-100 text-slate-400 border border-slate-200'
+                        }`
+                  }
+                >
+                  {isCompleted ? (
+                    <svg className="w-3.5 h-3.5" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                      <path
+                        fillRule="evenodd"
+                        d="M16.704 5.29a1 1 0 010 1.414l-7.25 7.25a1 1 0 01-1.414 0l-3.5-3.5a1 1 0 111.414-1.414l2.793 2.793 6.543-6.543a1 1 0 011.414 0z"
+                        clipRule="evenodd"
+                      />
+                    </svg>
+                  ) : isCurrent ? (
+                    <span className="w-2 h-2 rounded-full bg-current" />
+                  ) : (
+                    <span className="text-[11px] font-semibold">{step.id}</span>
+                  )}
+                </div>
+
+                <div className="mt-2">
+                  <span
+                    className={`block leading-snug ${minimal ? 'text-[11.5px] font-semibold' : 'text-xs font-bold'} ${
+                      isCurrent
+                        ? minimal
+                          ? 'text-[#006B47]'
+                          : 'text-amber-600'
+                        : isCompleted
+                          ? 'text-slate-900 dark:text-white'
+                          : 'text-slate-400'
+                    }`}
+                  >
+                    {step.title}
+                  </span>
+                  <span className="mt-0.5 block text-[10.5px] text-slate-400">{step.time}</span>
+                  {step.returnAlert && (
                     <span
-                      className="inline-flex items-center gap-0.5 px-1.5 py-0.5 mt-0.5 rounded-md text-[9.5px] font-black bg-amber-100 dark:bg-amber-950/60 text-amber-900 dark:text-amber-300 border border-amber-300 dark:border-amber-700 animate-pulse"
+                      className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-50 text-amber-700"
                       title={`Đang trong thời hạn đổi trả ${ESCROW_CONFIG.DURATION_LABEL}`}
                     >
-                      <span className="material-symbols-outlined text-[11px]">history</span>
-                      <span>Hạn Đổi Trả ({ESCROW_CONFIG.DURATION_LABEL})</span>
+                      <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
+                      <span>Còn hạn đổi trả</span>
                     </span>
-                  )
+                  )}
+                </div>
+              </div>
+
+              {idx < steps.length - 1 && (
+                <div className="flex-1 flex items-center pt-3.5 px-1">
+                  <div
+                    className={`w-full h-[2px] rounded-full transition-colors ${
+                      isConnectorActive ? 'bg-[#006B47]' : 'bg-slate-200'
+                    }`}
+                  />
+                </div>
               )}
+            </React.Fragment>
+          );
+        })}
+      </div>
+
+      {/* Mobile vertical stepper */}
+      <div className="flex md:hidden flex-col gap-3">
+        {steps.map((step, idx) => {
+          const isCompleted = step.status === 'completed';
+          const isCurrent = step.status === 'current';
+          return (
+            <div key={step.id} className="flex items-start gap-3">
+              <div className="flex flex-col items-center">
+                <div
+                  className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 ${
+                    isCompleted
+                      ? 'bg-[#006B47] text-white'
+                      : isCurrent
+                        ? 'bg-emerald-50 text-[#006B47] border-2 border-[#006B47]'
+                        : 'bg-slate-100 text-slate-400 border border-slate-200'
+                  }`}
+                >
+                  {isCompleted ? (
+                    <svg className="w-3 h-3" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                      <path
+                        fillRule="evenodd"
+                        d="M16.704 5.29a1 1 0 010 1.414l-7.25 7.25a1 1 0 01-1.414 0l-3.5-3.5a1 1 0 111.414-1.414l2.793 2.793 6.543-6.543a1 1 0 011.414 0z"
+                        clipRule="evenodd"
+                      />
+                    </svg>
+                  ) : isCurrent ? (
+                    <span className="w-2 h-2 rounded-full bg-current" />
+                  ) : (
+                    <span className="text-[10px] font-semibold">{step.id}</span>
+                  )}
+                </div>
+                {idx < steps.length - 1 && (
+                  <div className={`w-[2px] h-5 mt-1 rounded-full ${isCompleted ? 'bg-[#006B47]' : 'bg-slate-200'}`} />
+                )}
+              </div>
+              <div className="pb-1">
+                <span className={`block text-xs font-semibold ${isCurrent ? 'text-[#006B47]' : isCompleted ? 'text-slate-900' : 'text-slate-400'}`}>
+                  {step.title}
+                </span>
+                <span className="block text-[11px] text-slate-400">{step.time}</span>
+              </div>
             </div>
-          </div>
-        );
-      })}
+          );
+        })}
+      </div>
     </div>
   );
 }

@@ -4856,14 +4856,24 @@ export class OrdersService {
 
     const where: any = {};
     if (!scope.isPlatformAdmin) {
-      where.AND = [
-        {
-          OR: [
-            ...(scopeIds.length > 0 ? [{ storeId: { in: scopeIds } }] : []),
-            { sellerOrder: { ownerUserId: actor.sub } },
-          ],
-        },
-      ];
+      const ownedSellerOrders = actor?.sub
+        ? (await (this.prisma as any).sellerOrder?.findMany?.({
+            where: { ownerUserId: actor.sub },
+            select: { id: true },
+          })) || []
+        : [];
+      const ownedSellerOrderIds = ownedSellerOrders.map((so: any) => so.id).filter(Boolean);
+
+      const orClauses: any[] = [];
+      if (scopeIds.length > 0) {
+        orClauses.push({ storeId: { in: scopeIds } });
+      }
+      if (ownedSellerOrderIds.length > 0) {
+        orClauses.push({ sellerOrderId: { in: ownedSellerOrderIds } });
+      }
+      if (orClauses.length > 0) {
+        where.AND = [{ OR: orClauses }];
+      }
     }
 
     if (query?.status && query.status !== 'ALL') {

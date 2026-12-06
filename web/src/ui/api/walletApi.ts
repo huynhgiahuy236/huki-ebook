@@ -323,6 +323,12 @@ export interface SellerEscrowItem {
     shipperName: string;
     shipperCode: string;
   } | null;
+  isCodRemitted?: boolean;
+  refundStatus?: string | null;
+  refundAmount?: number | null;
+  returnRequestId?: string | null;
+  returnRequestStatus?: string | null;
+  returnReason?: string | null;
 }
 
 

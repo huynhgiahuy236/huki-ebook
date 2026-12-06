@@ -85,7 +85,20 @@ function publishEscrowRealtimeEvent(eventType: string, payload: Record<string, u
       break;
     case 'DISPUTE_ARBITRATED':
       realtimeSyncBus.publish('DISPUTE_ARBITRATED', payload);
+      realtimeSyncBus.publish('RETURN_RESOLVED' as any, payload);
       break;
+    case 'ESCROW_STATUS_UPDATED': {
+      const targetStatus = String(payload?.status || '').toUpperCase();
+      if (targetStatus === 'REFUNDED') {
+        realtimeSyncBus.publish('WALLET_BALANCE_UPDATED', payload);
+        realtimeSyncBus.publish('RETURN_RESOLVED' as any, payload);
+      } else if (targetStatus === 'RELEASED') {
+        realtimeSyncBus.publish('ESCROW_RELEASED', payload);
+        realtimeSyncBus.publish('WALLET_BALANCE_UPDATED', payload);
+        realtimeSyncBus.publish('RETURN_RESOLVED' as any, payload);
+      }
+      break;
+    }
     default:
       break;
   }

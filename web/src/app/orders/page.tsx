@@ -635,44 +635,17 @@ export default function OrdersPage() {
                               className="w-4 h-4 rounded border-gray-300 text-[#003B2B] focus:ring-[#003B2B] cursor-pointer shrink-0"
                               aria-label={`Chọn đơn ${ord.code || ord.id}`}
                             />
-                            <span className="material-symbols-outlined text-[17px] text-[#003B2B] shrink-0">
-                              storefront
+                            <span className="font-semibold text-xs sm:text-sm text-gray-900 font-mono shrink-0">
+                              Đơn #{ord.code}
                             </span>
-                            <span className="font-bold text-gray-900 break-words line-clamp-2 leading-snug">
+                            <span className="text-xs text-gray-500 truncate">
                               {storeName}
-                            </span>
-
-                            {/* Chat with Store Button */}
-                            <Link
-                              href={chatShopUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="px-2.5 py-1 rounded-lg bg-emerald-50/80 hover:bg-emerald-100 text-[#003B2B] text-xs font-semibold border border-emerald-200 flex items-center gap-1 transition-colors"
-                              title="Nhắn tin với Shop (Mở tab mới)"
-                            >
-                              <span className="material-symbols-outlined text-[13px] text-emerald-700">chat</span>
-                              <span>Chat</span>
-                              <span className="material-symbols-outlined text-[10px] -ml-0.5 opacity-70 text-emerald-700">open_in_new</span>
-                            </Link>
-
-                            {/* View Shop Link */}
-                            <Link
-                              href={`/shop/${storeId}`}
-                              className="px-2 py-0.5 rounded bg-gray-100 hover:bg-gray-200 text-gray-700 text-[11px] font-medium border border-gray-200 transition-colors hidden sm:inline-block"
-                            >
-                              Xem Shop
-                            </Link>
-
-                            <span className="text-gray-300 hidden sm:inline">|</span>
-
-                            <span className="font-mono text-[11px] text-gray-500 font-semibold">
-                              #{ord.code}
                             </span>
                           </div>
 
                           {/* Right: Status */}
                           <div className="flex items-center gap-1 shrink-0">
-                            <span className={`font-bold text-xs uppercase tracking-wider ${badge.colorClass}`}>
+                            <span className={`font-semibold text-xs whitespace-nowrap ${badge.colorClass}`}>
                               {badge.text}
                             </span>
                           </div>
@@ -685,21 +658,22 @@ export default function OrdersPage() {
                             const title = item.bookTitle || item.title || 'Tựa Sách HUKI';
                             const formatLabel =
                               item.format === 'DIGITAL' || item.format === 'EBOOK'
-                                ? 'Sách Điện Tử (Ebook DRM)'
+                                ? 'Ebook'
                                 : item.format === 'BOTH'
-                                  ? 'Combo (Giấy + Ebook)'
-                                  : 'Sách In Bìa Cứng';
+                                  ? 'Combo · Giấy + Ebook'
+                                  : 'Sách giấy';
                             const itemPrice = Number(item.price || item.unitPrice || 0);
-                            const originalItemPrice = item.originalPrice ? Number(item.originalPrice) : (itemPrice > 0 ? Math.round(itemPrice * 1.3) : 0);
+                            const qty = Number(item.quantity || 1);
+                            const lineTotal = Number(item.subtotal ?? itemPrice * qty);
 
                             return (
                               <Link
                                 key={item.id || idx}
                                 href={`/orders/${ord.id}`}
-                                className="p-4 flex items-start gap-3.5 hover:bg-gray-50/50 transition-colors block cursor-pointer"
+                                className="px-4 py-3.5 flex items-center gap-3.5 hover:bg-gray-50/50 transition-colors cursor-pointer"
                               >
                                 {/* Thumbnail */}
-                                <div className="w-14 h-20 min-w-[56px] max-w-[56px] rounded-md overflow-hidden bg-gray-100 border border-gray-200 shrink-0 shadow-2xs">
+                                <div className="w-12 h-16 rounded-md overflow-hidden bg-gray-100 border border-gray-200 shrink-0">
                                   <img
                                     src={coverSrc}
                                     alt={title}
@@ -709,28 +683,18 @@ export default function OrdersPage() {
 
                                 {/* Item Info */}
                                 <div className="flex-1 min-w-0">
-                                  <h4 className="font-semibold text-xs sm:text-sm text-gray-900 line-clamp-2 leading-snug">
+                                  <h4 className="font-semibold text-xs sm:text-sm text-gray-900 line-clamp-1 leading-snug">
                                     {title}
                                   </h4>
-                                  <div className="flex items-center gap-2 mt-1">
-                                    <span className="text-[11px] text-gray-500">
-                                      Phân loại: {formatLabel}
-                                    </span>
-                                  </div>
-                                  <span className="text-xs text-gray-700 font-medium block mt-0.5">
-                                    x{item.quantity || 1}
-                                  </span>
+                                  <p className="text-xs text-gray-500 mt-0.5">
+                                    {formatLabel} · {qty} × {itemPrice.toLocaleString('vi-VN')}đ
+                                  </p>
                                 </div>
 
                                 {/* Item Price */}
                                 <div className="text-right shrink-0">
-                                  {originalItemPrice > itemPrice && (
-                                    <span className="text-[11px] text-gray-400 line-through block">
-                                      {originalItemPrice.toLocaleString('vi-VN')}₫
-                                    </span>
-                                  )}
-                                  <span className="text-xs sm:text-sm font-bold text-gray-900">
-                                    {itemPrice.toLocaleString('vi-VN')}₫
+                                  <span className="text-xs sm:text-sm font-semibold text-gray-900">
+                                    {lineTotal.toLocaleString('vi-VN')}đ
                                   </span>
                                 </div>
                               </Link>
@@ -739,24 +703,23 @@ export default function OrdersPage() {
                         </div>
 
                         {/* ================= 3. CARD FOOTER: TOTAL & ACTION BUTTONS ================= */}
-                        <div className="px-4 py-3 bg-white border-t border-gray-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                        <div className="px-4 py-2.5 bg-white border-t border-gray-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
                           {/* Left: Timestamp & Payment Method */}
-                          <div className="flex items-center gap-2 text-[11px] text-gray-500">
-                            <span className="material-symbols-outlined text-[15px] text-gray-400">schedule</span>
+                          <div className="flex items-center gap-2 text-xs text-gray-500">
                             <span>{ordTime}</span>
-                            <span>•</span>
-                            <span className="px-2 py-0.5 rounded bg-gray-100 text-gray-700 font-medium">
-                              {ord.paymentMethod === 'COD' ? 'Thanh toán khi nhận hàng (COD)' : ord.paymentMethod || 'Đã thanh toán'}
+                            <span className="text-gray-300">•</span>
+                            <span>
+                              {ord.paymentMethod === 'COD' ? 'COD' : ord.paymentMethod === 'ONLINE_PAYMENT' ? 'PayOS / VietQR' : ord.paymentMethod || 'Đã thanh toán'}
                             </span>
                           </div>
 
                           {/* Right: Grand Total */}
                           <div className="flex items-center gap-1.5 sm:justify-end">
-                            <span className="text-xs text-gray-600 font-medium">
-                              Thành tiền ({totalItemsCount} món):
+                            <span className="text-xs text-gray-500">
+                              Tổng đơn ({totalItemsCount} món)
                             </span>
-                            <span className="text-sm sm:text-base font-bold text-[#003b2b]">
-                              {Number(ord.grandTotal || ord.totalAmount || 0).toLocaleString('vi-VN')} ₫
+                            <span className="text-sm font-bold text-gray-900">
+                              {Number(ord.grandTotal || ord.totalAmount || 0).toLocaleString('vi-VN')}đ
                             </span>
                           </div>
                         </div>
