@@ -909,19 +909,49 @@ export default function SellerOrderDetailPage() {
               <div className="flex items-center justify-between">
                 <span className="text-slate-500">Phương thức:</span>
                 <strong className="font-medium text-slate-900">
-                  {order?.order?.paymentMethod === 'COD' ? 'Thu hộ khi nhận (COD)' : order?.order?.paymentMethod || 'PayOS / QR'}
+                  {order?.order?.paymentMethod === 'COD'
+                    ? 'Thu hộ khi nhận (COD)'
+                    : order?.order?.paymentMethod === 'ONLINE_PAYMENT' || order?.order?.paymentMethod === 'PAYOS'
+                    ? 'Thanh toán trực tuyến PayOS (VietQR)'
+                    : order?.order?.paymentMethod || 'PayOS / QR'}
                 </strong>
               </div>
 
               <div className="flex items-center justify-between">
                 <span className="text-slate-500">Trạng thái thanh toán:</span>
-                <span className={`px-2 py-0.5 rounded-full font-semibold text-[10.5px] ${
-                  order?.order?.paymentStatus === 'PAID'
-                    ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                    : 'bg-amber-50 text-amber-800 border border-amber-200'
-                }`}>
-                  {order?.order?.paymentStatus === 'PAID' ? 'Đã Thanh Toán' : 'Chờ Thanh Toán'}
-                </span>
+                {(() => {
+                  const ps = order?.order?.paymentStatus;
+                  if (ps === 'SUCCEEDED' || ps === 'PAID') {
+                    return (
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full font-semibold text-[11px] bg-emerald-50 text-emerald-700">
+                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+                        <span>Đã Thanh Toán</span>
+                      </span>
+                    );
+                  }
+                  if (ps === 'REFUNDED') {
+                    return (
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full font-semibold text-[11px] bg-sky-50 text-sky-700">
+                        <span className="w-1.5 h-1.5 rounded-full bg-sky-500"></span>
+                        <span>Đã Hoàn Tiền</span>
+                      </span>
+                    );
+                  }
+                  if (ps === 'CANCELLED' || order.status === 'CANCELLED') {
+                    return (
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full font-semibold text-[11px] bg-slate-100 text-slate-600">
+                        <span className="w-1.5 h-1.5 rounded-full bg-slate-400"></span>
+                        <span>Đã Hủy</span>
+                      </span>
+                    );
+                  }
+                  return (
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full font-semibold text-[11px] bg-amber-50 text-amber-800">
+                      <span className="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
+                      <span>Chờ Thanh Toán</span>
+                    </span>
+                  );
+                })()}
               </div>
 
               <div className="pt-2 border-t border-slate-100 space-y-1.5">
