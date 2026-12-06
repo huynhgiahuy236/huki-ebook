@@ -431,9 +431,26 @@ export class OrdersService {
           status: newStatus,
           cancelReason: dto.reason,
           cancelledAt: now,
-          paymentStatus: PaymentStatus.CANCELLED,
+          paymentStatus: isPaidOrder ? PaymentStatus.SUCCEEDED : PaymentStatus.CANCELLED,
         },
       });
+
+      if (isPaidOrder && dto.bankAccount) {
+        await tx.orderStatusHistory.create({
+          data: {
+            orderId: id,
+            fromStatus: o.status,
+            toStatus: 'CANCELLED_REFUND_PENDING',
+            title: 'Yêu cầu hoàn tiền đơn hàng đã thanh toán khi hủy',
+            actorType: 'USER',
+            actorId: userId,
+            metadata: {
+              buyerBankAccount: dto.bankAccount,
+              refundAmount: Number(o.grandTotal || 0),
+            } as any,
+          },
+        });
+      }
 
       // RF-004: Thu hồi quyền truy cập DRM Ebook nếu đơn hàng bị hủy
       await tx.bookAccess?.updateMany({
@@ -537,10 +554,11 @@ export class OrdersService {
           orderId: o.id,
           sellerOrderId: sOrder.id,
           fromStatus: sOrder.status,
-          toStatus: SellerOrderStatus.CANCELLED,
+          toStatus: o.paymentStatus === PaymentStatus.SUCCEEDED && dto.bankAccount ? 'CANCELLED_REFUND_PENDING' : SellerOrderStatus.CANCELLED,
           title: "Buyer cancelled sub-order",
           actorType: "USER",
           actorId: userId,
+          ...(dto.bankAccount ? { metadata: { buyerBankAccount: dto.bankAccount } as any } : {}),
         },
       });
 
@@ -2597,10 +2615,10 @@ export class OrdersService {
           const orderPaidAt = paidAtMap.get(order.id) || (!sellerOrder.requiresShipping ? sellerOrder.completedAt : null);
           const itemHistoryTarget = (itemHistory?.metadata as any)?.targetStatus;
 
-          if (isCancelled) {
-            escrowStatus = 'CANCELLED' as any;
-          } else if (isReturnRefunded) {
+          if (isReturnRefunded || itemHistoryTarget === 'REFUNDED') {
             escrowStatus = 'REFUNDED';
+          } else if (isCancelled) {
+            escrowStatus = 'CANCELLED' as any;
           } else if (isReturnBlockingFreeze) {
             escrowStatus = 'FROZEN';
           } else if (freezeEntry && (!unfreezeEntry || new Date(freezeEntry.createdAt) > new Date(unfreezeEntry.createdAt))) {
@@ -2749,7 +2767,15 @@ export class OrdersService {
               returnShippingMethod: (activeReturn?.customerEvidence as any)?.shippingMethod || 'PICKUP_BY_SHIPPER',
               reverseTrackingCode: activeReturn ? (activeReturn.replacementTrackingCode || `HUKI-RET-${activeReturn.id.replace(/-/g, '').slice(0, 8).toUpperCase()}`) : null,
               reverseStatus: activeReturn?.replacementStatus || null,
-              buyerBankAccount: (activeReturn?.customerEvidence as any)?.bankAccount || null,
+              buyerBankAccount:
+                (activeReturn?.customerEvidence as any)?.bankAccount ||
+                (histories.find(
+                  (h) =>
+                    h.orderId === order.id &&
+                    (!h.sellerOrderId || h.sellerOrderId === sellerOrder.id) &&
+                    (h.metadata as any)?.buyerBankAccount,
+                )?.metadata as any)?.buyerBankAccount ||
+                null,
               frozenReason: activeReturn
                 ? `Khách yêu cầu hoàn hàng: ${activeReturn.reasonDetail || activeReturn.reason || 'Sản phẩm lỗi/hư hỏng'}`
                 : freezeEntry?.title || null,

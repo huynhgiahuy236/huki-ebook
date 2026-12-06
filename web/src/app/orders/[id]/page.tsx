@@ -246,8 +246,18 @@ export default function OrderDetailPage() {
     if (!cancelSubOrderModal.subOrder || !order) return;
     try {
       setIsSubmittingCancel(true);
+      const isPaid = order.paymentStatus === 'SUCCEEDED';
       const res: any = await orderApi.cancelBuyerSubOrder(order.id, cancelSubOrderModal.subOrder.id, {
         reason: cancelSubOrderModal.reason || 'Người mua yêu cầu hủy kiện hàng này',
+        ...(isPaid
+          ? {
+              bankAccount: {
+                bankName: cancelOrderModal.bankName || '',
+                accountNumber: cancelOrderModal.accountNumber || '',
+                accountHolderName: cancelOrderModal.accountHolderName || '',
+              },
+            }
+          : {}),
       });
       if (res.success) {
         showToast(

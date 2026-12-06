@@ -1004,13 +1004,14 @@ export function AdminEscrowView() {
 
               <tbody className="divide-y divide-theme-border/40 bg-theme-surface">
                 {order.items.map((item) => {
-                  const isCancelledItem = item.escrowStatus === 'CANCELLED' || item.orderStatus === 'CANCELLED';
+                  const isRefunded = item.escrowStatus === 'REFUNDED';
+                  const isCancelledItem = !isRefunded && (item.escrowStatus === 'CANCELLED' || item.orderStatus === 'CANCELLED');
                   const isPaidCancelled = isCancelledItem && item.paymentMethod !== 'COD' && item.paymentStatus === 'SUCCEEDED';
                   const isReleased = !isCancelledItem && item.escrowStatus === 'RELEASED';
-                  const isRefunded = item.escrowStatus === 'REFUNDED';
                   const isFrozen = !isCancelledItem && item.escrowStatus === 'FROZEN';
                   const isHolding = !isCancelledItem && item.escrowStatus === 'HOLDING';
                   const isPendingPayment = !isCancelledItem && item.escrowStatus === 'PENDING_PAYMENT';
+                  const isPendingConfirmation = !isCancelledItem && (item.escrowStatus as string) === 'PENDING_CONFIRMATION';
                   const returnInfo = getReturnStatusInfo(item);
                   const isDigital = item.format === 'DIGITAL' || item.bookTitle.toLowerCase().includes('ebook');
                   const canRefund =
@@ -1055,8 +1056,12 @@ export function AdminEscrowView() {
                                 {item.bookTitle}
                               </span>
                             </div>
-                            <span className="font-mono text-[10px] text-theme-text-muted mt-0.5">
-                              Mã SP: {item.bookId}
+                            <span className="font-mono text-[10px] text-theme-text-muted mt-0.5 flex items-center gap-2 flex-wrap">
+                              <span>Mã SP: {item.bookId}</span>
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200/70 font-sans font-semibold">
+                                <span className="material-symbols-outlined text-[11px]">storefront</span>
+                                {item.storeName || item.storeId}
+                              </span>
                             </span>
 
                             {/* Thông Tin Đổi Trả & Tài Khoản Ngân Hàng Hoàn Tiền */}
@@ -1151,6 +1156,12 @@ export function AdminEscrowView() {
                           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-slate-100 text-slate-600 border border-slate-200/80">
                             <span className="w-1.5 h-1.5 rounded-full bg-slate-400"></span>
                             <span>Đã hủy (Không thu)</span>
+                          </span>
+                        )}
+                        {isPendingConfirmation && (
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-slate-100 text-slate-700 border border-slate-200/80">
+                            <span className="w-1.5 h-1.5 rounded-full bg-slate-400"></span>
+                            <span>Chờ giao hàng</span>
                           </span>
                         )}
                         {isPendingPayment && (
