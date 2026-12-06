@@ -35,6 +35,44 @@ export class EmailService {
 
   constructor(private readonly config: ConfigService) {}
 
+  sendMaintenanceBypassEmail(to: string, bypassKey: string, reason?: string) {
+    const maintenanceUrl = this.frontendUrl("/maintenance", "");
+    const safeReason = (reason || "Hệ thống đang bảo trì định kỳ").replace(/</g, "&lt;");
+    const html = `<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f8fafc; margin: 0; padding: 24px; color: #1e293b; }
+    .card { max-width: 520px; margin: 0 auto; background: #ffffff; border-radius: 14px; padding: 28px; border: 1px solid #e2e8f0; }
+    .title { font-size: 18px; font-weight: 700; color: #0f172a; margin: 0 0 8px 0; }
+    .desc { font-size: 14px; color: #475569; line-height: 1.6; margin: 0 0 18px 0; }
+    .key-box { background: #f8fafc; border: 1.5px dashed #0f766e; border-radius: 10px; padding: 16px; text-align: center; margin: 18px 0; }
+    .key-label { font-size: 11px; font-weight: 700; letter-spacing: 0.08em; color: #0f766e; text-transform: uppercase; margin-bottom: 6px; }
+    .key-value { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 20px; font-weight: 800; color: #0f172a; letter-spacing: 0.06em; }
+    .note { font-size: 12px; color: #64748b; line-height: 1.5; margin-top: 16px; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h2 class="title">Thông báo Bảo trì Hệ thống HUKI</h2>
+    <p class="desc">Hệ thống vừa kích hoạt chế độ bảo trì (${safeReason}). Dùng mã <strong>Master Bypass Key</strong> dưới đây để truy cập vượt màn hình bảo trì khi cần kiểm tra hoặc khôi phục hệ thống:</p>
+    <div class="key-box">
+      <div class="key-label">MASTER BYPASS KEY</div>
+      <div class="key-value">${bypassKey}</div>
+    </div>
+    <p class="note">Truy cập trang <a href="${maintenanceUrl}" style="color:#0f766e;">${maintenanceUrl}</a> và nhập mã này vào mục Mở khóa bảo trì. Email này chỉ có chức năng gửi mã khẩn cấp, không cấp quyền quản trị.</p>
+  </div>
+</body>
+</html>`;
+    return this.send({
+      to,
+      subject: `[HUKI BẢO TRÌ] Master Bypass Key: ${bypassKey}`,
+      text: `Hệ thống HUKI đang bật bảo trì (${reason || "Bảo trì định kỳ"}). Mã Master Bypass Key của bạn là: ${bypassKey}. Truy cập ${maintenanceUrl} để nhập mã khi cần vượt màn hình bảo trì.`,
+      html,
+    });
+  }
+
   sendVerificationEmail(to: string, token: string) {
     const url = this.frontendUrl("/auth/verify", token, to);
     return this.send({

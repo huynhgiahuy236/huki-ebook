@@ -163,9 +163,10 @@ export class MaintenanceService {
     if (updated.isActive && notifyEmail && notifyEmail.includes('@') && this.emailService) {
       const bypassKey = process.env.MAINTENANCE_BYPASS_KEY || 'HUKI-ADMIN-BYPASS-2026';
       try {
-        await this.emailService.sendVerificationEmail(
+        await this.emailService.sendMaintenanceBypassEmail(
           notifyEmail,
-          `[HUKI BẢO TRÌ] Mã Master Bypass Key của bạn là: ${bypassKey}`,
+          bypassKey,
+          updated.reason,
         );
       } catch (err: any) {
         this.logger.warn(`Failed to send maintenance bypass key email to ${notifyEmail}: ${err.message}`);
