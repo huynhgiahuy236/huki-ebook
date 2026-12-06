@@ -255,6 +255,17 @@ export class NotificationGateway implements OnGatewayConnection {
     this.server.to("broadcast_channel").emit("flash_sale:updated", data);
   }
 
+  emitEscrowUpdate(data: Record<string, unknown>, sellerRecipientIds: string[] = []) {
+    if (!this.server) return;
+    this.server.to("admin_channel").emit("escrow:updated", data);
+
+    for (const recipientId of new Set(sellerRecipientIds.filter(Boolean))) {
+      this.server.to(`business_user:${recipientId}`).emit("escrow:updated", data);
+      this.server.to(`store:${recipientId}`).emit("escrow:updated", data);
+      this.server.to(`business:${recipientId}`).emit("escrow:updated", data);
+    }
+  }
+
   emitBookUpdate(data: Record<string, unknown>) {
     if (!this.server) return;
     const bookId = String(data.bookId || "");

@@ -16,9 +16,12 @@ export interface EscrowTableBadgeProps {
  * - Hết thời hạn: Tự động chuyển màu xanh "Đã Vào Ví" và kích hoạt onAutoRelease
  */
 export default function EscrowTableBadge({ item, onAutoRelease }: EscrowTableBadgeProps) {
-  const isDigital =
+  const isCombo = item.format === 'BOTH';
+  const isDigital = !isCombo && (
     item.format === 'DIGITAL' ||
-    Boolean(item.bookTitle?.toLowerCase().includes('ebook'));
+    item.requiresShipping === false ||
+    Boolean(item.bookTitle?.toLowerCase().includes('ebook'))
+  );
 
   const isDelivered =
     item.orderStatus === 'DELIVERED' ||
@@ -82,11 +85,12 @@ export default function EscrowTableBadge({ item, onAutoRelease }: EscrowTableBad
   }, [isCompleted, isDelivered, item.escrowStatus, onAutoRelease, item]);
 
   // 0. ĐƠN ĐÃ HỦY
-  if (item.escrowStatus === ('CANCELLED' as any) || item.orderStatus === 'CANCELLED') {
+  if (item.escrowStatus === 'CANCELLED' || item.orderStatus === 'CANCELLED') {
+    const label = item.orderStatus === 'CANCELLED' ? 'Đơn đã hủy' : 'Sản phẩm đã hủy';
     return (
       <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-slate-100 text-slate-600 border border-slate-200">
         <span className="material-symbols-outlined text-[13px]">cancel</span>
-        <span>Đơn Đã Hủy</span>
+        <span>{label}</span>
       </span>
     );
   }
@@ -103,7 +107,7 @@ export default function EscrowTableBadge({ item, onAutoRelease }: EscrowTableBad
 
   // 2. CHỜ SHOP XÁC NHẬN / ĐÓNG GÓI
   if (
-    item.escrowStatus === ('PENDING_CONFIRMATION' as any) ||
+    item.escrowStatus === 'PENDING_CONFIRMATION' ||
     item.orderStatus === 'PENDING_CONFIRMATION' ||
     item.orderStatus === 'CONFIRMED' ||
     item.orderStatus === 'PREPARING'
@@ -112,6 +116,15 @@ export default function EscrowTableBadge({ item, onAutoRelease }: EscrowTableBad
       <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
         <span className="material-symbols-outlined text-[13px]">inventory_2</span>
         <span>Chờ Đóng Gói</span>
+      </span>
+    );
+  }
+
+  if (item.escrowStatus === 'REFUNDED') {
+    return (
+      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-sky-50 text-sky-800 border border-sky-200">
+        <span className="material-symbols-outlined text-[13px]">replay</span>
+        <span>Đã hoàn tiền Buyer</span>
       </span>
     );
   }

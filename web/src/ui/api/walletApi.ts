@@ -277,6 +277,8 @@ export interface SellerEscrowItem {
   orderCode: string;
   orderCreatedAt: string;
   orderStatus?: string;
+  cancelledAt?: string | null;
+  cancelReason?: string | null;
   paymentMethod?: string;
   paymentStatus?: string;
   shippingAddress?: string;
@@ -305,7 +307,14 @@ export interface SellerEscrowItem {
   platformFee: number;
   affiliateCommission?: number;
   sellerNet: number;
-  escrowStatus: 'PENDING_PAYMENT' | 'HOLDING' | 'FROZEN' | 'RELEASED';
+  escrowStatus:
+    | 'PENDING_PAYMENT'
+    | 'PENDING_CONFIRMATION'
+    | 'HOLDING'
+    | 'FROZEN'
+    | 'RELEASED'
+    | 'REFUNDED'
+    | 'CANCELLED';
   remittanceInfo?: {
     isRemitted: boolean;
     remittedAt: string;

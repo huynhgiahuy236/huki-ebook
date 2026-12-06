@@ -29,9 +29,12 @@ export class NotificationEventConsumer implements OnApplicationBootstrap {
     ORDER_EVENTS.SELLER_SHIPPED,
     ORDER_EVENTS.SELLER_CANCELLED,
     PAYMENT_EVENTS.FAILED,
+    PAYMENT_EVENTS.SUCCEEDED,
     SHIPPING_EVENTS.CREATED,
     SHIPPING_EVENTS.OUT_FOR_DELIVERY,
     SHIPPING_EVENTS.DELIVERED,
+    SHIPPING_EVENTS.RETURNED,
+    SHIPPING_EVENTS.CANCELLED,
     SHIPPING_EVENTS.FAILED,
     SHIPPING_EVENTS.STAFF_ASSIGNED,
     "chat.message.sent",
@@ -58,10 +61,16 @@ export class NotificationEventConsumer implements OnApplicationBootstrap {
     "AFFILIATE_COMMISSION_AVAILABLE",
     "AFFILIATE_COMMISSION_CREATED",
     "RETURN_FORWARDED",
+    "RETURN_REQUESTED",
     "RETURN_SELLER_ACCEPTED",
     "RETURN_SELLER_DISPUTED",
+    "RETURN_PICKED_UP",
+    "RETURN_DELIVERED_TO_STORE",
+    "RETURN_COMPLETED",
     "DISPUTE_ARBITRATED",
     "ESCROW_STATUS_UPDATED",
+    "ORDER_ITEMS_CANCELLED",
+    "SHIPPER_COD_REMITTED",
   ];
 
   private redisClient?: Redis | null;
@@ -120,6 +129,35 @@ export class NotificationEventConsumer implements OnApplicationBootstrap {
       });
     }
     const targets = await this.resolveTargets(event);
+    if (this.isEscrowRealtimeEvent(event.eventType)) {
+      const payload = (event.payload || {}) as Record<string, any>;
+      const sellerRecipientIds = targets
+        .filter((target) => target.recipientType === "BUSINESS")
+        .map((target) => String(target.recipientId));
+      const sellerOrders = Array.isArray(payload.sellerOrders)
+        ? payload.sellerOrders
+        : [];
+      for (const sellerOrder of sellerOrders) {
+        if (sellerOrder?.storeId) sellerRecipientIds.push(String(sellerOrder.storeId));
+        if (sellerOrder?.ownerUserId) sellerRecipientIds.push(String(sellerOrder.ownerUserId));
+      }
+      if (payload.storeId) sellerRecipientIds.push(String(payload.storeId));
+      if (payload.ownerUserId) sellerRecipientIds.push(String(payload.ownerUserId));
+
+      this.gateway?.emitEscrowUpdate(
+        {
+          eventType: event.eventType,
+          orderId: payload.orderId,
+          orderCode: payload.orderCode,
+          sellerOrderId: payload.sellerOrderId,
+          orderItemIds: payload.orderItemIds,
+          storeId: payload.storeId,
+          ownerUserId: payload.ownerUserId,
+          status: payload.status,
+        },
+        sellerRecipientIds,
+      );
+    }
     await Promise.all(
       targets.map((target) =>
         this.delivery.deliver({
@@ -131,6 +169,20 @@ export class NotificationEventConsumer implements OnApplicationBootstrap {
           },
         }),
       ),
+    );
+  }
+
+  private isEscrowRealtimeEvent(eventType: string): boolean {
+    return (
+      eventType.startsWith("ORDER_") ||
+      eventType.startsWith("PAYMENT_") ||
+      eventType.startsWith("SHIPMENT_") ||
+      eventType.startsWith("SHIPPER_") ||
+      eventType.startsWith("RETURN_") ||
+      eventType.startsWith("ESCROW_") ||
+      eventType.startsWith("order.") ||
+      eventType.startsWith("payment.") ||
+      eventType.startsWith("shipping.")
     );
   }
 

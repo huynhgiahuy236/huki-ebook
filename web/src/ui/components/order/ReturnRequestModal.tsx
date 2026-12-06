@@ -48,6 +48,11 @@ export const POPULAR_BANKS = [
   { code: 'STB', name: 'Sacombank (Sài Gòn Thương Tín)' },
   { code: 'VIB', name: 'VIB (Quốc Tế Việt Nam)' },
   { code: 'OCB', name: 'OCB (Phương Đông)' },
+  { code: 'SEAB', name: 'SeABank' },
+  { code: 'EIB', name: 'Eximbank' },
+  { code: 'LPB', name: 'LPBank' },
+  { code: 'TIMO', name: 'Timo by BVBank' },
+  { code: 'CAKE', name: 'Cake by VPBank' },
 ];
 
 export default function ReturnRequestModal({
@@ -75,8 +80,9 @@ export default function ReturnRequestModal({
   const [accountNumber, setAccountNumber] = useState('');
   const [accountHolderName, setAccountHolderName] = useState('');
 
-  // Load saved bank account from localStorage on mount
+  // Reload saved bank details whenever the form opens so other order actions can update them.
   useEffect(() => {
+    if (!isOpen) return;
     if (typeof window !== 'undefined') {
       const saved = localStorage.getItem('huki_buyer_bank_info');
       if (saved) {
@@ -88,7 +94,30 @@ export default function ReturnRequestModal({
         } catch {}
       }
     }
-  }, []);
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (
+      !isOpen ||
+      !bankName.trim() ||
+      accountNumber.trim().length < 6 ||
+      !accountHolderName.trim()
+    ) {
+      return;
+    }
+    try {
+      localStorage.setItem(
+        'huki_buyer_bank_info',
+        JSON.stringify({
+          bankName: bankName.trim(),
+          accountNumber: accountNumber.trim(),
+          accountHolderName: accountHolderName.trim().toUpperCase(),
+        }),
+      );
+    } catch (error) {
+      console.warn('Could not save buyer bank information:', error);
+    }
+  }, [isOpen, bankName, accountNumber, accountHolderName]);
 
   const [images, setImages] = useState<string[]>([]);
   const [videos, setVideos] = useState<string[]>([]);
@@ -120,7 +149,7 @@ export default function ReturnRequestModal({
       const digitalAmount = Number(orderItem.digitalAmount ?? comboAmount - physicalAmount);
       return physicalAmount + digitalAmount;
     }
-    return Number(orderItem.price || 0) * quantity;
+    return Number(orderItem.netAmount ?? (Number(orderItem.price || 0) * quantity));
   })();
   const hasEvidence = images.length > 0 || videos.length > 0 || documents.length > 0;
   const isOtherValid = reason !== 'OTHER' || reasonDetail.trim().length > 5;
@@ -296,18 +325,6 @@ export default function ReturnRequestModal({
       });
 
       if (res.success && res.data) {
-        // Save bank info to localStorage for next returns
-        if (effectiveReturnType === 'REFUND' && typeof window !== 'undefined') {
-          localStorage.setItem(
-            'huki_buyer_bank_info',
-            JSON.stringify({
-              bankName: bankName.trim(),
-              accountNumber: accountNumber.trim(),
-              accountHolderName: accountHolderName.trim().toUpperCase(),
-            })
-          );
-        }
-
         playChatChimeSound();
         showToast(
           {
@@ -768,7 +785,7 @@ export default function ReturnRequestModal({
               <div className="flex items-center gap-1.5 text-[11px] text-emerald-800/80 dark:text-emerald-300/80 pt-1">
                 <span className="material-symbols-outlined text-[15px] text-emerald-600">verified</span>
                 <span>
-                  Tiền hoàn <b>{(orderItem.price * orderItem.quantity).toLocaleString('vi-VN')}₫</b> sẽ được Sàn chuyển thẳng vào STK này sau khi lệnh hoàn được duyệt.
+                  Tiền hoàn <b>{selectedAmount.toLocaleString('vi-VN')}₫</b> sẽ được Sàn chuyển thẳng vào STK này sau khi lệnh hoàn được duyệt.
                 </span>
               </div>
             </div>

@@ -9,7 +9,7 @@ import { useToast } from '@/ui/context/ToastContext';
 import OrderItemBadge from '@/ui/components/common/OrderItemBadge';
 import EscrowCountdown from '@/ui/components/order/EscrowCountdown';
 import DisputeModal from '@/ui/components/order/DisputeModal';
-import ReturnRequestModal from '@/ui/components/order/ReturnRequestModal';
+import ReturnRequestModal, { POPULAR_BANKS } from '@/ui/components/order/ReturnRequestModal';
 import PaymentCountdownModal from '@/ui/components/checkout/PaymentCountdownModal';
 import { paymentApi } from '@/ui/api/paymentApi';
 import { realtimeSyncBus, type SyncMessage } from '@/ui/services/realtimeSyncBus';
@@ -53,6 +53,63 @@ export default function OrderDetailPage() {
   const [showDispatchModal, setShowDispatchModal] = useState(false);
   const [isSubmittingCancel, setIsSubmittingCancel] = useState(false);
   const [isOrderReviewed, setIsOrderReviewed] = useState(false);
+
+  useEffect(() => {
+    if (!cancelOrderModal.open && !cancelSubOrderModal.open) return;
+    try {
+      const saved = window.localStorage.getItem('huki_buyer_bank_info');
+      if (!saved) return;
+      const parsed = JSON.parse(saved) as Record<string, unknown>;
+      setCancelOrderModal((prev) => ({
+        ...prev,
+        bankName: typeof parsed.bankName === 'string' ? parsed.bankName : prev.bankName,
+        accountNumber: typeof parsed.accountNumber === 'string' ? parsed.accountNumber : prev.accountNumber,
+        accountHolderName:
+          typeof parsed.accountHolderName === 'string'
+            ? parsed.accountHolderName
+            : prev.accountHolderName,
+      }));
+    } catch (error) {
+      console.warn('Could not load saved buyer bank information:', error);
+    }
+  }, [cancelOrderModal.open, cancelSubOrderModal.open]);
+
+  const saveBuyerBankInfo = useCallback(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      window.localStorage.setItem(
+        'huki_buyer_bank_info',
+        JSON.stringify({
+          bankName: cancelOrderModal.bankName?.trim() || '',
+          accountNumber: cancelOrderModal.accountNumber?.trim() || '',
+          accountHolderName: cancelOrderModal.accountHolderName?.trim().toUpperCase() || '',
+        }),
+      );
+    } catch (error) {
+      console.warn('Could not save buyer bank information:', error);
+    }
+  }, [
+    cancelOrderModal.accountHolderName,
+    cancelOrderModal.accountNumber,
+    cancelOrderModal.bankName,
+  ]);
+
+  useEffect(() => {
+    if (
+      !cancelOrderModal.bankName?.trim() ||
+      !cancelOrderModal.accountNumber?.trim() ||
+      cancelOrderModal.accountNumber.trim().length < 6 ||
+      !cancelOrderModal.accountHolderName?.trim()
+    ) {
+      return;
+    }
+    saveBuyerBankInfo();
+  }, [
+    cancelOrderModal.accountHolderName,
+    cancelOrderModal.accountNumber,
+    cancelOrderModal.bankName,
+    saveBuyerBankInfo,
+  ]);
 
   const fetchOrderDetail = useCallback(async (isSilent?: boolean) => {
     if (!id) return;
@@ -276,6 +333,7 @@ export default function OrderDetailPage() {
     }
     try {
       setIsSubmittingCancel(true);
+      if (isPaid) saveBuyerBankInfo();
       const res: any = await orderApi.cancelBuyerSubOrder(order.id, cancelSubOrderModal.subOrder.id, {
         reason: cancelSubOrderModal.reason || 'Người mua yêu cầu hủy kiện hàng này',
         itemIds: cancelSubOrderModal.itemIds,
@@ -360,6 +418,7 @@ export default function OrderDetailPage() {
     }
     try {
       setIsSubmittingCancel(true);
+      if (isPaid) saveBuyerBankInfo();
       const res: any = await orderApi.cancelBuyerOrder(order.id, {
         reason: cancelOrderModal.reason || 'Người mua yêu cầu hủy toàn bộ đơn hàng',
         ...(isPaid
@@ -380,7 +439,7 @@ export default function OrderDetailPage() {
           },
           'success'
         );
-        setCancelOrderModal({ open: false, reason: '' });
+        setCancelOrderModal((prev) => ({ ...prev, open: false, reason: '' }));
         fetchOrderDetail();
       } else {
         showToast(
@@ -890,10 +949,20 @@ export default function OrderDetailPage() {
                   so.status === 'CANCELLED' ||
                   so.status === 'PENDING_PAYMENT' ||
                   so.status === 'PENDING_CONFIRMATION'
+                ) &&
+                !(
+                  (order.paymentStatus === 'SUCCEEDED' || order.paymentStatus === 'PARTIAL_REFUND') &&
+                  order.sellerOrders?.some((so: any) =>
+                    so.items?.some((item: any) =>
+                      !item.cancelledAt &&
+                      (String(item.format || '').toUpperCase() === 'DIGITAL' ||
+                        String(item.format || '').toUpperCase().includes('EBOOK')),
+                    ),
+                  )
                 ) && (
                 <button
                   type="button"
-                  onClick={() => setCancelOrderModal({ open: true, reason: '' })}
+                  onClick={() => setCancelOrderModal((prev) => ({ ...prev, open: true, reason: '' }))}
                   className="h-9 px-3.5 py-1.5 rounded-xl border border-slate-200 text-slate-500 hover:text-rose-600 hover:border-rose-200 hover:bg-rose-50 text-xs font-medium transition-all inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 shadow-2xs"
                 >
                   <span className="material-symbols-outlined text-[15px]">cancel</span>
@@ -1101,7 +1170,12 @@ export default function OrderDetailPage() {
               const canCancelThisPackage =
                 !isSubOrderCancelled &&
                 (so.status === 'PENDING_PAYMENT' || so.status === 'PENDING_CONFIRMATION') &&
-                order.status !== 'CANCELLED';
+                order.status !== 'CANCELLED' &&
+                so.items?.some((item: any) =>
+                  !item.cancelledAt &&
+                  String(item.format || '').toUpperCase() !== 'DIGITAL' &&
+                  !String(item.format || '').toUpperCase().includes('EBOOK'),
+                );
 
               const storeDisplayName = so.storeName || so.business?.displayName || so.business?.name || `Gian Hàng #${sIdx + 1}`;
 
@@ -2289,11 +2363,28 @@ export default function OrderDetailPage() {
                 .filter((item: any) => !item.cancelledAt)
                 .map((item: any) => {
                   const isSelected = cancelSubOrderModal.itemIds.includes(item.id);
+                  const itemFormat = String(item.format || '').toUpperCase();
+                  const isDigitalItem = itemFormat === 'DIGITAL' || itemFormat.includes('EBOOK');
+                  const canCancelItem = !isDigitalItem;
+                  const formatLabel = itemFormat === 'BOTH'
+                    ? 'Combo · hủy cả Sách giấy và Ebook'
+                    : isDigitalItem
+                      ? 'Ebook · chỉ yêu cầu hoàn, không hủy'
+                      : 'Sách giấy';
+                  const formatBadgeClass = itemFormat === 'BOTH'
+                    ? 'bg-purple-50 text-purple-700'
+                    : isDigitalItem
+                      ? 'bg-indigo-50 text-indigo-700'
+                      : 'bg-amber-50 text-amber-800';
                   return (
-                    <label key={item.id} className="flex items-center gap-3 p-3 cursor-pointer hover:bg-theme-surface-subtle">
+                    <label
+                      key={item.id}
+                      className={`flex items-center gap-3 p-3 hover:bg-theme-surface-subtle ${canCancelItem ? 'cursor-pointer' : 'cursor-not-allowed opacity-75'}`}
+                    >
                       <input
                         type="checkbox"
                         checked={isSelected}
+                        disabled={!canCancelItem}
                         onChange={(event) =>
                           setCancelSubOrderModal((prev) => ({
                             ...prev,
@@ -2305,13 +2396,13 @@ export default function OrderDetailPage() {
                         className="h-4 w-4 accent-red-600"
                       />
                       <span className="min-w-0 flex-1 text-xs font-semibold text-on-surface">
-                        {item.bookTitle || item.title || 'Sách'}
-                        {item.format === 'BOTH' && (
-                          <span className="ml-2 text-[10px] font-bold text-purple-700">Combo · hủy cả hai phần</span>
-                        )}
+                        <span>{item.bookTitle || item.title || 'Sách'}</span>
+                        <span className={`ml-2 inline-flex rounded px-1.5 py-0.5 text-[10px] font-bold ${formatBadgeClass}`}>
+                          {formatLabel}
+                        </span>
                       </span>
                       <span className="shrink-0 text-[11px] text-on-surface-variant">
-                        {Number(item.subtotal || 0).toLocaleString('vi-VN')}đ
+                        {Number(item.netAmount ?? item.subtotal ?? 0).toLocaleString('vi-VN')}đ
                       </span>
                     </label>
                   );
@@ -2344,26 +2435,9 @@ export default function OrderDetailPage() {
                   className="w-full px-3 py-2.5 rounded-xl border border-theme-border bg-theme-bg text-xs text-on-surface focus:outline-none focus:border-theme-primary"
                 >
                   <option value="">-- Chọn ngân hàng nhận hoàn tiền --</option>
-                  <option value="Vietcombank">Vietcombank (VCB)</option>
-                  <option value="Techcombank">Techcombank (TCB)</option>
-                  <option value="MBBank">MBBank (MB)</option>
-                  <option value="BIDV">BIDV</option>
-                  <option value="VietinBank">VietinBank</option>
-                  <option value="ACB">ACB</option>
-                  <option value="VPBank">VPBank</option>
-                  <option value="TPBank">TPBank</option>
-                  <option value="Sacombank">Sacombank</option>
-                  <option value="Agribank">Agribank</option>
-                  <option value="HDBank">HDBank</option>
-                  <option value="VIB">VIB</option>
-                  <option value="SHB">SHB</option>
-                  <option value="OCB">OCB</option>
-                  <option value="MSB">MSB</option>
-                  <option value="SeABank">SeABank</option>
-                  <option value="Eximbank">Eximbank</option>
-                  <option value="LPBank">LPBank</option>
-                  <option value="Timo">Timo by BVBank</option>
-                  <option value="Cake">Cake by VPBank</option>
+                  {POPULAR_BANKS.map((bank) => (
+                    <option key={bank.code} value={bank.name}>{bank.name}</option>
+                  ))}
                 </select>
                 <input
                   type="text"
@@ -2419,7 +2493,7 @@ export default function OrderDetailPage() {
               </div>
               <button
                 type="button"
-                onClick={() => setCancelOrderModal({ open: false, reason: '' })}
+                onClick={() => setCancelOrderModal((prev) => ({ ...prev, open: false, reason: '' }))}
                 className="p-1 rounded-lg hover:bg-theme-surface-subtle text-on-surface-variant cursor-pointer"
               >
                 <span className="material-symbols-outlined text-lg">close</span>
@@ -2456,26 +2530,9 @@ export default function OrderDetailPage() {
                   className="w-full px-3 py-2.5 rounded-xl border border-theme-border bg-theme-bg text-xs text-on-surface focus:outline-none focus:border-theme-primary"
                 >
                   <option value="">-- Chọn ngân hàng nhận hoàn tiền --</option>
-                  <option value="Vietcombank">Vietcombank (VCB)</option>
-                  <option value="Techcombank">Techcombank (TCB)</option>
-                  <option value="MBBank">MBBank (MB)</option>
-                  <option value="BIDV">BIDV</option>
-                  <option value="VietinBank">VietinBank</option>
-                  <option value="ACB">ACB</option>
-                  <option value="VPBank">VPBank</option>
-                  <option value="TPBank">TPBank</option>
-                  <option value="Sacombank">Sacombank</option>
-                  <option value="Agribank">Agribank</option>
-                  <option value="HDBank">HDBank</option>
-                  <option value="VIB">VIB</option>
-                  <option value="SHB">SHB</option>
-                  <option value="OCB">OCB</option>
-                  <option value="MSB">MSB</option>
-                  <option value="SeABank">SeABank</option>
-                  <option value="Eximbank">Eximbank</option>
-                  <option value="LPBank">LPBank</option>
-                  <option value="Timo">Timo by BVBank</option>
-                  <option value="Cake">Cake by VPBank</option>
+                  {POPULAR_BANKS.map((bank) => (
+                    <option key={bank.code} value={bank.name}>{bank.name}</option>
+                  ))}
                 </select>
                 <input
                   type="text"

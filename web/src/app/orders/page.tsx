@@ -771,11 +771,13 @@ export default function OrdersPage() {
                           const isCompleted = effectiveStatus === 'COMPLETED' || effectiveStatus === 'DELIVERED';
                           const isCancelled = effectiveStatus === 'CANCELLED';
                           const firstDigitalItem = allItems.find((it: any) => it.format === 'DIGITAL' || it.format === 'EBOOK');
+                          const isPaid = ord.paymentStatus === 'SUCCEEDED' || ord.paymentStatus === 'PARTIAL_REFUND';
+                          const hasEbook = allItems.some((it: any) => it.format === 'DIGITAL' || it.format === 'EBOOK');
 
                           return (
                             <div className="px-4 py-2.5 bg-slate-50/50 border-t border-slate-100 flex items-center justify-between sm:justify-end gap-2 flex-wrap text-xs">
                               {/* Secondary Action 1: Hủy Đơn */}
-                              {(isPendingConfirmation || isPendingPayment) && (
+                              {(isPendingConfirmation || isPendingPayment) && !(isPaid && hasEbook) && (
                                 <button
                                   type="button"
                                   onClick={() => setCancelModal({ open: true, orderId: ord.id, orderCode: ord.code, reason: '' })}

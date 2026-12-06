@@ -4,7 +4,10 @@ import { NotificationEventConsumer } from "./notification-event.consumer";
 describe("NotificationEventConsumer", () => {
   const bus = { subscribe: jest.fn() };
   const delivery = { deliver: jest.fn() };
-  const gateway = { emitFlashSaleUpdate: jest.fn() };
+  const gateway = {
+    emitFlashSaleUpdate: jest.fn(),
+    emitEscrowUpdate: jest.fn(),
+  };
   const consumer = new NotificationEventConsumer(bus as any, delivery as any, undefined, gateway as any);
 
   beforeEach(() => jest.clearAllMocks());
@@ -15,6 +18,7 @@ describe("NotificationEventConsumer", () => {
       "community-service.order-confirmations",
       expect.arrayContaining([
         ORDER_EVENTS.CREATED,
+        "ORDER_ITEMS_CANCELLED",
         SHIPPING_EVENTS.CREATED,
         SHIPPING_EVENTS.DELIVERED,
         "chat.message.sent",
@@ -222,6 +226,30 @@ describe("NotificationEventConsumer", () => {
         recipientType: "BUSINESS",
         type: "PROMOTION",
       }),
+    );
+  });
+
+  it("broadcasts item cancellation updates only to Admin and the affected seller scope", async () => {
+    await (consumer as any).handle({
+      eventId: "evt-item-cancel-1",
+      eventType: "ORDER_ITEMS_CANCELLED",
+      payload: {
+        orderId: "order-1",
+        orderCode: "HUK-001",
+        sellerOrderId: "seller-order-1",
+        orderItemIds: ["item-1"],
+        ownerUserId: "owner-1",
+        storeId: "store-1",
+      },
+    });
+
+    expect(gateway.emitEscrowUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventType: "ORDER_ITEMS_CANCELLED",
+        orderId: "order-1",
+        orderItemIds: ["item-1"],
+      }),
+      expect.arrayContaining(["owner-1", "store-1"]),
     );
   });
 });

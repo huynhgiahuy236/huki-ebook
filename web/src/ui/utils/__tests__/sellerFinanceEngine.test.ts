@@ -35,4 +35,40 @@ describe('sellerFinanceEngine commission and revenue split defaults (BUG-19)', (
     expect(metrics.totalNetRevenue).toBe(95000);
     expect(metrics.platformFeePercent).toBe(5);
   });
+
+  it('excludes cancelled and refunded items from seller revenue totals', () => {
+    const metrics = calculateSellerFinancials({
+      escrowItems: [
+        {
+          id: 'active-item',
+          subtotal: 100000,
+          sellerNet: 95000,
+          orderStatus: 'COMPLETED',
+          paymentStatus: 'PAID',
+          escrowStatus: 'RELEASED',
+        },
+        {
+          id: 'cancelled-item',
+          subtotal: 50000,
+          sellerNet: 0,
+          orderStatus: 'PARTIALLY_CANCELLED',
+          paymentStatus: 'PAID',
+          escrowStatus: 'CANCELLED',
+        },
+        {
+          id: 'refunded-item',
+          subtotal: 25000,
+          sellerNet: 23750,
+          orderStatus: 'COMPLETED',
+          paymentStatus: 'REFUNDED',
+          escrowStatus: 'REFUNDED',
+        },
+      ] as any,
+    });
+
+    expect(metrics.totalGrossGMV).toBe(100000);
+    expect(metrics.totalNetRevenue).toBe(95000);
+    expect(metrics.totalReleasedCount).toBe(1);
+    expect(metrics.totalCount).toBe(1);
+  });
 });

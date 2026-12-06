@@ -18,6 +18,7 @@ import { useToast } from '@/ui/context/ToastContext';
 
 import { calculateSellerFinancials, formatVND } from '@/ui/utils/sellerFinanceEngine';
 import { ESCROW_CONFIG } from '@/ui/constants/escrowConfig';
+import { resolveBookFormat } from '@/ui/components/seller/SellerUI';
 import {
   DataTableFilterBar,
   DateFilterValue,
@@ -63,6 +64,25 @@ function formatVietnamDateTime(dateStr?: string | null): string {
   } catch {
     return dateStr;
   }
+}
+
+function getEscrowFormatLabel(item: Pick<SellerEscrowItem, 'format' | 'bookTitle' | 'requiresShipping'>) {
+  const format = resolveBookFormat(item.format, item.bookTitle, item.requiresShipping);
+  if (format === 'BOTH') return 'Combo (Sách giấy + Ebook)';
+  return format === 'DIGITAL' ? 'Ebook' : 'Sách giấy';
+}
+
+function getEscrowStatusLabel(item: SellerEscrowItem) {
+  if (item.escrowStatus === 'CANCELLED') {
+    return item.orderStatus === 'CANCELLED' ? 'Đơn đã hủy' : 'Sản phẩm đã hủy';
+  }
+  if (item.escrowStatus === 'REFUNDED') return 'Đã hoàn tiền Buyer';
+  if (item.escrowStatus === 'RELEASED') return 'Đã giải ngân';
+  if (item.escrowStatus === 'HOLDING') return 'Đang ký quỹ đếm ngược';
+  if (item.escrowStatus === 'FROZEN') return 'Đóng băng khiếu nại';
+  if (item.escrowStatus === 'PENDING_CONFIRMATION') return 'Chờ Shop xác nhận';
+  if (item.paymentMethod === 'COD') return 'Chờ thu COD';
+  return 'Chờ thanh toán';
 }
 
 export default function SellerEscrowPage() {
@@ -168,7 +188,9 @@ export default function SellerEscrowPage() {
       const payload = msg.payload as any;
       const isCurrentStore = !payload?.storeId || payload.storeId === storeId;
 
-      if (msg.type === 'ORDER_PAYMENT_SUCCEEDED' && isCurrentStore) {
+      if ((msg.type === 'ORDER_CANCELLED' || msg.type === 'ORDER_ITEM_CANCELLED') && isCurrentStore) {
+        fetchEscrowItems(true);
+      } else if (msg.type === 'ORDER_PAYMENT_SUCCEEDED' && isCurrentStore) {
         fetchEscrowItems(true);
         showToast?.('Khách đã thanh toán đơn hàng mới! Tiền đã nổ vào mục Tiền Ký Quỹ Đang Giữ.', 'success');
       } else if (msg.type === 'ORDER_CREATED' && isCurrentStore && payload?.paymentMethod === 'COD') {
@@ -177,6 +199,11 @@ export default function SellerEscrowPage() {
       } else if ((msg.type === 'ESCROW_RELEASED' || msg.type === 'WALLET_BALANCE_UPDATED') && isCurrentStore) {
         fetchEscrowItems(true);
         showToast?.('Tiền hàng đã hoàn tất đổi trả và giải ngân thành công!', 'info');
+      } else if (
+        (msg.type === 'ESCROW_UPDATED' || msg.type === 'ORDER_STATUS_CHANGED') &&
+        isCurrentStore
+      ) {
+        fetchEscrowItems(true);
       }
     });
 
@@ -331,22 +358,14 @@ export default function SellerEscrowPage() {
           `"${it.customerPhone || ''}"`,
           `"${it.shippingAddress || 'Nhận sách điện tử / Giao hàng tận nơi'}"`,
           `"${it.bookTitle?.replace(/"/g, '""') || ''}"`,
-          `"${it.format === 'DIGITAL' ? 'Ebook' : 'Sách Giấy'}"`,
+          `"${getEscrowFormatLabel(it)}"`,
           it.quantity,
           it.unitPrice,
           it.subtotal,
           it.platformFee,
           it.sellerNet,
           `"${it.paymentMethod === 'COD' ? 'COD' : 'PayOS / VietQR'}"`,
-          `"${
-            it.escrowStatus === 'RELEASED'
-              ? 'Đã giải ngân'
-              : it.escrowStatus === 'HOLDING'
-              ? 'Đang ký quỹ đếm ngược'
-              : it.escrowStatus === 'PENDING_PAYMENT'
-              ? 'Chờ thu COD'
-              : 'Đóng băng'
-          }"`,
+          `"${getEscrowStatusLabel(it)}"`,
         ]);
 
         const csvContent = '\uFEFF' + [headers.join(','), ...rows.map((e) => e.join(','))].join('\n');
@@ -405,22 +424,14 @@ export default function SellerEscrowPage() {
       `"${it.customerPhone || ''}"`,
       `"${it.shippingAddress || 'Nhận sách điện tử / Giao hàng tận nơi'}"`,
       `"${it.bookTitle?.replace(/"/g, '""') || ''}"`,
-      `"${it.format === 'DIGITAL' ? 'Ebook' : 'Sách Giấy'}"`,
+      `"${getEscrowFormatLabel(it)}"`,
       it.quantity,
       it.unitPrice,
       it.subtotal,
       it.platformFee,
       it.sellerNet,
       `"${it.paymentMethod === 'COD' ? 'COD' : 'PayOS / VietQR'}"`,
-      `"${
-        it.escrowStatus === 'RELEASED'
-          ? 'Đã giải ngân'
-          : it.escrowStatus === 'HOLDING'
-          ? 'Đang ký quỹ đếm ngược'
-          : it.escrowStatus === 'PENDING_PAYMENT'
-          ? 'Chờ thu COD'
-          : 'Đóng băng'
-      }"`,
+      `"${getEscrowStatusLabel(it)}"`,
     ]);
 
     const csvContent = '\uFEFF' + [headers.join(','), ...rows.map((e) => e.join(','))].join('\n');
@@ -457,7 +468,6 @@ export default function SellerEscrowPage() {
         title: 'Sách & Chi Tiết',
         minWidth: 260,
         render: (_val, it) => {
-          const isDigital = it.format === 'DIGITAL' || it.bookTitle?.toLowerCase().includes('ebook');
           const isCod = it.paymentMethod === 'COD';
           return (
             <div className="flex items-center gap-2.5 py-1">
@@ -486,7 +496,7 @@ export default function SellerEscrowPage() {
                     {isCod ? 'Tiền mặt (COD)' : 'Chuyển khoản VietQR'}
                   </span>
                   <span className="text-slate-300">•</span>
-                  <span>{isDigital ? 'Ebook' : 'Sách in'}</span>
+                  <span>{getEscrowFormatLabel(it)}</span>
                 </div>
               </div>
             </div>

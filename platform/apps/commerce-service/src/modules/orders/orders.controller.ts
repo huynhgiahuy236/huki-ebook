@@ -107,6 +107,16 @@ export class OrdersController {
     return this.orders.listFrozenEscrows(actor);
   }
 
+  @Get('admin/escrow/overview')
+  @ApiOperation({
+    summary: 'Get all-time escrow totals and recent item rows for Admin',
+  })
+  @ApiSuccessResponse(undefined, { description: 'All-time escrow totals and recent escrow items' })
+  @ApiStandardErrors(401, 403)
+  adminGetEscrowOverview(@CurrentBookActor() actor: BookActor) {
+    return this.orders.adminGetEscrowOverview(actor);
+  }
+
   @Get('admin/escrow/items')
   @ApiOperation({
     summary: 'List all escrow holding items for Platform Admin (Task fix_checkout_v1)',

@@ -64,6 +64,56 @@ export class OrdersService {
     @Optional() private readonly payos?: PayOSService,
   ) { }
 
+  private getItemNetAmounts(
+    items: Prisma.OrderItemGetPayload<{}>[],
+    grandTotal: Prisma.Decimal | number | null,
+    shippingFee: Prisma.Decimal | number | null,
+  ): Map<string, number> {
+    const merchandiseNet = Math.max(
+      0,
+      Number(grandTotal || 0) - Number(shippingFee || 0),
+    );
+    const persistedNetTotal = items.reduce((sum, item) => {
+      if (item.netAmount != null) return sum + Number(item.netAmount);
+      if (item.format === "BOTH" && item.physicalAmount != null && item.digitalAmount != null) {
+        return sum + Number(item.physicalAmount) + Number(item.digitalAmount);
+      }
+      return sum;
+    }, 0);
+    const legacyItems = items.filter(
+      (item) => item.netAmount == null &&
+        !(item.format === "BOTH" && item.physicalAmount != null && item.digitalAmount != null),
+    );
+    const legacyGross = legacyItems.reduce(
+      (sum, item) => sum + Number(item.subtotal),
+      0,
+    );
+    const legacyNet = Math.max(0, merchandiseNet - persistedNetTotal);
+    const itemNetAmounts = new Map<string, number>();
+    let legacyNetAllocated = 0;
+    legacyItems.forEach((item, index) => {
+      const amount = index === legacyItems.length - 1
+        ? Math.max(0, legacyNet - legacyNetAllocated)
+        : legacyGross > 0
+          ? Math.round((legacyNet * Number(item.subtotal)) / legacyGross)
+          : 0;
+      itemNetAmounts.set(item.id, amount);
+      legacyNetAllocated += amount;
+    });
+    for (const item of items) {
+      if (item.netAmount != null) {
+        itemNetAmounts.set(item.id, Number(item.netAmount));
+      } else if (item.format === "BOTH" && item.physicalAmount != null && item.digitalAmount != null) {
+        itemNetAmounts.set(
+          item.id,
+          Number(item.physicalAmount) + Number(item.digitalAmount),
+        );
+      }
+    }
+
+    return itemNetAmounts;
+  }
+
   async buyerList(userId: string, query: OrderQueryDto) {
     const where: any = { userId };
     if (query.status) where.status = query.status;
@@ -391,6 +441,22 @@ export class OrdersService {
       const isPaidOrder =
         o.paymentStatus === PaymentStatus.SUCCEEDED ||
         o.paymentStatus === PaymentStatus.PARTIAL_REFUND;
+      if (
+        isPaidOrder &&
+        o.sellerOrders.some((sellerOrder) =>
+          sellerOrder.items.some(
+            (item) => {
+              const format = String(item.format || "").toUpperCase();
+              return !item.cancelledAt && (format === "DIGITAL" || format.includes("EBOOK"));
+            },
+          ),
+        )
+      ) {
+        throwConflict(
+          ErrorCode.ORDER_CANNOT_CANCEL,
+          "Ebook không thể hủy sau khi thanh toán. Vui lòng gửi yêu cầu hoàn Ebook.",
+        );
+      }
       if (isPaidOrder) {
         const bank = dto.bankAccount;
         if (!bank?.bankName?.trim() || !bank?.accountNumber?.trim() || !bank?.accountHolderName?.trim()) {
@@ -574,6 +640,15 @@ export class OrdersService {
         "Danh sách sách cần hủy không hợp lệ hoặc đã được hủy trước đó.",
       );
     }
+    if (requestedItems.some((item) => {
+      const format = String(item.format || "").toUpperCase();
+      return format === "DIGITAL" || format.includes("EBOOK");
+    })) {
+      throwBadRequest(
+        ErrorCode.ORDER_CANNOT_CANCEL,
+        "Ebook không thể hủy. Vui lòng gửi yêu cầu hoàn Ebook.",
+      );
+    }
 
     const isSnapshotPaid =
       snapshot.paymentStatus === PaymentStatus.SUCCEEDED ||
@@ -681,48 +756,21 @@ export class OrdersService {
           "Một hoặc nhiều sách đã được xử lý hoặc đã được hủy.",
         );
       }
-
-      const merchandiseNet = Math.max(
-        0,
-        Number(sOrder.grandTotal) - Number(sOrder.shippingFee),
-      );
-      const persistedNetTotal = activeItems.reduce((sum, item) => {
-        if (item.netAmount != null) return sum + Number(item.netAmount);
-        if (item.format === "BOTH" && item.physicalAmount != null && item.digitalAmount != null) {
-          return sum + Number(item.physicalAmount) + Number(item.digitalAmount);
-        }
-        return sum;
-      }, 0);
-      const legacyItems = activeItems.filter(
-        (item) => item.netAmount == null &&
-          !(item.format === "BOTH" && item.physicalAmount != null && item.digitalAmount != null),
-      );
-      const legacyGross = legacyItems.reduce(
-        (sum, item) => sum + Number(item.subtotal),
-        0,
-      );
-      const legacyNet = Math.max(0, merchandiseNet - persistedNetTotal);
-      const itemNetAmounts = new Map<string, number>();
-      let legacyNetAllocated = 0;
-      legacyItems.forEach((item, index) => {
-        const amount = index === legacyItems.length - 1
-          ? Math.max(0, legacyNet - legacyNetAllocated)
-          : legacyGross > 0
-            ? Math.round((legacyNet * Number(item.subtotal)) / legacyGross)
-            : 0;
-        itemNetAmounts.set(item.id, amount);
-        legacyNetAllocated += amount;
-      });
-      for (const item of activeItems) {
-        if (item.netAmount != null) {
-          itemNetAmounts.set(item.id, Number(item.netAmount));
-        } else if (item.format === "BOTH" && item.physicalAmount != null && item.digitalAmount != null) {
-          itemNetAmounts.set(
-            item.id,
-            Number(item.physicalAmount) + Number(item.digitalAmount),
-          );
-        }
+      if (selectedItems.some((item) => {
+        const format = String(item.format || "").toUpperCase();
+        return format === "DIGITAL" || format.includes("EBOOK");
+      })) {
+        throwConflict(
+          ErrorCode.ORDER_CANNOT_CANCEL,
+          "Ebook không thể hủy. Vui lòng gửi yêu cầu hoàn Ebook.",
+        );
       }
+
+      const itemNetAmounts = this.getItemNetAmounts(
+        activeItems,
+        sOrder.grandTotal,
+        sOrder.shippingFee,
+      );
 
       const canceledGross = selectedItems.reduce(
         (sum, item) => sum + Number(item.subtotal),
@@ -2900,7 +2948,86 @@ export class OrdersService {
   /**
    * List all items currently in platform escrow holding account (Task fix_checkout_v1)
    */
-  async adminListEscrowItems(actor?: BookActor, query?: { status?: string; search?: string }) {
+  async adminGetEscrowOverview(actor?: BookActor) {
+    const allItems = await this.adminListEscrowItems(actor, { allTime: true });
+    const latestOrderIds = new Set<string>();
+    for (const item of allItems) {
+      if (latestOrderIds.size === 100) break;
+      latestOrderIds.add(item.orderId);
+    }
+
+    const stats = {
+      actualEscrowHolding: 0,
+      actualEscrowCount: 0,
+      codPendingRemittance: 0,
+      codPendingCount: 0,
+      totalReleased: 0,
+      releasedCount: 0,
+      totalFrozen: 0,
+      frozenCount: 0,
+      totalRefunded: 0,
+      refundedCount: 0,
+      totalCount: allItems.length,
+    };
+
+    for (const item of allItems) {
+      const itemAmount = Number(
+        item.effectiveSubtotal !== undefined ? item.effectiveSubtotal : item.subtotal,
+      ) || 0;
+      const isCodUnremitted =
+        item.paymentMethod === 'COD' &&
+        !item.remittanceInfo?.isRemitted &&
+        !item.isCodRemitted;
+      const isUnpaidOnlineOrder =
+        item.paymentMethod !== 'COD' &&
+        item.paymentStatus !== PaymentStatus.SUCCEEDED &&
+        item.paymentStatus !== PaymentStatus.PARTIAL_REFUND;
+      const netTransferred =
+        item.sellerNet !== undefined && !isNaN(Number(item.sellerNet))
+          ? Number(item.sellerNet)
+          : Math.max(
+              0,
+              itemAmount -
+                (item.platformFee || Math.round(itemAmount * 0.05)) -
+                Number(item.affiliateCommission || 0),
+            );
+
+      if (item.escrowStatus === 'RELEASED') {
+        stats.totalReleased += netTransferred;
+        stats.releasedCount += 1;
+      } else if (item.escrowStatus === 'REFUNDED' || item.refundStatus === 'SUCCEEDED') {
+        stats.totalRefunded += Number(item.refundAmount ?? item.returnAmount ?? itemAmount);
+        stats.refundedCount += 1;
+      } else if (
+        item.escrowStatus === 'CANCELLED' ||
+        Boolean(item.cancelledAt) ||
+        item.orderStatus === 'CANCELLED'
+      ) {
+        continue;
+      } else if (item.escrowStatus === 'FROZEN') {
+        stats.totalFrozen += itemAmount;
+        stats.frozenCount += 1;
+      } else if (isCodUnremitted) {
+        stats.codPendingRemittance += itemAmount;
+        stats.codPendingCount += 1;
+      } else if (isUnpaidOnlineOrder) {
+        continue;
+      } else {
+        stats.actualEscrowHolding += itemAmount;
+        stats.actualEscrowCount += 1;
+      }
+    }
+
+    return {
+      items: allItems.filter((item) => latestOrderIds.has(item.orderId)),
+      stats,
+    };
+  }
+
+  async adminListEscrowItems(
+    actor?: BookActor,
+    query?: { status?: string; search?: string; allTime?: boolean },
+  ) {
     if (actor && actor.role !== 'PLATFORM_ADMIN' && actor.role !== 'ADMIN') {
       throwForbidden(
         ErrorCode.AUTHZ_ROLE_INSUFFICIENT,
@@ -2920,7 +3047,7 @@ export class OrdersService {
         },
       },
       orderBy: { createdAt: 'desc' },
-      take: 100,
+      ...(query?.allTime ? {} : { take: 100 }),
     });
 
     const histories = await this.prisma.orderStatusHistory.findMany({
@@ -3691,12 +3818,13 @@ export class OrdersService {
           (sum: number, request: any) => sum + Number(request.amount || 0),
           0,
         );
-        if (item.format === 'BOTH') {
+        if (item.netAmount != null) {
+          refundAmount = Number(item.netAmount);
+        } else if (item.format === 'BOTH') {
           const allocatedComboAmount =
             Number(item.physicalAmount || 0) + Number(item.digitalAmount || 0);
           refundAmount = Number(
-            item.netAmount ??
-              (allocatedComboAmount > 0 ? allocatedComboAmount : groupedRequestAmount),
+            allocatedComboAmount > 0 ? allocatedComboAmount : groupedRequestAmount,
           );
         } else {
           refundAmount = groupedRequestAmount;
@@ -4372,17 +4500,19 @@ export class OrdersService {
       }
     }
 
-    const itemSubtotal = Number(targetItem.subtotal || 0);
     const quantityValue = Number(quantity || 1);
     const returnGroupId =
       originalFormat === 'BOTH'
         ? randomUUID()
         : null;
+    const itemNetAmounts = this.getItemNetAmounts(
+      targetSellerOrder.items.filter((item: any) => !item.cancelledAt),
+      targetSellerOrder.grandTotal,
+      targetSellerOrder.shippingFee,
+    );
     const components = scopesToCreate.map((scope) => {
       const requiresShipping = scope !== 'DIGITAL';
-      const componentAmount = scope === 'BOTH'
-        ? Number(targetItem.netAmount ?? targetItem.subtotal ?? 0)
-        : Number(targetItem.unitPrice || itemSubtotal / quantityValue) * quantityValue;
+      const componentAmount = itemNetAmounts.get(targetItem.id) || 0;
       const componentReturnType =
         scope === 'DIGITAL' ? ReturnType.REFUND : returnType;
       return {

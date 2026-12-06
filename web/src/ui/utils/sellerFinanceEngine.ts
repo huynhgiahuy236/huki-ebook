@@ -103,10 +103,15 @@ export function calculateSellerFinancials(options: CalculateFinanceOptions): Sel
   // Lọc chỉ lấy các đơn hợp lệ (bỏ qua CANCELLED / REFUNDED)
   const validItems = escrowItems.filter((it) => {
     const isCancelled =
+      Boolean(it.cancelledAt) ||
+      it.escrowStatus === 'CANCELLED' ||
       it.orderStatus === 'CANCELLED' ||
       (it as any).status === 'CANCELLED' ||
       it.paymentStatus === 'CANCELLED';
-    return !isCancelled;
+    const isRefunded =
+      it.escrowStatus === 'REFUNDED' ||
+      it.paymentStatus === 'REFUNDED';
+    return !isCancelled && !isRefunded;
   });
 
   let totalGrossGMV = 0;

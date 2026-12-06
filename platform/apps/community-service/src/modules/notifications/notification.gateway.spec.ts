@@ -30,4 +30,23 @@ describe("NotificationGateway", () => {
       id: "notification-1",
     });
   });
+
+  it("emits escrow updates to Admin and only the supplied seller scopes", () => {
+    const emit = jest.fn();
+    const to = jest.fn().mockReturnValue({ emit });
+    (gateway as any).server = { to };
+
+    gateway.emitEscrowUpdate(
+      { eventType: "ORDER_ITEMS_CANCELLED" },
+      ["store-1", "owner-1", "store-1"],
+    );
+
+    expect(to).toHaveBeenCalledWith("admin_channel");
+    expect(to).toHaveBeenCalledWith("business_user:store-1");
+    expect(to).toHaveBeenCalledWith("store:store-1");
+    expect(to).toHaveBeenCalledWith("business:owner-1");
+    expect(emit).toHaveBeenCalledWith("escrow:updated", {
+      eventType: "ORDER_ITEMS_CANCELLED",
+    });
+  });
 });

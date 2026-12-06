@@ -28,6 +28,25 @@ export interface AdminStatsData {
   healthStatus: 'ok' | 'degraded' | 'down';
 }
 
+export interface AdminEscrowFinanceStats {
+  actualEscrowHolding: number;
+  actualEscrowCount: number;
+  codPendingRemittance: number;
+  codPendingCount: number;
+  totalReleased: number;
+  releasedCount: number;
+  totalFrozen: number;
+  frozenCount: number;
+  totalRefunded: number;
+  refundedCount: number;
+  totalCount: number;
+}
+
+export interface AdminEscrowOverview {
+  items: any[];
+  stats: AdminEscrowFinanceStats;
+}
+
 export interface AdminBusinessFilter {
   status?: 'PENDING_APPROVAL' | 'APPROVED' | 'REJECTED' | 'SUSPENDED';
   search?: string;
@@ -548,6 +567,12 @@ export const adminApi = {
     if (params?.search) query.append('search', params.search);
     const qs = query.toString();
     return apiClient<any[]>(`/orders/admin/escrow/items${qs ? `?${qs}` : ''}`, {
+      method: 'GET',
+    });
+  },
+
+  async getEscrowOverview(): Promise<ApiResponse<AdminEscrowOverview>> {
+    return apiClient<AdminEscrowOverview>('/orders/admin/escrow/overview', {
       method: 'GET',
     });
   },

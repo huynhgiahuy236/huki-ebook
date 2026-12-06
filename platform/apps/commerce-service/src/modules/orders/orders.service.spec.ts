@@ -140,6 +140,53 @@ describe("OrdersService (Prisma)", () => {
     expect(result.returnGroupId).toBeTruthy();
   });
 
+  it("uses the net amount paid when creating an Ebook return request", async () => {
+    const now = new Date();
+    prisma.order.findFirst.mockResolvedValue({
+      id: "00000000-0000-4000-8000-000000000041",
+      userId: "buyer-id",
+      createdAt: now,
+      paymentStatus: "SUCCEEDED",
+      paymentMethod: "ONLINE_PAYMENT",
+      payments: [{ paidAt: now }],
+      shippingAddress: {},
+      sellerOrders: [{
+        id: "00000000-0000-4000-8000-000000000042",
+        storeId: "store-1",
+        ownerUserId: "seller-id",
+        status: "COMPLETED",
+        completedAt: now,
+        updatedAt: now,
+        requiresShipping: false,
+        grandTotal: 175,
+        shippingFee: 0,
+        items: [{
+          id: "00000000-0000-4000-8000-000000000043",
+          bookId: "book-ebook",
+          bookTitle: "Ebook",
+          format: "DIGITAL",
+          quantity: 2,
+          unitPrice: 100,
+          subtotal: 200,
+          netAmount: null,
+        }],
+      }],
+    });
+
+    await service.createReturnRequest(
+      "buyer-id",
+      "00000000-0000-4000-8000-000000000041",
+      "00000000-0000-4000-8000-000000000043",
+      {
+        reason: "NOT_AS_DESCRIBED",
+        evidenceImages: ["evidence.jpg"],
+        returnScope: "DIGITAL",
+      },
+    );
+
+    expect(Number(prisma.returnRequest.create.mock.calls[0][0].data.amount)).toBe(175);
+  });
+
   it("does not allow returning a Combo Ebook before the paper book is delivered", async () => {
     const orderId = "00000000-0000-4000-8000-000000000021";
     const itemId = "00000000-0000-4000-8000-000000000022";
@@ -641,6 +688,22 @@ describe("OrdersService (Prisma)", () => {
         service.cancelBuyer("buyer-1", "order-1", { reason: "hủy" }),
       ).rejects.toBeInstanceOf(ConflictException);
     });
+
+    it("does not allow canceling a paid order that includes an Ebook", async () => {
+      prisma.order.findFirst.mockResolvedValue({
+        ...mockUnpaidOrder,
+        paymentStatus: PaymentStatus.SUCCEEDED,
+        sellerOrders: [{
+          ...mockUnpaidOrder.sellerOrders[0],
+          items: [{ id: "ebook-item", bookId: "book-ebook", format: "DIGITAL" }],
+        }],
+      });
+
+      await expect(
+        service.cancelBuyer("buyer-1", "order-1", { reason: "hủy" }),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(prisma.order.update).not.toHaveBeenCalled();
+    });
   });
 
   describe("Task 59: Cancel During Packing", () => {
@@ -687,6 +750,31 @@ describe("OrdersService (Prisma)", () => {
         }),
       ).rejects.toBeInstanceOf(ConflictException);
       expect(reservations.release).not.toHaveBeenCalled();
+    });
+
+    it("rejects canceling a digital item so the buyer must request a return", async () => {
+      prisma.order.findFirst.mockResolvedValue({
+        id: "order-1",
+        userId: "buyer-1",
+        paymentStatus: PaymentStatus.PENDING,
+        sellerOrders: [{
+          id: "so-1",
+          status: SellerOrderStatus.PENDING_CONFIRMATION,
+          items: [{
+            id: "ebook-item",
+            format: "DIGITAL",
+            cancelledAt: null,
+          }],
+        }],
+      });
+
+      await expect(
+        service.cancelBuyerSubOrder("buyer-1", "order-1", "so-1", {
+          reason: "Đổi ý",
+          itemIds: ["ebook-item"],
+        }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(prisma.$transaction).not.toHaveBeenCalled();
     });
 
     it("cancels only the selected Combo line and records its item-level refund", async () => {
@@ -1779,6 +1867,37 @@ describe("OrdersService (Prisma)", () => {
       const rows = await service.adminListEscrowItems({ sub: "admin-1", role: "PLATFORM_ADMIN" } as any);
       expect(rows).toHaveLength(1);
       expect(rows[0].escrowStatus).toBe("RELEASED");
+    });
+
+    it("calculates overview totals across all history while returning only the latest 100 orders", async () => {
+      const historicalItems = Array.from({ length: 101 }, (_, index) => ({
+        id: `item-${index}`,
+        orderId: `order-${index}`,
+        subtotal: 100,
+        effectiveSubtotal: 100,
+        sellerNet: 100,
+        paymentMethod: "ONLINE_PAYMENT",
+        paymentStatus: PaymentStatus.SUCCEEDED,
+        escrowStatus: "HOLDING",
+      }));
+      const listItemsSpy = jest
+        .spyOn(service, "adminListEscrowItems")
+        .mockResolvedValue(historicalItems as any);
+
+      const overview = await service.adminGetEscrowOverview({
+        sub: "admin-1",
+        role: "PLATFORM_ADMIN",
+      } as any);
+
+      expect(listItemsSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ role: "PLATFORM_ADMIN" }),
+        { allTime: true },
+      );
+      expect(overview.items).toHaveLength(100);
+      expect(overview.items.some((item) => item.orderId === "order-100")).toBe(false);
+      expect(overview.stats.totalCount).toBe(101);
+      expect(overview.stats.actualEscrowHolding).toBe(10100);
+      expect(overview.stats.actualEscrowCount).toBe(101);
     });
   });
 });

@@ -1,7 +1,7 @@
 "use client";
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { adminApi } from '../../api/adminApi';
+import { adminApi, type AdminEscrowFinanceStats } from '../../api/adminApi';
 import { orderApi } from '../../api/orderApi';
 import { useToast } from '../../context/ToastContext';
 import { AdminFilterTabs } from './AdminUI';
@@ -16,6 +16,7 @@ import { realtimeSyncBus, type SyncMessage } from '../../services/realtimeSyncBu
 import { playAdminAlertSound } from '@/ui/utils/chatSound';
 import { ESCROW_CONFIG } from '@/ui/constants/escrowConfig';
 import { BookFormatBadge, resolveBookFormat } from '@/ui/components/seller/SellerUI';
+import { calculateAdminEscrowFinanceStats } from '@/ui/utils/adminEscrowFinance';
 
 export interface EscrowTableItem {
   id: string; // order item id
@@ -59,7 +60,13 @@ export interface EscrowTableItem {
   platformFee?: number;
   affiliateCommission?: number;
   sellerNet?: number;
-  escrowStatus: 'HOLDING' | 'FROZEN' | 'RELEASED' | 'REFUNDED' | 'PENDING_PAYMENT' | 'CANCELLED';
+  escrowStatus:
+    | 'HOLDING'
+    | 'FROZEN'
+    | 'RELEASED'
+    | 'REFUNDED'
+    | 'PENDING_PAYMENT'
+    | 'CANCELLED';
   releasedAt?: string | null;
   refundedAt?: string | null;
   frozenReason?: string | null;
@@ -161,6 +168,8 @@ export function AdminEscrowView() {
   const searchParams = useSearchParams();
 
   const [items, setItems] = useState<EscrowTableItem[]>([]);
+  const [allTimeStats, setAllTimeStats] = useState<AdminEscrowFinanceStats | null>(null);
+  const [statsLoadError, setStatsLoadError] = useState(false);
   const [loading, setLoading] = useState(false);
   const [activeTab, setActiveTab] = useState<string>(() => searchParams?.get('status') || 'ALL');
   const [formatFilter, setFormatFilter] = useState<'ALL' | 'PHYSICAL' | 'DIGITAL' | 'BOTH'>('ALL');
@@ -265,14 +274,14 @@ export function AdminEscrowView() {
         console.warn('Không thể tải danh mục Store / Business:', e);
       }
 
-      // 2. Lấy dữ liệu Escrow Items
-      if (adminApi && (adminApi as any).getEscrowItems) {
-        const res = await (adminApi as any).getEscrowItems();
-        if (res?.success && Array.isArray(res.data)) {
+      // 2. Lấy dòng đơn gần nhất cùng thống kê toàn bộ lịch sử
+      {
+        const res = await adminApi.getEscrowOverview();
+        if (res.success && res.data && Array.isArray(res.data.items) && res.data.stats) {
           const isUuid = (val?: string) =>
             /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val || '');
 
-          const mappedItems: EscrowTableItem[] = res.data.map((it: any) => {
+          const mappedItems: EscrowTableItem[] = res.data.items.map((it: any) => {
             let resolvedStoreName: string | undefined;
 
             if (it.storeId && storeMap.has(it.storeId)) {
@@ -301,11 +310,15 @@ export function AdminEscrowView() {
             };
           });
           setItems(mappedItems);
+          setAllTimeStats(res.data.stats);
+          setStatsLoadError(false);
           return;
         }
+        throw new Error('Không tải được dữ liệu ký quỹ toàn bộ lịch sử.');
       }
     } catch (err) {
       console.warn('Sử dụng dữ liệu tạm ký quỹ:', err);
+      setStatsLoadError(true);
     } finally {
       if (!silent) setLoading(false);
     }
@@ -346,7 +359,22 @@ export function AdminEscrowView() {
   useEffect(() => {
     fetchEscrowItems();
 
-    // Realtime event subscription (Zero-Spam: Outbox -> RabbitMQ -> Socket.io)
+    const pollTimer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        fetchEscrowItems(true);
+      }
+    }, 30000);
+
+    const handleVisibilityChange = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        fetchEscrowItems(true);
+      }
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+    }
+
+    // Cross-tab cancellation events plus polling for changes from other devices.
     const unsubscribe = realtimeSyncBus.subscribe((msg: SyncMessage<any>) => {
       const type = msg.type as string;
       const data = (msg.payload as any) || (msg as any).data || {};
@@ -395,6 +423,8 @@ export function AdminEscrowView() {
         fetchEscrowItems(true);
       } else if (
         type === 'ORDER_CREATED' ||
+        type === 'ORDER_CANCELLED' ||
+        type === 'ORDER_ITEM_CANCELLED' ||
         type === 'ORDER_PAYMENT_SUCCEEDED' ||
         type === 'ORDER_STATUS_CHANGED' ||
         type === 'SHIPPER_ORDER_CLAIMED' ||
@@ -416,6 +446,10 @@ export function AdminEscrowView() {
     }, { role: 'ADMIN' });
 
     return () => {
+      clearInterval(pollTimer);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
+      }
       unsubscribe();
     };
   }, [fetchEscrowItems, showToast]);
@@ -671,14 +705,23 @@ export function AdminEscrowView() {
   const filteredItems = useMemo(() => {
     return items.filter((it) => {
       const isCodUnremitted = it.paymentMethod === 'COD' && !it.remittanceInfo?.isRemitted && !it.isCodRemitted;
+      const isCancelled =
+        it.escrowStatus === 'CANCELLED' ||
+        Boolean(it.cancelledAt) ||
+        it.orderStatus === 'CANCELLED';
+      const isUnpaidOnlineOrder =
+        it.paymentMethod !== 'COD' &&
+        Boolean(it.paymentStatus) &&
+        it.paymentStatus !== 'SUCCEEDED' &&
+        it.paymentStatus !== 'PARTIAL_REFUND';
 
       if (activeTab !== 'ALL') {
         if (activeTab === 'HOLDING') {
           // Chỉ lấy đơn sàn THỰC TẾ giữ tiền trong tài khoản (PayOS hoặc COD đã nộp quỹ)
-          if (it.escrowStatus === 'RELEASED' || it.escrowStatus === 'REFUNDED' || it.escrowStatus === 'FROZEN' || isCodUnremitted) return false;
+          if (isCancelled || it.escrowStatus === 'RELEASED' || it.escrowStatus === 'REFUNDED' || it.escrowStatus === 'FROZEN' || isCodUnremitted || isUnpaidOnlineOrder) return false;
         } else if (activeTab === 'COD_PENDING') {
           // Chỉ lấy đơn COD chưa nộp tiền về quỹ sàn
-          if (!isCodUnremitted || it.escrowStatus === 'RELEASED' || it.escrowStatus === 'REFUNDED' || it.escrowStatus === 'FROZEN') return false;
+          if (isCancelled || !isCodUnremitted || it.escrowStatus === 'RELEASED' || it.escrowStatus === 'REFUNDED' || it.escrowStatus === 'FROZEN') return false;
         } else if (activeTab === 'FROZEN') {
           if (it.escrowStatus !== 'FROZEN') return false;
         } else if (activeTab === 'REFUNDED') {
@@ -781,63 +824,20 @@ export function AdminEscrowView() {
   }, []);
 
   // Thống kê tài chính phân định rõ: Tiền Sàn Thực Cầm vs COD Bưu Tá Đang Giao/Chưa Nộp Quỹ vs Hoàn Tiền
-  const stats = useMemo(() => {
-    let actualEscrowHolding = 0;
-    let actualEscrowCount = 0;
-
-    let codPendingRemittance = 0;
-    let codPendingCount = 0;
-
-    let totalReleased = 0;
-    let releasedCount = 0;
-
-    let totalFrozen = 0;
-    let frozenCount = 0;
-
-    let totalRefunded = 0;
-    let refundedCount = 0;
-
-    items.forEach((it) => {
-      const itemAmount = (it.effectiveSubtotal !== undefined ? it.effectiveSubtotal : it.subtotal) || 0;
-      const isCodUnremitted = it.paymentMethod === 'COD' && !it.remittanceInfo?.isRemitted && !it.isCodRemitted;
-      const netTransferred = it.sellerNet !== undefined && !isNaN(Number(it.sellerNet))
-        ? Number(it.sellerNet)
-        : Math.max(0, itemAmount - (it.platformFee || Math.round(itemAmount * 0.05)) - Number(it.affiliateCommission || 0));
-
-      if (it.escrowStatus === 'RELEASED') {
-        totalReleased += netTransferred;
-        releasedCount += 1;
-      } else if (it.escrowStatus === 'REFUNDED') {
-        totalRefunded += itemAmount;
-        refundedCount += 1;
-      } else if (it.escrowStatus === 'FROZEN') {
-        totalFrozen += itemAmount;
-        frozenCount += 1;
-      } else if (isCodUnremitted) {
-        // COD chưa nộp tiền về sàn (tiền mặt đang trong tay khách hoặc bưu tá đang thu)
-        codPendingRemittance += itemAmount;
-        codPendingCount += 1;
-      } else {
-        // Tiền thực tế đã vào tài khoản sàn (PayOS đã thanh toán hoặc COD bưu tá ĐÃ nộp quỹ)
-        actualEscrowHolding += itemAmount;
-        actualEscrowCount += 1;
-      }
-    });
-
-    return {
-      actualEscrowHolding,
-      actualEscrowCount,
-      codPendingRemittance,
-      codPendingCount,
-      totalReleased,
-      releasedCount,
-      totalFrozen,
-      frozenCount,
-      totalRefunded,
-      refundedCount,
-      totalCount: items.length,
-    };
-  }, [items]);
+  const stats = allTimeStats ?? {
+    actualEscrowHolding: 0,
+    actualEscrowCount: 0,
+    codPendingRemittance: 0,
+    codPendingCount: 0,
+    totalReleased: 0,
+    releasedCount: 0,
+    totalFrozen: 0,
+    frozenCount: 0,
+    totalRefunded: 0,
+    refundedCount: 0,
+    totalCount: 0,
+  };
+  const recentStats = useMemo(() => calculateAdminEscrowFinanceStats(items), [items]);
 
   // Định nghĩa các cột hiển thị của bảng Đơn Hàng Chính (5 cột tinh tế, clean icon, typography cao cấp)
   const orderColumns = useMemo<Column<EscrowOrderGroup>[]>(
@@ -1162,7 +1162,9 @@ export function AdminEscrowView() {
                             </span>
 
                             {/* Tách phần con cho Combo (BOTH) */}
-                            {item.format === 'BOTH' && (
+                            {item.format === 'BOTH' &&
+                              item.returnRequestId &&
+                              item.returnRequestStatus !== 'REJECTED' && (
                               <div className="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[10.5px]">
                                 <div className="px-2 py-1 rounded-md bg-indigo-50/70 border border-indigo-200/70 text-indigo-800 flex items-center justify-between gap-1">
                                   <span className="font-semibold">Phần Ebook:</span>
@@ -1505,6 +1507,16 @@ export function AdminEscrowView() {
       </div>
 
       {/* 2. Thẻ Thống Kê Tổng Quan (5 Thẻ phân định rõ ràng các trạng thái dòng tiền) */}
+      {statsLoadError && (
+        <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
+          {allTimeStats
+            ? 'Không tải được dữ liệu mới. Thống kê đang giữ giá trị tải thành công gần nhất; hãy thử làm mới.'
+            : 'Chưa tải được thống kê ký quỹ toàn bộ lịch sử. Hãy thử làm mới.'}
+        </div>
+      )}
+      <p className="text-xs text-theme-text-muted -mt-3">
+        Thẻ tổng quan tính toàn bộ lịch sử; bảng và số đếm bộ lọc hiển thị tối đa 100 đơn gần nhất.
+      </p>
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
         {/* Đang Giữ Ký Quỹ Thực Tế */}
         <div className="bg-theme-surface border border-theme-border rounded-2xl p-4 shadow-2xs flex items-center justify-between">
@@ -1584,12 +1596,12 @@ export function AdminEscrowView() {
         searchQuery={searchQuery}
         onSearchChange={(val) => setSearchQuery(val)}
         tabs={[
-          { key: 'ALL', label: 'Tất Cả', count: stats.totalCount },
-          { key: 'HOLDING', label: 'Đang Giữ Ký Quỹ', count: stats.actualEscrowCount },
-          { key: 'COD_PENDING', label: 'COD Chờ Nộp Quỹ', count: stats.codPendingCount },
-          { key: 'FROZEN', label: 'Đóng Băng', count: stats.frozenCount },
-          { key: 'REFUNDED', label: 'Đã Hoàn Trả', count: stats.refundedCount },
-          { key: 'RELEASED', label: 'Đã Bàn Giao', count: stats.releasedCount },
+          { key: 'ALL', label: 'Tất Cả', count: recentStats.totalCount },
+          { key: 'HOLDING', label: 'Đang Giữ Ký Quỹ', count: recentStats.actualEscrowCount },
+          { key: 'COD_PENDING', label: 'COD Chờ Nộp Quỹ', count: recentStats.codPendingCount },
+          { key: 'FROZEN', label: 'Đóng Băng', count: recentStats.frozenCount },
+          { key: 'REFUNDED', label: 'Đã Hoàn Trả', count: recentStats.refundedCount },
+          { key: 'RELEASED', label: 'Đã Bàn Giao', count: recentStats.releasedCount },
         ]}
         activeTab={activeTab}
         onTabChange={handleTabChange}

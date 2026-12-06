@@ -37,6 +37,60 @@ export interface UseRealtimeNotificationsOptions {
   isReadFilter?: boolean;
 }
 
+function publishEscrowRealtimeEvent(eventType: string, payload: Record<string, unknown>) {
+  realtimeSyncBus.publish('ESCROW_UPDATED', payload);
+  realtimeSyncBus.publish('ORDER_STATUS_CHANGED', payload);
+
+  switch (eventType) {
+    case 'ORDER_CREATED':
+      realtimeSyncBus.publish('ORDER_CREATED', payload);
+      break;
+    case 'ORDER_PAID':
+    case 'PAYMENT_SUCCEEDED':
+      realtimeSyncBus.publish('ORDER_PAYMENT_SUCCEEDED', payload);
+      break;
+    case 'ORDER_CANCELLED':
+      realtimeSyncBus.publish('ORDER_CANCELLED', payload);
+      break;
+    case 'ORDER_ITEMS_CANCELLED':
+      realtimeSyncBus.publish('ORDER_ITEM_CANCELLED', payload);
+      break;
+    case 'SHIPMENT_DELIVERED':
+      realtimeSyncBus.publish('ORDER_DELIVERED', payload);
+      break;
+    case 'SHIPPER_COD_REMITTED':
+      realtimeSyncBus.publish('SHIPPER_COD_REMITTED', payload);
+      break;
+    case 'RETURN_REQUESTED':
+      realtimeSyncBus.publish('RETURN_REQUESTED', payload);
+      break;
+    case 'RETURN_FORWARDED':
+      realtimeSyncBus.publish('RETURN_FORWARDED', payload);
+      realtimeSyncBus.publish('ESCROW_FROZEN', payload);
+      break;
+    case 'RETURN_SELLER_ACCEPTED':
+      realtimeSyncBus.publish('RETURN_SELLER_ACCEPTED', payload);
+      break;
+    case 'RETURN_SELLER_DISPUTED':
+      realtimeSyncBus.publish('RETURN_SELLER_DISPUTED', payload);
+      break;
+    case 'RETURN_PICKED_UP':
+      realtimeSyncBus.publish('RETURN_PICKED_UP', payload);
+      break;
+    case 'RETURN_DELIVERED_TO_STORE':
+      realtimeSyncBus.publish('RETURN_DELIVERED_TO_STORE', payload);
+      break;
+    case 'RETURN_COMPLETED':
+      realtimeSyncBus.publish('RETURN_COMPLETED', payload);
+      break;
+    case 'DISPUTE_ARBITRATED':
+      realtimeSyncBus.publish('DISPUTE_ARBITRATED', payload);
+      break;
+    default:
+      break;
+  }
+}
+
 export function useRealtimeNotifications(options: UseRealtimeNotificationsOptions = {}) {
   const { autoFetch = true, limit = 20, recipientType, isReadFilter } = options;
   const { showToast } = useToast();
@@ -430,7 +484,20 @@ export function useRealtimeNotifications(options: UseRealtimeNotificationsOption
         if (evtType === 'order.paid' || evtType === 'payment.succeeded') {
           realtimeSyncBus.publish('ORDER_PAYMENT_SUCCEEDED' as any, newNoti.payload as any);
         }
+      } else if (
+        evtType.startsWith('ORDER_') ||
+        evtType.startsWith('PAYMENT_') ||
+        evtType.startsWith('SHIPMENT_') ||
+        evtType.startsWith('SHIPPER_') ||
+        evtType.startsWith('RETURN_') ||
+        evtType.startsWith('ESCROW_')
+      ) {
+        publishEscrowRealtimeEvent(evtType, newNoti.payload || {});
       }
+    });
+
+    socket.on('escrow:updated', (evt: Record<string, unknown>) => {
+      publishEscrowRealtimeEvent(String(evt?.eventType || ''), evt);
     });
 
     socket.on('flash_sale:updated', (evt: any) => {
