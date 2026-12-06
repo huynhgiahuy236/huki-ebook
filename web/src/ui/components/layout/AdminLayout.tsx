@@ -361,7 +361,6 @@ export function AdminLayout({ children }: AdminLayoutProps) {
         },
         { label: 'Tính Năng Seller', to: '/admin/seller-features', icon: 'toggle_on' },
         { label: 'Bảo Trì Hệ Thống', to: '/admin/maintenance', icon: 'build' },
-        { label: 'Cài Đặt Hệ Thống', to: '/admin/settings', icon: 'settings' },
       ],
     },
   ];
