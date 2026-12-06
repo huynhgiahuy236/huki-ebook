@@ -349,8 +349,20 @@ export default function SellerEditProductView({ productId: propProductId }: Sell
 
         // 2. Category Name & ID Resolution (no fake IDs)
         const rawCategory = book.category;
-        const categoryNameStr = (typeof rawCategory === 'string' ? rawCategory : rawCategory?.name || book.categoryName || '').trim();
-        let categoryIdVal = book.categoryId || (typeof rawCategory === 'object' ? rawCategory?.id : '') || '';
+        const firstRelCat = Array.isArray((book as any).categories) ? (book as any).categories[0] : null;
+        const categoryNameStr = (
+          typeof rawCategory === 'string'
+            ? rawCategory
+            : rawCategory?.name || firstRelCat?.category?.name || firstRelCat?.name || book.categoryName || ''
+        ).trim();
+        let categoryIdVal =
+          book.categoryId ||
+          (typeof rawCategory === 'object' ? rawCategory?.id : '') ||
+          firstRelCat?.categoryId ||
+          firstRelCat?.category?.id ||
+          firstRelCat?.id ||
+          (Array.isArray((book as any).categoryIds) ? (book as any).categoryIds[0] : '') ||
+          '';
 
         const matchedCategory = currentCategories.find(
           (c) =>
