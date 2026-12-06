@@ -367,9 +367,9 @@ export default function ReturnRequestModal({
               ].map((item) => (
                 <label
                   key={item.id}
-                  className={`flex items-center gap-2.5 p-3 rounded-2xl border cursor-pointer transition-all text-xs font-semibold ${
+                  className={`flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl border cursor-pointer transition-all text-xs font-semibold ${
                     reason === item.id
-                      ? 'border-amber-500 bg-amber-50/50 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200 shadow-2xs'
+                      ? 'border-[#003B2B] bg-emerald-50/40 dark:bg-emerald-950/30 text-[#003B2B] dark:text-emerald-200'
                       : 'border-theme-border hover:bg-theme-surface-subtle text-on-surface'
                   }`}
                 >
@@ -379,9 +379,8 @@ export default function ReturnRequestModal({
                     value={item.id}
                     checked={reason === item.id}
                     onChange={() => setReason(item.id as ReturnReasonType)}
-                    className="accent-amber-600"
+                    className="accent-[#003B2B]"
                   />
-                  <span className="material-symbols-outlined text-[18px] text-amber-600">{item.icon}</span>
                   <span>{item.label}</span>
                 </label>
               ))}
@@ -540,9 +539,9 @@ export default function ReturnRequestModal({
             </label>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <label
-                className={`p-3.5 rounded-2xl border cursor-pointer transition-all flex items-center gap-3 ${
+                className={`p-3.5 rounded-xl border cursor-pointer transition-all flex items-start gap-3 ${
                   returnType === 'REFUND'
-                    ? 'border-emerald-500 bg-emerald-50/50 dark:bg-emerald-950/30 text-emerald-900 dark:text-emerald-200'
+                    ? 'border-[#003B2B] bg-emerald-50/40 dark:bg-emerald-950/30 text-on-surface'
                     : 'border-theme-border hover:bg-theme-surface-subtle text-on-surface'
                 }`}
               >
@@ -552,23 +551,20 @@ export default function ReturnRequestModal({
                   value="REFUND"
                   checked={returnType === 'REFUND'}
                   onChange={() => setReturnType('REFUND')}
-                  className="accent-emerald-600"
+                  className="accent-[#003B2B] mt-0.5"
                 />
-                <div className="w-9 h-9 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
-                  <span className="material-symbols-outlined text-[20px]">payments</span>
-                </div>
                 <div>
                   <div className="text-xs font-bold">Hoàn tiền 100%</div>
-                  <div className="text-[11px] text-on-surface-variant">
+                  <div className="text-[11px] text-on-surface-variant mt-0.5">
                     Hoàn lại {(orderItem.price * orderItem.quantity).toLocaleString('vi-VN')}đ sau khi duyệt
                   </div>
                 </div>
               </label>
 
               <label
-                className={`p-3.5 rounded-2xl border cursor-pointer transition-all flex items-center gap-3 ${
+                className={`p-3.5 rounded-xl border cursor-pointer transition-all flex items-start gap-3 ${
                   returnType === 'REPLACEMENT'
-                    ? 'border-blue-500 bg-blue-50/50 dark:bg-blue-950/30 text-blue-900 dark:text-blue-200'
+                    ? 'border-[#003B2B] bg-emerald-50/40 dark:bg-emerald-950/30 text-on-surface'
                     : 'border-theme-border hover:bg-theme-surface-subtle text-on-surface'
                 }`}
               >
@@ -578,14 +574,11 @@ export default function ReturnRequestModal({
                   value="REPLACEMENT"
                   checked={returnType === 'REPLACEMENT'}
                   onChange={() => setReturnType('REPLACEMENT')}
-                  className="accent-blue-600"
+                  className="accent-[#003B2B] mt-0.5"
                 />
-                <div className="w-9 h-9 rounded-xl bg-blue-100 text-blue-700 flex items-center justify-center shrink-0">
-                  <span className="material-symbols-outlined text-[20px]">sync_alt</span>
-                </div>
                 <div>
                   <div className="text-xs font-bold">Đổi hàng mới (0đ)</div>
-                  <div className="text-[11px] text-on-surface-variant">
+                  <div className="text-[11px] text-on-surface-variant mt-0.5">
                     Shop sẽ gửi lại 1 ấn phẩm mới nguyên vẹn
                   </div>
                 </div>
@@ -607,9 +600,9 @@ export default function ReturnRequestModal({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {/* Option 1: Bưu tá lấy tận nơi (Active) */}
               <label
-                className={`p-3.5 rounded-2xl border cursor-pointer transition-all flex items-start gap-3 ${
+                className={`p-3.5 rounded-xl border cursor-pointer transition-all flex items-start gap-3 ${
                   shippingMethod === 'PICKUP_BY_SHIPPER'
-                    ? 'border-emerald-500 bg-emerald-50/50 dark:bg-emerald-950/30 text-emerald-900 dark:text-emerald-200 shadow-2xs'
+                    ? 'border-[#003B2B] bg-emerald-50/40 dark:bg-emerald-950/30 text-on-surface'
                     : 'border-theme-border hover:bg-theme-surface-subtle text-on-surface'
                 }`}
               >
@@ -619,15 +612,12 @@ export default function ReturnRequestModal({
                   value="PICKUP_BY_SHIPPER"
                   checked={shippingMethod === 'PICKUP_BY_SHIPPER'}
                   onChange={() => setShippingMethod('PICKUP_BY_SHIPPER')}
-                  className="accent-emerald-600 mt-1"
+                  className="accent-[#003B2B] mt-0.5"
                 />
-                <div className="w-9 h-9 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
-                  <span className="material-symbols-outlined text-[20px]">electric_moped</span>
-                </div>
                 <div className="min-w-0">
-                  <div className="text-xs font-bold flex items-center gap-1.5">
+                  <div className="text-xs font-bold flex items-center gap-2 flex-wrap">
                     <span>Bưu tá lấy tận nơi</span>
-                    <span className="px-1.5 py-0.2 rounded text-[9px] font-black uppercase bg-emerald-200 text-emerald-900">
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-100 text-emerald-800">
                       Khuyên dùng
                     </span>
                   </div>
@@ -639,7 +629,7 @@ export default function ReturnRequestModal({
 
               {/* Option 2: Gửi tại bưu cục gần nhất (Mờ, disabled theo yêu cầu) */}
               <div
-                className="p-3.5 rounded-2xl border border-gray-200 dark:border-gray-800 bg-gray-100/70 dark:bg-gray-900/40 text-gray-400 dark:text-gray-500 flex items-start gap-3 opacity-55 cursor-not-allowed select-none"
+                className="p-3.5 rounded-xl border border-slate-200 dark:border-gray-800 bg-slate-50 dark:bg-gray-900/40 text-slate-400 dark:text-gray-500 flex items-start gap-3 opacity-60 cursor-not-allowed select-none"
                 title="Tính năng gửi bưu cục đang được hoàn thiện, vui lòng chọn bưu tá lấy tận nơi"
               >
                 <input
@@ -647,11 +637,8 @@ export default function ReturnRequestModal({
                   name="shipping_method"
                   disabled
                   checked={false}
-                  className="mt-1 opacity-50 cursor-not-allowed"
+                  className="mt-0.5 opacity-50 cursor-not-allowed"
                 />
-                <div className="w-9 h-9 rounded-xl bg-gray-200 dark:bg-gray-800 text-gray-400 flex items-center justify-center shrink-0">
-                  <span className="material-symbols-outlined text-[20px]">local_post_office</span>
-                </div>
                 <div className="min-w-0">
                   <div className="text-xs font-bold flex items-center gap-1.5">
                     <span>Gửi tại bưu cục gần nhất</span>
