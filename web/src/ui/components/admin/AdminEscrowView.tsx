@@ -988,22 +988,47 @@ export function AdminEscrowView() {
             </div>
           </div>
 
-          <div className="rounded-xl border border-theme-border/80 bg-theme-surface overflow-x-auto">
-            <table className="min-w-[720px] w-full text-left text-xs divide-y divide-theme-border/60">
-              <thead className="bg-theme-surface-subtle text-[10.5px] uppercase font-bold text-theme-text-muted tracking-wider">
-                <tr>
-                  <th className="py-2.5 px-4 w-[35%]">Sản Phẩm &amp; Phân Loại</th>
-                  <th className="py-2.5 px-3 text-center w-[8%]">Số Lượng</th>
-                  <th className="py-2.5 px-4 text-right w-[12%]">Đơn Giá</th>
-                  <th className="py-2.5 px-4 text-right w-[13%]">Thành Tiền</th>
-                  <th className="py-2.5 px-4 text-center w-[14%]">Trạng Thái Dòng Tiền</th>
-                  <th className="py-2.5 px-4 text-center w-[14%]">Thời Hạn Đổi Trả</th>
-                  <th className="py-2.5 px-4 text-center w-[12%]">Thao Tác</th>
-                </tr>
-              </thead>
+          {(() => {
+            const shopGroupsMap = new Map<string, { storeName: string; items: typeof order.items }>();
+            for (const it of order.items) {
+              const key = it.storeId || it.storeName || 'SHOP';
+              const displayStore =
+                it.storeName && it.storeName !== it.storeId && it.storeName !== 'Đang cập nhật'
+                  ? it.storeName
+                  : it.storeName || it.storeId || 'Gian hàng';
+              if (!shopGroupsMap.has(key)) {
+                shopGroupsMap.set(key, { storeName: displayStore, items: [] });
+              }
+              shopGroupsMap.get(key)!.items.push(it);
+            }
+            const shopGroups = Array.from(shopGroupsMap.entries());
 
-              <tbody className="divide-y divide-theme-border/40 bg-theme-surface">
-                {order.items.map((item) => {
+            return (
+              <div className="space-y-3">
+                {shopGroups.map(([storeKey, group]) => (
+                  <div key={storeKey} className="rounded-xl border border-theme-border/80 bg-theme-surface overflow-x-auto">
+                    <div className="px-4 py-2 bg-emerald-50/60 dark:bg-emerald-950/20 border-b border-theme-border/70 flex items-center justify-between">
+                      <div className="flex items-center gap-2 text-xs font-bold text-[#003B2B] dark:text-emerald-300">
+                        <span className="material-symbols-outlined text-[16px]">storefront</span>
+                        <span>{group.storeName}</span>
+                      </div>
+                      <span className="text-[11px] font-medium text-theme-text-muted">{group.items.length} sản phẩm</span>
+                    </div>
+                    <table className="min-w-[720px] w-full text-left text-xs divide-y divide-theme-border/60">
+                      <thead className="bg-theme-surface-subtle text-[10.5px] uppercase font-bold text-theme-text-muted tracking-wider">
+                        <tr>
+                          <th className="py-2.5 px-4 w-[35%]">Sản Phẩm &amp; Phân Loại</th>
+                          <th className="py-2.5 px-3 text-center w-[8%]">Số Lượng</th>
+                          <th className="py-2.5 px-4 text-right w-[12%]">Đơn Giá</th>
+                          <th className="py-2.5 px-4 text-right w-[13%]">Thành Tiền</th>
+                          <th className="py-2.5 px-4 text-center w-[14%]">Trạng Thái Dòng Tiền</th>
+                          <th className="py-2.5 px-4 text-center w-[14%]">Thời Hạn Đổi Trả</th>
+                          <th className="py-2.5 px-4 text-center w-[12%]">Thao Tác</th>
+                        </tr>
+                      </thead>
+
+                      <tbody className="divide-y divide-theme-border/40 bg-theme-surface">
+                        {group.items.map((item) => {
                   const isRefunded = item.escrowStatus === 'REFUNDED';
                   const isCancelledItem = !isRefunded && (item.escrowStatus === 'CANCELLED' || item.orderStatus === 'CANCELLED');
                   const isPaidCancelled = isCancelledItem && item.paymentMethod !== 'COD' && item.paymentStatus === 'SUCCEEDED';
@@ -1056,12 +1081,8 @@ export function AdminEscrowView() {
                                 {item.bookTitle}
                               </span>
                             </div>
-                            <span className="font-mono text-[10px] text-theme-text-muted mt-0.5 flex items-center gap-2 flex-wrap">
-                              <span>Mã SP: {item.bookId}</span>
-                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200/70 font-sans font-semibold">
-                                <span className="material-symbols-outlined text-[11px]">storefront</span>
-                                {item.storeName || item.storeId}
-                              </span>
+                            <span className="font-mono text-[10px] text-theme-text-muted mt-0.5">
+                              Mã SP: {item.bookId}
                             </span>
 
                             {/* Thông Tin Đổi Trả & Tài Khoản Ngân Hàng Hoàn Tiền */}
@@ -1330,11 +1351,15 @@ export function AdminEscrowView() {
                         )}
                       </td>
                     </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                        );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                ))}
+              </div>
+            );
+          })()}
         </div>
       );
     },
