@@ -418,13 +418,13 @@ export default function AdminMaintenanceView() {
             </span>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {/* Column 1: Presets & Custom Time */}
-            <div className="space-y-2.5">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+            {/* Left 5 cols: Presets & Custom Time */}
+            <div className="lg:col-span-5 space-y-3">
               <label className="block text-xs font-bold text-slate-700">
                 Chọn Thời Gian Tự Động Tắt:
               </label>
-              <div className="grid grid-cols-2 gap-1.5">
+              <div className="grid grid-cols-4 gap-2">
                 {[15, 30, 60, 120].map((mins) => (
                   <button
                     key={mins}
@@ -433,82 +433,82 @@ export default function AdminMaintenanceView() {
                       setSchedulePresetMinutes(mins);
                       setScheduleCustomTime('');
                     }}
-                    className={`py-2 px-2.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                    className={`py-2 px-2 rounded-xl text-xs font-bold border transition-all cursor-pointer text-center ${
                       !scheduleCustomTime && schedulePresetMinutes === mins
                         ? 'bg-[#003B2B] text-white border-[#003B2B] shadow-2xs'
                         : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
                     }`}
                   >
-                    {mins < 60 ? `+${mins} Phút` : `+${mins / 60} Giờ`}
+                    {mins < 60 ? `+${mins}p` : `+${mins / 60}h`}
                   </button>
                 ))}
               </div>
 
               <div>
-                <span className="text-[11px] text-slate-400 block mb-1">Hoặc thời điểm cụ thể:</span>
+                <span className="text-[11px] text-slate-500 font-medium block mb-1">Hoặc chọn thời điểm cụ thể:</span>
                 <input
                   type="datetime-local"
                   value={scheduleCustomTime}
                   onChange={(e) => setScheduleCustomTime(e.target.value)}
-                  className="w-full px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs focus:outline-none focus:border-emerald-600 focus:bg-white"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs focus:outline-none focus:border-emerald-600 focus:bg-white"
                 />
               </div>
             </div>
 
-            {/* Column 2: Mode & Reason */}
-            <div className="space-y-2.5 md:col-span-2">
+            {/* Right 7 cols: Mode, EndTime & Reason */}
+            <div className="lg:col-span-7 space-y-3">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
                     Chế Độ Khi Đến Giờ:
                   </label>
-                  <div className="flex items-center gap-2">
+                  <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
                       onClick={() => setScheduleMode('GRACEFUL')}
-                      className={`flex-1 p-2 rounded-xl border text-xs font-bold transition-all text-left flex items-center gap-1.5 cursor-pointer ${
+                      className={`py-2 px-2.5 rounded-xl border text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
                         scheduleMode === 'GRACEFUL'
                           ? 'bg-amber-50 border-amber-300 text-amber-900 shadow-2xs'
                           : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
                       }`}
                     >
-                      <span className="material-symbols-outlined text-base text-amber-600">hourglass_top</span>
-                      <span>Xả êm dịu (5 Phút)</span>
+                      <span className="material-symbols-outlined text-[15px] text-amber-600">hourglass_top</span>
+                      <span>Xả êm (5p)</span>
                     </button>
 
                     <button
                       type="button"
                       onClick={() => setScheduleMode('IMMEDIATE')}
-                      className={`flex-1 p-2 rounded-xl border text-xs font-bold transition-all text-left flex items-center gap-1.5 cursor-pointer ${
+                      className={`py-2 px-2.5 rounded-xl border text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
                         scheduleMode === 'IMMEDIATE'
                           ? 'bg-rose-50 border-rose-300 text-rose-900 shadow-2xs'
                           : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
                       }`}
                     >
-                      <span className="material-symbols-outlined text-base text-rose-600">emergency</span>
-                      <span>Ngắt ngay tức thì</span>
+                      <span className="material-symbols-outlined text-[15px] text-rose-600">emergency</span>
+                      <span>Ngắt ngay</span>
                     </button>
                   </div>
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
                     Thời Gian Dự Kiến Hoàn Tất:
                   </label>
                   <input
                     type="datetime-local"
                     value={endTimeInput}
                     onChange={(e) => setEndTimeInput(e.target.value)}
-                    className="w-full px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs focus:outline-none focus:border-emerald-600 focus:bg-white"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs focus:outline-none focus:border-emerald-600 focus:bg-white"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Lý Do / Thông Báo Lên Lịch Gửi Khách Hàng & Đối Tác:
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  Lý Do / Thông Báo Lên Lịch:
                 </label>
-                <div className="flex gap-2">
+                <div className="flex flex-col sm:flex-row gap-2">
                   <input
                     type="text"
                     value={scheduleReasonInput}
@@ -519,7 +519,7 @@ export default function AdminMaintenanceView() {
                   <button
                     type="button"
                     onClick={handleSaveSchedule}
-                    className="px-5 py-2 bg-[#003B2B] hover:bg-[#00281D] text-white text-xs font-bold rounded-xl shadow-xs transition-transform active:scale-95 cursor-pointer whitespace-nowrap flex items-center gap-1.5"
+                    className="px-5 py-2 bg-[#003B2B] hover:bg-[#00281D] text-white text-xs font-bold rounded-xl shadow-xs transition-transform active:scale-95 cursor-pointer whitespace-nowrap flex items-center justify-center gap-1.5"
                   >
                     <span className="material-symbols-outlined text-[16px]">alarm_on</span>
                     <span>Thiết Lập Lịch Hẹn</span>
@@ -531,67 +531,22 @@ export default function AdminMaintenanceView() {
         </div>
       ) : null}
 
-      {/* Settings Form (Clean, Plain Vietnamese + Collapsible Technical Details) */}
+      {/* Settings Form (Bypass Email & Support Contact) */}
       <form onSubmit={handleSaveSettings} className="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm space-y-5">
         <div className="flex items-center justify-between border-b border-slate-100 pb-3">
           <div>
             <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider flex items-center gap-2">
-              <span className="material-symbols-outlined text-emerald-700">edit_notifications</span>
-              <span>Nội Dung Thông Báo Bảo Trì (Hiển Thị Cho Khách Hàng)</span>
+              <span className="material-symbols-outlined text-emerald-700">admin_panel_settings</span>
+              <span>Cấu Hình Email Bypass Key &amp; Hỗ Trợ Kỹ Thuật</span>
             </h3>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Thông điệp, thời gian mở lại dự kiến và kênh hỗ trợ sẽ hiển thị trực tiếp trên trang /maintenance khi sàn tạm ngưng.
-            </p>
           </div>
           <span className="text-[11px] text-slate-400 shrink-0" suppressHydrationWarning>
             Cập nhật: {mounted && config.updatedAt ? new Date(config.updatedAt).toLocaleTimeString('vi-VN') : '--:--'} ({config.updatedBy})
           </span>
         </div>
 
-        {/* Maintenance Reason */}
-        <div>
-          <label className="block text-xs font-bold text-slate-700 mb-1.5">
-            Thông Điệp / Lý Do Bảo Trì
-          </label>
-          <textarea
-            value={reasonInput}
-            onChange={(e) => setReasonInput(e.target.value)}
-            rows={2}
-            className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 text-xs focus:outline-none focus:border-emerald-600 focus:bg-white transition-all leading-relaxed"
-            placeholder="Ví dụ: Hệ thống HuKi đang nâng cấp máy chủ định kỳ và sẽ sớm hoạt động trở lại..."
-            required
-          />
-        </div>
-
-        {/* Scheduled End Time & Drain Duration & Hotline & Email */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1.5">
-              Dự Kiến Hoàn Tất Lúc
-            </label>
-            <input
-              type="datetime-local"
-              value={endTimeInput}
-              onChange={(e) => setEndTimeInput(e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 text-xs focus:outline-none focus:border-emerald-600 focus:bg-white"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1.5">
-              Thời Gian Xả Êm Dịu (Phút)
-            </label>
-            <select
-              value={drainMinutes}
-              onChange={(e) => setDrainMinutes(Number(e.target.value))}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 text-xs focus:outline-none focus:border-emerald-600 focus:bg-white"
-            >
-              <option value={3}>3 Phút (Cấp tốc)</option>
-              <option value={5}>5 Phút (Khuyến nghị chuẩn sàn)</option>
-              <option value={10}>10 Phút (Bảo trì quy mô lớn)</option>
-            </select>
-          </div>
-
+        {/* Contact Info + Admin Bypass Email */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div>
             <label className="block text-xs font-bold text-slate-700 mb-1.5">
               Hotline Hỗ Trợ Khẩn
@@ -618,9 +573,9 @@ export default function AdminMaintenanceView() {
             />
           </div>
 
-          <div className="md:col-span-2">
+          <div>
             <label className="block text-xs font-bold text-slate-700 mb-1.5">
-              Email Admin Nhận Master Bypass Key (Tự động gửi Key khi bật bảo trì)
+              Email Admin Nhận Bypass Key
             </label>
             <input
               type="email"

@@ -58,6 +58,21 @@ export class MaintenanceService {
       this.logger.warn(`Redis set failed: ${err.message}`);
     }
 
+    if (!config.isActive && config.scheduledStartTime && new Date() >= new Date(config.scheduledStartTime)) {
+      const activated = await this.prisma.systemMaintenanceConfig.update({
+        where: { id: 'SYSTEM_DEFAULT' },
+        data: {
+          isActive: true,
+          scheduledStartTime: null,
+          updatedAt: new Date(),
+        },
+      });
+      try {
+        await this.redis.set(CACHE_KEY, JSON.stringify(activated), 600);
+      } catch {}
+      return activated;
+    }
+
     return config;
   }
 
