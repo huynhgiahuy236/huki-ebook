@@ -745,8 +745,8 @@ export default function SellerFinancePage() {
                             {formatVietnamDateTime(tx.createdAt)}
                           </td>
                           <td className="p-3.5 whitespace-nowrap">
-                            <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10.5px] font-bold border ${meta.badgeClass}`}>
-                              <span className="material-symbols-outlined text-[13px]">{meta.icon}</span>
+                            <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${meta.badgeClass}`}>
+                              <span className="w-1.5 h-1.5 rounded-full bg-current opacity-80"></span>
                               <span>{meta.label}</span>
                             </span>
                           </td>
@@ -779,8 +779,8 @@ export default function SellerFinancePage() {
                             )}
                           </td>
                           <td className="p-3.5 text-center whitespace-nowrap">
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                              <span className="material-symbols-outlined text-[12px]">check</span>
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700">
+                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
                               <span>Thành công</span>
                             </span>
                           </td>
