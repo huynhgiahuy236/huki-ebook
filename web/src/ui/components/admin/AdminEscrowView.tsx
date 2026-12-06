@@ -1085,48 +1085,18 @@ export function AdminEscrowView() {
                               Mã SP: {item.bookId}
                             </span>
 
-                            {/* Thông Tin Đổi Trả & Tài Khoản Ngân Hàng Hoàn Tiền */}
-                            {(item.returnRequestId || item.buyerBankAccount || item.reverseTrackingCode) && (
-                              <div className="mt-2 p-2.5 rounded-xl bg-slate-50/90 dark:bg-slate-800/40 border border-slate-200/80 dark:border-slate-700/60 text-[11px] space-y-1.5">
+                            {/* Thông Tin Đổi Trả Gọn (STK xem trong popup Hoàn Tiền) */}
+                            {(item.reverseTrackingCode || item.returnReason) && (
+                              <div className="mt-1.5 text-[10.5px] text-slate-500 flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
                                 {item.reverseTrackingCode && (
-                                  <div className="flex items-center gap-1.5 flex-wrap">
-                                    <span className="material-symbols-outlined text-[14px] text-amber-600">assignment_return</span>
-                                    <span className="text-slate-500 font-medium">Vận đơn hoàn:</span>
-                                    <span className="font-mono font-bold text-slate-800 dark:text-slate-200 bg-white dark:bg-slate-900 px-1.5 py-0.5 rounded border border-slate-200/80">
-                                      #{item.reverseTrackingCode}
-                                    </span>
-                                    {item.reverseStatus && (
-                                      <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold ${
-                                        item.reverseStatus === 'RETURNED_TO_STORE'
-                                          ? 'bg-emerald-50 text-emerald-700'
-                                          : 'bg-amber-50 text-amber-700'
-                                      }`}>
-                                        <span className={`w-1.5 h-1.5 rounded-full ${item.reverseStatus === 'RETURNED_TO_STORE' ? 'bg-emerald-500' : 'bg-amber-500'}`}></span>
-                                        {item.reverseStatus === 'RETURNED_TO_STORE' ? 'Đã giao về kho Shop' : 'Bưu tá đang thu hồi'}
-                                      </span>
-                                    )}
-                                  </div>
+                                  <span>
+                                    Vận đơn hoàn: <strong className="font-mono text-slate-700">#{item.reverseTrackingCode}</strong>
+                                  </span>
                                 )}
-
-                                {item.buyerBankAccount && (
-                                  <div className="bg-white dark:bg-slate-900/70 px-2.5 py-1.5 rounded-lg border border-slate-200/70 dark:border-slate-700/50 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
-                                    <span className="inline-flex items-center gap-1 text-slate-600 dark:text-slate-300 font-medium">
-                                      <span className="material-symbols-outlined text-[13px] text-emerald-600">account_balance</span>
-                                      {item.buyerBankAccount.bankName}
-                                    </span>
-                                    <span className="font-mono font-bold text-emerald-700 dark:text-emerald-400">
-                                      {item.buyerBankAccount.accountNumber}
-                                    </span>
-                                    <span className="font-semibold text-slate-800 dark:text-slate-200 uppercase">
-                                      {item.buyerBankAccount.accountHolderName}
-                                    </span>
-                                  </div>
-                                )}
-
                                 {item.returnReason && (
-                                  <div className="text-[10.5px] text-slate-500 dark:text-slate-400">
+                                  <span>
                                     Lý do:{' '}
-                                    <span className="text-slate-700 dark:text-slate-300 font-medium">
+                                    <span className="text-slate-700 font-medium">
                                       {item.returnReason === 'NOT_AS_DESCRIBED'
                                         ? 'Hàng không đúng mô tả'
                                         : item.returnReason === 'DAMAGED_TORN' || item.returnReason === 'DAMAGED'
@@ -1135,7 +1105,7 @@ export function AdminEscrowView() {
                                         ? 'Giao sai sản phẩm'
                                         : item.returnReason}
                                     </span>
-                                  </div>
+                                  </span>
                                 )}
                               </div>
                             )}
