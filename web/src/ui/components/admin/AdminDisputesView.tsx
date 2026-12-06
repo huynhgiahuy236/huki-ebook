@@ -37,21 +37,6 @@ const RULING_LABELS: Record<string, { label: string; badge: string; desc: string
     badge: 'bg-blue-100 text-blue-800 border-blue-300',
     desc: 'Bác yêu cầu khiếu nại của người mua. Sàn kích hoạt giải ngân Escrow cho người bán.',
   },
-  PARTIAL_SETTLEMENT: {
-    label: 'Hòa giải / Hoàn tiền một phần',
-    badge: 'bg-purple-100 text-purple-800 border-purple-300',
-    desc: 'Chia tiền Escrow theo tỷ lệ phán quyết (khách nhận % hoàn, phần còn lại chuyển cho người bán).',
-  },
-  CARRIER_AT_FAULT: {
-    label: 'Lỗi đơn vị vận chuyển',
-    badge: 'bg-orange-100 text-orange-800 border-orange-300',
-    desc: 'Hàng hóa bị tổn thất trong quá trình vận chuyển. Kích hoạt bồi thường bảo hiểm vận chuyển.',
-  },
-  REQUEST_MORE_INFO: {
-    label: 'Yêu cầu thêm chứng cứ đối chất',
-    badge: 'bg-amber-100 text-amber-800 border-amber-300',
-    desc: 'Yêu cầu người mua hoặc người bán bổ sung thêm video mở hộp hoặc chứng từ trong 72h.',
-  },
 };
 
 export function AdminDisputesView() {

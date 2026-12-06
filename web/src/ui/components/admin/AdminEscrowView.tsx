@@ -1183,10 +1183,17 @@ export function AdminEscrowView() {
                           </span>
                         )}
                         {isFrozen && (
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-rose-50 text-rose-800 border border-rose-200/60">
-                            <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse"></span>
-                            <span>Đóng băng dòng tiền</span>
-                          </span>
+                          item.returnRequestStatus === 'SELLER_ACCEPTED' || item.returnRequestStatus === 'ARBITRATED_BUYER_WINS' ? (
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-orange-50 text-orange-800 border border-orange-200/60">
+                              <span className="w-1.5 h-1.5 rounded-full bg-orange-500 animate-pulse"></span>
+                              <span>Chờ hoàn tiền Buyer</span>
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-rose-50 text-rose-800 border border-rose-200/60">
+                              <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse"></span>
+                              <span>Đóng băng dòng tiền</span>
+                            </span>
+                          )
                         )}
                         {isReleased && (
                           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-emerald-50 text-emerald-800 border border-emerald-200/60">
@@ -1296,7 +1303,7 @@ export function AdminEscrowView() {
                               className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-sky-600 hover:bg-sky-700 text-white transition-colors cursor-pointer shadow-2xs"
                             >
                               <span className="material-symbols-outlined text-[13px]">account_balance_wallet</span>
-                              <span>Hoàn tiền Khách</span>
+                              <span>Hoàn tiền Buyer</span>
                             </button>
                           ) : (
                             <span

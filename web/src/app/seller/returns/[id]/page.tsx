@@ -543,8 +543,20 @@ export default function SellerReturnDetailPage() {
             </div>
           )}
 
-          {/* Reverse Logistics Dispatch & Pickup Box (When Accepted / In Reverse Logistics) */}
-          {isAccepted && (
+          {/* Reverse Logistics Dispatch & Pickup Box (Only for Physical books; Ebook skips shipper) */}
+          {isAccepted && ((returnReq as any).orderItem?.format === 'DIGITAL' || (returnReq as any).format === 'DIGITAL') && (
+            <div className="p-5 rounded-2xl bg-emerald-50/50 border border-emerald-200/70 space-y-2">
+              <div className="flex items-center gap-2 text-xs font-bold text-emerald-950">
+                <span className="material-symbols-outlined text-lg text-emerald-700">verified</span>
+                <span>Đã Chấp Thuận Hoàn Tiền Ebook (Không Cần Shipper Thu Hồi)</span>
+              </div>
+              <p className="text-xs text-emerald-800 leading-relaxed">
+                Sản phẩm là sách điện tử (Ebook DRM). Quyền đọc Ebook sẽ được thu hồi tự động và Sàn sẽ chuyển khoản hoàn tiền về STK của khách hàng.
+              </p>
+            </div>
+          )}
+
+          {isAccepted && (returnReq as any).orderItem?.format !== 'DIGITAL' && (returnReq as any).format !== 'DIGITAL' && (
             <div className="p-5 rounded-2xl bg-emerald-50/50 border border-emerald-200/70 space-y-4">
               <div className="flex items-center justify-between flex-wrap gap-2">
                 <div className="flex items-center gap-2 text-xs font-bold text-emerald-950">

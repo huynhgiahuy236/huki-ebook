@@ -18,21 +18,6 @@ const RULING_OPTIONS: Array<{ key: ArbitrationRuling; label: string; desc: strin
     label: 'Người bán thắng (Bác khiếu nại)',
     desc: 'Bác yêu cầu khiếu nại của người mua. Sàn kích hoạt giải ngân Escrow cho người bán.',
   },
-  {
-    key: 'PARTIAL_SETTLEMENT',
-    label: 'Hòa giải / Hoàn tiền một phần',
-    desc: 'Chia tiền Escrow theo tỷ lệ phán quyết (khách nhận % hoàn, phần còn lại chuyển cho người bán).',
-  },
-  {
-    key: 'CARRIER_AT_FAULT',
-    label: 'Lỗi đơn vị vận chuyển',
-    desc: 'Hàng hóa bị tổn thất trong quá trình vận chuyển. Kích hoạt bồi thường bảo hiểm vận chuyển.',
-  },
-  {
-    key: 'REQUEST_MORE_INFO',
-    label: 'Yêu cầu thêm chứng cứ đối chất',
-    desc: 'Yêu cầu người mua hoặc người bán bổ sung thêm video mở hộp hoặc chứng từ trong 72h.',
-  },
 ];
 
 export default function AdminDisputeDetailPage() {

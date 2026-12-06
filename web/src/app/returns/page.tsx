@@ -119,9 +119,21 @@ function ReturnProgressContent() {
       },
       {
         id: 3,
-        title: status === 'SELLER_DISPUTED' ? 'Trọng Tài Sàn' : 'Thu Hồi Hàng',
-        sub: status === 'SELLER_DISPUTED' ? 'Phân xử bằng chứng' : 'Bưu tá đến lấy sách',
-        icon: status === 'SELLER_DISPUTED' ? 'gavel' : 'local_shipping',
+        title: status === 'SELLER_DISPUTED'
+          ? 'Trọng Tài Sàn'
+          : ((returnReq as any)?.orderItem?.format === 'DIGITAL' || (returnReq as any)?.format === 'DIGITAL')
+          ? 'Chờ Hoàn Tiền Sàn'
+          : 'Thu Hồi Hàng',
+        sub: status === 'SELLER_DISPUTED'
+          ? 'Phân xử bằng chứng'
+          : ((returnReq as any)?.orderItem?.format === 'DIGITAL' || (returnReq as any)?.format === 'DIGITAL')
+          ? 'Không cần thu hồi vận chuyển'
+          : 'Bưu tá đến lấy sách',
+        icon: status === 'SELLER_DISPUTED'
+          ? 'gavel'
+          : ((returnReq as any)?.orderItem?.format === 'DIGITAL' || (returnReq as any)?.format === 'DIGITAL')
+          ? 'account_balance_wallet'
+          : 'local_shipping',
         status: currentStep > 3 ? 'completed' : currentStep === 3 ? 'current' : 'upcoming',
         time: currentStep >= 3 ? 'Đang thực hiện' : 'Theo lịch hẹn',
       },
