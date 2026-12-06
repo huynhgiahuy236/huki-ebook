@@ -155,7 +155,7 @@ function recordOrderAuditAction(action: string, orderId: string, orderData?: Sel
     try {
       const stored = localStorage.getItem('huki_user');
       if (stored) user = JSON.parse(stored);
-    } catch {}
+    } catch { }
 
     // Fallback: decode JWT accessToken from tokenStorage
     if (!user) {
@@ -182,7 +182,7 @@ function recordOrderAuditAction(action: string, orderId: string, orderData?: Sel
             };
           }
         }
-      } catch {}
+      } catch { }
     }
 
     const actorId = user?.id || 'current-user';
@@ -244,7 +244,7 @@ function recordOrderAuditAction(action: string, orderId: string, orderData?: Sel
         const list = existingStr ? JSON.parse(existingStr) : [];
         list.unshift(newAuditLog);
         localStorage.setItem(key, JSON.stringify(list.slice(0, 100)));
-      } catch {}
+      } catch { }
     });
 
     // 3. Post to backend server audit log endpoint with resolved businessId / storeId
@@ -581,7 +581,9 @@ export const orderApi = {
       bookCoverUrl?: string;
       amount?: number;
       quantity?: number;
-      shippingMethod?: 'PICKUP_BY_SHIPPER' | 'DROP_OFF_AT_POST_OFFICE';
+      shippingMethod?: 'PICKUP_BY_SHIPPER' | 'DROP_OFF_AT_POST_OFFICE' | 'NO_SHIPPING_REQUIRED';
+      format?: 'DIGITAL' | 'PHYSICAL';
+      storeName?: string;
       bankAccount?: {
         bankName: string;
         accountNumber: string;
@@ -906,17 +908,17 @@ export interface ReturnRequestData {
   sellerEvidenceDocuments?: string[];
   sellerDisputeReason?: string | null;
   status:
-    | 'WAITING_FORWARD'
-    | 'PENDING_REVIEW'
-    | 'FORWARDED_TO_SELLER'
-    | 'SELLER_ACCEPTED'
-    | 'SELLER_DISPUTED'
-    | 'ARBITRATED_BUYER_WINS'
-    | 'ARBITRATED_SELLER_WINS'
-    | 'REFUNDED'
-    | 'REPLACED'
-    | 'REJECTED'
-    | 'COMPLETED';
+  | 'WAITING_FORWARD'
+  | 'PENDING_REVIEW'
+  | 'FORWARDED_TO_SELLER'
+  | 'SELLER_ACCEPTED'
+  | 'SELLER_DISPUTED'
+  | 'ARBITRATED_BUYER_WINS'
+  | 'ARBITRATED_SELLER_WINS'
+  | 'REFUNDED'
+  | 'REPLACED'
+  | 'REJECTED'
+  | 'COMPLETED';
   replacementStatus?: string | null;
   bankAccount?: {
     bankName?: string;

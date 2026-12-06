@@ -68,7 +68,11 @@ function ReturnProgressContent() {
         msg.type === 'RETURN_PICKED_UP' ||
         msg.type === 'RETURN_DELIVERED_TO_STORE' ||
         msg.type === 'RETURN_COMPLETED' ||
-        msg.type === 'ESCROW_REFUNDED'
+        msg.type === 'RETURN_RESOLVED' ||
+        msg.type === 'ESCROW_UPDATED' ||
+        msg.type === 'ESCROW_RELEASED' ||
+        msg.type === 'ESCROW_REFUNDED' ||
+        msg.type === 'NOTIFICATIONS_UPDATED'
       ) {
         fetchReturnDetail();
       }
@@ -78,6 +82,18 @@ function ReturnProgressContent() {
 
   const status = returnReq?.status || 'FORWARDED_TO_SELLER';
   const isRefund = returnReq?.type === 'REFUND';
+  const isDigitalItem = Boolean(
+    searchParams.get('subOrderId')?.includes('_ebook') ||
+    (returnReq as any)?.format === 'DIGITAL' ||
+    (returnReq as any)?.orderItem?.format === 'DIGITAL' ||
+    (returnReq as any)?.requiresShipping === false ||
+    returnReq?.replacementStatus === 'NO_SHIPPING_REQUIRED'
+  );
+  const displayStoreName = (() => {
+    const raw = returnReq?.store?.name || returnReq?.storeName || '';
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(raw);
+    return raw && !isUuid ? raw : 'Nhà Sách HUKI';
+  })();
 
   // Stepper calculations
   const stepperData = useMemo(() => {
@@ -121,17 +137,17 @@ function ReturnProgressContent() {
         id: 3,
         title: status === 'SELLER_DISPUTED'
           ? 'Trọng Tài Sàn'
-          : ((returnReq as any)?.orderItem?.format === 'DIGITAL' || (returnReq as any)?.format === 'DIGITAL')
-          ? 'Chờ Hoàn Tiền Sàn'
+          : isDigitalItem
+          ? 'Chờ Sàn Hoàn Tiền'
           : 'Thu Hồi Hàng',
         sub: status === 'SELLER_DISPUTED'
           ? 'Phân xử bằng chứng'
-          : ((returnReq as any)?.orderItem?.format === 'DIGITAL' || (returnReq as any)?.format === 'DIGITAL')
-          ? 'Không cần thu hồi vận chuyển'
+          : isDigitalItem
+          ? 'Ebook không cần giao hoàn'
           : 'Bưu tá đến lấy sách',
         icon: status === 'SELLER_DISPUTED'
           ? 'gavel'
-          : ((returnReq as any)?.orderItem?.format === 'DIGITAL' || (returnReq as any)?.format === 'DIGITAL')
+          : isDigitalItem
           ? 'account_balance_wallet'
           : 'local_shipping',
         status: currentStep > 3 ? 'completed' : currentStep === 3 ? 'current' : 'upcoming',
@@ -151,7 +167,7 @@ function ReturnProgressContent() {
       currentStep === 1 ? '15%' : currentStep === 2 ? '45%' : currentStep === 3 ? '78%' : '100%';
 
     return { steps, currentStep, lineWidthPercent };
-  }, [status, returnReq, isRefund]);
+  }, [status, returnReq, isRefund, isDigitalItem]);
 
   // Status configuration banner
   const statusConfig = useMemo(() => {
@@ -169,13 +185,17 @@ function ReturnProgressContent() {
         };
       case 'SELLER_ACCEPTED':
         return {
-          title: 'Người Bán Đã Đồng Ý Đổi Trả',
-          badge: 'Shop Đã Chấp Thuận',
+          title: isDigitalItem
+            ? 'Người Bán Đã Đồng Ý Hoàn Tiền Ebook'
+            : 'Người Bán Đã Đồng Ý Đổi Trả',
+          badge: isDigitalItem ? 'Chờ Sàn Hoàn Tiền' : 'Shop Đã Chấp Thuận',
           color: 'emerald',
           bgClass: 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800/80 text-emerald-900 dark:text-emerald-200',
           badgeClass: 'bg-emerald-100 text-emerald-800 border-emerald-300',
           icon: 'check_circle',
-          desc: 'Shop đã đồng ý yêu cầu đổi trả của bạn. Bưu tá HuKi Express (Sticky Shipper) sẽ đến tận địa chỉ của bạn để nhận lại ấn phẩm và hoàn về kho Shop hoàn toàn miễn phí.',
+          desc: isDigitalItem
+            ? 'Shop đã đồng ý yêu cầu hoàn tiền Ebook của bạn. Sàn HUKI đang đối soát và chuyển khoản hoàn tiền 100% về tài khoản ngân hàng của bạn (không cần thu hồi vận chuyển).'
+            : 'Shop đã đồng ý yêu cầu đổi trả của bạn. Bưu tá HuKi Express (Sticky Shipper) sẽ đến tận địa chỉ của bạn để nhận lại ấn phẩm và hoàn về kho Shop hoàn toàn miễn phí.',
         };
       case 'SELLER_DISPUTED':
         return {
@@ -188,6 +208,15 @@ function ReturnProgressContent() {
           desc: 'Người bán không đồng ý với yêu cầu đổi trả và đã cung cấp hình ảnh / video đóng gói đối chiếu. Ban Trọng tài Sàn HUKI đang thẩm định bằng chứng của cả hai bên để ban hành phán quyết công bằng.',
         };
       case 'ARBITRATED_BUYER_WINS':
+        return {
+          title: 'Trọng Tài Phán Quyết: Bạn Thắng Kiện — Chờ Hoàn Tiền',
+          badge: 'Khách Thắng Kiện',
+          color: 'emerald',
+          bgClass: 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800/80 text-emerald-900 dark:text-emerald-200',
+          badgeClass: 'bg-emerald-100 text-emerald-800 border-emerald-300',
+          icon: 'verified',
+          desc: 'Ban Trọng tài Sàn HUKI đã chấp thuận khiếu nại của bạn. Sàn đang chuyển khoản hoàn trả 100% tiền về tài khoản ngân hàng bạn đã đăng ký.',
+        };
       case 'REFUNDED':
         return {
           title: 'Đã Hoàn Tất - Hoàn Tiền Thành Công',
@@ -219,7 +248,7 @@ function ReturnProgressContent() {
           desc: 'Yêu cầu đổi trả đang được hệ sinh thái HUKI xử lý theo đúng quy trình.',
         };
     }
-  }, [status]);
+  }, [status, isDigitalItem]);
 
   if (loading) {
     return (
@@ -289,12 +318,14 @@ function ReturnProgressContent() {
       <div className="bg-white rounded-3xl border border-slate-200/90 p-6 sm:p-7 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2.5 flex-wrap mb-1.5">
+            {!isDigitalItem && (
             <span className="px-3 py-1 rounded-full text-xs font-mono font-bold bg-slate-100 text-slate-700 border border-slate-200">
               #HUKI-RET-{returnReq.id.slice(0, 8).toUpperCase()}
             </span>
+            )}
             <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-[#003B2B]/10 text-[#003B2B]">
               <span className="material-symbols-outlined text-[13px]">storefront</span>
-              <span>{returnReq.store?.name || returnReq.storeName || 'Nhà Sách HUKI'}</span>
+              <span>{displayStoreName}</span>
             </span>
             <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${statusConfig.badgeClass}`}>
               <span className="material-symbols-outlined text-[12px]">{statusConfig.icon}</span>

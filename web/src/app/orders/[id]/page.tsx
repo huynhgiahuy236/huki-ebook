@@ -40,7 +40,7 @@ export default function OrderDetailPage() {
   const [cancelSubOrderModal, setCancelSubOrderModal] = useState<{ open: boolean; subOrder: any; reason: string }>({ open: false, subOrder: null, reason: '' });
   const [cancelOrderModal, setCancelOrderModal] = useState<{ open: boolean; reason: string; bankName?: string; accountNumber?: string; accountHolderName?: string }>({ open: false, reason: '', bankName: '', accountNumber: '', accountHolderName: '' });
   const [disputeModal, setDisputeModal] = useState<{ open: boolean; subOrder: any | null }>({ open: false, subOrder: null });
-  const [returnModal, setReturnModal] = useState<{ open: boolean; item: any; storeName: string; subOrderId?: string }>({ open: false, item: null, storeName: '' });
+  const [returnModal, setReturnModal] = useState<{ open: boolean; item: any; storeName: string; subOrderId?: string; format?: 'DIGITAL' | 'PHYSICAL' }>({ open: false, item: null, storeName: '' });
   const [showDispatchModal, setShowDispatchModal] = useState(false);
   const [isSubmittingCancel, setIsSubmittingCancel] = useState(false);
   const [isOrderReviewed, setIsOrderReviewed] = useState(false);
@@ -1322,6 +1322,7 @@ export default function OrderDetailPage() {
                                                   item,
                                                   storeName: storeDisplayName,
                                                   subOrderId: so.id,
+                                                  format: 'DIGITAL',
                                                 })
                                               }
                                               className="h-8 px-2.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium inline-flex items-center gap-1 transition-all cursor-pointer"
@@ -1506,6 +1507,7 @@ export default function OrderDetailPage() {
                                                 item,
                                                 storeName: storeDisplayName,
                                                 subOrderId: so.id,
+                                                format: 'PHYSICAL',
                                               })
                                             }
                                             className="h-8 px-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium inline-flex items-center gap-1.5 transition-all cursor-pointer shadow-2xs"
@@ -2325,6 +2327,9 @@ export default function OrderDetailPage() {
             price: Number(returnModal.item.unitPrice || returnModal.item.price || 0),
             quantity: Number(returnModal.item.quantity || 1),
             coverUrl: returnModal.item.bookCoverUrl || returnModal.item.coverUrl,
+            format:
+              returnModal.format ||
+              (returnModal.item.format === 'DIGITAL' || returnModal.subOrderId?.includes('_ebook') ? 'DIGITAL' : 'PHYSICAL'),
           }}
           storeName={returnModal.storeName}
           onSuccess={() => {

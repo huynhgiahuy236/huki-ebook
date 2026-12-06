@@ -25,6 +25,7 @@ export interface EscrowTableItem {
   paymentMethod?: string;
   paymentStatus?: string;
   format?: 'PHYSICAL' | 'DIGITAL' | 'BOTH';
+  requiresShipping?: boolean;
   deliveredAt?: string | null;
   paidAt?: string | null;
   completedAt?: string | null;
@@ -197,8 +198,8 @@ export function AdminEscrowView() {
       // 1. Tải Store & Business để map ID sang tên hiển thị
       try {
         const [storesRes, bizRes] = await Promise.all([
-          (adminApi as any).getStores?.().catch(() => null),
-          (adminApi as any).getBusinesses?.().catch(() => null),
+          (adminApi as any).getStores?.({ limit: 200 }).catch(() => null),
+          (adminApi as any).getBusinesses?.({ limit: 200 }).catch(() => null),
         ]);
 
         const rawStores = Array.isArray(storesRes?.data)
@@ -214,6 +215,12 @@ export function AdminEscrowView() {
           if (st.slug && st.name) {
             storeMap.set(st.slug, st.name);
           }
+          if (st.businessId && st.name && !storeMap.has(st.businessId)) {
+            storeMap.set(st.businessId, st.name);
+          }
+          if (st.ownerId && st.name && !storeMap.has(st.ownerId)) {
+            storeMap.set(st.ownerId, st.name);
+          }
         });
 
         const rawBusinesses = Array.isArray(bizRes?.data)
@@ -223,11 +230,18 @@ export function AdminEscrowView() {
           : [];
 
         rawBusinesses.forEach((bz: any) => {
-          if (bz.id && bz.name && !storeMap.has(bz.id)) {
-            storeMap.set(bz.id, bz.name);
+          const bName = bz.displayName || bz.name;
+          if (bz.id && bName && !storeMap.has(bz.id)) {
+            storeMap.set(bz.id, bName);
           }
-          if (bz.slug && bz.name && !storeMap.has(bz.slug)) {
-            storeMap.set(bz.slug, bz.name);
+          if (bz.slug && bName && !storeMap.has(bz.slug)) {
+            storeMap.set(bz.slug, bName);
+          }
+          if (bz.ownerId && bName && !storeMap.has(bz.ownerId)) {
+            storeMap.set(bz.ownerId, bName);
+          }
+          if (bz.userId && bName && !storeMap.has(bz.userId)) {
+            storeMap.set(bz.userId, bName);
           }
         });
       } catch (e) {
@@ -246,6 +260,8 @@ export function AdminEscrowView() {
 
             if (it.storeId && storeMap.has(it.storeId)) {
               resolvedStoreName = storeMap.get(it.storeId);
+            } else if (it.ownerUserId && storeMap.has(it.ownerUserId)) {
+              resolvedStoreName = storeMap.get(it.ownerUserId);
             } else if (it.storeName && storeMap.has(it.storeName)) {
               resolvedStoreName = storeMap.get(it.storeName);
             } else if (
@@ -259,7 +275,7 @@ export function AdminEscrowView() {
             }
 
             if (!resolvedStoreName || isUuid(resolvedStoreName)) {
-              resolvedStoreName = 'Đang cập nhật';
+              resolvedStoreName = 'Gian Hàng HUKI';
             }
 
             return {
@@ -313,14 +329,7 @@ export function AdminEscrowView() {
   useEffect(() => {
     fetchEscrowItems();
 
-    // Gentle fallback background auto-polling every 30s with visibility guard
-    const pollTimer = setInterval(() => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
-        fetchEscrowItems(true);
-      }
-    }, 30000);
-
-    // Realtime event subscription
+    // Realtime event subscription (Zero-Spam: Outbox -> RabbitMQ -> Socket.io)
     const unsubscribe = realtimeSyncBus.subscribe((msg: SyncMessage<any>) => {
       const type = msg.type as string;
       const data = (msg.payload as any) || (msg as any).data || {};
@@ -346,6 +355,18 @@ export function AdminEscrowView() {
           message: data.message || 'Một giao dịch ký quỹ đã chuyển sang trạng thái ĐÓNG BĂNG để chờ đối soát.',
           type: 'warning',
         });
+        fetchEscrowItems(true);
+      } else if (type === 'RETURN_SELLER_ACCEPTED') {
+        playAdminAlertSound();
+        showToast?.({
+          title: 'Shop đồng ý hoàn — Chờ hoàn tiền Buyer',
+          message: data.orderCode
+            ? `Đơn #${data.orderCode}: Shop đã đồng ý hoàn hàng. Vui lòng thực hiện hoàn tiền cho Buyer.`
+            : 'Shop đã đồng ý hoàn hàng. Vui lòng hoàn tiền cho Buyer.',
+          type: 'info',
+        });
+        fetchEscrowItems(true);
+      } else if (type === 'RETURN_SELLER_DISPUTED' || type === 'DISPUTE_ARBITRATED') {
         fetchEscrowItems(true);
       } else if (type === 'RETURN_COMPLETED') {
         playAdminAlertSound();
@@ -378,7 +399,6 @@ export function AdminEscrowView() {
     }, { role: 'ADMIN' });
 
     return () => {
-      clearInterval(pollTimer);
       unsubscribe();
     };
   }, [fetchEscrowItems, showToast]);
@@ -673,11 +693,12 @@ export function AdminEscrowView() {
 
     filteredItems.forEach((it) => {
       if (!map.has(it.orderCode)) {
+        const isAllDigital = it.format === 'DIGITAL' || it.requiresShipping === false;
         map.set(it.orderCode, {
           id: it.orderCode,
           orderCode: it.orderCode,
           orderGrandTotal: (it as any).orderGrandTotal,
-          shippingFee: it.shippingFee || (it as any).shippingFee || 30000,
+          shippingFee: isAllDigital ? 0 : (it.shippingFee ?? (it as any).shippingFee ?? 0),
           orderCreatedAt: it.orderCreatedAt,
           storeName: it.storeName,
           storeId: it.storeId,
@@ -849,7 +870,10 @@ export function AdminEscrowView() {
           const totalOrderItemsSubtotal = row.items.reduce((sum, it) => sum + (it.effectiveSubtotal !== undefined ? it.effectiveSubtotal : it.subtotal), 0);
           const totalStoreDiscount = row.items.reduce((sum, it) => sum + (it.storeVoucherDiscount || 0), 0);
           const totalPlatformDiscount = row.items.reduce((sum, it) => sum + (it.platformVoucherDiscount || 0), 0);
-          const shippingFee = row.shippingFee || 30000;
+          const allDigitalItems = row.items.every(
+            (i) => i.format === 'DIGITAL' || i.requiresShipping === false,
+          );
+          const shippingFee = allDigitalItems ? 0 : (row.shippingFee ?? 0);
           const grandTotal = row.orderGrandTotal || Math.max(0, totalOrderItemsSubtotal + shippingFee - totalPlatformDiscount);
 
           return (
@@ -898,7 +922,11 @@ export function AdminEscrowView() {
         minWidth: 130,
         render: (_, row) => {
           const allCancelled = row.items.every((i) => i.escrowStatus === 'CANCELLED' || i.orderStatus === 'CANCELLED');
-          const hasPaidCancelled = row.items.some((i) => (i.escrowStatus === 'CANCELLED' || i.orderStatus === 'CANCELLED') && i.paymentMethod !== 'COD' && i.paymentStatus === 'SUCCEEDED');
+          const hasPaidCancelled = row.items.some(
+            (i) =>
+              ((i.escrowStatus === 'CANCELLED' || i.orderStatus === 'CANCELLED') && i.paymentMethod !== 'COD' && i.paymentStatus === 'SUCCEEDED') ||
+              (i.escrowStatus === 'FROZEN' && (i.returnRequestStatus === 'SELLER_ACCEPTED' || i.returnRequestStatus === 'ARBITRATED_BUYER_WINS')),
+          );
           const allReleased = row.items.every((i) => i.escrowStatus === 'RELEASED');
           const anyFrozen = row.items.some((i) => i.escrowStatus === 'FROZEN');
           const anyPending = row.items.some((i) => i.escrowStatus === 'PENDING_PAYMENT');
@@ -1086,9 +1114,9 @@ export function AdminEscrowView() {
                             </span>
 
                             {/* Thông Tin Đổi Trả Gọn (STK xem trong popup Hoàn Tiền) */}
-                            {(item.reverseTrackingCode || item.returnReason) && (
+                            {((!isDigital && item.reverseTrackingCode) || item.returnReason) && (
                               <div className="mt-1.5 text-[10.5px] text-slate-500 flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
-                                {item.reverseTrackingCode && (
+                                {!isDigital && item.reverseTrackingCode && (
                                   <span>
                                     Vận đơn hoàn: <strong className="font-mono text-slate-700">#{item.reverseTrackingCode}</strong>
                                   </span>
@@ -1212,13 +1240,23 @@ export function AdminEscrowView() {
                       {/* 6. Thời Hạn Đổi Trả */}
                       <td className="py-3.5 px-4 text-center whitespace-nowrap">
                         {returnInfo.type === 'FROZEN' ? (
-                          <span
-                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-rose-50/60 text-rose-700 border border-rose-200/60"
-                            title="Đơn hàng đang có khiếu nại, thời hạn đổi trả tạm dừng"
-                          >
-                            <span className="material-symbols-outlined text-[14px] text-rose-500 animate-pulse">pause_circle</span>
-                            <span>Đang khiếu nại</span>
-                          </span>
+                          item.returnRequestStatus === 'SELLER_ACCEPTED' || item.returnRequestStatus === 'ARBITRATED_BUYER_WINS' ? (
+                            <span
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-orange-50 text-orange-800 border border-orange-200/70"
+                              title="Shop đã đồng ý hoàn, chờ Admin chuyển tiền cho Buyer"
+                            >
+                              <span className="material-symbols-outlined text-[14px] text-orange-600">check_circle</span>
+                              <span>Shop đã đồng ý hoàn</span>
+                            </span>
+                          ) : (
+                            <span
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-rose-50/60 text-rose-700 border border-rose-200/60"
+                              title="Đơn hàng đang có khiếu nại, thời hạn đổi trả tạm dừng"
+                            >
+                              <span className="material-symbols-outlined text-[14px] text-rose-500 animate-pulse">pause_circle</span>
+                              <span>Đang khiếu nại</span>
+                            </span>
+                          )
                         ) : returnInfo.type === 'REFUNDED' ? (
                           <span
                             className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-theme-surface-subtle text-theme-text-muted border border-theme-border"

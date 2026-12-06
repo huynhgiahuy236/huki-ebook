@@ -394,6 +394,43 @@ export function useRealtimeNotifications(options: UseRealtimeNotificationsOption
       if (newNoti.recipientType === 'ADMIN' || newNoti.type === 'WATCHDOG_ALERT') {
         realtimeSyncBus.publish('MODERATION_UPDATED' as any, newNoti);
       }
+
+      // 6. Map Order / Return / Dispute / Escrow lifecycle Socket events -> realtimeSyncBus
+      if (evtType === 'RETURN_FORWARDED') {
+        realtimeSyncBus.publish('RETURN_FORWARDED' as any, newNoti.payload as any);
+        realtimeSyncBus.publish('RETURN_REQUESTED' as any, newNoti.payload as any);
+        realtimeSyncBus.publish('ESCROW_FROZEN' as any, newNoti.payload as any);
+      } else if (evtType === 'RETURN_SELLER_ACCEPTED') {
+        realtimeSyncBus.publish('RETURN_SELLER_ACCEPTED' as any, newNoti.payload as any);
+        realtimeSyncBus.publish('ESCROW_UPDATED' as any, newNoti.payload as any);
+      } else if (evtType === 'RETURN_SELLER_DISPUTED') {
+        realtimeSyncBus.publish('RETURN_SELLER_DISPUTED' as any, newNoti.payload as any);
+        realtimeSyncBus.publish('DISPUTE_RAISED' as any, newNoti.payload as any);
+        realtimeSyncBus.publish('ESCROW_UPDATED' as any, newNoti.payload as any);
+      } else if (evtType === 'DISPUTE_ARBITRATED' || evtType === 'dispute.resolved') {
+        realtimeSyncBus.publish('DISPUTE_ARBITRATED' as any, newNoti.payload as any);
+        realtimeSyncBus.publish('ESCROW_UPDATED' as any, newNoti.payload as any);
+        realtimeSyncBus.publish('WALLET_BALANCE_UPDATED' as any, newNoti.payload as any);
+      } else if (evtType === 'ESCROW_STATUS_UPDATED' || evtType === 'escrow.unfrozen') {
+        const escrowTargetStatus = String((newNoti.payload as any)?.status || '');
+        realtimeSyncBus.publish('ESCROW_UPDATED' as any, newNoti.payload as any);
+        if (escrowTargetStatus === 'REFUNDED') {
+          realtimeSyncBus.publish('ESCROW_REFUNDED' as any, newNoti.payload as any);
+          realtimeSyncBus.publish('RETURN_RESOLVED' as any, newNoti.payload as any);
+          realtimeSyncBus.publish('RETURN_COMPLETED' as any, newNoti.payload as any);
+        } else if (escrowTargetStatus === 'RELEASED') {
+          realtimeSyncBus.publish('ESCROW_RELEASED' as any, newNoti.payload as any);
+          realtimeSyncBus.publish('WALLET_BALANCE_UPDATED' as any, newNoti.payload as any);
+          realtimeSyncBus.publish('RETURN_RESOLVED' as any, newNoti.payload as any);
+        }
+        realtimeSyncBus.publish('ORDER_STATUS_CHANGED' as any, newNoti.payload as any);
+      } else if (evtType.startsWith('order.') || evtType.startsWith('shipping.') || evtType.startsWith('payment.')) {
+        realtimeSyncBus.publish('ORDER_STATUS_CHANGED' as any, newNoti.payload as any);
+        realtimeSyncBus.publish('ESCROW_UPDATED' as any, newNoti.payload as any);
+        if (evtType === 'order.paid' || evtType === 'payment.succeeded') {
+          realtimeSyncBus.publish('ORDER_PAYMENT_SUCCEEDED' as any, newNoti.payload as any);
+        }
+      }
     });
 
     socket.on('flash_sale:updated', (evt: any) => {

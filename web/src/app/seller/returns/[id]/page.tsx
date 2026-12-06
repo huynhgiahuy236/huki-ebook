@@ -94,7 +94,15 @@ export default function SellerReturnDetailPage() {
           },
           'success'
         );
-      } else if (msg.type === 'RETURN_RESOLVED' || msg.type === 'ESCROW_REFUNDED') {
+      } else if (
+        msg.type === 'RETURN_RESOLVED' ||
+        msg.type === 'ESCROW_REFUNDED' ||
+        msg.type === 'ESCROW_RELEASED' ||
+        msg.type === 'ESCROW_UPDATED' ||
+        msg.type === 'RETURN_SELLER_ACCEPTED' ||
+        msg.type === 'RETURN_SELLER_DISPUTED' ||
+        msg.type === 'NOTIFICATIONS_UPDATED'
+      ) {
         fetchDetail();
       }
     });
@@ -161,11 +169,16 @@ export default function SellerReturnDetailPage() {
       setIsAccepting(true);
       const res = await orderApi.sellerAcceptReturnRequest(returnReq.id);
       if (res.success && res.data) {
+        const isDigitalEbook =
+          (returnReq as any).orderItem?.format === 'DIGITAL' ||
+          (returnReq as any).format === 'DIGITAL' ||
+          (res.data as any)?.format === 'DIGITAL';
         showToast(
           {
             title: 'Đã xác nhận yêu cầu',
-            message:
-              returnReq.type === 'REFUND'
+            message: isDigitalEbook
+              ? 'Bạn đã đồng ý hoàn tiền Ebook. Yêu cầu đã chuyển sang trạng thái Chờ Sàn hoàn tiền cho khách (không cần bưu tá).'
+              : returnReq.type === 'REFUND'
                 ? 'Bạn đã đồng ý yêu cầu hoàn tiền. Hệ thống đã thông báo bưu tá HuKi Express chuẩn bị đến nhận sách.'
                 : 'Bạn đã đồng ý yêu cầu đổi hàng. Vui lòng gửi ấn phẩm mới cho khách và nhập mã vận đơn.',
           },

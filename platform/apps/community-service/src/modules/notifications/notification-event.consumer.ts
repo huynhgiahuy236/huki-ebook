@@ -57,6 +57,11 @@ export class NotificationEventConsumer implements OnApplicationBootstrap {
     "business.unfollowed",
     "AFFILIATE_COMMISSION_AVAILABLE",
     "AFFILIATE_COMMISSION_CREATED",
+    "RETURN_FORWARDED",
+    "RETURN_SELLER_ACCEPTED",
+    "RETURN_SELLER_DISPUTED",
+    "DISPUTE_ARBITRATED",
+    "ESCROW_STATUS_UPDATED",
   ];
 
   private redisClient?: Redis | null;
@@ -131,7 +136,7 @@ export class NotificationEventConsumer implements OnApplicationBootstrap {
 
   private async resolveTargets(event: DomainEvent): Promise<Target[]> {
     const baseTargets = this.targets(event);
-    if (event.eventType !== "chat.message.sent" || !this.sellerScopeResolver) {
+    if (!this.sellerScopeResolver) {
       return baseTargets;
     }
 
@@ -219,6 +224,27 @@ export class NotificationEventConsumer implements OnApplicationBootstrap {
           "Thanh toán thành công",
           `Đơn hàng ${code} đã được thanh toán.`,
         );
+        for (const seller of payload.sellerOrders ?? []) {
+          const sellerTargetId = seller.ownerUserId || seller.storeId;
+          if (sellerTargetId) {
+            targets.push({
+              recipientId: String(sellerTargetId),
+              recipientType: "BUSINESS",
+              type: "ORDER_STATUS",
+              title: "Đơn hàng đã thanh toán",
+              message: `Đơn hàng ${code} đã được thanh toán thành công qua PayOS.`,
+              actionUrl: seller.sellerOrderId ? `/seller/orders/${seller.sellerOrderId}` : "/seller/orders",
+            });
+          }
+        }
+        targets.push({
+          recipientId: "admin_channel",
+          recipientType: "ADMIN",
+          type: "PAYMENT_SUCCESS",
+          title: "Ký quỹ mới vào Sàn",
+          message: `Đơn hàng ${code} vừa thanh toán thành công.`,
+          actionUrl: "/admin/escrow",
+        });
         break;
       case ORDER_EVENTS.CANCELLED:
         buyer(
@@ -227,6 +253,14 @@ export class NotificationEventConsumer implements OnApplicationBootstrap {
           `Đơn hàng ${code} đã được hủy.`,
         );
         this.sellers(targets, payload, "Đơn hàng đã hủy");
+        targets.push({
+          recipientId: "admin_channel",
+          recipientType: "ADMIN",
+          type: "ORDER_STATUS",
+          title: "Đơn hàng đã bị hủy",
+          message: `Đơn hàng ${code} vừa bị hủy. Kiểm tra trạng thái hoàn tiền nếu đã thanh toán PayOS.`,
+          actionUrl: "/admin/escrow",
+        });
         break;
       case ORDER_EVENTS.SELLER_CANCELLED:
         buyer(
@@ -234,6 +268,14 @@ export class NotificationEventConsumer implements OnApplicationBootstrap {
           "Người bán đã hủy đơn",
           `Một phần của đơn hàng ${code} đã bị người bán hủy.`,
         );
+        targets.push({
+          recipientId: "admin_channel",
+          recipientType: "ADMIN",
+          type: "ORDER_STATUS",
+          title: "Người bán hủy kiện hàng",
+          message: `Một phần đơn hàng ${code} vừa bị người bán hủy.`,
+          actionUrl: "/admin/escrow",
+        });
         break;
       case ORDER_EVENTS.COMPLETED:
         buyer(
@@ -697,6 +739,180 @@ export class NotificationEventConsumer implements OnApplicationBootstrap {
             actionUrl: "/account/affiliate/dashboard",
           });
         }
+        break;
+      }
+      case "RETURN_FORWARDED": {
+        const retId = String(payload.returnRequestId || "");
+        const bookLabel = payload.bookTitle ? `"${payload.bookTitle}"` : "sản phẩm";
+        const sellerTarget = payload.ownerUserId || payload.storeId;
+        if (sellerTarget) {
+          targets.push({
+            recipientId: String(sellerTarget),
+            recipientType: "BUSINESS",
+            type: "ORDER_STATUS",
+            priority: "HIGH",
+            title: "Yêu cầu hoàn hàng / hoàn tiền mới",
+            message: `Khách hàng gửi yêu cầu đổi trả cho ${bookLabel} (Đơn #${code}). Vui lòng phản hồi trong 24h.`,
+            actionUrl: retId ? `/seller/returns/${retId}` : "/seller/returns",
+          });
+        }
+        targets.push({
+          recipientId: "admin_channel",
+          recipientType: "ADMIN",
+          type: "ORDER_STATUS",
+          priority: "NORMAL",
+          title: "Phát sinh yêu cầu hoàn trả (Đóng băng Escrow)",
+          message: `Đơn #${code} (${bookLabel}) vừa phát sinh yêu cầu hoàn trả. Ký quỹ đã tự động đóng băng.`,
+          actionUrl: "/admin/escrow",
+        });
+        break;
+      }
+      case "RETURN_SELLER_ACCEPTED": {
+        const retId = String(payload.returnRequestId || "");
+        const isDigital = payload.format === "DIGITAL" || payload.requiresShipping === false;
+        const bookLabel = payload.bookTitle ? `"${payload.bookTitle}"` : "sản phẩm";
+        if (payload.userId) {
+          targets.push({
+            recipientId: String(payload.userId),
+            recipientType: "USER",
+            type: "ORDER_STATUS",
+            priority: "HIGH",
+            title: "Shop đã đồng ý hoàn trả",
+            message: isDigital
+              ? `Shop đã đồng ý hoàn tiền Ebook ${bookLabel}. Sàn HUKI đang xử lý chuyển khoản hoàn tiền về STK của bạn.`
+              : `Shop đã đồng ý đổi trả ${bookLabel}. Bưu tá HuKi Express sẽ đến địa chỉ của bạn nhận lại sách hoàn.`,
+            actionUrl: `/returns?orderId=${encodeURIComponent(String(payload.orderId || ""))}&returnId=${encodeURIComponent(retId)}`,
+          });
+        }
+        targets.push({
+          recipientId: "admin_channel",
+          recipientType: "ADMIN",
+          type: "ORDER_STATUS",
+          priority: "HIGH",
+          title: "Shop đồng ý hoàn — Chờ hoàn tiền Buyer",
+          message: `Shop đã chấp thuận hoàn ${bookLabel} (Đơn #${code}). Vui lòng kiểm tra và hoàn tiền cho Buyer tại Ký quỹ.`,
+          actionUrl: "/admin/escrow",
+        });
+        break;
+      }
+      case "RETURN_SELLER_DISPUTED": {
+        const retId = String(payload.returnRequestId || "");
+        const bookLabel = payload.bookTitle ? `"${payload.bookTitle}"` : "sản phẩm";
+        if (payload.userId) {
+          targets.push({
+            recipientId: String(payload.userId),
+            recipientType: "USER",
+            type: "ORDER_STATUS",
+            priority: "HIGH",
+            title: "Shop đã gửi phản biện khiếu nại",
+            message: `Shop không đồng ý yêu cầu hoàn ${bookLabel} và đã gửi bằng chứng lên Trọng tài Sàn HUKI.`,
+            actionUrl: `/returns?orderId=${encodeURIComponent(String(payload.orderId || ""))}&returnId=${encodeURIComponent(retId)}`,
+          });
+        }
+        targets.push({
+          recipientId: "admin_channel",
+          recipientType: "ADMIN",
+          type: "WATCHDOG_ALERT",
+          priority: "CRITICAL",
+          title: "Tranh chấp mới cần Trọng tài phân xử",
+          message: `Shop vừa phản biện yêu cầu hoàn ${bookLabel} (Đơn #${code}). Cần Admin phân xử.`,
+          actionUrl: retId ? `/admin/disputes/${retId}` : "/admin/disputes",
+        });
+        break;
+      }
+      case "DISPUTE_ARBITRATED": {
+        const retId = String(payload.returnRequestId || payload.disputeId || "");
+        const isBuyerWin = payload.ruling === "BUYER_WINS";
+        const bookLabel = payload.bookTitle ? `"${payload.bookTitle}"` : "sản phẩm";
+        if (payload.userId) {
+          targets.push({
+            recipientId: String(payload.userId),
+            recipientType: "USER",
+            type: "ORDER_STATUS",
+            priority: "HIGH",
+            title: isBuyerWin ? "Phán quyết Sàn: Bạn thắng khiếu nại" : "Phán quyết Sàn: Từ chối hoàn trả",
+            message: isBuyerWin
+              ? `Trọng tài Sàn HUKI chấp thuận hoàn tiền cho ${bookLabel} (Đơn #${code}). Sàn đang chuyển khoản hoàn tiền về STK của bạn.`
+              : `Trọng tài Sàn HUKI bác bỏ yêu cầu hoàn trả ${bookLabel} (Đơn #${code}). Tiền hàng đã được giải ngân cho Shop.`,
+            actionUrl: `/returns?orderId=${encodeURIComponent(String(payload.orderId || ""))}&returnId=${encodeURIComponent(retId)}`,
+          });
+        }
+        const sellerTarget = payload.ownerUserId || payload.storeId;
+        if (sellerTarget) {
+          targets.push({
+            recipientId: String(sellerTarget),
+            recipientType: "BUSINESS",
+            type: "ORDER_STATUS",
+            priority: "HIGH",
+            title: isBuyerWin ? "Phán quyết Sàn: Khách hàng thắng kiện" : "Phán quyết Sàn: Shop thắng kiện",
+            message: isBuyerWin
+              ? `Trọng tài Sàn HUKI phán quyết hoàn tiền cho khách đối với ${bookLabel} (Đơn #${code}).`
+              : `Trọng tài Sàn HUKI bảo vệ quyền lợi Shop cho ${bookLabel} (Đơn #${code}). Doanh thu ròng đã giải ngân về Ví.`,
+            actionUrl: retId ? `/seller/returns/${retId}` : "/seller/returns",
+          });
+        }
+        targets.push({
+          recipientId: "admin_channel",
+          recipientType: "ADMIN",
+          type: "ORDER_STATUS",
+          priority: "NORMAL",
+          title: "Đã ban hành phán quyết trọng tài",
+          message: `Đơn #${code}: ${isBuyerWin ? "Khách thắng kiện (Chờ hoàn tiền Buyer)" : "Shop thắng kiện (Đã giải ngân)"}.`,
+          actionUrl: "/admin/escrow",
+        });
+        break;
+      }
+      case "ESCROW_STATUS_UPDATED": {
+        const status = String(payload.status || "");
+        const amountStr = Number(payload.amount || 0).toLocaleString("vi-VN");
+        const bookLabel = payload.bookTitle ? `"${payload.bookTitle}"` : "sản phẩm";
+        if (status === "REFUNDED") {
+          if (payload.userId) {
+            targets.push({
+              recipientId: String(payload.userId),
+              recipientType: "USER",
+              type: "PAYMENT_SUCCESS",
+              priority: "HIGH",
+              title: "Sàn HUKI đã hoàn tiền thành công",
+              message: `Khoản hoàn ${amountStr}đ cho ${bookLabel} (Đơn #${code}) đã được Sàn chuyển khoản hoàn trả thành công.`,
+              actionUrl: `/orders/${payload.orderId}`,
+            });
+          }
+          const sellerTarget = payload.ownerUserId || payload.storeId;
+          if (sellerTarget) {
+            targets.push({
+              recipientId: String(sellerTarget),
+              recipientType: "BUSINESS",
+              type: "ORDER_STATUS",
+              priority: "NORMAL",
+              title: "Sàn đã hoàn tiền đơn hoàn trả cho khách",
+              message: `Sàn HUKI đã hoàn tất chuyển khoản hoàn trả ${amountStr}đ cho khách (Đơn #${code}).`,
+              actionUrl: "/seller/returns",
+            });
+          }
+        } else if (status === "RELEASED") {
+          const sellerTarget = payload.ownerUserId || payload.storeId;
+          if (sellerTarget) {
+            targets.push({
+              recipientId: String(sellerTarget),
+              recipientType: "BUSINESS",
+              type: "PAYMENT_SUCCESS",
+              priority: "HIGH",
+              title: "Sàn đã giải ngân doanh thu về Ví",
+              message: `Doanh thu của ${bookLabel} (Đơn #${code}) đã được giải ngân vào Số dư khả dụng.`,
+              actionUrl: "/seller/finance",
+            });
+          }
+        }
+        targets.push({
+          recipientId: "admin_channel",
+          recipientType: "ADMIN",
+          type: "SYSTEM",
+          priority: "LOW",
+          title: "Cập nhật đối soát Ký quỹ",
+          message: `Đơn #${code} (${bookLabel}) đã chuyển sang ${status}.`,
+          actionUrl: "/admin/escrow",
+        });
         break;
       }
     }

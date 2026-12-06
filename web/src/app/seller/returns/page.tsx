@@ -100,6 +100,8 @@ export default function SellerReturnsPage() {
         msg.type === 'RETURN_SELLER_ACCEPTED' ||
         msg.type === 'RETURN_SELLER_DISPUTED' ||
         msg.type === 'RETURN_REPLACEMENT_SHIPPED' ||
+        msg.type === 'ESCROW_UPDATED' ||
+        msg.type === 'ESCROW_RELEASED' ||
         msg.type === 'ESCROW_REFUNDED' ||
         msg.type === 'RETURN_RESOLVED'
       ) {
@@ -140,7 +142,7 @@ export default function SellerReturnsPage() {
   };
 
   const ACCEPTED_GROUP_STATUSES = ['SELLER_ACCEPTED', 'PICKUP_SCHEDULED', 'IN_TRANSIT', 'RETURNED_TO_SELLER', 'APPROVED'];
-  const RESOLVED_GROUP_STATUSES = ['COMPLETED', 'ARBITRATED_BUYER_WINS', 'ARBITRATED_SELLER_WINS', 'REJECTED', 'CANCELLED'];
+  const RESOLVED_GROUP_STATUSES = ['COMPLETED', 'REFUNDED', 'REPLACED', 'ARBITRATED_BUYER_WINS', 'ARBITRATED_SELLER_WINS', 'REJECTED', 'CANCELLED'];
 
   const filteredReturns = useMemo(() => {
     return returns.filter((it) => {
@@ -429,7 +431,11 @@ export default function SellerReturnsPage() {
                 onClick={() => handleAcceptReturn(item)}
               />
             )}
-            {item.status === 'SELLER_ACCEPTED' && item.replacementStatus !== 'RETURNED_TO_STORE' && (
+            {item.status === 'SELLER_ACCEPTED' &&
+              item.replacementStatus !== 'RETURNED_TO_STORE' &&
+              item.replacementStatus !== 'NO_SHIPPING_REQUIRED' &&
+              (item as any).format !== 'DIGITAL' &&
+              (item as any).orderItem?.format !== 'DIGITAL' && (
               <SellerActionButton
                 variant="secondary"
                 label="Nhắn bưu tá"

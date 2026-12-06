@@ -54,6 +54,19 @@ export default function AdminDisputeDetailPage() {
     fetchDetail();
   }, [fetchDetail]);
 
+  useEffect(() => {
+    const unsub = realtimeSyncBus.subscribe((msg) => {
+      if (
+        msg.type === 'DISPUTE_ARBITRATED' ||
+        msg.type === 'RETURN_SELLER_DISPUTED' ||
+        msg.type === 'ESCROW_UPDATED'
+      ) {
+        fetchDetail();
+      }
+    }, { role: 'ADMIN' });
+    return () => unsub();
+  }, [fetchDetail]);
+
   const handleArbitrate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!dispute) return;

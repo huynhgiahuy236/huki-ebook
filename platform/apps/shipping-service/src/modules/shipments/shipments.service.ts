@@ -73,7 +73,7 @@ export class ShipmentsService {
   ) {}
 
   async createFromOrder(dto: CreateShipmentsFromOrderDto) {
-    const shippable = dto.sellerOrders.filter((item) => item.requiresShipping);
+    const shippable = (dto.sellerOrders || []).filter((item) => item.requiresShipping);
     if (!shippable.length)
       return { created: [], skipped: true, reason: 'NO_PHYSICAL_SELLER_ORDER' };
     if (!dto.shippingAddress) {

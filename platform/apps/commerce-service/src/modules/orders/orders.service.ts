@@ -1687,13 +1687,20 @@ export class OrdersService {
     try {
       const disputedReturns = await this.prisma.returnRequest.findMany({
         where: {
-          status: {
-            in: [
-              ReturnRequestStatus.SELLER_DISPUTED,
-              ReturnRequestStatus.ARBITRATED_BUYER_WINS,
-              ReturnRequestStatus.ARBITRATED_SELLER_WINS,
-            ],
-          },
+          OR: [
+            {
+              status: {
+                in: [
+                  ReturnRequestStatus.SELLER_DISPUTED,
+                  ReturnRequestStatus.ARBITRATED_BUYER_WINS,
+                  ReturnRequestStatus.ARBITRATED_SELLER_WINS,
+                ],
+              },
+            },
+            {
+              arbitrationRuling: { not: null },
+            },
+          ],
         },
         orderBy: { createdAt: 'desc' },
       });
@@ -1703,6 +1710,13 @@ export class OrdersService {
         where: { id: { in: orderIds } },
       });
       const orderMap = new Map(orders.map((o) => [o.id, o]));
+      const uniqueDisputeStoreIds = Array.from(new Set(disputedReturns.map((r) => r.storeId).filter(Boolean)));
+      const disputeStoreNameMap = new Map<string, string>();
+      await Promise.all(
+        uniqueDisputeStoreIds.map(async (sid) => {
+          disputeStoreNameMap.set(sid, await this.resolveStoreName(sid));
+        }),
+      );
 
       for (const r of disputedReturns) {
         const custEv = (r.customerEvidence as any) || {};
@@ -1717,11 +1731,18 @@ export class OrdersService {
         const disputeStatus =
           r.status === ReturnRequestStatus.SELLER_DISPUTED
             ? 'DISPUTE_OPENED'
-            : r.status === ReturnRequestStatus.ARBITRATED_BUYER_WINS
+            : r.arbitrationRuling === 'BUYER_WINS' || r.status === ReturnRequestStatus.ARBITRATED_BUYER_WINS
               ? 'RULING_BUYER_WINS'
-              : r.status === ReturnRequestStatus.ARBITRATED_SELLER_WINS
+              : r.arbitrationRuling === 'SELLER_WINS' || r.status === ReturnRequestStatus.ARBITRATED_SELLER_WINS
                 ? 'RULING_SELLER_WINS'
                 : r.status;
+
+        const isUuidStr = (val?: string | null) =>
+          Boolean(val && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val));
+        const resolvedDisputeStoreName =
+          r.storeName && !isUuidStr(r.storeName)
+            ? r.storeName
+            : disputeStoreNameMap.get(r.storeId) || r.storeName || r.storeId;
 
         disputeMap.set(r.id, {
           id: r.id,
@@ -1730,7 +1751,7 @@ export class OrdersService {
           userId: r.userId,
           customerName: r.customerName,
           storeId: r.storeId,
-          storeName: r.storeName,
+          storeName: resolvedDisputeStoreName,
           bookTitle: r.bookTitle,
           grandTotal: order ? Number(order.grandTotal) : 0,
           paymentMethod: order?.paymentMethod,
@@ -1907,15 +1928,24 @@ export class OrdersService {
       const currentStatus =
         returnReq.status === ReturnRequestStatus.SELLER_DISPUTED
           ? 'DISPUTE_OPENED'
-          : returnReq.status === ReturnRequestStatus.ARBITRATED_BUYER_WINS
+          : returnReq.arbitrationRuling === 'BUYER_WINS' || returnReq.status === ReturnRequestStatus.ARBITRATED_BUYER_WINS
             ? 'RULING_BUYER_WINS'
-            : returnReq.status === ReturnRequestStatus.ARBITRATED_SELLER_WINS
+            : returnReq.arbitrationRuling === 'SELLER_WINS' || returnReq.status === ReturnRequestStatus.ARBITRATED_SELLER_WINS
               ? 'RULING_SELLER_WINS'
               : returnReq.status;
 
       const isFinalized =
+        Boolean(returnReq.arbitrationRuling) ||
         returnReq.status === ReturnRequestStatus.ARBITRATED_BUYER_WINS ||
-        returnReq.status === ReturnRequestStatus.ARBITRATED_SELLER_WINS;
+        returnReq.status === ReturnRequestStatus.ARBITRATED_SELLER_WINS ||
+        returnReq.status === ReturnRequestStatus.REFUNDED;
+
+      const isUuidVal = (val?: string | null) =>
+        Boolean(val && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val));
+      const resolvedDetailStoreName =
+        returnReq.storeName && !isUuidVal(returnReq.storeName)
+          ? returnReq.storeName
+          : await this.resolveStoreName(returnReq.storeId);
 
       return {
         disputeId: returnReq.id,
@@ -1930,7 +1960,7 @@ export class OrdersService {
         shippingAddress: order?.shippingAddress,
         sellerOrderId: returnReq.sellerOrderId,
         storeId: returnReq.storeId,
-        storeName: returnReq.storeName,
+        storeName: resolvedDetailStoreName,
         bookTitle: returnReq.bookTitle,
         bookCoverUrl: returnReq.bookCoverUrl,
         targetSellerOrder: targetSellerOrder
@@ -2558,6 +2588,16 @@ export class OrdersService {
       }
     }
 
+    const uniqueEscrowStoreIds = Array.from(
+      new Set(orders.flatMap((o) => o.sellerOrders.map((so) => so.storeId)).filter(Boolean)),
+    );
+    const escrowStoreNameMap = new Map<string, string>();
+    await Promise.all(
+      uniqueEscrowStoreIds.map(async (sid) => {
+        escrowStoreNameMap.set(sid, await this.resolveStoreName(sid));
+      }),
+    );
+
     const items: any[] = [];
 
     for (const order of orders) {
@@ -2607,9 +2647,13 @@ export class OrdersService {
           const isReturnReplaced = Boolean(
             activeReturn && (activeReturn.status === ReturnRequestStatus.REPLACED || activeReturn.replacementStatus === 'REPLACED'),
           );
+          const isSellerWonDispute = Boolean(
+            activeReturn && activeReturn.status === ReturnRequestStatus.ARBITRATED_SELLER_WINS,
+          );
           const isReturnBlockingFreeze = Boolean(
             activeReturn &&
             activeReturn.status !== ReturnRequestStatus.REJECTED &&
+            !isSellerWonDispute &&
             !isReturnRefunded &&
             !isReturnReplaced,
           );
@@ -2625,27 +2669,31 @@ export class OrdersService {
           const orderPaidAt = paidAtMap.get(order.id) || (!sellerOrder.requiresShipping ? sellerOrder.completedAt : null);
           const itemHistoryTarget = (itemHistory?.metadata as any)?.targetStatus;
 
-          if (isReturnRefunded || itemHistoryTarget === 'REFUNDED') {
+          if (
+            isReturnRefunded ||
+            itemHistory?.toStatus === 'ESCROW_REFUNDED' ||
+            (!activeReturn && itemHistoryTarget === 'REFUNDED')
+          ) {
             escrowStatus = 'REFUNDED';
           } else if (isCancelled) {
             escrowStatus = 'CANCELLED' as any;
           } else if (isReturnBlockingFreeze) {
             escrowStatus = 'FROZEN';
-          } else if (freezeEntry && (!unfreezeEntry || new Date(freezeEntry.createdAt) > new Date(unfreezeEntry.createdAt))) {
+          } else if (!isSellerWonDispute && freezeEntry && (!unfreezeEntry || new Date(freezeEntry.createdAt) > new Date(unfreezeEntry.createdAt))) {
             escrowStatus = 'FROZEN';
           } else if (!isCodOrder && order.paymentStatus !== PaymentStatus.SUCCEEDED) {
             // Đơn online chưa thanh toán qua cổng PayOS -> Chưa có tiền vào sàn!
             escrowStatus = 'PENDING_PAYMENT';
-          } else if (isReturnReplaced || isSettledInWallet) {
+          } else if (isReturnReplaced || isSettledInWallet || itemHistory?.toStatus === 'ESCROW_RELEASED') {
             // SSOT: Tiền đã giải ngân vào Ví Seller qua Ledger/Wallet -> Bắt buộc hiển thị Đã bàn giao
             escrowStatus = 'RELEASED';
-          } else if (itemHistoryTarget === 'RELEASED' || itemHistoryTarget === 'REFUNDED' || itemHistoryTarget === 'FROZEN') {
+          } else if (itemHistoryTarget === 'RELEASED' || (!activeReturn && itemHistoryTarget === 'FROZEN')) {
             escrowStatus = itemHistoryTarget;
           } else if (
             unfreezeEntry &&
             (unfreezeEntry.toStatus === 'ESCROW_RELEASED' ||
               unfreezeEntry.toStatus === 'ESCROW_UNFROZEN' ||
-              unfreezeEntry.toStatus.startsWith('RULING_'))
+              unfreezeEntry.toStatus === 'RULING_SELLER_WINS')
           ) {
             escrowStatus = 'RELEASED';
           } else if (isItemDigital) {
@@ -2735,20 +2783,23 @@ export class OrdersService {
               orderId: order.id,
               orderCode: order.code,
               orderGrandTotal: Number(order.grandTotal ?? 0),
-              shippingFee: Number(sellerOrder.shippingFee) || 30000,
+              shippingFee: (!sellerOrder.requiresShipping || isItemDigital)
+                ? 0
+                : (sellerOrder.shippingFee != null ? Number(sellerOrder.shippingFee) : 30000),
               orderCreatedAt: order.createdAt.toISOString(),
               orderStatus: sellerOrder.status || order.status,
               paymentMethod: order.paymentMethod,
               paymentStatus: order.paymentStatus,
-              shippingAddress: shippingAddressText,
+              shippingAddress: (!sellerOrder.requiresShipping || isItemDigital) ? 'Giao bản quyền số (Ebook DRM)' : shippingAddressText,
               format: item.format,
               paidAt: orderPaidAt ? new Date(orderPaidAt).toISOString() : null,
               deliveredAt: (sellerOrder.completedAt || (isPhysicalDelivered ? sellerOrder.updatedAt : null))
                 ? new Date(sellerOrder.completedAt || sellerOrder.updatedAt).toISOString()
                 : null,
-              requiresShipping: sellerOrder.requiresShipping,
+              requiresShipping: sellerOrder.requiresShipping && !isItemDigital,
+              ownerUserId: sellerOrder.ownerUserId,
               storeId: sellerOrder.storeId,
-              storeName: sellerOrder.storeId,
+              storeName: escrowStoreNameMap.get(sellerOrder.storeId) || sellerOrder.storeId,
               customerName,
               customerPhone,
               bookId: item.bookId,
@@ -2774,9 +2825,13 @@ export class OrdersService {
               returnRequestId: activeReturn?.id || null,
               returnRequestStatus: activeReturn?.status || null,
               returnReason: activeReturn?.reasonDetail || activeReturn?.reason || null,
-              returnShippingMethod: (activeReturn?.customerEvidence as any)?.shippingMethod || 'PICKUP_BY_SHIPPER',
-              reverseTrackingCode: activeReturn ? (activeReturn.replacementTrackingCode || `HUKI-RET-${activeReturn.id.replace(/-/g, '').slice(0, 8).toUpperCase()}`) : null,
-              reverseStatus: activeReturn?.replacementStatus || null,
+              returnShippingMethod: (!sellerOrder.requiresShipping || isItemDigital)
+                ? 'NO_SHIPPING_REQUIRED'
+                : ((activeReturn?.customerEvidence as any)?.shippingMethod || 'PICKUP_BY_SHIPPER'),
+              reverseTrackingCode: (!sellerOrder.requiresShipping || isItemDigital)
+                ? null
+                : (activeReturn ? (activeReturn.replacementTrackingCode || `HUKI-RET-${activeReturn.id.replace(/-/g, '').slice(0, 8).toUpperCase()}`) : null),
+              reverseStatus: (!sellerOrder.requiresShipping || isItemDigital) ? 'NO_SHIPPING_REQUIRED' : (activeReturn?.replacementStatus || null),
               buyerBankAccount:
                 (activeReturn?.customerEvidence as any)?.bankAccount ||
                 (histories.find(
@@ -3133,6 +3188,11 @@ export class OrdersService {
     // Lấy thông tin tài khoản ngân hàng và mã vận đơn hoàn nếu có
     let buyerBank: any = null;
     let retTracking: string | null = null;
+    const isDigitalItem =
+      item.format === 'DIGITAL' ||
+      item.format === 'BOTH' ||
+      !item.sellerOrder.requiresShipping ||
+      item.bookTitle.toLowerCase().includes('ebook');
     try {
       const associatedReturn = await this.prisma.returnRequest.findFirst({
         where: {
@@ -3144,7 +3204,19 @@ export class OrdersService {
       });
       if (associatedReturn) {
         buyerBank = (associatedReturn.customerEvidence as any)?.bankAccount || null;
-        retTracking = associatedReturn.replacementTrackingCode || `HUKI-RET-${associatedReturn.id.replace(/-/g, '').slice(0, 8).toUpperCase()}`;
+        retTracking = isDigitalItem
+          ? null
+          : (associatedReturn.replacementTrackingCode || `HUKI-RET-${associatedReturn.id.replace(/-/g, '').slice(0, 8).toUpperCase()}`);
+      }
+      if (!buyerBank) {
+        const cancelBankHist = await this.prisma.orderStatusHistory.findFirst({
+          where: {
+            orderId: item.sellerOrder.orderId,
+            toStatus: 'CANCELLED_REFUND_PENDING',
+          },
+          orderBy: { createdAt: 'desc' },
+        });
+        buyerBank = (cancelBankHist?.metadata as any)?.buyerBankAccount || null;
       }
     } catch (e) {
       console.warn('Error fetching associated return for escrow ledger log:', e);
@@ -3297,6 +3369,14 @@ export class OrdersService {
     if (dto.status === 'RELEASED') {
       await this.prisma.returnRequest.updateMany({
         where: {
+          returnType: ReturnType.REPLACE,
+          status: {
+            notIn: [
+              ReturnRequestStatus.ARBITRATED_SELLER_WINS,
+              ReturnRequestStatus.REJECTED,
+              ReturnRequestStatus.REFUNDED,
+            ],
+          },
           OR: [
             { orderItemId: item.id },
             { orderId: item.sellerOrder.orderId, bookId: item.bookId },
@@ -3307,6 +3387,32 @@ export class OrdersService {
           replacementStatus: 'REPLACED',
         },
       });
+    }
+
+    try {
+      await this.prisma.outboxEvent.create({
+        data: {
+          eventId: randomBytes(16).toString('hex'),
+          type: 'ESCROW_STATUS_UPDATED',
+          aggregateId: item.sellerOrder.orderId,
+          payload: {
+            orderItemId,
+            orderId: item.sellerOrder.orderId,
+            orderCode: item.sellerOrder.order.code,
+            sellerOrderId: item.sellerOrder.id,
+            userId: item.sellerOrder.order.userId,
+            storeId: item.sellerOrder.storeId,
+            ownerUserId: item.sellerOrder.ownerUserId,
+            bookId: item.bookId,
+            bookTitle: item.bookTitle,
+            status: dto.status,
+            amount: subtotalNum,
+          },
+          status: 'PENDING',
+        },
+      });
+    } catch {
+      // non-blocking outbox notification
     }
 
     return {
@@ -3321,14 +3427,38 @@ export class OrdersService {
   // ============================================
 
   /**
-   * Buyer creates a Return/Refund request for an order item
-  /**
    * Helper format return request object for frontend compatibility
    */
-  private formatReturnRequest(req: any, order?: any) {
+  private formatReturnRequest(
+    req: any,
+    order?: any,
+    itemMeta?: { format?: string; requiresShipping?: boolean },
+    resolvedStoreName?: string,
+  ) {
     if (!req) return null;
     const customerEvidence = (req.customerEvidence as any) || {};
     const sellerEvidence = (req.sellerEvidence as any) || {};
+    const isUuidVal = (val?: string | null) =>
+      Boolean(val && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val));
+
+    const inferredFormat =
+      itemMeta?.format ||
+      customerEvidence.format ||
+      (String(req.sellerOrderId || '').includes('_ebook') ||
+      String(req.bookTitle || '').toLowerCase().includes('ebook') ||
+      req.replacementStatus === 'NO_SHIPPING_REQUIRED'
+        ? 'DIGITAL'
+        : 'PHYSICAL');
+    const isDigital = inferredFormat === 'DIGITAL';
+    const requiresShipping =
+      !isDigital &&
+      itemMeta?.requiresShipping !== false &&
+      customerEvidence.requiresShipping !== false;
+
+    const cleanStoreName =
+      resolvedStoreName ||
+      (req.storeName && !isUuidVal(req.storeName) ? req.storeName : null) ||
+      'Gian Hàng Chính Thức';
 
     return {
       id: req.id,
@@ -3338,6 +3468,10 @@ export class OrdersService {
       bookId: req.bookId,
       userId: req.userId,
       storeId: req.storeId,
+      storeName: cleanStoreName,
+      format: inferredFormat,
+      requiresShipping,
+      bankAccount: customerEvidence.bankAccount || null,
       type: req.returnType === 'REPLACE' || req.returnType === 'REPLACEMENT' ? 'REPLACEMENT' : 'REFUND',
       reason: req.reason === 'DAMAGED' ? 'DAMAGED_TORN' : req.reason,
       reasonDetail: req.reasonDetail,
@@ -3349,9 +3483,9 @@ export class OrdersService {
       sellerEvidenceDocuments: Array.isArray(sellerEvidence.documents) ? sellerEvidence.documents : Array.isArray(sellerEvidence.pdfs) ? sellerEvidence.pdfs : [],
       sellerDisputeReason: sellerEvidence.note || req.sellerDisputeReason || null,
       status: req.status === 'PENDING_REVIEW' ? 'WAITING_FORWARD' : req.status,
-      replacementCarrier: req.replacementCarrier,
-      replacementTrackingCode: req.replacementTrackingCode,
-      replacementStatus: req.replacementStatus,
+      replacementCarrier: isDigital ? null : req.replacementCarrier,
+      replacementTrackingCode: isDigital ? null : req.replacementTrackingCode,
+      replacementStatus: isDigital && req.replacementStatus === 'PENDING_PICKUP' ? 'NO_SHIPPING_REQUIRED' : req.replacementStatus,
       replacementShippedAt: req.replacementShippedAt,
       adminRuling: req.arbitrationRuling,
       adminRulingReason: req.arbitrationNotes,
@@ -3365,6 +3499,7 @@ export class OrdersService {
         price: Number(req.amount || 0) / (req.quantity || 1),
         quantity: req.quantity || 1,
         coverUrl: req.bookCoverUrl,
+        format: inferredFormat,
       },
       order: {
         id: req.orderId,
@@ -3375,7 +3510,7 @@ export class OrdersService {
       },
       store: {
         id: req.storeId,
-        name: req.storeName || req.storeId,
+        name: cleanStoreName,
       },
       user: {
         id: req.userId,
@@ -3383,6 +3518,69 @@ export class OrdersService {
         phone: req.customerPhone,
       },
     };
+  }
+
+  private async enrichReturnRequests(list: any[]): Promise<any[]> {
+    if (!Array.isArray(list) || list.length === 0) return [];
+    const isUuid = (val?: string | null) =>
+      Boolean(val && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val));
+
+    const validOrderIds = Array.from(new Set(list.map((r) => r.orderId).filter(isUuid)));
+    const validItemIds = Array.from(new Set(list.map((r) => r.orderItemId).filter(isUuid)));
+    const storeIdsToResolve = Array.from(
+      new Set(
+        list
+          .filter((r) => !r.storeName || isUuid(r.storeName))
+          .map((r) => r.storeId)
+          .filter(Boolean),
+      ),
+    );
+
+    const [orders, orderItems] = await Promise.all([
+      validOrderIds.length > 0
+        ? this.prisma.order.findMany({
+            where: { id: { in: validOrderIds } },
+            select: { id: true, code: true, paymentMethod: true, paymentStatus: true, status: true },
+          })
+        : Promise.resolve([]),
+      validItemIds.length > 0
+        ? this.prisma.orderItem.findMany({
+            where: { id: { in: validItemIds } },
+            select: {
+              id: true,
+              format: true,
+              sellerOrder: { select: { requiresShipping: true, ownerUserId: true } },
+            },
+          })
+        : Promise.resolve([]),
+    ]);
+
+    const storeNameMap = new Map<string, string>();
+    await Promise.all(
+      storeIdsToResolve.map(async (sid) => {
+        storeNameMap.set(sid, await this.resolveStoreName(sid));
+      }),
+    );
+
+    const orderMap = new Map<string, any>((orders as any[]).map((o) => [o.id, o]));
+    const itemMap = new Map<string, { format?: string; requiresShipping?: boolean }>(
+      (orderItems as any[]).map((it) => [
+        it.id,
+        {
+          format: it.format,
+          requiresShipping: it.sellerOrder?.requiresShipping,
+        },
+      ]),
+    );
+
+    return list.map((r) =>
+      this.formatReturnRequest(
+        r,
+        orderMap.get(r.orderId),
+        itemMap.get(r.orderItemId),
+        r.storeName && !isUuid(r.storeName) ? r.storeName : storeNameMap.get(r.storeId),
+      ),
+    );
   }
 
   /**
@@ -3488,7 +3686,14 @@ export class OrdersService {
     const bookTitle = targetItem?.bookTitle || dto.bookTitle || 'Sách Ebook';
     const bookCoverUrl = targetItem?.bookCoverUrl || dto.bookCoverUrl || null;
     const storeId = targetSellerOrder?.storeId || (dto as any).storeId || 'default-store';
-    const storeName = targetSellerOrder?.storeId || (dto as any).storeName || storeId;
+    const rawProvidedStoreName = String((dto as any).storeName || '')
+      .replace(/\s*\(Ebook\)\s*$/i, '')
+      .replace(/\s*\(Sách Giấy\)\s*$/i, '')
+      .trim();
+    const storeName =
+      rawProvidedStoreName && !isUuid(rawProvidedStoreName)
+        ? rawProvidedStoreName
+        : await this.resolveStoreName(storeId);
     const amount = targetItem?.subtotal
       ? targetItem.subtotal
       : dto.amount
@@ -3514,12 +3719,39 @@ export class OrdersService {
     }
 
     if (existing) {
-      return this.formatReturnRequest(existing, masterOrder);
+      const [enrichedExisting] = await this.enrichReturnRequests([existing]);
+      return enrichedExisting;
     }
 
-    // Determine type
+    const itemFormat =
+      targetItem?.format ||
+      (dto as any).format ||
+      (String(orderItemId || '').includes('_ebook') ||
+      String(bookTitle || '').toLowerCase().includes('ebook') ||
+      targetSellerOrder?.requiresShipping === false
+        ? 'DIGITAL'
+        : 'PHYSICAL');
+    const isDigital = itemFormat === 'DIGITAL';
+    const requiresShipping = !isDigital && targetSellerOrder?.requiresShipping !== false;
+
+    const evidenceImages = Array.isArray(dto.evidenceImages) ? dto.evidenceImages : dto.customerEvidence?.images || [];
+    const evidenceVideos = Array.isArray(dto.evidenceVideos) ? dto.evidenceVideos : dto.customerEvidence?.videos || [];
+    const evidenceDocuments = Array.isArray((dto as any).evidenceDocuments)
+      ? (dto as any).evidenceDocuments
+      : Array.isArray((dto as any).evidencePdfs)
+        ? (dto as any).evidencePdfs
+        : (dto.customerEvidence as any)?.documents || [];
+
+    if (evidenceImages.length === 0 && evidenceVideos.length === 0 && evidenceDocuments.length === 0) {
+      throwBadRequest(
+        ErrorCode.VALIDATION_REQUIRED,
+        'Vui lòng tải lên ít nhất 1 hình ảnh, video hoặc tệp tài liệu minh chứng trước khi gửi yêu cầu hoàn hàng.',
+      );
+    }
+
+    // Determine type (Ebook only supports REFUND)
     const rawType = String(dto.type || dto.returnType || 'REFUND').toUpperCase();
-    const returnType = rawType.includes('REPLACE') ? ReturnType.REPLACE : ReturnType.REFUND;
+    const returnType = !isDigital && rawType.includes('REPLACE') ? ReturnType.REPLACE : ReturnType.REFUND;
 
     // Determine reason
     let reason: ReturnReason = ReturnReason.NOT_AS_DESCRIBED;
@@ -3530,10 +3762,12 @@ export class OrdersService {
     }
 
     const customerEvidence = {
-      images: Array.isArray(dto.evidenceImages) ? dto.evidenceImages : dto.customerEvidence?.images || [],
-      videos: Array.isArray(dto.evidenceVideos) ? dto.evidenceVideos : dto.customerEvidence?.videos || [],
-      documents: Array.isArray((dto as any).evidenceDocuments) ? (dto as any).evidenceDocuments : Array.isArray((dto as any).evidencePdfs) ? (dto as any).evidencePdfs : (dto.customerEvidence as any)?.documents || [],
-      shippingMethod: (dto as any).shippingMethod || 'PICKUP_BY_SHIPPER',
+      images: evidenceImages,
+      videos: evidenceVideos,
+      documents: evidenceDocuments,
+      format: itemFormat,
+      requiresShipping,
+      shippingMethod: isDigital ? 'NO_SHIPPING_REQUIRED' : ((dto as any).shippingMethod || 'PICKUP_BY_SHIPPER'),
       bankAccount: (dto as any).bankAccount || null,
     };
 
@@ -3558,6 +3792,7 @@ export class OrdersService {
         reason,
         reasonDetail: dto.reasonDetail || '',
         customerEvidence,
+        replacementStatus: isDigital ? 'NO_SHIPPING_REQUIRED' : null,
         status: ReturnRequestStatus.FORWARDED_TO_SELLER,
         amount,
         quantity,
@@ -3573,9 +3808,15 @@ export class OrdersService {
           payload: {
             returnRequestId: returnRequest.id,
             orderId: masterOrderId,
+            orderCode: masterOrder?.code || masterOrderId,
             sellerOrderId,
             storeId,
+            storeName,
+            ownerUserId: targetSellerOrder?.ownerUserId || null,
+            userId: returnRequest.userId,
             bookTitle,
+            format: itemFormat,
+            requiresShipping,
             status: 'FORWARDED_TO_SELLER',
           },
           status: 'PENDING',
@@ -3603,7 +3844,8 @@ export class OrdersService {
               bookId,
               returnRequestId: returnRequest.id,
               targetStatus: 'FROZEN',
-              shippingMethod: (dto as any).shippingMethod || 'PICKUP_BY_SHIPPER',
+              format: itemFormat,
+              shippingMethod: isDigital ? 'NO_SHIPPING_REQUIRED' : ((dto as any).shippingMethod || 'PICKUP_BY_SHIPPER'),
               bankAccount: (dto as any).bankAccount || null,
             },
           },
@@ -3613,7 +3855,12 @@ export class OrdersService {
       }
     }
 
-    return this.formatReturnRequest(returnRequest, masterOrder);
+    return this.formatReturnRequest(
+      returnRequest,
+      masterOrder,
+      { format: itemFormat, requiresShipping },
+      storeName,
+    );
   }
 
   /**
@@ -3653,7 +3900,7 @@ export class OrdersService {
       take: 100,
     });
 
-    return list.map((r) => this.formatReturnRequest(r));
+    return this.enrichReturnRequests(list);
   }
 
   /**
@@ -3679,7 +3926,8 @@ export class OrdersService {
       },
     });
 
-    return this.formatReturnRequest(updated);
+    const [enriched] = await this.enrichReturnRequests([updated]);
+    return enriched;
   }
 
   /**
@@ -3734,7 +3982,7 @@ export class OrdersService {
       take: 100,
     });
 
-    return list.map((r) => this.formatReturnRequest(r));
+    return this.enrichReturnRequests(list);
   }
 
   /**
@@ -3774,7 +4022,8 @@ export class OrdersService {
       throwForbidden(ErrorCode.AUTHZ_ROLE_INSUFFICIENT, 'Không có quyền xem yêu cầu đổi trả này');
     }
 
-    return this.formatReturnRequest(req);
+    const [enriched] = await this.enrichReturnRequests([req]);
+    return enriched;
   }
 
   /**
@@ -3814,13 +4063,42 @@ export class OrdersService {
       throwForbidden(ErrorCode.AUTHZ_ROLE_INSUFFICIENT, 'Không có quyền thao tác trên yêu cầu đổi trả này');
     }
 
+    const isUuidCheck = (v?: string) =>
+      Boolean(v && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v));
+    let linkedOrderItem: any = null;
+    if (isUuidCheck(req.orderItemId)) {
+      linkedOrderItem = await this.prisma.orderItem.findFirst({
+        where: { id: req.orderItemId },
+        include: { sellerOrder: { include: { order: true } } },
+      });
+    }
+    const custEv = (req.customerEvidence as any) || {};
+    const isDigital =
+      linkedOrderItem?.format === 'DIGITAL' ||
+      linkedOrderItem?.sellerOrder?.requiresShipping === false ||
+      custEv.format === 'DIGITAL' ||
+      custEv.requiresShipping === false ||
+      String(req.bookTitle || '').toLowerCase().includes('ebook');
+
     const updated = await this.prisma.returnRequest.update({
       where: { id: returnRequestId },
       data: {
         status: ReturnRequestStatus.SELLER_ACCEPTED,
-        replacementStatus: 'PENDING_PICKUP',
+        replacementStatus: isDigital ? 'NO_SHIPPING_REQUIRED' : 'PENDING_PICKUP',
       },
     });
+
+    // If Ebook is accepted for return, revoke DRM bookAccess immediately
+    if (isDigital && req.bookId && req.userId) {
+      try {
+        await this.prisma.bookAccess?.updateMany({
+          where: { userId: req.userId, bookId: req.bookId },
+          data: { status: 'REVOKED', updatedAt: new Date() },
+        });
+      } catch {
+        // non-blocking
+      }
+    }
 
     try {
       await this.prisma.outboxEvent.create({
@@ -3831,26 +4109,35 @@ export class OrdersService {
           payload: {
             returnRequestId: req.id,
             orderId: req.orderId,
+            orderCode: linkedOrderItem?.sellerOrder?.order?.code || req.orderId,
             sellerOrderId: req.sellerOrderId,
+            storeId: req.storeId,
+            ownerUserId: linkedOrderItem?.sellerOrder?.ownerUserId || actor.sub,
+            userId: req.userId,
+            bookTitle: req.bookTitle,
+            format: isDigital ? 'DIGITAL' : 'PHYSICAL',
+            requiresShipping: !isDigital,
             status: 'SELLER_ACCEPTED',
           },
           status: 'PENDING',
         },
       });
-      await this.prisma.outboxEvent.create({
-        data: {
-          eventId: randomBytes(16).toString('hex'),
-          type: 'SHIPPER_AVAILABLE_ORDER_BROADCAST',
-          aggregateId: req.orderId,
-          payload: {
-            returnRequestId: req.id,
-            orderId: req.orderId,
-            orderType: 'RETURN',
-            status: 'AVAILABLE',
+      if (!isDigital) {
+        await this.prisma.outboxEvent.create({
+          data: {
+            eventId: randomBytes(16).toString('hex'),
+            type: 'SHIPPER_AVAILABLE_ORDER_BROADCAST',
+            aggregateId: req.orderId,
+            payload: {
+              returnRequestId: req.id,
+              orderId: req.orderId,
+              orderType: 'RETURN',
+              status: 'AVAILABLE',
+            },
+            status: 'PENDING',
           },
-          status: 'PENDING',
-        },
-      });
+        });
+      }
     } catch {
       // safe fallback
     }
@@ -3862,15 +4149,21 @@ export class OrdersService {
           sellerOrderId: req.sellerOrderId,
           fromStatus: req.status,
           toStatus: 'RETURN_ACCEPTED',
-          title: 'Shop đã đồng ý yêu cầu đổi trả / hoàn tiền',
-          description: 'Người bán đã chấp thuận yêu cầu. Đang điều phối Bưu tá HuKi Express đến nhận sách hoàn tại nhà khách hàng.',
+          title: isDigital
+            ? 'Shop đã đồng ý hoàn tiền Ebook (Chờ Sàn hoàn tiền)'
+            : 'Shop đã đồng ý yêu cầu đổi trả / hoàn tiền',
+          description: isDigital
+            ? 'Người bán đã chấp thuận hoàn tiền Ebook. Đã chuyển sang trạng thái Chờ hoàn tiền tại Sàn HUKI (không cần bưu tá thu hồi).'
+            : 'Người bán đã chấp thuận yêu cầu. Đang điều phối Bưu tá HuKi Express đến nhận sách hoàn tại nhà khách hàng.',
           actorType: 'SELLER',
           actorId: actor.sub,
           metadata: {
             returnRequestId: req.id,
+            orderItemId: req.orderItemId,
             bookId: req.bookId,
             bookTitle: req.bookTitle,
-            status: 'PENDING_PICKUP',
+            format: isDigital ? 'DIGITAL' : 'PHYSICAL',
+            status: isDigital ? 'NO_SHIPPING_REQUIRED' : 'PENDING_PICKUP',
           },
         },
       });
@@ -3878,7 +4171,8 @@ export class OrdersService {
       console.warn('Could not record status history for seller accept return:', histErr);
     }
 
-    return this.formatReturnRequest(updated);
+    const [enriched] = await this.enrichReturnRequests([updated]);
+    return enriched;
   }
 
   /**
@@ -4139,6 +4433,10 @@ export class OrdersService {
     });
 
     try {
+      const parentOrd = await this.prisma.order.findFirst({
+        where: { id: req.orderId },
+        select: { code: true },
+      }).catch(() => null);
       await this.prisma.outboxEvent.create({
         data: {
           eventId: randomBytes(16).toString('hex'),
@@ -4147,8 +4445,13 @@ export class OrdersService {
           payload: {
             returnRequestId: req.id,
             orderId: req.orderId,
+            orderCode: parentOrd?.code || req.orderId,
             sellerOrderId: req.sellerOrderId,
-            reason: dto.reason,
+            storeId: req.storeId,
+            ownerUserId: actor.sub,
+            userId: req.userId,
+            bookTitle: req.bookTitle,
+            reason: sellerEvidence.note,
             status: 'SELLER_DISPUTED',
           },
           status: 'PENDING',
@@ -4158,7 +4461,8 @@ export class OrdersService {
       // safe fallback
     }
 
-    return this.formatReturnRequest(updated);
+    const [enriched] = await this.enrichReturnRequests([updated]);
+    return enriched;
   }
 
   /**
@@ -4173,6 +4477,10 @@ export class OrdersService {
       throwForbidden(ErrorCode.AUTHZ_ROLE_INSUFFICIENT, 'Chỉ Platform Admin mới có quyền phân xử');
     }
 
+    if (dto.ruling !== 'BUYER_WINS' && dto.ruling !== 'SELLER_WINS') {
+      throwBadRequest(ErrorCode.VALIDATION_REQUIRED, 'Phán quyết chỉ chấp nhận BUYER_WINS (Khách thắng) hoặc SELLER_WINS (Shop thắng).');
+    }
+
     const req = await this.prisma.returnRequest.findUnique({
       where: { id: returnRequestId },
     });
@@ -4180,6 +4488,29 @@ export class OrdersService {
     if (!req) {
       throwNotFound(ErrorCode.ORDER_NOT_FOUND, 'Không tìm thấy yêu cầu đổi trả');
     }
+
+    const isUuidCheck = (v?: string) =>
+      Boolean(v && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v));
+    let linkedItem: any = null;
+    if (isUuidCheck(req.orderItemId)) {
+      linkedItem = await this.prisma.orderItem.findFirst({
+        where: { id: req.orderItemId },
+        include: { sellerOrder: { include: { order: true } } },
+      });
+    }
+    const parentOrder =
+      linkedItem?.sellerOrder?.order ||
+      (isUuidCheck(req.orderId)
+        ? await this.prisma.order.findUnique({ where: { id: req.orderId } })
+        : null);
+
+    const custEv = (req.customerEvidence as any) || {};
+    const isDigital =
+      linkedItem?.format === 'DIGITAL' ||
+      linkedItem?.sellerOrder?.requiresShipping === false ||
+      custEv.format === 'DIGITAL' ||
+      custEv.requiresShipping === false ||
+      String(req.bookTitle || '').toLowerCase().includes('ebook');
 
     const newStatus =
       dto.ruling === 'BUYER_WINS'
@@ -4192,6 +4523,10 @@ export class OrdersService {
       where: { id: returnRequestId },
       data: {
         status: newStatus,
+        replacementStatus:
+          dto.ruling === 'BUYER_WINS'
+            ? (isDigital ? 'NO_SHIPPING_REQUIRED' : 'PENDING_PICKUP')
+            : 'REJECTED',
         arbitrationRuling: dto.ruling,
         arbitrationNotes: rulingNotes,
         arbitratedBy: actor.email || actor.sub,
@@ -4199,17 +4534,13 @@ export class OrdersService {
       },
     });
 
-    // If buyer wins: mark escrow refunded and record history
     if (dto.ruling === 'BUYER_WINS') {
       try {
-        const parentOrder = await this.prisma.order.findUnique({
-          where: { id: req.orderId },
-          select: { userId: true },
-        });
-        if (parentOrder?.userId && req.bookId) {
+        const targetUserId = parentOrder?.userId || req.userId;
+        if (targetUserId && req.bookId) {
           await this.prisma.bookAccess?.updateMany({
             where: {
-              userId: parentOrder.userId,
+              userId: targetUserId,
               bookId: req.bookId,
             },
             data: {
@@ -4227,46 +4558,192 @@ export class OrdersService {
             orderId: req.orderId,
             sellerOrderId: req.sellerOrderId,
             fromStatus: 'ESCROW_FROZEN',
-            toStatus: 'REFUNDED',
-            title: `Hoàn tiền cho Người mua do thắng trọng tài sàn`,
+            toStatus: 'RULING_BUYER_WINS',
+            title: `Trọng tài Sàn phán quyết: Người mua thắng kiện (Chờ hoàn tiền Buyer)`,
             description: `Admin phán quyết: ${rulingNotes}`,
             actorType: 'ADMIN',
             actorId: actor.sub,
             metadata: {
               orderItemId: req.orderItemId,
               returnRequestId: req.id,
-              targetStatus: 'REFUNDED',
+              ruling: 'BUYER_WINS',
+              format: isDigital ? 'DIGITAL' : 'PHYSICAL',
+              targetStatus: 'FROZEN',
             },
           },
         });
       } catch (err) {
-        console.warn('Could not record status history for buyer win refund:', err);
+        console.warn('Could not record status history for buyer win ruling:', err);
+      }
+
+      if (!isDigital) {
+        try {
+          await this.prisma.outboxEvent.create({
+            data: {
+              eventId: randomBytes(16).toString('hex'),
+              type: 'SHIPPER_AVAILABLE_ORDER_BROADCAST',
+              aggregateId: req.orderId,
+              payload: {
+                returnRequestId: req.id,
+                orderId: req.orderId,
+                orderType: 'RETURN',
+                status: 'AVAILABLE',
+              },
+              status: 'PENDING',
+            },
+          });
+        } catch {
+          // non-blocking
+        }
       }
     } else if (dto.ruling === 'SELLER_WINS') {
+      // Check if funds are in platform escrow and not yet settled to Seller wallet -> disburse immediately!
+      let disbursedToSeller = false;
       try {
-        await this.prisma.orderStatusHistory.create({
-          data: {
-            orderId: req.orderId,
-            sellerOrderId: req.sellerOrderId,
-            fromStatus: 'ESCROW_FROZEN',
-            toStatus: 'ESCROW_HOLDING',
-            title: `Mở đóng băng dòng tiền do Seller thắng trọng tài`,
-            description: `Admin phán quyết: ${rulingNotes}`,
-            actorType: 'ADMIN',
-            actorId: actor.sub,
-            metadata: {
-              orderItemId: req.orderItemId,
-              returnRequestId: req.id,
-              targetStatus: 'HOLDING',
+        if (linkedItem && linkedItem.sellerOrder) {
+          const isOnlinePaid =
+            parentOrder?.paymentMethod !== PaymentMethod.COD &&
+            parentOrder?.paymentStatus === PaymentStatus.SUCCEEDED;
+          const codRemitHist =
+            parentOrder?.paymentMethod === PaymentMethod.COD
+              ? await this.prisma.orderStatusHistory.findFirst({
+                  where: { orderId: req.orderId, toStatus: 'COD_REMITTANCE' },
+                })
+              : null;
+          const hasEscrowFunds = isOnlinePaid || Boolean((parentOrder as any)?.isCodRemitted || codRemitHist);
+
+          const existingWalletRelease = await this.prisma.walletTransaction.findFirst({
+            where: {
+              OR: [
+                { referenceType: 'ORDER_ESCROW_RELEASE', referenceId: linkedItem.id },
+                { referenceId: linkedItem.sellerOrder.id, type: { in: ['CREDIT_AVAILABLE', 'MOVE_PENDING_TO_AVAILABLE'] } },
+              ],
             },
-          },
-        });
+          });
+
+          if (hasEscrowFunds && !existingWalletRelease) {
+            const subtotal = Number(linkedItem.subtotal || req.amount || 0);
+            const platformFee = Math.round(subtotal * 0.05);
+            const sellerNet = Math.max(0, subtotal - platformFee);
+            const targetStoreId = linkedItem.sellerOrder.storeId;
+            const targetOwnerId = linkedItem.sellerOrder.ownerUserId;
+
+            await this.prisma.$transaction(async (tx) => {
+              const wallet = await tx.wallet.upsert({
+                where: { storeId: targetStoreId },
+                create: {
+                  storeId: targetStoreId,
+                  ownerUserId: targetOwnerId,
+                  availableBalance: sellerNet,
+                  pendingBalance: 0,
+                  frozenBalance: 0,
+                  currency: 'VND',
+                },
+                update: {
+                  availableBalance: { increment: sellerNet },
+                },
+              });
+              const availableAfter = Number(wallet.availableBalance);
+              const availableBefore = availableAfter - sellerNet;
+              await tx.walletTransaction.create({
+                data: {
+                  walletId: wallet.id,
+                  type: 'CREDIT_AVAILABLE',
+                  amount: sellerNet,
+                  availableBefore,
+                  availableAfter,
+                  pendingBefore: Number(wallet.pendingBalance),
+                  pendingAfter: Number(wallet.pendingBalance),
+                  frozenBefore: Number(wallet.frozenBalance),
+                  frozenAfter: Number(wallet.frozenBalance),
+                  description: `Sàn giải ngân sau phán quyết Shop thắng kiện: ${req.bookTitle} - Đơn #${parentOrder?.code || req.orderId} (+${sellerNet.toLocaleString('vi-VN')} ₫)`,
+                  referenceType: 'ORDER_ESCROW_RELEASE',
+                  referenceId: linkedItem.id,
+                },
+              });
+              await tx.orderStatusHistory.create({
+                data: {
+                  orderId: req.orderId,
+                  sellerOrderId: req.sellerOrderId,
+                  fromStatus: 'ESCROW_FROZEN',
+                  toStatus: 'ESCROW_RELEASED',
+                  title: `Trọng tài Sàn phán quyết: Shop thắng kiện & Đã giải ngân về Ví Shop`,
+                  description: `Admin phán quyết: ${rulingNotes}. Doanh thu ròng 95% (+${sellerNet.toLocaleString('vi-VN')} ₫) đã chuyển vào Ví người bán.`,
+                  actorType: 'ADMIN',
+                  actorId: actor.sub,
+                  metadata: {
+                    orderItemId: req.orderItemId,
+                    returnRequestId: req.id,
+                    ruling: 'SELLER_WINS',
+                    targetStatus: 'RELEASED',
+                    sellerNet,
+                  },
+                },
+              });
+            });
+            disbursedToSeller = true;
+          }
+        }
       } catch (err) {
-        console.warn('Could not record status history for unfreeze:', err);
+        console.warn('Could not auto-disburse seller wallet on SELLER_WINS:', err);
+      }
+
+      if (!disbursedToSeller) {
+        try {
+          await this.prisma.orderStatusHistory.create({
+            data: {
+              orderId: req.orderId,
+              sellerOrderId: req.sellerOrderId,
+              fromStatus: 'ESCROW_FROZEN',
+              toStatus: 'RULING_SELLER_WINS',
+              title: `Mở đóng băng dòng tiền do Shop thắng trọng tài`,
+              description: `Admin phán quyết: ${rulingNotes}`,
+              actorType: 'ADMIN',
+              actorId: actor.sub,
+              metadata: {
+                orderItemId: req.orderItemId,
+                returnRequestId: req.id,
+                ruling: 'SELLER_WINS',
+                targetStatus: 'RELEASED',
+              },
+            },
+          });
+        } catch (err) {
+          console.warn('Could not record status history for unfreeze:', err);
+        }
       }
     }
 
-    return this.formatReturnRequest(updated);
+    try {
+      await this.prisma.outboxEvent.create({
+        data: {
+          eventId: randomBytes(16).toString('hex'),
+          type: 'DISPUTE_ARBITRATED',
+          aggregateId: req.orderId,
+          payload: {
+            returnRequestId: req.id,
+            disputeId: req.id,
+            orderId: req.orderId,
+            orderCode: parentOrder?.code || req.orderId,
+            sellerOrderId: req.sellerOrderId,
+            orderItemId: req.orderItemId,
+            storeId: req.storeId,
+            ownerUserId: linkedItem?.sellerOrder?.ownerUserId || null,
+            userId: req.userId,
+            bookTitle: req.bookTitle,
+            ruling: dto.ruling,
+            notes: rulingNotes,
+            status: newStatus,
+          },
+          status: 'PENDING',
+        },
+      });
+    } catch {
+      // non-blocking outbox
+    }
+
+    const [enriched] = await this.enrichReturnRequests([updated]);
+    return enriched;
   }
 
   /**
@@ -4338,7 +4815,7 @@ export class OrdersService {
       orderBy: { createdAt: 'desc' },
     });
 
-    return list.map((r) => this.formatReturnRequest(r));
+    return this.enrichReturnRequests(list);
   }
 
   /**
@@ -4353,7 +4830,7 @@ export class OrdersService {
       orderBy: { createdAt: 'desc' },
     });
 
-    return list.map((r) => this.formatReturnRequest(r));
+    return this.enrichReturnRequests(list);
   }
 
   /**
@@ -4392,19 +4869,7 @@ export class OrdersService {
       orderBy: { createdAt: 'desc' },
     });
 
-    const orderIds = Array.from(new Set(list.map((r) => r.orderId)));
-    const isUuid = (val?: string) =>
-      Boolean(val && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val));
-    const validOrderIds = orderIds.filter(isUuid);
-    const orders = validOrderIds.length > 0
-      ? await this.prisma.order.findMany({
-        where: { id: { in: validOrderIds } },
-        select: { id: true, code: true, paymentMethod: true, paymentStatus: true, status: true },
-      })
-      : [];
-    const orderMap = new Map(orders.map((o) => [o.id, o]));
-
-    return list.map((r) => this.formatReturnRequest(r, orderMap.get(r.orderId)));
+    return this.enrichReturnRequests(list);
   }
 
   /**

@@ -105,6 +105,8 @@ const statusToVariantMap: Record<string, SellerStatusVariant> = {
   SELLER_DISPUTED: 'danger',
   RETURNED_TO_STORE: 'purple',
   REPLACED: 'success',
+  ARBITRATED_BUYER_WINS: 'danger',
+  ARBITRATED_SELLER_WINS: 'success',
 };
 
 const statusLabels: Record<string, string> = {
@@ -167,6 +169,8 @@ const statusLabels: Record<string, string> = {
   SELLER_DISPUTED: 'Shop Khiếu Nại',
   RETURNED_TO_STORE: 'Sách Đã Về Kho (Chờ Shop Nhận)',
   REPLACED: 'Đã Đổi Sách Mới',
+  ARBITRATED_BUYER_WINS: 'Khách Thắng Kiện (Hoàn Tiền)',
+  ARBITRATED_SELLER_WINS: 'Shop Thắng Kiện (Đã Giải Ngân)',
 };
 
 export function getSellerStatusLabel(status?: string): string {

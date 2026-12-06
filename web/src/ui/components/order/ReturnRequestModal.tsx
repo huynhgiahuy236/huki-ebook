@@ -18,6 +18,7 @@ export interface ReturnRequestModalProps {
     quantity: number;
     coverUrl?: string;
     coverImage?: string;
+    format?: 'DIGITAL' | 'PHYSICAL' | string;
   };
   storeName?: string;
   onSuccess?: (returnReq: ReturnRequestData) => void;
@@ -92,8 +93,11 @@ export default function ReturnRequestModal({
 
   if (!isOpen) return null;
 
+  const isDigital = orderItem.format === 'DIGITAL';
+  const effectiveReturnType: ReturnMethodType = isDigital ? 'REFUND' : returnType;
+  const hasEvidence = images.length > 0 || videos.length > 0 || documents.length > 0;
   const isOtherValid = reason !== 'OTHER' || reasonDetail.trim().length > 5;
-  const isFormValid = isOtherValid && (images.length > 0 || videos.length > 0 || documents.length > 0 || reasonDetail.trim().length > 0);
+  const isFormValid = isOtherValid && hasEvidence;
 
   const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
@@ -213,7 +217,12 @@ export default function ReturnRequestModal({
       return;
     }
 
-    if (returnType === 'REFUND') {
+    if (!hasEvidence) {
+      setErrorMessage('Vui lòng tải lên ít nhất 1 minh chứng (ảnh, video hoặc tệp PDF) trước khi gửi yêu cầu.');
+      return;
+    }
+
+    if (effectiveReturnType === 'REFUND') {
       if (!bankName.trim() || !accountNumber.trim() || !accountHolderName.trim()) {
         setErrorMessage('Vui lòng điền đầy đủ Tên Ngân Hàng, Số Tài Khoản và Tên Chủ Thẻ để nhận tiền hoàn.');
         return;
@@ -229,7 +238,7 @@ export default function ReturnRequestModal({
       setErrorMessage(null);
 
       const res = await orderApi.createReturnRequest(orderId, orderItem.id, {
-        type: returnType,
+        type: effectiveReturnType,
         reason,
         reasonDetail: reason === 'OTHER' ? reasonDetail.trim() : reasonDetail.trim() || undefined,
         evidenceImages: images,
@@ -240,9 +249,11 @@ export default function ReturnRequestModal({
         bookCoverUrl: orderItem.coverUrl || orderItem.coverImage,
         amount: Number(orderItem.price || 0) * Number(orderItem.quantity || 1),
         quantity: Number(orderItem.quantity || 1),
-        shippingMethod,
+        shippingMethod: isDigital ? 'NO_SHIPPING_REQUIRED' : shippingMethod,
+        format: isDigital ? 'DIGITAL' : 'PHYSICAL',
+        storeName,
         bankAccount:
-          returnType === 'REFUND'
+          effectiveReturnType === 'REFUND'
             ? {
                 bankName: bankName.trim(),
                 accountNumber: accountNumber.trim(),
@@ -253,7 +264,7 @@ export default function ReturnRequestModal({
 
       if (res.success && res.data) {
         // Save bank info to localStorage for next returns
-        if (returnType === 'REFUND' && typeof window !== 'undefined') {
+        if (effectiveReturnType === 'REFUND' && typeof window !== 'undefined') {
           localStorage.setItem(
             'huki_buyer_bank_info',
             JSON.stringify({
@@ -264,16 +275,14 @@ export default function ReturnRequestModal({
           );
         }
 
-        // Realtime notification broadcast across user, seller, admin and sticky shipper
-        const returnTrackingCode = `HUKI-RET-${res.data.id.replace(/-/g, '').slice(0, 8).toUpperCase()}`;
+        // Optimistic local bus (cross-browser sync is delivered via Outbox -> Socket.io)
         realtimeSyncBus.publish('RETURN_REQUESTED', {
           orderId,
           orderCode,
           returnRequestId: res.data.id,
-          returnTrackingCode,
           bookTitle: orderItem.title,
           reason,
-          shippingMethod,
+          format: isDigital ? 'DIGITAL' : 'PHYSICAL',
         });
         realtimeSyncBus.publish('ESCROW_FROZEN', {
           orderId,
@@ -537,10 +546,10 @@ export default function ReturnRequestModal({
             <label className="block text-xs font-black uppercase tracking-wider text-on-surface mb-2.5">
               3. Hình thức giải quyết mong muốn <span className="text-red-500">*</span>
             </label>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className={`grid grid-cols-1 ${isDigital ? '' : 'sm:grid-cols-2'} gap-3`}>
               <label
                 className={`p-3.5 rounded-xl border cursor-pointer transition-all flex items-start gap-3 ${
-                  returnType === 'REFUND'
+                  effectiveReturnType === 'REFUND'
                     ? 'border-[#003B2B] bg-emerald-50/40 dark:bg-emerald-950/30 text-on-surface'
                     : 'border-theme-border hover:bg-theme-surface-subtle text-on-surface'
                 }`}
@@ -549,7 +558,7 @@ export default function ReturnRequestModal({
                   type="radio"
                   name="return_type"
                   value="REFUND"
-                  checked={returnType === 'REFUND'}
+                  checked={effectiveReturnType === 'REFUND'}
                   onChange={() => setReturnType('REFUND')}
                   className="accent-[#003B2B] mt-0.5"
                 />
@@ -557,10 +566,12 @@ export default function ReturnRequestModal({
                   <div className="text-xs font-bold">Hoàn tiền 100%</div>
                   <div className="text-[11px] text-on-surface-variant mt-0.5">
                     Hoàn lại {(orderItem.price * orderItem.quantity).toLocaleString('vi-VN')}đ sau khi duyệt
+                    {isDigital ? ' • Ebook không cần gửi trả hàng, quyền đọc sẽ bị thu hồi khi hoàn tiền' : ''}
                   </div>
                 </div>
               </label>
 
+              {!isDigital && (
               <label
                 className={`p-3.5 rounded-xl border cursor-pointer transition-all flex items-start gap-3 ${
                   returnType === 'REPLACEMENT'
@@ -583,10 +594,12 @@ export default function ReturnRequestModal({
                   </div>
                 </div>
               </label>
+              )}
             </div>
           </div>
 
-          {/* 4. Phương thức gửi hàng hoàn lại (Mô hình Shopee Reverse Logistics) */}
+          {/* 4. Phương thức gửi hàng hoàn lại (Chỉ áp dụng Sách Giấy) */}
+          {!isDigital && (
           <div>
             <div className="flex items-center justify-between mb-2.5">
               <label className="text-xs font-black uppercase tracking-wider text-on-surface">
@@ -653,9 +666,10 @@ export default function ReturnRequestModal({
               </div>
             </div>
           </div>
+          )}
 
-          {/* 5. Thông tin tài khoản ngân hàng nhận tiền hoàn (Bắt buộc khi chọn Hoàn tiền) */}
-          {returnType === 'REFUND' && (
+          {/* Tài khoản ngân hàng nhận tiền hoàn (Bắt buộc khi chọn Hoàn tiền) */}
+          {effectiveReturnType === 'REFUND' && (
             <div className="p-4 rounded-2xl bg-gradient-to-br from-emerald-50/70 via-teal-50/40 to-emerald-50/20 dark:from-emerald-950/30 dark:to-teal-950/20 border border-emerald-200 dark:border-emerald-800/80 space-y-3.5 animate-in fade-in duration-200">
               <div className="flex items-center justify-between pb-2 border-b border-emerald-200/60 dark:border-emerald-800/50">
                 <div className="flex items-center gap-2">
@@ -663,7 +677,7 @@ export default function ReturnRequestModal({
                     account_balance
                   </span>
                   <span className="text-xs font-black uppercase tracking-wider text-emerald-950 dark:text-emerald-200">
-                    5. Tài khoản ngân hàng nhận tiền hoàn <span className="text-red-500">*</span>
+                    {isDigital ? '4' : '5'}. Tài khoản ngân hàng nhận tiền hoàn <span className="text-red-500">*</span>
                   </span>
                 </div>
                 <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
@@ -751,8 +765,9 @@ export default function ReturnRequestModal({
               type="submit"
               disabled={
                 isSubmitting ||
+                !hasEvidence ||
                 (reason === 'OTHER' && reasonDetail.trim().length <= 5) ||
-                (returnType === 'REFUND' &&
+                (effectiveReturnType === 'REFUND' &&
                   (!accountNumber.trim() || !accountHolderName.trim() || accountNumber.trim().length < 6))
               }
               className="px-5 py-2.5 rounded-xl bg-theme-primary hover:bg-theme-primary/90 text-on-primary text-xs font-bold shadow-xs transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5 cursor-pointer"

@@ -508,30 +508,48 @@ export class PaymentsService
         });
       }
 
+      const richPaidPayload = {
+        orderId: payment.orderId,
+        orderCode: orderData.code,
+        userId: orderData.userId,
+        paymentId: payment.id,
+        amount: Number(payment.amount),
+        method: PaymentMethod.ONLINE_PAYMENT,
+        paymentMethod: PaymentMethod.ONLINE_PAYMENT,
+        transactionId: reference,
+        provider: "PAYOS",
+        sellerOrders: (orderData.sellerOrders || []).map(
+          ({ id, ownerUserId, storeId, requiresShipping, items }: any) => ({
+            sellerOrderId: id,
+            ownerUserId,
+            storeId,
+            requiresShipping: false,
+            actualRequiresShipping: Boolean(requiresShipping),
+            items: (items || []).map(
+              ({ id: orderItemId, bookId, format, quantity }: any) => ({
+                orderItemId,
+                bookId,
+                format,
+                quantity,
+              }),
+            ),
+          }),
+        ),
+      };
+
       await tx.outboxEvent.createMany({
         data: [
           {
             eventId: `PAYOS-${payment.payosOrderId}-${Date.now()}`,
             type: PAYMENT_EVENTS.SUCCEEDED,
             aggregateId: payment.orderId,
-            payload: {
-              orderId: payment.orderId,
-              orderCode: orderData.code,
-              userId: orderData.userId,
-              amount: Number(payment.amount),
-              method: PaymentMethod.ONLINE_PAYMENT,
-              transactionId: reference,
-            },
+            payload: richPaidPayload,
           },
           {
             eventId: `ORDER-PAID-${payment.payosOrderId}-${Date.now()}`,
             type: ORDER_EVENTS.PAID,
             aggregateId: payment.orderId,
-            payload: {
-              orderId: payment.orderId,
-              orderCode: orderData.code,
-              userId: orderData.userId,
-            },
+            payload: richPaidPayload,
           },
         ],
       });
