@@ -4,6 +4,7 @@ import { usePathname, useSearchParams } from 'next/navigation';
 import { businessApi } from '../../api/businessApi';
 import { catalogApi } from '../../api/catalogApi';
 import { orderApi } from '../../api/orderApi';
+import { walletApi } from '../../api/walletApi';
 import { useAuth } from '../../context/AuthContext';
 import { can, PERMISSIONS, type PermissionKey } from '../../utils/permissions';
 
@@ -63,12 +64,26 @@ export default function SellerSidebar({ isCollapsed, toggleSidebar: _toggleSideb
   const [badges, setBadges] = useState<{
     stores: number;
     products: number;
+    draftProducts: number;
     orders: number;
     pendingOrders: number;
+    cancelledOrders: number;
     pendingReturns: number;
+    pendingEscrow: number;
     businessUpdates: number;
     unreadChat: number;
-  }>({ stores: 0, products: 0, orders: 0, pendingOrders: 0, pendingReturns: 0, businessUpdates: 0, unreadChat: 0 });
+  }>({
+    stores: 0,
+    products: 0,
+    draftProducts: 0,
+    orders: 0,
+    pendingOrders: 0,
+    cancelledOrders: 0,
+    pendingReturns: 0,
+    pendingEscrow: 0,
+    businessUpdates: 0,
+    unreadChat: 0,
+  });
 
   useEffect(() => {
     let cancelled = false;
@@ -85,7 +100,18 @@ export default function SellerSidebar({ isCollapsed, toggleSidebar: _toggleSideb
       }
       if (!bizId || cancelled) return;
 
-      const counts = { stores: 0, products: 0, orders: 0, pendingOrders: 0, pendingReturns: 0, businessUpdates: 0, unreadChat: 0 };
+      const counts = {
+        stores: 0,
+        products: 0,
+        draftProducts: 0,
+        orders: 0,
+        pendingOrders: 0,
+        cancelledOrders: 0,
+        pendingReturns: 0,
+        pendingEscrow: 0,
+        businessUpdates: 0,
+        unreadChat: 0,
+      };
       try {
         const storesRes = await businessApi.getMyStores(bizId);
         if (storesRes.success && Array.isArray(storesRes.data)) counts.stores = storesRes.data.length;
@@ -110,6 +136,13 @@ export default function SellerSidebar({ isCollapsed, toggleSidebar: _toggleSideb
         }
       } catch { /* ignore */ }
       try {
+        const draftRes = await catalogApi.getSellerBooks({ limit: 1, status: 'DRAFT', ...(bizId ? { business: bizId } : {}) });
+        if (draftRes.success) {
+          const total = (draftRes as { meta?: { total?: number } }).meta?.total;
+          counts.draftProducts = typeof total === 'number' ? total : (Array.isArray(draftRes.data) ? draftRes.data.length : 0);
+        }
+      } catch { /* ignore */ }
+      try {
         const ordersRes = await orderApi.getSellerOrders(bizId ? { limit: 100, business: bizId } : { limit: 100 });
         if (ordersRes.success && ordersRes.data) {
           const list: Array<{ status?: string }> = Array.isArray(ordersRes.data)
@@ -119,14 +152,22 @@ export default function SellerSidebar({ isCollapsed, toggleSidebar: _toggleSideb
             : [];
           const validOrders = list.filter((o) => o.status !== 'PENDING_PAYMENT');
           const pending = validOrders.filter((o) => o.status === 'PENDING_CONFIRMATION').length;
+          const cancelledCount = validOrders.filter((o) => o.status === 'CANCELLED').length;
           counts.orders = validOrders.length;
           counts.pendingOrders = pending;
+          counts.cancelledOrders = cancelledCount;
         }
       } catch { /* ignore */ }
       try {
         const returnsRes = await orderApi.getSellerReturnRequests({ status: 'FORWARDED_TO_SELLER' });
         if (returnsRes.success && Array.isArray(returnsRes.data)) {
           counts.pendingReturns = returnsRes.data.length;
+        }
+      } catch { /* ignore */ }
+      try {
+        const escrowRes = await walletApi.getSellerEscrowItems();
+        if (escrowRes.success && Array.isArray(escrowRes.data)) {
+          counts.pendingEscrow = escrowRes.data.filter((i: any) => i.escrowStatus === 'HOLDING').length;
         }
       } catch { /* ignore */ }
       try {
@@ -283,6 +324,8 @@ export default function SellerSidebar({ isCollapsed, toggleSidebar: _toggleSideb
           to: '/seller/orders?tab=CANCELLED', 
           icon: 'cancel', 
           label: 'Đơn Hủy', 
+          badge: badges.cancelledOrders || null,
+          badgeColor: 'bg-rose-600',
           permission: PERMISSIONS.ORDER_CANCEL 
         },
         { 
@@ -324,6 +367,8 @@ export default function SellerSidebar({ isCollapsed, toggleSidebar: _toggleSideb
           to: '/seller/product/correction', 
           icon: 'draft', 
           label: 'Danh Sách Sách Nháp', 
+          badge: badges.draftProducts || null,
+          badgeColor: 'bg-slate-600',
           permission: PERMISSIONS.PRODUCT_UPDATE 
         },
         { 
@@ -410,6 +455,8 @@ export default function SellerSidebar({ isCollapsed, toggleSidebar: _toggleSideb
           to: '/seller/escrow', 
           icon: 'hourglass_top', 
           label: 'Tiền Chờ Quyết Toán', 
+          badge: badges.pendingEscrow || null,
+          badgeColor: 'bg-amber-600',
           permission: PERMISSIONS.FINANCE_VIEW 
         },
         { 

@@ -397,170 +397,169 @@ export default function AdminSellerFeaturesView() {
           <p className="text-xs text-slate-400 mt-1">Vui lòng thử lại với từ khóa hoặc danh mục khác</p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
-          {filteredFeatures.map((feature) => {
-            const isSelected = selectedFeatureIds.includes(feature.id);
-            const catInfo = CATEGORY_MAP[feature.category] || CATEGORY_MAP.all;
-            const disabledCount = (feature.disabledBusinesses || []).length;
-            const hasScheduledDisable = Boolean(feature.scheduledDisableAt);
-            const hasScheduledEnable = Boolean(feature.scheduledEnableAt);
-
-            return (
-              <div
-                key={feature.id}
-                className={`bg-white rounded-2xl border transition-all duration-200 p-4 flex flex-col justify-between shadow-2xs hover:shadow-md ${
-                  !feature.isEnabledGlobally
-                    ? 'border-rose-300 bg-rose-50/20'
-                    : isSelected
-                    ? 'border-[#003B2B] ring-1 ring-[#003B2B]'
-                    : 'border-slate-200 hover:border-slate-300'
-                }`}
-              >
-                <div>
-                  {/* Top Bar of Card */}
-                  <div className="flex items-start justify-between gap-2 mb-2.5">
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="checkbox"
-                        checked={isSelected}
-                        onChange={(e) => {
-                          if (e.target.checked) {
-                            setSelectedFeatureIds([...selectedFeatureIds, feature.id]);
-                          } else {
-                            setSelectedFeatureIds(selectedFeatureIds.filter((id) => id !== feature.id));
-                          }
-                        }}
-                        className="w-4 h-4 rounded border-slate-300 text-[#003B2B] focus:ring-[#003B2B] cursor-pointer"
-                      />
-                      <span className={`px-2 py-0.5 rounded-lg text-[10px] font-bold ${catInfo.color} flex items-center gap-1`}>
-                        <span className="material-symbols-outlined text-[13px]">{catInfo.icon}</span>
-                        {catInfo.label}
-                      </span>
-                    </div>
-
-                    {/* Global On/Off Switch Button */}
-                    <button
-                      onClick={() => handleToggleGlobal(feature)}
-                      className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
-                        feature.isEnabledGlobally ? 'bg-emerald-600' : 'bg-rose-500'
-                      }`}
-                      title={feature.isEnabledGlobally ? 'Đang BẬT toàn sàn (Bấm để ngắt)' : 'Đang TẮT bảo trì (Bấm để mở)'}
-                    >
-                      <span
-                        className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-sm ring-0 transition duration-200 ease-in-out ${
-                          feature.isEnabledGlobally ? 'translate-x-5' : 'translate-x-0'
-                        }`}
-                      />
-                    </button>
-                  </div>
-
-                  {/* Feature Title & Code */}
-                  <div className="mb-2">
-                    <div className="flex items-center gap-1.5">
-                      <h3 className="text-sm font-bold text-slate-900 leading-snug">{feature.name}</h3>
-                      <span className="text-[10px] font-mono text-slate-400 bg-slate-100 px-1 py-0.5 rounded">
-                        {feature.id}
-                      </span>
-                    </div>
-                    <p className="text-xs text-slate-500 mt-1 leading-relaxed">{feature.description}</p>
-                  </div>
-
-                  {/* Scheduled Timer Badge: Auto Disable */}
-                  {hasScheduledDisable && (
-                    <div className="mb-2.5 p-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-center justify-between shadow-2xs">
-                      <div className="flex items-center gap-1.5 font-bold">
-                        <span className="material-symbols-outlined text-[16px] text-amber-600 animate-spin">alarm</span>
-                        <span>Sẽ tắt sau: {formatCountdown(feature.scheduledDisableAt)}</span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => handleCancelSchedule(feature.id)}
-                        className="text-[10px] font-bold text-rose-700 hover:text-rose-900 px-1.5 py-0.5 rounded bg-amber-100 hover:bg-amber-200 cursor-pointer"
-                        title="Hủy lịch hẹn giờ này"
-                      >
-                        Hủy hẹn
-                      </button>
-                    </div>
-                  )}
-
-                  {/* Scheduled Timer Badge: Auto Enable */}
-                  {hasScheduledEnable && !feature.isEnabledGlobally && (
-                    <div className="mb-2.5 p-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs flex items-center justify-between shadow-2xs">
-                      <div className="flex items-center gap-1.5 font-bold">
-                        <span className="material-symbols-outlined text-[16px] text-emerald-600 animate-pulse">schedule</span>
-                        <span>Tự mở sau: {formatCountdown(feature.scheduledEnableAt)}</span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => handleCancelSchedule(feature.id)}
-                        className="text-[10px] font-bold text-rose-700 hover:text-rose-900 px-1.5 py-0.5 rounded bg-emerald-100 hover:bg-emerald-200 cursor-pointer"
-                        title="Hủy lịch hẹn mở lại"
-                      >
-                        Hủy hẹn
-                      </button>
-                    </div>
-                  )}
-
-                  {/* Maintenance Alert if Disabled */}
-                  {!feature.isEnabledGlobally && (
-                    <div className="mb-3 p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-start gap-2">
-                      <span className="material-symbols-outlined text-[16px] text-rose-600 shrink-0 mt-0.5">
-                        warning
-                      </span>
-                      <div>
-                        <div className="font-bold text-[11px]">Đang Tạm Khóa Toàn Sàn</div>
-                        <div className="text-[11px] text-rose-700 mt-0.5">
-                          {feature.maintenanceReason || 'Đang bảo trì tính năng'}
-                        </div>
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-                {/* Footer Controls: Phân quyền DN + Hẹn Giờ Tự Động */}
-                <div className="pt-3 mt-2 border-t border-slate-100 flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 text-xs">
-                    <span className="text-slate-500 text-[11px]">Chặn riêng:</span>
-                    <span
-                      className={`font-bold px-1.5 py-0.5 rounded text-[11px] ${
-                        disabledCount > 0
-                          ? 'bg-amber-100 text-amber-800 font-extrabold'
-                          : 'bg-slate-100 text-slate-600'
-                      }`}
-                    >
-                      {disabledCount} DN
-                    </span>
-                  </div>
-
-                  <div className="flex items-center gap-1.5">
-                    {/* Nút Hẹn Giờ */}
-                    <button
-                      type="button"
-                      onClick={() => openTimerModal(feature)}
-                      className="flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-amber-900 bg-amber-50 hover:bg-amber-100 border border-amber-200/80 rounded-lg transition-colors cursor-pointer"
-                      title="Thiết lập hẹn giờ tự động tắt hoặc mở lại"
-                    >
-                      <span className="material-symbols-outlined text-[14px]">alarm</span>
-                      <span>Hẹn Giờ</span>
-                    </button>
-
-                    {/* Nút Phân quyền */}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setOverrideModalFeature(feature);
-                        setOverrideSearch('');
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="bg-[#003B2B] text-white text-[11px] font-bold uppercase tracking-wider">
+                  <th className="py-3.5 px-4 w-10 text-center">
+                    <input
+                      type="checkbox"
+                      checked={filteredFeatures.length > 0 && selectedFeatureIds.length === filteredFeatures.length}
+                      onChange={(e) => {
+                        if (e.target.checked) {
+                          setSelectedFeatureIds(filteredFeatures.map((f) => f.id));
+                        } else {
+                          setSelectedFeatureIds([]);
+                        }
                       }}
-                      className="flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-[#003B2B] bg-[#003B2B]/5 hover:bg-[#003B2B]/10 rounded-lg transition-colors cursor-pointer"
+                      className="w-4 h-4 rounded border-white/40 cursor-pointer accent-emerald-500"
+                    />
+                  </th>
+                  <th className="py-3.5 px-3 w-12 text-center">STT</th>
+                  <th className="py-3.5 px-4">Tính Năng &amp; Mô Tả</th>
+                  <th className="py-3.5 px-4 text-center">Nhóm</th>
+                  <th className="py-3.5 px-4 text-center">Trạng Thái</th>
+                  <th className="py-3.5 px-4 text-center">Chặn Riêng</th>
+                  <th className="py-3.5 px-4 text-center">Bật / Tắt Sàn</th>
+                  <th className="py-3.5 px-4 text-right">Thao Tác</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-xs">
+                {filteredFeatures.map((feature, idx) => {
+                  const isSelected = selectedFeatureIds.includes(feature.id);
+                  const catInfo = CATEGORY_MAP[feature.category] || CATEGORY_MAP.all;
+                  const disabledCount = (feature.disabledBusinesses || []).length;
+                  const hasScheduledDisable = Boolean(feature.scheduledDisableAt);
+                  const hasScheduledEnable = Boolean(feature.scheduledEnableAt);
+
+                  return (
+                    <tr
+                      key={feature.id}
+                      className={`transition-colors hover:bg-slate-50/80 ${
+                        !feature.isEnabledGlobally ? 'bg-rose-50/30' : isSelected ? 'bg-emerald-50/40' : ''
+                      }`}
                     >
-                      <span className="material-symbols-outlined text-[14px]">tune</span>
-                      <span>Phân quyền DN</span>
-                    </button>
-                  </div>
-                </div>
-              </div>
-            );
-          })}
+                      <td className="py-3.5 px-4 text-center">
+                        <input
+                          type="checkbox"
+                          checked={isSelected}
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              setSelectedFeatureIds([...selectedFeatureIds, feature.id]);
+                            } else {
+                              setSelectedFeatureIds(selectedFeatureIds.filter((id) => id !== feature.id));
+                            }
+                          }}
+                          className="w-4 h-4 rounded border-slate-300 text-[#003B2B] focus:ring-[#003B2B] cursor-pointer"
+                        />
+                      </td>
+                      <td className="py-3.5 px-3 text-center font-medium text-slate-500">{idx + 1}</td>
+                      <td className="py-3.5 px-4 max-w-md">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-bold text-slate-900">{feature.name}</span>
+                          <span className="text-[10px] font-mono text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded">
+                            {feature.id}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-500 mt-0.5 line-clamp-2">{feature.description}</p>
+                        {hasScheduledDisable && (
+                          <div className="mt-1.5 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-[10.5px] font-semibold">
+                            <span className="material-symbols-outlined text-[13px] text-amber-600 animate-spin">alarm</span>
+                            <span>Tắt sau: {formatCountdown(feature.scheduledDisableAt)}</span>
+                            <button type="button" onClick={() => handleCancelSchedule(feature.id)} className="text-rose-700 hover:underline ml-1 cursor-pointer">
+                              Hủy
+                            </button>
+                          </div>
+                        )}
+                        {hasScheduledEnable && !feature.isEnabledGlobally && (
+                          <div className="mt-1.5 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-[10.5px] font-semibold">
+                            <span className="material-symbols-outlined text-[13px] text-emerald-600">schedule</span>
+                            <span>Mở sau: {formatCountdown(feature.scheduledEnableAt)}</span>
+                            <button type="button" onClick={() => handleCancelSchedule(feature.id)} className="text-rose-700 hover:underline ml-1 cursor-pointer">
+                              Hủy
+                            </button>
+                          </div>
+                        )}
+                      </td>
+                      <td className="py-3.5 px-4 text-center whitespace-nowrap">
+                        <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold ${catInfo.color}`}>
+                          <span className="w-1.5 h-1.5 rounded-full bg-current opacity-70"></span>
+                          <span>{catInfo.label}</span>
+                        </span>
+                      </td>
+                      <td className="py-3.5 px-4 text-center whitespace-nowrap">
+                        {feature.isEnabledGlobally ? (
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200/70">
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+                            <span>Hoạt động</span>
+                          </span>
+                        ) : (
+                          <span
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-rose-50 text-rose-700 border border-rose-200/70"
+                            title={feature.maintenanceReason || 'Đang bảo trì tính năng'}
+                          >
+                            <span className="w-1.5 h-1.5 rounded-full bg-rose-500"></span>
+                            <span>Đang tắt</span>
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-3.5 px-4 text-center whitespace-nowrap">
+                        <span
+                          className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                            disabledCount > 0 ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-600'
+                          }`}
+                        >
+                          {disabledCount} DN
+                        </span>
+                      </td>
+                      <td className="py-3.5 px-4 text-center whitespace-nowrap">
+                        <button
+                          onClick={() => handleToggleGlobal(feature)}
+                          className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                            feature.isEnabledGlobally ? 'bg-emerald-600' : 'bg-rose-500'
+                          }`}
+                          title={feature.isEnabledGlobally ? 'Đang BẬT toàn sàn (Bấm để ngắt)' : 'Đang TẮT bảo trì (Bấm để mở)'}
+                        >
+                          <span
+                            className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-sm ring-0 transition duration-200 ease-in-out ${
+                              feature.isEnabledGlobally ? 'translate-x-5' : 'translate-x-0'
+                            }`}
+                          />
+                        </button>
+                      </td>
+                      <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => openTimerModal(feature)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-amber-900 bg-amber-50 hover:bg-amber-100 border border-amber-200/80 rounded-lg transition-colors cursor-pointer"
+                          >
+                            <span className="material-symbols-outlined text-[13px]">alarm</span>
+                            <span>Hẹn Giờ</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOverrideModalFeature(feature);
+                              setOverrideSearch('');
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#003B2B] bg-[#003B2B]/5 hover:bg-[#003B2B]/10 rounded-lg transition-colors cursor-pointer"
+                          >
+                            <span className="material-symbols-outlined text-[13px]">tune</span>
+                            <span>Phân quyền DN</span>
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <div className="px-4 py-3 border-t border-slate-100 text-xs text-slate-500 flex items-center justify-between bg-slate-50/50">
+            <span>Hiển thị <strong className="text-slate-800">1 - {filteredFeatures.length}</strong> / {filteredFeatures.length} tính năng</span>
+          </div>
         </div>
       )}
 

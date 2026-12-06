@@ -299,23 +299,23 @@ export default function AdminReturnRequestsView() {
     switch (status) {
       case 'PENDING_REVIEW':
       case 'WAITING_FORWARD':
-        return <AdminStatusBadge status="warning" label="Chờ gửi Shop" icon="hourglass_top" />;
+        return <AdminStatusBadge status="warning" label="Chờ gửi Shop" />;
       case 'FORWARDED_TO_SELLER':
-        return <AdminStatusBadge status="purple" label="Đã gửi Shop" icon="send" />;
+        return <AdminStatusBadge status="purple" label="Đã gửi Shop" />;
       case 'SELLER_ACCEPTED':
-        return <AdminStatusBadge status="success" label="Shop đồng ý" icon="check_circle" />;
+        return <AdminStatusBadge status="success" label="Shop đồng ý" />;
       case 'SELLER_DISPUTED':
-        return <AdminStatusBadge status="danger" label="Shop phản biện" icon="gavel" />;
+        return <AdminStatusBadge status="danger" label="Shop phản biện" />;
       case 'ARBITRATED_BUYER_WINS':
-        return <AdminStatusBadge status="info" label="Khách thắng" icon="verified" />;
+        return <AdminStatusBadge status="info" label="Khách thắng" />;
       case 'ARBITRATED_SELLER_WINS':
-        return <AdminStatusBadge status="neutral" label="Shop thắng" icon="store" />;
+        return <AdminStatusBadge status="neutral" label="Shop thắng" />;
       case 'COMPLETED':
-        return <AdminStatusBadge status="success" label="Hoàn tất" icon="task_alt" />;
+        return <AdminStatusBadge status="success" label="Hoàn tất" />;
       case 'REFUNDED':
-        return <AdminStatusBadge status="success" label="Đã hoàn tiền" icon="payments" />;
+        return <AdminStatusBadge status="success" label="Đã hoàn tiền" />;
       case 'REPLACED':
-        return <AdminStatusBadge status="success" label="Đã đổi hàng" icon="autorenew" />;
+        return <AdminStatusBadge status="success" label="Đã đổi hàng" />;
       default:
         return <AdminStatusBadge status="neutral" label={status} />;
     }
