@@ -380,6 +380,9 @@ export default function SellerEditProductView({ productId: propProductId }: Sell
           } as CategoryData;
           currentCategories = [fallbackCat, ...currentCategories];
           setCategories(currentCategories);
+        } else if (categoryNameStr) {
+          setCategoryMode('CUSTOM');
+          handleChange('customCategoryName', categoryNameStr);
         }
 
         // 3. Publisher, Issuing Company & Translator Resolution (no fake IDs)
@@ -1653,29 +1656,6 @@ export default function SellerEditProductView({ productId: propProductId }: Sell
                       <span className="text-[10.5px] text-slate-400 mt-1">{fmtItem.desc}</span>
                     </button>
                   ))}
-                </div>
-              </div>
-
-              {/* Giá Bìa Niêm Yết NXB (MSRP / Giá Gốc) */}
-              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/70 space-y-2">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
-                  <div>
-                    <label className="block text-xs font-bold text-slate-800">
-                      Giá Bìa Niêm Yết NXB (₫) - MSRP / Giá Gốc
-                    </label>
-                    <p className="text-[11px] text-slate-500">
-                      Giá in cố định ở bìa sau cuốn sách do NXB ấn định. Hệ thống hiển thị gạch ngang để người mua so sánh mức giảm giá.
-                    </p>
-                  </div>
-                  <div className="w-full sm:w-48">
-                    <input
-                      type="number"
-                      value={form.originalPrice}
-                      onChange={(e) => handleChange('originalPrice', e.target.value)}
-                      placeholder="VD: 150000"
-                      className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 bg-white font-mono font-bold text-slate-900 focus:outline-none focus:border-[#00875A]"
-                    />
-                  </div>
                 </div>
               </div>
 
