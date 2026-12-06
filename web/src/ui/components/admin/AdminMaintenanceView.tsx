@@ -418,113 +418,116 @@ export default function AdminMaintenanceView() {
             </span>
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-            {/* Left 5 cols: Presets & Custom Time */}
-            <div className="lg:col-span-5 space-y-3">
-              <label className="block text-xs font-bold text-slate-700">
-                Chọn Thời Gian Tự Động Tắt:
-              </label>
-              <div className="grid grid-cols-4 gap-2">
-                {[15, 30, 60, 120].map((mins) => (
-                  <button
-                    key={mins}
-                    type="button"
-                    onClick={() => {
-                      setSchedulePresetMinutes(mins);
-                      setScheduleCustomTime('');
-                    }}
-                    className={`py-2 px-2 rounded-xl text-xs font-bold border transition-all cursor-pointer text-center ${
-                      !scheduleCustomTime && schedulePresetMinutes === mins
-                        ? 'bg-[#003B2B] text-white border-[#003B2B] shadow-2xs'
-                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-                    }`}
-                  >
-                    {mins < 60 ? `+${mins}p` : `+${mins / 60}h`}
-                  </button>
-                ))}
+          <div className="space-y-4">
+            {/* Row 1: Presets | Mode | End Time */}
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-end">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  Chọn Thời Gian Tự Động Tắt:
+                </label>
+                <div className="grid grid-cols-4 gap-2">
+                  {[15, 30, 60, 120].map((mins) => (
+                    <button
+                      key={mins}
+                      type="button"
+                      onClick={() => {
+                        setSchedulePresetMinutes(mins);
+                        setScheduleCustomTime('');
+                      }}
+                      className={`h-10 px-2 rounded-xl text-xs font-bold border transition-all cursor-pointer flex items-center justify-center ${
+                        !scheduleCustomTime && schedulePresetMinutes === mins
+                          ? 'bg-[#003B2B] text-white border-[#003B2B] shadow-2xs'
+                          : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      {mins < 60 ? `+${mins}p` : `+${mins / 60}h`}
+                    </button>
+                  ))}
+                </div>
               </div>
 
               <div>
-                <span className="text-[11px] text-slate-500 font-medium block mb-1">Hoặc chọn thời điểm cụ thể:</span>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  Chế Độ Khi Đến Giờ:
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setScheduleMode('GRACEFUL')}
+                    className={`h-10 px-2.5 rounded-xl border text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+                      scheduleMode === 'GRACEFUL'
+                        ? 'bg-amber-50 border-amber-300 text-amber-900 shadow-2xs'
+                        : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    <span className="material-symbols-outlined text-[15px] text-amber-600">hourglass_top</span>
+                    <span>Xả êm (5p)</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setScheduleMode('IMMEDIATE')}
+                    className={`h-10 px-2.5 rounded-xl border text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+                      scheduleMode === 'IMMEDIATE'
+                        ? 'bg-rose-50 border-rose-300 text-rose-900 shadow-2xs'
+                        : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    <span className="material-symbols-outlined text-[15px] text-rose-600">emergency</span>
+                    <span>Ngắt ngay</span>
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  Thời Gian Dự Kiến Hoàn Tất:
+                </label>
                 <input
                   type="datetime-local"
-                  value={scheduleCustomTime}
-                  onChange={(e) => setScheduleCustomTime(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs focus:outline-none focus:border-emerald-600 focus:bg-white"
+                  value={endTimeInput}
+                  onChange={(e) => setEndTimeInput(e.target.value)}
+                  className="w-full h-10 px-3 rounded-xl bg-slate-50 border border-slate-200 text-xs focus:outline-none focus:border-emerald-600 focus:bg-white"
                 />
               </div>
             </div>
 
-            {/* Right 7 cols: Mode, EndTime & Reason */}
-            <div className="lg:col-span-7 space-y-3">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                    Chế Độ Khi Đến Giờ:
-                  </label>
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setScheduleMode('GRACEFUL')}
-                      className={`py-2 px-2.5 rounded-xl border text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
-                        scheduleMode === 'GRACEFUL'
-                          ? 'bg-amber-50 border-amber-300 text-amber-900 shadow-2xs'
-                          : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
-                      }`}
-                    >
-                      <span className="material-symbols-outlined text-[15px] text-amber-600">hourglass_top</span>
-                      <span>Xả êm (5p)</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setScheduleMode('IMMEDIATE')}
-                      className={`py-2 px-2.5 rounded-xl border text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
-                        scheduleMode === 'IMMEDIATE'
-                          ? 'bg-rose-50 border-rose-300 text-rose-900 shadow-2xs'
-                          : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
-                      }`}
-                    >
-                      <span className="material-symbols-outlined text-[15px] text-rose-600">emergency</span>
-                      <span>Ngắt ngay</span>
-                    </button>
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                    Thời Gian Dự Kiến Hoàn Tất:
-                  </label>
-                  <input
-                    type="datetime-local"
-                    value={endTimeInput}
-                    onChange={(e) => setEndTimeInput(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs focus:outline-none focus:border-emerald-600 focus:bg-white"
-                  />
-                </div>
+            {/* Row 2: Custom Start Time | Reason | Submit Button */}
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-end">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  Hoặc chọn thời điểm cụ thể:
+                </label>
+                <input
+                  type="datetime-local"
+                  value={scheduleCustomTime}
+                  onChange={(e) => setScheduleCustomTime(e.target.value)}
+                  className="w-full h-10 px-3 rounded-xl bg-slate-50 border border-slate-200 text-xs focus:outline-none focus:border-emerald-600 focus:bg-white"
+                />
               </div>
 
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1.5">
                   Lý Do / Thông Báo Lên Lịch:
                 </label>
-                <div className="flex flex-col sm:flex-row gap-2">
-                  <input
-                    type="text"
-                    value={scheduleReasonInput}
-                    onChange={(e) => setScheduleReasonInput(e.target.value)}
-                    placeholder="VD: Nâng cấp cụm máy chủ và bảo mật định kỳ..."
-                    className="flex-1 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs focus:outline-none focus:border-emerald-600 focus:bg-white"
-                  />
-                  <button
-                    type="button"
-                    onClick={handleSaveSchedule}
-                    className="px-5 py-2 bg-[#003B2B] hover:bg-[#00281D] text-white text-xs font-bold rounded-xl shadow-xs transition-transform active:scale-95 cursor-pointer whitespace-nowrap flex items-center justify-center gap-1.5"
-                  >
-                    <span className="material-symbols-outlined text-[16px]">alarm_on</span>
-                    <span>Thiết Lập Lịch Hẹn</span>
-                  </button>
-                </div>
+                <input
+                  type="text"
+                  value={scheduleReasonInput}
+                  onChange={(e) => setScheduleReasonInput(e.target.value)}
+                  placeholder="VD: Nâng cấp cụm máy chủ và bảo mật định kỳ..."
+                  className="w-full h-10 px-3 rounded-xl bg-slate-50 border border-slate-200 text-xs focus:outline-none focus:border-emerald-600 focus:bg-white"
+                />
+              </div>
+
+              <div>
+                <button
+                  type="button"
+                  onClick={handleSaveSchedule}
+                  className="w-full h-10 px-5 bg-[#003B2B] hover:bg-[#00281D] text-white text-xs font-bold rounded-xl shadow-xs transition-transform active:scale-95 cursor-pointer whitespace-nowrap flex items-center justify-center gap-1.5"
+                >
+                  <span className="material-symbols-outlined text-[16px]">alarm_on</span>
+                  <span>Thiết Lập Lịch Hẹn</span>
+                </button>
               </div>
             </div>
           </div>
