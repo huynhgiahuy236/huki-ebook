@@ -759,6 +759,8 @@ export const ShipperProvider: React.FC<{ children: React.ReactNode }> = ({ child
           setAvailableOrders((prev) => prev.filter((o) => o.id !== orderId));
           setActiveDeliveries((prev) => prev.filter((o) => o.id !== orderId));
         }
+      } else if (msg.type === 'ORDER_ITEM_CANCELLED') {
+        refreshOrders(true);
       }
     }, { role: 'SHIPPER', shipperId: profile.id });
 

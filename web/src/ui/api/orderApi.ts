@@ -26,6 +26,11 @@ export interface OrderItem {
   unitPrice?: number;
   quantity: number;
   subtotal?: number;
+  netAmount?: number | null;
+  physicalAmount?: number | null;
+  digitalAmount?: number | null;
+  cancelledAt?: string | null;
+  cancelReason?: string | null;
   coverImage?: string | null;
   coverUrl?: string | null;
   bookCoverUrl?: string | null;
@@ -105,6 +110,12 @@ export interface ShipOrderPayload {
 
 export interface CancelOrderPayload {
   reason: string;
+  itemIds?: string[];
+  bankAccount?: {
+    bankName: string;
+    accountNumber: string;
+    accountHolderName: string;
+  };
 }
 
 export interface OrderPagination {
@@ -130,6 +141,14 @@ export interface BuyerOrder {
   shippingAddress?: ShippingAddress | null;
   items?: OrderItem[];
   sellerOrders?: SellerOrder[];
+  refunds?: Array<{
+    id: string;
+    orderItemId?: string | null;
+    amount: number;
+    status: string;
+    reason: string;
+    createdAt: string;
+  }>;
   createdAt: string;
   updatedAt?: string;
 }
@@ -411,10 +430,16 @@ export const orderApi = {
       body: JSON.stringify(payload),
     });
     if (res.success) {
-      realtimeSyncBus.publish('ORDER_CANCELLED', { orderId, sellerOrderId, status: 'CANCELLED', payload });
+      realtimeSyncBus.publish('ORDER_ITEM_CANCELLED', {
+        orderId,
+        sellerOrderId,
+        status: res.data?.status || 'PARTIALLY_CANCELLED',
+        orderItemIds: payload.itemIds || [],
+        payload,
+      });
       if (res.data?.sellerOrders) {
         const foundSo = res.data.sellerOrders.find((s) => s.id === sellerOrderId);
-        foundSo?.items?.forEach((it) => {
+        foundSo?.items?.filter((it) => payload.itemIds?.includes(it.id)).forEach((it) => {
           if (it.bookId) {
             realtimeSyncBus.publish('INVENTORY_UPDATED', {
               bookId: it.bookId,
@@ -598,16 +623,26 @@ export const orderApi = {
       body: JSON.stringify(payload),
     });
     if (res.success) {
-      realtimeSyncBus.publish('RETURN_REQUESTED', {
-        returnRequestId: (res.data as any)?.id || (res.data as any)?._id,
-        orderId,
-        orderItemId,
-        type: payload.type,
-        reason: payload.reason,
-        status: (res.data as any)?.status || 'PENDING_REVIEW',
-      });
-      // Freeze escrow on dispute/return creation
-      realtimeSyncBus.publish('ESCROW_FROZEN', { orderId, orderItemId });
+      const requests = (res.data as any)?.componentRequests || [res.data];
+      for (const request of requests) {
+        realtimeSyncBus.publish('RETURN_REQUESTED', {
+          returnRequestId: request?.id || request?._id,
+          returnGroupId: request?.returnGroupId || (res.data as any)?.returnGroupId,
+          orderId,
+          orderItemId,
+          type: request?.type || payload.type,
+          format: request?.format || payload.format,
+          returnScope: request?.returnScope || payload.returnScope,
+          reason: payload.reason,
+          status: request?.status || 'PENDING_REVIEW',
+        });
+        realtimeSyncBus.publish('ESCROW_FROZEN', {
+          orderId,
+          orderItemId,
+          returnRequestId: request?.id || request?._id,
+          amount: Number(request?.amount || 0),
+        });
+      }
     }
     return res;
   },
@@ -903,6 +938,8 @@ export interface ReturnRequestData {
   format?: 'PHYSICAL' | 'DIGITAL' | 'BOTH' | string;
   originalFormat?: 'PHYSICAL' | 'DIGITAL' | 'BOTH' | string;
   returnScope?: 'PHYSICAL' | 'DIGITAL' | 'BOTH' | string;
+  returnGroupId?: string | null;
+  componentRequests?: ReturnRequestData[];
   requiresShipping?: boolean;
   reason: 'NOT_AS_DESCRIBED' | 'DAMAGED_TORN' | 'OTHER';
   reasonDetail?: string | null;

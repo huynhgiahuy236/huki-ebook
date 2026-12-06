@@ -89,6 +89,26 @@ export class PayOSService {
     }
   }
 
+  async cancelPaymentLink(orderCode: number | string, reason: string): Promise<void> {
+    const credentials = this.credentials();
+    const response = await fetch(`${this.baseUrl}/v2/payment-requests/${orderCode}/cancel`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-client-id': credentials.clientId,
+        'x-api-key': credentials.apiKey,
+      },
+      body: JSON.stringify({ cancellationReason: reason }),
+      signal: AbortSignal.timeout(5000),
+    });
+    const payload = (await response.json()) as PayOSResponse<unknown>;
+    if (!response.ok || payload.code !== '00') {
+      throw new ServiceUnavailableException(
+        `PayOS could not cancel payment link: ${payload.desc ?? response.status}`,
+      );
+    }
+  }
+
   verifyWebhook(payload: PayOSWebhookDto): boolean {
     const { checksumKey } = this.credentials();
     const expected = this.sign(payload.data as unknown as Record<string, unknown>, checksumKey);

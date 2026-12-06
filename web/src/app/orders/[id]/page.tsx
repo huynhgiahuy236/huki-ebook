@@ -37,10 +37,19 @@ export default function OrderDetailPage() {
   const [showPayOsModal, setShowPayOsModal] = useState(false);
   const [payOsData, setPayOsData] = useState<any>(null);
   const [settledEscrowStores, setSettledEscrowStores] = useState<Record<string, boolean>>({});
-  const [cancelSubOrderModal, setCancelSubOrderModal] = useState<{ open: boolean; subOrder: any; reason: string }>({ open: false, subOrder: null, reason: '' });
+  const [cancelSubOrderModal, setCancelSubOrderModal] = useState<{ open: boolean; subOrder: any; reason: string; itemIds: string[] }>({ open: false, subOrder: null, reason: '', itemIds: [] });
   const [cancelOrderModal, setCancelOrderModal] = useState<{ open: boolean; reason: string; bankName?: string; accountNumber?: string; accountHolderName?: string }>({ open: false, reason: '', bankName: '', accountNumber: '', accountHolderName: '' });
   const [disputeModal, setDisputeModal] = useState<{ open: boolean; subOrder: any | null }>({ open: false, subOrder: null });
-  const [returnModal, setReturnModal] = useState<{ open: boolean; item: any; storeName: string; subOrderId?: string; format?: 'DIGITAL' | 'PHYSICAL' }>({ open: false, item: null, storeName: '' });
+  const [returnModal, setReturnModal] = useState<{
+    open: boolean;
+    item: any;
+    storeName: string;
+    subOrderId?: string;
+    format?: 'DIGITAL' | 'PHYSICAL' | 'BOTH';
+    existingScopes?: string[];
+    physicalReturnAvailable?: boolean;
+    digitalReturnAvailable?: boolean;
+  }>({ open: false, item: null, storeName: '' });
   const [showDispatchModal, setShowDispatchModal] = useState(false);
   const [isSubmittingCancel, setIsSubmittingCancel] = useState(false);
   const [isOrderReviewed, setIsOrderReviewed] = useState(false);
@@ -225,6 +234,7 @@ export default function OrderDetailPage() {
         type === 'ORDER_STATUS_CHANGED' ||
         type === 'ORDER_PAYMENT_SUCCEEDED' ||
         type === 'ORDER_CANCELLED' ||
+        type === 'ORDER_ITEM_CANCELLED' ||
         type === 'SHIPPER_PICKED_UP' ||
         type === 'SHIPPER_DELIVERED' ||
         type === 'ORDER_DELIVERED' ||
@@ -244,7 +254,11 @@ export default function OrderDetailPage() {
 
   const handleCancelSubOrder = async () => {
     if (!cancelSubOrderModal.subOrder || !order) return;
-    const isPaid = order.paymentStatus === 'SUCCEEDED';
+    if (!cancelSubOrderModal.itemIds.length) {
+      showToast({ title: 'Chưa chọn sách', message: 'Vui lòng chọn ít nhất một cuốn muốn hủy.' }, 'warning');
+      return;
+    }
+    const isPaid = order.paymentStatus === 'SUCCEEDED' || order.paymentStatus === 'PARTIAL_REFUND';
     if (
       isPaid &&
       (!cancelOrderModal.bankName?.trim() ||
@@ -264,6 +278,7 @@ export default function OrderDetailPage() {
       setIsSubmittingCancel(true);
       const res: any = await orderApi.cancelBuyerSubOrder(order.id, cancelSubOrderModal.subOrder.id, {
         reason: cancelSubOrderModal.reason || 'Người mua yêu cầu hủy kiện hàng này',
+        itemIds: cancelSubOrderModal.itemIds,
         ...(isPaid
           ? {
               bankAccount: {
@@ -277,13 +292,24 @@ export default function OrderDetailPage() {
       if (res.success) {
         showToast(
           {
-            title: 'Hủy kiện hàng thành công',
-            message: `Kiện hàng #${cancelSubOrderModal.subOrder.code} đã được hủy.`,
+            title: 'Đã hủy sách đã chọn',
+            message: isPaid
+              ? `Đã ghi nhận yêu cầu hoàn tiền cho ${cancelSubOrderModal.itemIds.length} sách.`
+              : `Đã hủy ${cancelSubOrderModal.itemIds.length} sách; phí giao hàng của kiện còn lại được giữ nguyên.`,
           },
           'success'
         );
-        setCancelSubOrderModal({ open: false, subOrder: null, reason: '' });
-        fetchOrderDetail();
+        setCancelSubOrderModal({ open: false, subOrder: null, reason: '', itemIds: [] });
+        if (
+          !isPaid &&
+          order.paymentMethod === 'ONLINE_PAYMENT' &&
+          res.data?.status !== 'CANCELLED' &&
+          Number(res.data?.grandTotal) > 0
+        ) {
+          router.push(`/checkout/payment/${order.id}`);
+        } else {
+          fetchOrderDetail();
+        }
       } else {
         showToast(
           {
@@ -306,9 +332,17 @@ export default function OrderDetailPage() {
     }
   };
 
+  const getItemCancellationStatus = (itemId: string) => {
+    const refund = order?.refunds?.find((entry: any) => entry.orderItemId === itemId);
+    if (!refund) return 'Đã hủy trước khi thanh toán';
+    if (refund.status === 'SUCCEEDED') return `Đã hoàn ${Number(refund.amount).toLocaleString('vi-VN')}đ`;
+    if (refund.status === 'FAILED') return 'Hoàn tiền thất bại · vui lòng liên hệ hỗ trợ';
+    return `Đang chờ hoàn ${Number(refund.amount).toLocaleString('vi-VN')}đ`;
+  };
+
   const handleCancelMasterOrder = async () => {
     if (!order) return;
-    const isPaid = order.paymentStatus === 'SUCCEEDED';
+    const isPaid = order.paymentStatus === 'SUCCEEDED' || order.paymentStatus === 'PARTIAL_REFUND';
     if (
       isPaid &&
       (!cancelOrderModal.bankName?.trim() ||
@@ -601,6 +635,7 @@ export default function OrderDetailPage() {
   const isPaid =
     order.paymentStatus === 'PAID' ||
     order.paymentStatus === 'SUCCEEDED' ||
+    order.paymentStatus === 'PARTIAL_REFUND' ||
     order.paymentStatus === 'COMPLETED' ||
     order.status === 'COMPLETED' ||
     order.status === 'PROCESSING' ||
@@ -846,7 +881,16 @@ export default function OrderDetailPage() {
                 )
               )}
 
-              {order.status !== 'CANCELLED' && order.status !== 'COMPLETED' && order.status !== 'SHIPPED' && order.status !== 'DELIVERED' && (
+              {order.status !== 'CANCELLED' &&
+                order.status !== 'COMPLETED' &&
+                order.status !== 'SHIPPED' &&
+                order.status !== 'DELIVERED' &&
+                !order.sellerOrders?.some((so: any) => so.items?.some((item: any) => item.cancelledAt)) &&
+                order.sellerOrders?.every((so: any) =>
+                  so.status === 'CANCELLED' ||
+                  so.status === 'PENDING_PAYMENT' ||
+                  so.status === 'PENDING_CONFIRMATION'
+                ) && (
                 <button
                   type="button"
                   onClick={() => setCancelOrderModal({ open: true, reason: '' })}
@@ -1054,7 +1098,10 @@ export default function OrderDetailPage() {
               const isSubOrderShipped = so.status === 'SHIPPED';
               const isSubOrderDelivered = so.status === 'DELIVERED' || so.status === 'COMPLETED';
               const isSubOrderConfirmed = so.status === 'CONFIRMED' || so.status === 'PREPARING';
-              const canCancelThisPackage = !isSubOrderCancelled && !isSubOrderShipped && !isSubOrderDelivered && order.status !== 'CANCELLED';
+              const canCancelThisPackage =
+                !isSubOrderCancelled &&
+                (so.status === 'PENDING_PAYMENT' || so.status === 'PENDING_CONFIRMATION') &&
+                order.status !== 'CANCELLED';
 
               const storeDisplayName = so.storeName || so.business?.displayName || so.business?.name || `Gian Hàng #${sIdx + 1}`;
 
@@ -1121,14 +1168,14 @@ export default function OrderDetailPage() {
                         </div>
                       )}
 
-                      {canCancelThisPackage && !isDigitalPackage && (
+                      {canCancelThisPackage && so.items?.some((item: any) => !item.cancelledAt) && (
                         <button
                           type="button"
-                          onClick={() => setCancelSubOrderModal({ open: true, subOrder: so, reason: '' })}
+                          onClick={() => setCancelSubOrderModal({ open: true, subOrder: so, reason: '', itemIds: [] })}
                           className="h-8 px-3 rounded-xl border border-rose-200 text-rose-600 hover:bg-rose-50 text-xs font-medium inline-flex items-center gap-1.5 transition-all cursor-pointer shadow-2xs"
                         >
                           <span className="material-symbols-outlined text-sm">cancel</span>
-                          <span>Hủy Kiện Này</span>
+                          <span>Chọn sách để hủy</span>
                         </button>
                       )}
                     </div>
@@ -1154,14 +1201,18 @@ export default function OrderDetailPage() {
                   {/* Items in Package Grouped by Format */}
                   {(() => {
                     const ebookItems = (so.items || []).filter((it: any) =>
-                      it.format?.toUpperCase().includes('DIGITAL') || it.format?.toLowerCase().includes('ebook')
+                      it.format?.toUpperCase() === 'DIGITAL' || it.format?.toLowerCase().includes('ebook')
                     );
                     const physicalItems = (so.items || []).filter((it: any) =>
-                      !it.format?.toUpperCase().includes('DIGITAL') && !it.format?.toLowerCase().includes('ebook')
+                      it.format?.toUpperCase() !== 'DIGITAL' &&
+                      it.format?.toUpperCase() !== 'BOTH' &&
+                      !it.format?.toLowerCase().includes('ebook')
                     );
+                    const comboItems = (so.items || []).filter((it: any) => it.format?.toUpperCase() === 'BOTH');
                     const isOrderPaid =
                       order.paymentStatus === 'PAID' ||
                       order.paymentStatus === 'SUCCEEDED' ||
+                      order.paymentStatus === 'PARTIAL_REFUND' ||
                       order.paymentStatus === 'COMPLETED' ||
                       order.status === 'CONFIRMED' ||
                       order.status === 'PROCESSING' ||
@@ -1186,6 +1237,134 @@ export default function OrderDetailPage() {
 
                     return (
                       <div className="space-y-6">
+                        {comboItems.length > 0 && (
+                          <div className="rounded-2xl bg-purple-50/50 dark:bg-purple-950/20 border border-purple-200/80 dark:border-purple-900/40 p-4 space-y-3">
+                            <div className="flex items-center justify-between gap-2 pb-3 border-b border-purple-100 dark:border-purple-900/50">
+                              <div className="flex items-center gap-2">
+                                <span className="material-symbols-outlined text-[19px] text-purple-700 dark:text-purple-300">auto_awesome</span>
+                                <span className="text-xs font-black uppercase tracking-wider text-purple-950 dark:text-purple-200">
+                                  Combo (Sách giấy + Ebook) · {comboItems.length}
+                                </span>
+                              </div>
+                              <span className="text-xs font-bold text-purple-900 dark:text-purple-200">
+                                {comboItems.reduce((sum: number, it: any) => sum + Number(it.subtotal || it.unitPrice * it.quantity || 0), 0).toLocaleString('vi-VN')}đ
+                              </span>
+                            </div>
+                            {comboItems.map((item: any, idx: number) => {
+                              const quantity = Number(item.quantity || 1);
+                              const itemPrice = Number(item.unitPrice || item.price || 0);
+                              const itemSubtotal = Number(item.subtotal || itemPrice * quantity);
+                              const physicalAmount = Number(item.physicalAmount ?? Math.round(itemSubtotal / 2));
+                              const digitalAmount = Number(item.digitalAmount ?? itemSubtotal - physicalAmount);
+                              const paidComboTotal = physicalAmount + digitalAmount;
+                              const componentReturns = returnRequests.filter(
+                                (request: any) =>
+                                  request.orderItemId === item.id &&
+                                  (request.orderId === order.id || request.order?.code === order.code) &&
+                                  request.status !== 'REJECTED',
+                              );
+                              const existingScopes = Array.from(new Set(
+                                componentReturns.map((request: any) =>
+                                  String(request.returnScope || request.format || '').toUpperCase(),
+                                ),
+                              ));
+                              const returnedScopeSet = new Set(
+                                existingScopes.flatMap((scope) => scope === 'BOTH' ? ['DIGITAL', 'PHYSICAL'] : [scope]),
+                              );
+                              const physicalStart =
+                                so.completedAt ||
+                                so.deliveredAt ||
+                                (isPhysicalDelivered ? so.updatedAt : null);
+                              const comboReturnExpired = !isPhysicalDelivered || !physicalStart ||
+                                Date.now() - new Date(physicalStart).getTime() >= ESCROW_CONFIG.HOLD_DURATION_SECONDS * 1000;
+                              const digitalExpired = comboReturnExpired;
+                              const physicalExpired = comboReturnExpired;
+                              const digitalAvailable =
+                                isOrderPaid && isPhysicalDelivered && !digitalExpired && !returnedScopeSet.has('DIGITAL');
+                              const physicalAvailable =
+                                isPhysicalDelivered && !physicalExpired && !returnedScopeSet.has('PHYSICAL');
+                              const canRequestComboReturn =
+                                !item.cancelledAt && isPhysicalDelivered && (digitalAvailable || physicalAvailable);
+
+                              return (
+                                <div key={item.id || idx} className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                                  <div className="flex items-start gap-3.5 min-w-0 flex-1">
+                                    <div className="w-14 h-20 rounded-lg bg-white dark:bg-slate-800 border border-purple-200 dark:border-purple-900/50 overflow-hidden shrink-0 flex items-center justify-center">
+                                      {item.bookCoverUrl || item.coverUrl ? (
+                                        <img src={item.bookCoverUrl || item.coverUrl} alt={item.bookTitle || item.title || 'Combo'} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
+                                      ) : (
+                                        <span className="material-symbols-outlined text-purple-400">auto_awesome</span>
+                                      )}
+                                    </div>
+                                    <div className="min-w-0 flex-1 space-y-1.5">
+                                      <Link
+                                        href={`/book/${item.bookId || item.id}`}
+                                        className="font-semibold text-sm text-slate-900 dark:text-slate-100 hover:text-[#003B2B] line-clamp-2 leading-snug block"
+                                      >
+                                        {item.bookTitle || item.title || 'Sách Combo'}
+                                      </Link>
+                                      <span className="inline-flex px-1.5 py-0.5 rounded bg-purple-100 dark:bg-purple-950/50 text-purple-800 dark:text-purple-200 border border-purple-200 dark:border-purple-900 text-[11px] font-bold">
+                                        Combo (Sách giấy + Ebook)
+                                      </span>
+                                      <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-600 dark:text-slate-300">
+                                        <span>Sách giấy: {physicalAmount.toLocaleString('vi-VN')}đ</span>
+                                        <span>Ebook: {digitalAmount.toLocaleString('vi-VN')}đ</span>
+                                        <span>Tổng Combo sau giảm giá: {paidComboTotal.toLocaleString('vi-VN')}đ</span>
+                                      </div>
+                                      {!isPhysicalDelivered && (
+                                        <p className="text-[11px] text-amber-700 dark:text-amber-300">
+                                          Combo được xem là một sản phẩm; yêu cầu đổi trả mở sau khi Sách giấy giao thành công.
+                                        </p>
+                                      )}
+                                    </div>
+                                  </div>
+                                  {item.cancelledAt ? (
+                                    <span className="shrink-0 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] font-semibold text-rose-700">
+                                      Đã hủy Combo · {getItemCancellationStatus(item.id)}
+                                    </span>
+                                  ) : isOrderPaid && (
+                                    <button
+                                      type="button"
+                                      disabled={!canRequestComboReturn}
+                                      onClick={() => setReturnModal({
+                                        open: true,
+                                        item,
+                                        storeName: storeDisplayName,
+                                        subOrderId: so.id,
+                                        format: 'BOTH',
+                                        existingScopes,
+                                        physicalReturnAvailable: isPhysicalDelivered && !physicalExpired,
+                                        digitalReturnAvailable: !digitalExpired,
+                                      })}
+                                      title={
+                                        !isPhysicalDelivered
+                                          ? 'Chỉ mở đổi trả Combo sau khi Sách giấy giao thành công'
+                                          : !canRequestComboReturn
+                                            ? 'Combo đã hết hạn hoặc các phần của Combo đã được gửi yêu cầu đổi trả'
+                                            : 'Chọn phần Ebook, Sách giấy hoặc cả Combo để đổi trả'
+                                      }
+                                      className={`h-9 px-3 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 ${
+                                        canRequestComboReturn
+                                          ? 'border-purple-300 bg-white dark:bg-slate-900 text-purple-800 dark:text-purple-200 hover:bg-purple-100 dark:hover:bg-purple-950/50'
+                                          : 'border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed'
+                                      }`}
+                                    >
+                                      <span className="material-symbols-outlined text-[16px]">assignment_return</span>
+                                      <span>
+                                        {canRequestComboReturn
+                                          ? 'Yêu cầu đổi trả'
+                                          : !isPhysicalDelivered
+                                            ? 'Chờ giao xong'
+                                            : 'Hết hạn / đã gửi'}
+                                      </span>
+                                    </button>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+
                         {/* NHÓM 1: EBOOK (NẾU CÓ) */}
                         {ebookItems.length > 0 && (
                           <div className="rounded-2xl bg-white dark:bg-slate-900/40 border border-slate-200 dark:border-slate-800 p-4 space-y-3">
@@ -1286,14 +1465,18 @@ export default function OrderDetailPage() {
                                         {itSubtotal.toLocaleString('vi-VN')}đ
                                       </span>
                                       <div className="flex items-center gap-2 flex-wrap">
-                                        <Link
+                                        {!item.cancelledAt && <Link
                                           href={`/reader/${item.bookId}`}
                                           className="h-8 px-3 rounded-lg bg-[#003B2B] hover:bg-[#002b1f] text-white text-xs font-medium inline-flex items-center gap-1.5 transition-colors"
                                         >
                                           <span className="material-symbols-outlined text-[15px]">chrome_reader_mode</span>
                                           <span>Đọc Ngay</span>
-                                        </Link>
-                                        {isOrderPaid && (
+                                        </Link>}
+                                        {item.cancelledAt ? (
+                                          <span className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] font-semibold text-rose-700">
+                                            {getItemCancellationStatus(item.id)}
+                                          </span>
+                                        ) : isOrderPaid && (
                                           hasSubmittedReturn ? (
                                             <button
                                               type="button"
@@ -1477,8 +1660,21 @@ export default function OrderDetailPage() {
                                       <span className="font-bold text-sm text-slate-900 dark:text-slate-100 font-mono">
                                         {itSubtotal.toLocaleString('vi-VN')}đ
                                       </span>
-                                      {isPhysicalDelivered && (
-                                        hasSubmittedReturn ? (
+                                      {item.cancelledAt ? (
+                                        <span className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] font-semibold text-rose-700">
+                                          {getItemCancellationStatus(item.id)}
+                                        </span>
+                                      ) : !isPhysicalDelivered ? (
+                                        <button
+                                          type="button"
+                                          disabled
+                                          className="h-8 px-3 rounded-xl border border-slate-200 bg-slate-100 text-slate-400 text-xs font-medium inline-flex items-center gap-1.5 cursor-not-allowed select-none"
+                                          title="Chỉ có thể yêu cầu đổi trả Sách giấy sau khi giao thành công"
+                                        >
+                                          <span className="material-symbols-outlined text-[15px]">local_shipping</span>
+                                          <span>Chưa giao hàng</span>
+                                        </button>
+                                      ) : hasSubmittedReturn ? (
                                           <button
                                             type="button"
                                             disabled
@@ -1516,8 +1712,7 @@ export default function OrderDetailPage() {
                                             <span className="material-symbols-outlined text-[15px]">assignment_return</span>
                                             <span>Yêu Cầu Đổi Trả</span>
                                           </button>
-                                        )
-                                      )}
+                                        )}
                                     </div>
                                   </div>
                                 );
@@ -2069,12 +2264,12 @@ export default function OrderDetailPage() {
                   <span className="material-symbols-outlined text-[18px]">remove_shopping_cart</span>
                 </span>
                 <h3 className="font-editorial text-base font-bold text-on-surface">
-                  Hủy Kiện Hàng #{cancelSubOrderModal.subOrder.code}
+                  Chọn sách cần hủy · Kiện #{cancelSubOrderModal.subOrder.code}
                 </h3>
               </div>
               <button
                 type="button"
-                onClick={() => setCancelSubOrderModal({ open: false, subOrder: null, reason: '' })}
+                onClick={() => setCancelSubOrderModal({ open: false, subOrder: null, reason: '', itemIds: [] })}
                 className="p-1 rounded-lg hover:bg-theme-surface-subtle text-on-surface-variant cursor-pointer"
               >
                 <span className="material-symbols-outlined text-lg">close</span>
@@ -2082,16 +2277,50 @@ export default function OrderDetailPage() {
             </div>
 
             <p className="text-xs text-on-surface-variant leading-relaxed">
-              Bạn có chắc chắn muốn hủy kiện hàng từ gian hàng{' '}
+              Chọn từng dòng sách muốn hủy từ gian hàng{' '}
               <b className="text-on-surface">
                 {cancelSubOrderModal.subOrder.storeName || cancelSubOrderModal.subOrder.business?.displayName || 'này'}
               </b>
-              ? Các kiện hàng từ gian hàng khác trong đơn vẫn sẽ được tiếp tục xử lý bình thường.
+              . Combo được tính là một dòng nguyên khối. Các sách khác và phí giao hàng của kiện còn lại không đổi.
             </p>
+
+            <div className="max-h-52 overflow-y-auto rounded-xl border border-theme-border divide-y divide-theme-border">
+              {(cancelSubOrderModal.subOrder.items || [])
+                .filter((item: any) => !item.cancelledAt)
+                .map((item: any) => {
+                  const isSelected = cancelSubOrderModal.itemIds.includes(item.id);
+                  return (
+                    <label key={item.id} className="flex items-center gap-3 p-3 cursor-pointer hover:bg-theme-surface-subtle">
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        onChange={(event) =>
+                          setCancelSubOrderModal((prev) => ({
+                            ...prev,
+                            itemIds: event.target.checked
+                              ? [...prev.itemIds, item.id]
+                              : prev.itemIds.filter((itemId) => itemId !== item.id),
+                          }))
+                        }
+                        className="h-4 w-4 accent-red-600"
+                      />
+                      <span className="min-w-0 flex-1 text-xs font-semibold text-on-surface">
+                        {item.bookTitle || item.title || 'Sách'}
+                        {item.format === 'BOTH' && (
+                          <span className="ml-2 text-[10px] font-bold text-purple-700">Combo · hủy cả hai phần</span>
+                        )}
+                      </span>
+                      <span className="shrink-0 text-[11px] text-on-surface-variant">
+                        {Number(item.subtotal || 0).toLocaleString('vi-VN')}đ
+                      </span>
+                    </label>
+                  );
+                })}
+            </div>
 
             <div>
               <label className="block text-xs font-semibold text-on-surface mb-1.5">
-                Lý do hủy kiện hàng:
+                Lý do hủy:
               </label>
               <textarea
                 value={cancelSubOrderModal.reason}
@@ -2104,7 +2333,7 @@ export default function OrderDetailPage() {
               />
             </div>
 
-            {order.paymentStatus === 'SUCCEEDED' && (
+            {(order.paymentStatus === 'SUCCEEDED' || order.paymentStatus === 'PARTIAL_REFUND') && (
               <div className="space-y-2.5 p-3 rounded-2xl bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-800/50">
                 <p className="text-[11px] font-bold text-amber-800 dark:text-amber-300">
                   Đơn hàng đã thanh toán — Nhập tài khoản nhận tiền hoàn:
@@ -2157,18 +2386,18 @@ export default function OrderDetailPage() {
               <button
                 type="button"
                 disabled={isSubmittingCancel}
-                onClick={() => setCancelSubOrderModal({ open: false, subOrder: null, reason: '' })}
+                onClick={() => setCancelSubOrderModal({ open: false, subOrder: null, reason: '', itemIds: [] })}
                 className="px-4 py-2.5 rounded-xl border border-theme-border text-on-surface font-semibold text-xs hover:bg-theme-surface-subtle transition-all cursor-pointer"
               >
                 Giữ Lại
               </button>
               <button
                 type="button"
-                disabled={isSubmittingCancel}
+                disabled={isSubmittingCancel || cancelSubOrderModal.itemIds.length === 0}
                 onClick={handleCancelSubOrder}
                 className="px-4 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white font-bold text-xs transition-all shadow-xs cursor-pointer inline-flex items-center gap-1.5 disabled:opacity-50"
               >
-                {isSubmittingCancel ? 'Đang xử lý...' : 'Xác Nhận Hủy Kiện'}
+                {isSubmittingCancel ? 'Đang xử lý...' : `Hủy ${cancelSubOrderModal.itemIds.length} sách`}
               </button>
             </div>
           </div>
@@ -2216,7 +2445,7 @@ export default function OrderDetailPage() {
               />
             </div>
 
-            {order.paymentStatus === 'SUCCEEDED' && (
+            {(order.paymentStatus === 'SUCCEEDED' || order.paymentStatus === 'PARTIAL_REFUND') && (
               <div className="space-y-2.5 p-3 rounded-2xl bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-800/50">
                 <p className="text-[11px] font-bold text-amber-800 dark:text-amber-300">
                   Đơn hàng đã thanh toán — Nhập tài khoản nhận tiền hoàn:
@@ -2327,10 +2556,23 @@ export default function OrderDetailPage() {
             price: Number(returnModal.item.unitPrice || returnModal.item.price || 0),
             quantity: Number(returnModal.item.quantity || 1),
             coverUrl: returnModal.item.bookCoverUrl || returnModal.item.coverUrl,
+            physicalAmount: returnModal.item.physicalAmount == null
+              ? undefined
+              : Number(returnModal.item.physicalAmount),
+            digitalAmount: returnModal.item.digitalAmount == null
+              ? undefined
+              : Number(returnModal.item.digitalAmount),
             format:
               returnModal.format ||
-              (returnModal.item.format === 'DIGITAL' || returnModal.subOrderId?.includes('_ebook') ? 'DIGITAL' : 'PHYSICAL'),
+              (returnModal.item.format === 'BOTH'
+                ? 'BOTH'
+                : returnModal.item.format === 'DIGITAL' || returnModal.subOrderId?.includes('_ebook')
+                  ? 'DIGITAL'
+                  : 'PHYSICAL'),
           }}
+          existingScopes={returnModal.existingScopes || []}
+          physicalReturnAvailable={returnModal.physicalReturnAvailable}
+          digitalReturnAvailable={returnModal.digitalReturnAvailable}
           storeName={returnModal.storeName}
           onSuccess={() => {
             fetchOrderDetail();

@@ -207,6 +207,7 @@ export class SettlementService implements OnApplicationBootstrap, OnModuleDestro
     }
 
     const { order, items = [] } = sellerOrder;
+    const activeItems = items.filter((item: any) => !item.cancelledAt);
 
     if (!order) {
       return {
@@ -241,6 +242,7 @@ export class SettlementService implements OnApplicationBootstrap, OnModuleDestro
     );
     const isPaid =
       order.paymentStatus === PaymentStatus.SUCCEEDED ||
+      order.paymentStatus === PaymentStatus.PARTIAL_REFUND ||
       (order.paymentMethod === 'COD' && order.status === OrderStatus.COMPLETED && isCodRemitted);
 
     if (!isPaid) {
@@ -308,8 +310,8 @@ export class SettlementService implements OnApplicationBootstrap, OnModuleDestro
     }
 
     // 5. Fulfillment Format & Holding Window Check (POL-14 ESC-001)
-    const hasDigital = items.some((i) => i.format === CartItemFormat.DIGITAL || i.format === CartItemFormat.BOTH);
-    const hasPhysical = items.some((i) => i.format === CartItemFormat.PHYSICAL || i.format === CartItemFormat.BOTH);
+    const hasDigital = activeItems.some((i) => i.format === CartItemFormat.DIGITAL || i.format === CartItemFormat.BOTH);
+    const hasPhysical = activeItems.some((i) => i.format === CartItemFormat.PHYSICAL || i.format === CartItemFormat.BOTH);
     const format: 'PHYSICAL' | 'DIGITAL' | 'BOTH' =
       hasDigital && hasPhysical ? 'BOTH' : hasDigital ? 'DIGITAL' : 'PHYSICAL';
 

@@ -111,7 +111,7 @@ export class PaymentsService
     // Nếu bị khóa -> tự động hủy đơn chưa thanh toán ngay lập tức với lý do bị khóa
     const suspendedBook = o.sellerOrders
       ?.flatMap((so) => so.items || [])
-      .find((item) => item.book?.status === BookStatus.SUSPENDED)?.book;
+      .find((item) => !item.cancelledAt && item.book?.status === BookStatus.SUSPENDED)?.book;
 
     if (suspendedBook) {
       const now = new Date();
@@ -580,6 +580,13 @@ export class PaymentsService
     // PayOS sends a signed test webhook while confirming the URL.
     if (!payment) return { success: true };
     if (payment.status === PaymentStatus.SUCCEEDED) return { success: true };
+    if (payment.status === PaymentStatus.CANCELLED) {
+      return this.handleCancelledPaymentLinkWebhook(
+        payment,
+        payload,
+        this.parsePayOSDate(payload.data.transactionDateTime),
+      );
+    }
     if (Math.round(Number(payment.amount)) !== Math.round(Number(payload.data.amount))) {
       this.logger.warn(
         `PAYOS_SECURITY_WARNING: Amount mismatch for order ${payment.orderId}. Expected ${payment.amount}, received ${payload.data.amount}`,
@@ -936,6 +943,96 @@ export class PaymentsService
     return res;
   }
 
+  private async handleCancelledPaymentLinkWebhook(
+    payment: any,
+    payload: PayOSWebhookDto,
+    paidAt: Date,
+  ) {
+    const payosOrderId = String(payload.data.orderCode);
+    if (Math.round(Number(payment.amount)) !== Math.round(Number(payload.data.amount))) {
+      this.logger.warn(
+        `PAYOS_SECURITY_WARNING: Amount mismatch for cancelled payment ${payment.id}. Expected ${payment.amount}, received ${payload.data.amount}`,
+      );
+      throwBadRequest(ErrorCode.PAYMENT_AMOUNT_MISMATCH);
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const current = await tx.payment.findUnique({ where: { id: payment.id } });
+      if (!current || current.status !== PaymentStatus.CANCELLED) {
+        return { success: true, message: "Payment link is no longer cancelled" };
+      }
+
+      const refund = await tx.refund.create({
+        data: {
+          orderId: payment.orderId,
+          paymentId: payment.id,
+          amount: payment.amount,
+          reason: "Hoàn tiền toàn bộ do khách đã thanh toán nhầm link cũ sau khi hủy sách.",
+          status: "PENDING",
+          provider: "PAYOS",
+          requestedBy: payment.order.userId,
+          metadata: {
+            obsoletePaymentLink: true,
+            payosOrderId,
+          } as Prisma.InputJsonValue,
+        },
+      });
+
+      await tx.payment.update({
+        where: { id: payment.id },
+        data: {
+          status: PaymentStatus.REFUND_PENDING,
+          transactionId: payload.data.reference ?? payosOrderId,
+          payosPaymentLinkId: payload.data.paymentLinkId ?? payment.payosPaymentLinkId,
+          payosReturnCode: payload.code,
+          callbackData: payload as unknown as Prisma.InputJsonValue,
+          paidAt,
+          failureReason: "Late payment arrived for a cancelled payment link",
+        },
+      });
+
+      if (payment.order.status === OrderStatus.CANCELLED) {
+        await tx.order.update({
+          where: { id: payment.orderId },
+          data: { paymentStatus: PaymentStatus.REFUND_PENDING },
+        });
+      }
+
+      await tx.orderStatusHistory.create({
+        data: {
+          orderId: payment.orderId,
+          fromStatus: payment.order.status,
+          toStatus: "CANCELLED_REFUND_PENDING",
+          title: "Thanh toán nhầm link PayOS cũ — chờ hoàn tiền",
+          description: `PayOS nhận thanh toán muộn cho link đã hủy. Hệ thống tạo yêu cầu hoàn toàn bộ ${Number(payment.amount).toLocaleString("vi-VN")}đ.`,
+          actorType: "SYSTEM",
+          metadata: {
+            refundId: refund.id,
+            paymentId: payment.id,
+            obsoletePaymentLink: true,
+          },
+        },
+      });
+      await tx.outboxEvent.create({
+        data: {
+          eventId: randomBytes(16).toString("hex"),
+          type: "refund.requested",
+          aggregateId: payment.orderId,
+          payload: {
+            refundId: refund.id,
+            orderId: payment.orderId,
+            paymentId: payment.id,
+            amount: Number(payment.amount),
+            provider: "PAYOS",
+            obsoletePaymentLink: true,
+          },
+          status: "PENDING",
+        },
+      });
+      return { success: true, refundPending: true };
+    });
+  }
+
   async requestRefund(actor: BookActor, orderId: string, dto: CreateRefundDto) {
     const order = await this.prisma.order.findUnique({
       where: { id: orderId },
@@ -1036,7 +1133,11 @@ export class PaymentsService
     }
     const refund = await this.prisma.refund.findUnique({
       where: { id: refundId },
-      include: { payment: true, order: true },
+      include: {
+        payment: true,
+        order: true,
+        orderItem: { select: { id: true, sellerOrderId: true, bookTitle: true } },
+      },
     });
     if (!refund) throwNotFound(ErrorCode.REFUND_NOT_FOUND);
     const r = refund!;
@@ -1084,17 +1185,46 @@ export class PaymentsService
         where: { id: r.paymentId },
         data: { status: paymentStatus },
       });
-      await tx.order.update({
-        where: { id: r.orderId },
-        data: {
-          paymentStatus,
-          ...(fullyRefunded ? { status: "REFUNDED" } : {}),
-        },
-      });
-      if (fullyRefunded) {
+      const obsoletePaymentLink = Boolean(
+        (r.metadata as Record<string, unknown> | null)?.obsoletePaymentLink,
+      );
+      if (!obsoletePaymentLink || r.order.status === OrderStatus.CANCELLED) {
+        await tx.order.update({
+          where: { id: r.orderId },
+          data: {
+            paymentStatus,
+            ...(fullyRefunded ? { status: "REFUNDED" } : {}),
+          },
+        });
+      }
+      if (fullyRefunded && !obsoletePaymentLink) {
         await tx.bookAccess.updateMany({
           where: { orderId: r.orderId, status: "ACTIVE" },
           data: { status: "REVOKED" },
+        });
+      }
+      if (r.orderItemId) {
+        await tx.orderStatusHistory.create({
+          data: {
+            orderId: r.orderId,
+            sellerOrderId: r.orderItem?.sellerOrderId,
+            fromStatus: "ITEM_CANCELLED_REFUND_PENDING",
+            toStatus: dto.succeeded ? "ESCROW_REFUNDED" : "ITEM_REFUND_FAILED",
+            title: dto.succeeded
+              ? `Đã hoàn tiền sách "${r.orderItem?.bookTitle || "đã hủy"}"`
+              : `Hoàn tiền sách "${r.orderItem?.bookTitle || "đã hủy"}" thất bại`,
+            description: dto.succeeded
+              ? `Đã ghi nhận hoàn ${Number(r.amount).toLocaleString("vi-VN")}đ.`
+              : dto.failureReason,
+            actorType: "ADMIN",
+            actorId: actor.sub,
+            metadata: {
+              orderItemId: r.orderItemId,
+              targetStatus: dto.succeeded ? "REFUNDED" : "REFUND_FAILED",
+              refundId: r.id,
+              refundAmount: Number(r.amount),
+            },
+          },
         });
       }
       await tx.outboxEvent.create({

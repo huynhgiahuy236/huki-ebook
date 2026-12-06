@@ -143,6 +143,11 @@ export class CheckoutConfirmDto {
 
 export class CancelOrderDto {
   @ApiProperty() @IsString() @MinLength(3) @MaxLength(500) reason: string;
+  @ApiPropertyOptional({ type: [String], description: 'Order item IDs to cancel within this seller order' })
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  itemIds?: string[];
   @ApiPropertyOptional({ description: 'Thông tin tài khoản ngân hàng hoàn tiền nếu đơn đã thanh toán PayOS' })
   @IsOptional()
   @IsObject()

@@ -272,6 +272,7 @@ export default function SellerInventoryPage() {
         msg.type === 'ORDER_CREATED' ||
         msg.type === 'ORDER_PAYMENT_SUCCEEDED' ||
         msg.type === 'ORDER_CANCELLED' ||
+        msg.type === 'ORDER_ITEM_CANCELLED' ||
         msg.type === 'ORDER_STATUS_CHANGED'
       ) {
         fetchInventory(true);

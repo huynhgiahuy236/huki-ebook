@@ -60,6 +60,49 @@ describe("CheckoutService (Prisma)", () => {
   );
   beforeEach(() => jest.clearAllMocks());
 
+  it("allocates a discounted Combo unit price by standalone component price and preserves the total", () => {
+    const allocation = (service as any).resolveComboComponentUnitPrices(
+      {
+        physicalDetails: {
+          dimensions: JSON.stringify({ pricePaper: 600, priceEbook: 400 }),
+        },
+      },
+      801,
+    );
+
+    expect(allocation).toEqual({ physicalUnitPrice: 481, digitalUnitPrice: 320 });
+    expect(allocation.physicalUnitPrice + allocation.digitalUnitPrice).toBe(801);
+  });
+
+  it("allocates store and platform voucher discounts across Combo components without changing the paid total", () => {
+    const item = {
+      bookId: "book-id",
+      title: "Combo",
+      format: CartItemFormat.BOTH,
+      quantity: 1,
+      unitPrice: 1000,
+      subtotal: 1000,
+      physicalUnitPrice: 600,
+      digitalUnitPrice: 400,
+    };
+    const [allocated] = (service as any).allocateComboAmounts(
+      {
+        items: [item],
+        itemSubtotal: 1000,
+        storeVoucherDiscount: 100,
+        shippingFee: 30,
+        shippingDiscount: 10,
+        grandTotal: 820,
+      },
+      [item],
+    );
+
+    expect(allocated.physicalAmount).toBe(480);
+    expect(allocated.digitalAmount).toBe(320);
+    expect(allocated.physicalAmount + allocated.digitalAmount).toBe(800);
+    expect(allocated.netAmount).toBe(800);
+  });
+
   it("rejects preview when the Prisma cart has no items", async () => {
     cartService.getCartEntity.mockResolvedValue({ id: "cart-id", items: [] });
     await expect(service.preview("user-id", {} as any)).rejects.toBeInstanceOf(

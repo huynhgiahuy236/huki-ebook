@@ -19,9 +19,10 @@ import { WalletModule } from "../wallet/wallet.module";
 import { LedgerModule } from "../ledger/ledger.module";
 import { AffiliateModule } from "../affiliate/affiliate.module";
 import { PolicyConfigService } from "@huki/shared";
+import { PayOSModule } from "../payments/payos.module";
 
 @Module({
-  imports: [EmailModule, CartModule, ShippingModule, VoucherModule, WalletModule, LedgerModule, AffiliateModule],
+  imports: [EmailModule, CartModule, ShippingModule, VoucherModule, WalletModule, LedgerModule, AffiliateModule, PayOSModule],
   controllers: [
     CheckoutController,
     OrdersController,

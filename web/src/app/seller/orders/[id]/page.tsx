@@ -30,6 +30,8 @@ interface OrderDetailItem {
   unitPrice?: number;
   quantity?: number;
   subtotal?: number;
+  cancelledAt?: string | null;
+  cancelReason?: string | null;
 }
 
 interface OrderTimelineEvent {
@@ -183,6 +185,7 @@ export default function SellerOrderDetailPage() {
         msg.type === 'ORDER_STATUS_CHANGED' ||
         msg.type === 'ORDER_PAYMENT_SUCCEEDED' ||
         msg.type === 'ORDER_CANCELLED' ||
+        msg.type === 'ORDER_ITEM_CANCELLED' ||
         msg.type === 'SHIPPER_ORDER_CLAIMED' ||
         msg.type === 'SHIPPER_PICKED_UP' ||
         msg.type === 'SHIPPER_DELIVERED'
@@ -724,6 +727,14 @@ export default function SellerOrderDetailPage() {
                           }`}>
                             {itFormat}
                           </span>
+                          {item.cancelledAt && (
+                            <span
+                              className="px-2 py-0.5 rounded text-[10px] font-semibold bg-rose-50 text-rose-700 border border-rose-200"
+                              title={item.cancelReason || 'Người mua đã hủy dòng sách này'}
+                            >
+                              Đã hủy bởi người mua
+                            </span>
+                          )}
                           <span className="text-slate-500">
                             Đơn giá: <strong className="text-slate-800 font-mono">{money(unitPrice)}</strong>
                           </span>

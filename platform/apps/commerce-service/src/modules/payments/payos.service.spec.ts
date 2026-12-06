@@ -48,6 +48,37 @@ describe('PayOSService', () => {
     expect((request.headers as Record<string, string>)['x-client-id']).toBe('client-id');
   });
 
+  it('cancels a pending payment link with the supplied reason', async () => {
+    const fetchMock = jest.spyOn(global, 'fetch').mockResolvedValue({
+      ok: true,
+      json: async () => ({ code: '00', desc: 'success', data: {} }),
+    } as Response);
+
+    await expect(
+      new PayOSService(config).cancelPaymentLink(123, 'Buyer cancelled selected items'),
+    ).resolves.toBeUndefined();
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://api-merchant.payos.vn/v2/payment-requests/123/cancel',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ cancellationReason: 'Buyer cancelled selected items' }),
+      }),
+    );
+  });
+
+  it('surfaces PayOS payment-link cancellation failures', async () => {
+    jest.spyOn(global, 'fetch').mockResolvedValue({
+      ok: false,
+      status: 409,
+      json: async () => ({ code: '09', desc: 'Payment link cannot be cancelled' }),
+    } as Response);
+
+    await expect(
+      new PayOSService(config).cancelPaymentLink(123, 'Buyer cancelled selected items'),
+    ).rejects.toThrow('PayOS could not cancel payment link');
+  });
+
   it('accepts a correctly signed webhook and rejects tampering', () => {
     const data = { amount: 100000, orderCode: 123, reference: 'FT123' };
     const signature = createHmac('sha256', checksumKey)

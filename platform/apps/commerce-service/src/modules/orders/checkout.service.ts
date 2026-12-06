@@ -42,6 +42,11 @@ export interface CheckoutSnapshotItem {
   quantity: number;
   unitPrice: number;
   subtotal: number;
+  netAmount?: number;
+  physicalUnitPrice?: number;
+  digitalUnitPrice?: number;
+  physicalAmount?: number;
+  digitalAmount?: number;
   weight: number;
   isFlashSale: boolean;
   flashSaleId?: string;
@@ -211,6 +216,9 @@ export class CheckoutService {
           }
         }
       }
+      const comboComponentPrices = dto.directItem.format === CartItemFormat.BOTH
+        ? this.resolveComboComponentUnitPrices(book, unitPrice)
+        : {};
 
       const resolvedDirectStore =
         typeof this.cartService?.resolveCanonicalStore === 'function'
@@ -229,6 +237,7 @@ export class CheckoutService {
         quantity: dto.directItem.quantity,
         unitPrice,
         subtotal: unitPrice * dto.directItem.quantity,
+        ...comboComponentPrices,
         weight:
           needsPhysical && book.physicalDetails
             ? (book.physicalDetails.weight ?? 0) * dto.directItem.quantity
@@ -322,6 +331,9 @@ export class CheckoutService {
               }
             }
           }
+          const comboComponentPrices = item.format === CartItemFormat.BOTH
+            ? this.resolveComboComponentUnitPrices(book, unitPrice)
+            : {};
           const resolvedCartStore =
             typeof this.cartService?.resolveCanonicalStore === 'function'
               ? await this.cartService.resolveCanonicalStore(book.storeId)
@@ -338,6 +350,7 @@ export class CheckoutService {
             quantity: item.quantity,
             unitPrice,
             subtotal: unitPrice * item.quantity,
+            ...comboComponentPrices,
             weight:
               needsPhysical && book.physicalDetails
                 ? book.physicalDetails.weight * item.quantity
@@ -474,7 +487,10 @@ export class CheckoutService {
           storeVoucherDiscount: group.storeVoucherDiscount,
           storeVoucherCode: group.storeVoucherCode,
           grandTotal: group.grandTotal,
-          items: items.filter((item) => item.storeId === group.storeId),
+          items: this.allocateComboAmounts(
+            group,
+            items.filter((item) => item.storeId === group.storeId),
+          ),
         };
       }),
     );
@@ -667,7 +683,7 @@ export class CheckoutService {
               return {
                 ...g,
                 items: originalGroup?.items && originalGroup.items.length > 0
-                  ? originalGroup.items
+                  ? this.allocateComboAmounts(g, originalGroup.items)
                   : (g.items as any) || [],
               };
             }) as CheckoutSnapshotGroup[],
@@ -919,6 +935,9 @@ export class CheckoutService {
                   quantity: item.quantity,
                   unitPrice: item.unitPrice,
                   subtotal: item.subtotal,
+                  netAmount: item.netAmount,
+                  physicalAmount: item.physicalAmount,
+                  digitalAmount: item.digitalAmount,
                 },
               }),
             ),
@@ -1152,6 +1171,98 @@ export class CheckoutService {
           : comboPrice;
     }
     return comboPrice;
+  }
+
+  private resolveComboComponentUnitPrices(
+    book: any,
+    comboUnitPrice: number,
+  ): Pick<CheckoutSnapshotItem, 'physicalUnitPrice' | 'digitalUnitPrice'> {
+    let physicalListPrice = Number(book?.pricePaper ?? book?.physicalPrice ?? 0);
+    let digitalListPrice = Number(book?.priceEbook ?? book?.ebookPrice ?? 0);
+
+    if (book?.physicalDetails?.dimensions) {
+      try {
+        const dimensions = typeof book.physicalDetails.dimensions === 'string'
+          ? JSON.parse(book.physicalDetails.dimensions)
+          : book.physicalDetails.dimensions;
+        if (dimensions && typeof dimensions === 'object') {
+          physicalListPrice ||= Number(dimensions.pricePaper || 0);
+          digitalListPrice ||= Number(dimensions.priceEbook || 0);
+        }
+      } catch {
+        // Older book records may contain non-JSON dimension descriptions.
+      }
+    }
+
+    const totalListPrice = physicalListPrice + digitalListPrice;
+    const physicalRatio = totalListPrice > 0 ? physicalListPrice / totalListPrice : 0.5;
+    const physicalUnitPrice = Math.round(comboUnitPrice * physicalRatio);
+
+    return {
+      physicalUnitPrice,
+      digitalUnitPrice: comboUnitPrice - physicalUnitPrice,
+    };
+  }
+
+  private allocateComboAmounts(
+    group: {
+      items: PricingItem[];
+      itemSubtotal: number;
+      storeVoucherDiscount: number;
+      shippingFee: number;
+      shippingDiscount: number;
+      grandTotal: number;
+    },
+    snapshotItems: CheckoutSnapshotItem[],
+  ): CheckoutSnapshotItem[] {
+    const grossSubtotal = group.items.reduce((sum, item) => sum + item.subtotal, 0);
+    if (grossSubtotal <= 0) return snapshotItems;
+
+    const platformDiscount = Math.max(
+      0,
+      group.itemSubtotal -
+        group.storeVoucherDiscount +
+        group.shippingFee -
+        group.shippingDiscount -
+        group.grandTotal,
+    );
+    const productDiscount = Math.min(
+      grossSubtotal,
+      group.storeVoucherDiscount + platformDiscount,
+    );
+    let remainingDiscount = productDiscount;
+
+    return snapshotItems.map((item, index) => {
+      const sourceItem = group.items[index];
+      if (!sourceItem) return item;
+
+      const itemDiscount = index === group.items.length - 1
+        ? Math.min(sourceItem.subtotal, remainingDiscount)
+        : Math.min(
+            sourceItem.subtotal,
+            remainingDiscount,
+            Math.round((productDiscount * sourceItem.subtotal) / grossSubtotal),
+          );
+      remainingDiscount = Math.max(0, remainingDiscount - itemDiscount);
+      const paidSubtotal = Math.max(0, sourceItem.subtotal - itemDiscount);
+      if (sourceItem.format !== CartItemFormat.BOTH) {
+        return { ...item, netAmount: paidSubtotal };
+      }
+
+      const physicalGross = Number(item.physicalUnitPrice || 0) * sourceItem.quantity;
+      const digitalGross = Number(item.digitalUnitPrice || 0) * sourceItem.quantity;
+      const componentGross = physicalGross + digitalGross;
+      const physicalAmount = componentGross > 0
+        ? Math.round((paidSubtotal * physicalGross) / componentGross)
+        : Math.round(paidSubtotal / 2);
+
+      return {
+        ...item,
+        netAmount: paidSubtotal,
+        physicalAmount,
+        digitalAmount: paidSubtotal - physicalAmount,
+      };
+    });
   }
 
   private code(prefix: string) {

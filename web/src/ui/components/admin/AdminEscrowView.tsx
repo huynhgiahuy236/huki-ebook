@@ -23,6 +23,9 @@ export interface EscrowTableItem {
   orderCode: string;
   orderCreatedAt: string;
   orderStatus?: string; // 'PENDING' | 'CONFIRMED' | 'SHIPPING' | 'DELIVERED' | 'COMPLETED'
+  cancelledAt?: string | null;
+  refundStatus?: string | null;
+  refundAmount?: number | null;
   paymentMethod?: string;
   paymentStatus?: string;
   format?: 'PHYSICAL' | 'DIGITAL' | 'BOTH';
@@ -1064,8 +1067,12 @@ export function AdminEscrowView() {
                       <tbody className="divide-y divide-theme-border/40 bg-theme-surface">
                         {group.items.map((item) => {
                   const isRefunded = item.escrowStatus === 'REFUNDED';
-                  const isCancelledItem = !isRefunded && (item.escrowStatus === 'CANCELLED' || item.orderStatus === 'CANCELLED');
-                  const isPaidCancelled = isCancelledItem && item.paymentMethod !== 'COD' && item.paymentStatus === 'SUCCEEDED';
+                  const isCancelledItem = !isRefunded && Boolean(item.cancelledAt || item.escrowStatus === 'CANCELLED' || item.orderStatus === 'CANCELLED');
+                  const isPaidCancelled = isCancelledItem &&
+                    item.paymentMethod !== 'COD' &&
+                    (item.paymentStatus === 'SUCCEEDED' || item.paymentStatus === 'PARTIAL_REFUND') &&
+                    item.refundStatus !== 'SUCCEEDED';
+                  const isRefundFailed = isCancelledItem && item.refundStatus === 'FAILED';
                   const isReleased = !isCancelledItem && item.escrowStatus === 'RELEASED';
                   const isFrozen = !isCancelledItem && item.escrowStatus === 'FROZEN';
                   const isHolding = !isCancelledItem && item.escrowStatus === 'HOLDING';
@@ -1196,13 +1203,19 @@ export function AdminEscrowView() {
 
                       {/* 5. Trạng Thái Dòng Tiền */}
                       <td className="py-3.5 px-4 text-center whitespace-nowrap">
-                        {isPaidCancelled && (
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-orange-50 text-orange-800 border border-orange-200/60">
-                            <span className="w-1.5 h-1.5 rounded-full bg-orange-500 animate-pulse"></span>
-                            <span>Chờ hoàn tiền Buyer</span>
+                        {isRefundFailed && (
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-rose-50 text-rose-800 border border-rose-200/60">
+                            <span className="w-1.5 h-1.5 rounded-full bg-rose-500"></span>
+                            <span>Hoàn tiền thất bại · {Number(item.refundAmount || 0).toLocaleString('vi-VN')}đ</span>
                           </span>
                         )}
-                        {isCancelledItem && !isPaidCancelled && (
+                        {isPaidCancelled && !isRefundFailed && (
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-orange-50 text-orange-800 border border-orange-200/60">
+                            <span className="w-1.5 h-1.5 rounded-full bg-orange-500 animate-pulse"></span>
+                            <span>Chờ hoàn tiền Buyer · {Number(item.refundAmount || 0).toLocaleString('vi-VN')}đ</span>
+                          </span>
+                        )}
+                        {isCancelledItem && !isPaidCancelled && !isRefundFailed && (
                           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-slate-100 text-slate-600 border border-slate-200/80">
                             <span className="w-1.5 h-1.5 rounded-full bg-slate-400"></span>
                             <span>Đã hủy (Không thu)</span>

@@ -6,7 +6,7 @@ import {
 } from "@nestjs/common";
 import { OrdersService } from "./orders.service";
 import { EscrowService } from "./escrow.service";
-import { OrderStatus, PaymentStatus, SellerOrderStatus } from "../../../prisma/generated/client";
+import { OrderStatus, PaymentMethod, PaymentStatus, SellerOrderStatus } from "../../../prisma/generated/client";
 
 describe("OrdersService (Prisma)", () => {
   let prisma: any;
@@ -19,10 +19,22 @@ describe("OrdersService (Prisma)", () => {
   beforeEach(() => {
     prisma = {
       order: { findFirst: jest.fn(), findUnique: jest.fn(), update: jest.fn() },
-      sellerOrder: { findUnique: jest.fn(), update: jest.fn(), findMany: jest.fn() },
-      payment: { updateMany: jest.fn() },
+      sellerOrder: { findUnique: jest.fn(), update: jest.fn(), updateMany: jest.fn().mockResolvedValue({ count: 1 }), findMany: jest.fn() },
+      orderItem: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+      payment: { findMany: jest.fn().mockResolvedValue([]), updateMany: jest.fn() },
+      refund: {
+        aggregate: jest.fn().mockResolvedValue({ _sum: { amount: 0 } }),
+        create: jest.fn().mockResolvedValue({ id: "refund-1" }),
+      },
       orderStatusHistory: { create: jest.fn(), findMany: jest.fn(), findFirst: jest.fn() },
-      returnRequest: { findUnique: jest.fn().mockResolvedValue(null), findMany: jest.fn().mockResolvedValue([]), update: jest.fn().mockResolvedValue({}) },
+      returnRequest: {
+        findUnique: jest.fn().mockResolvedValue(null),
+        findMany: jest.fn().mockResolvedValue([]),
+        create: jest.fn().mockImplementation(({ data }: any) =>
+          Promise.resolve({ id: `return-${data.customerEvidence.returnScope}`, ...data }),
+        ),
+        update: jest.fn().mockResolvedValue({}),
+      },
       outboxEvent: { create: jest.fn() },
       bookAccess: { updateMany: jest.fn().mockResolvedValue({ count: 0 }), findUnique: jest.fn() },
       $transaction: jest.fn().mockImplementation(async (cb: any) => {
@@ -60,6 +72,219 @@ describe("OrdersService (Prisma)", () => {
       configService as any,
       voucherClient as any,
     );
+  });
+
+  it("creates independent Ebook and physical return requests for a Combo using its saved component prices", async () => {
+    const orderId = "00000000-0000-4000-8000-000000000001";
+    const itemId = "00000000-0000-4000-8000-000000000002";
+    const now = new Date();
+    prisma.order.findFirst.mockResolvedValue({
+      id: orderId,
+      code: "ORD-COMBO-1",
+      userId: "buyer-id",
+      createdAt: now,
+      paymentStatus: "SUCCEEDED",
+      paymentMethod: "ONLINE_PAYMENT",
+      payments: [{ paidAt: now }],
+      shippingAddress: { recipientName: "Buyer", phone: "0900000000" },
+      sellerOrders: [{
+        id: "00000000-0000-4000-8000-000000000003",
+        storeId: "store-1",
+        ownerUserId: "seller-id",
+        status: "DELIVERED",
+        completedAt: now,
+        updatedAt: now,
+        requiresShipping: true,
+        items: [{
+          id: itemId,
+          bookId: "book-1",
+          bookTitle: "Combo Book",
+          bookCoverUrl: null,
+          format: "BOTH",
+          quantity: 2,
+          unitPrice: 1000,
+          subtotal: 2000,
+          physicalAmount: 1200,
+          digitalAmount: 800,
+        }],
+      }],
+    });
+
+    const result = await service.createReturnRequest("buyer-id", orderId, itemId, {
+      type: "REFUND",
+      reason: "NOT_AS_DESCRIBED",
+      evidenceImages: ["evidence.jpg"],
+      returnScope: "BOTH",
+      storeName: "HUKI Shop",
+    });
+
+    expect(prisma.returnRequest.create).toHaveBeenCalledTimes(2);
+    const createdAmounts = prisma.returnRequest.create.mock.calls
+      .map(([call]: any) => ({
+        scope: call.data.customerEvidence.returnScope,
+        amount: Number(call.data.amount),
+        shipping: call.data.customerEvidence.requiresShipping,
+      }))
+      .sort((a: any, b: any) => a.scope.localeCompare(b.scope));
+    expect(createdAmounts).toEqual([
+      { scope: "DIGITAL", amount: 800, shipping: false },
+      { scope: "PHYSICAL", amount: 1200, shipping: true },
+    ]);
+    expect(result.componentRequests).toHaveLength(2);
+    expect(result.amount).toBe(2000);
+    expect(result.returnGroupId).toBeTruthy();
+  });
+
+  it("does not allow returning a Combo Ebook before the paper book is delivered", async () => {
+    const orderId = "00000000-0000-4000-8000-000000000021";
+    const itemId = "00000000-0000-4000-8000-000000000022";
+    const now = new Date();
+    prisma.order.findFirst.mockResolvedValue({
+      id: orderId,
+      userId: "buyer-id",
+      createdAt: now,
+      paymentStatus: "SUCCEEDED",
+      payments: [{ paidAt: now }],
+      shippingAddress: {},
+      sellerOrders: [{
+        id: "00000000-0000-4000-8000-000000000023",
+        storeId: "store-1",
+        ownerUserId: "seller-id",
+        status: "SHIPPED",
+        updatedAt: now,
+        requiresShipping: true,
+        items: [{
+          id: itemId,
+          bookId: "book-1",
+          bookTitle: "Combo Book",
+          format: "BOTH",
+          quantity: 1,
+          unitPrice: 1000,
+          subtotal: 1000,
+          physicalAmount: 600,
+          digitalAmount: 400,
+        }],
+      }],
+    });
+
+    await expect(service.createReturnRequest("buyer-id", orderId, itemId, {
+      type: "REFUND",
+      reason: "NOT_AS_DESCRIBED",
+      evidenceImages: ["evidence.jpg"],
+      returnScope: "DIGITAL",
+    })).rejects.toBeInstanceOf(BadRequestException);
+    expect(prisma.returnRequest.create).not.toHaveBeenCalled();
+  });
+
+  it("starts the Combo component return window from physical delivery", async () => {
+    const orderId = "00000000-0000-4000-8000-000000000031";
+    const itemId = "00000000-0000-4000-8000-000000000032";
+    const now = new Date();
+    const previousHoldDuration = process.env.ESCROW_HOLD_DURATION_SECONDS;
+    process.env.ESCROW_HOLD_DURATION_SECONDS = "180";
+    prisma.order.findFirst.mockResolvedValue({
+      id: orderId,
+      userId: "buyer-id",
+      createdAt: new Date(now.getTime() - 60 * 60 * 1000),
+      paymentStatus: "SUCCEEDED",
+      payments: [{ paidAt: new Date(now.getTime() - 60 * 60 * 1000) }],
+      shippingAddress: {},
+      sellerOrders: [{
+        id: "00000000-0000-4000-8000-000000000033",
+        storeId: "store-1",
+        ownerUserId: "seller-id",
+        status: "DELIVERED",
+        completedAt: now,
+        updatedAt: now,
+        requiresShipping: true,
+        items: [{
+          id: itemId,
+          bookId: "book-1",
+          bookTitle: "Combo Book",
+          format: "BOTH",
+          quantity: 1,
+          unitPrice: 1000,
+          subtotal: 1000,
+          physicalAmount: 600,
+          digitalAmount: 400,
+        }],
+      }],
+    });
+
+    try {
+      const result = await service.createReturnRequest("buyer-id", orderId, itemId, {
+        type: "REFUND",
+        reason: "NOT_AS_DESCRIBED",
+        evidenceImages: ["evidence.jpg"],
+        returnScope: "DIGITAL",
+      });
+
+      expect(result.returnScope).toBe("DIGITAL");
+      expect(Number(result.amount)).toBe(400);
+      expect(prisma.returnRequest.create).toHaveBeenCalledTimes(1);
+    } finally {
+      if (previousHoldDuration === undefined) {
+        delete process.env.ESCROW_HOLD_DURATION_SECONDS;
+      } else {
+        process.env.ESCROW_HOLD_DURATION_SECONDS = previousHoldDuration;
+      }
+    }
+  });
+
+  it("rejects a Combo paper return before delivery without creating a return request", async () => {
+    const orderId = "00000000-0000-4000-8000-000000000011";
+    const itemId = "00000000-0000-4000-8000-000000000012";
+    const now = new Date();
+    prisma.order.findFirst.mockResolvedValue({
+      id: orderId,
+      code: "ORD-COMBO-2",
+      userId: "buyer-id",
+      createdAt: now,
+      payments: [{ paidAt: now }],
+      shippingAddress: {},
+      sellerOrders: [{
+        id: "00000000-0000-4000-8000-000000000013",
+        storeId: "store-1",
+        ownerUserId: "seller-id",
+        status: "SHIPPED",
+        updatedAt: now,
+        requiresShipping: true,
+        items: [{
+          id: itemId,
+          bookId: "book-1",
+          bookTitle: "Combo Book",
+          format: "BOTH",
+          quantity: 1,
+          unitPrice: 1000,
+          subtotal: 1000,
+          physicalAmount: 600,
+          digitalAmount: 400,
+        }],
+      }],
+    });
+
+    await expect(service.createReturnRequest("buyer-id", orderId, itemId, {
+      type: "REFUND",
+      reason: "NOT_AS_DESCRIBED",
+      evidenceImages: ["evidence.jpg"],
+      returnScope: "PHYSICAL",
+    })).rejects.toBeInstanceOf(BadRequestException);
+    expect(prisma.returnRequest.create).not.toHaveBeenCalled();
+  });
+
+  it("does not allow dispatching an Ebook return to a shipper", async () => {
+    prisma.returnRequest.findUnique.mockResolvedValue({
+      id: "return-digital",
+      customerEvidence: { format: "DIGITAL", returnScope: "DIGITAL", requiresShipping: false },
+    });
+
+    await expect(
+      service.sellerDispatchShipper(
+        { sub: "admin-id", role: "PLATFORM_ADMIN" } as any,
+        "return-digital",
+      ),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(prisma.returnRequest.update).not.toHaveBeenCalled();
   });
 
   it("prevents another seller from reading an order", async () => {
@@ -197,6 +422,21 @@ describe("OrdersService (Prisma)", () => {
       ).rejects.toBeInstanceOf(ConflictException);
     });
 
+    it("rejects whole-order cancellation after a seller confirms a package", async () => {
+      prisma.order.findFirst.mockResolvedValue({
+        ...mockUnpaidOrder,
+        sellerOrders: [{
+          ...mockUnpaidOrder.sellerOrders[0],
+          status: SellerOrderStatus.CONFIRMED,
+        }],
+      });
+
+      await expect(
+        service.cancelBuyer("buyer-1", "order-1", { reason: "hủy" }),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(reservations.release).not.toHaveBeenCalled();
+    });
+
     it("rejects cancellation before payment if order was already paid", async () => {
       prisma.order.findFirst.mockResolvedValue({
         ...mockUnpaidOrder,
@@ -228,36 +468,140 @@ describe("OrdersService (Prisma)", () => {
       ],
     };
 
-    it("buyer submits cancellation request during packing", async () => {
+    it("rejects buyer cancellation requests after the seller starts preparing the order", async () => {
       prisma.order.findFirst.mockResolvedValue(mockPackingOrder);
 
-      const res = await service.requestCancellation(
-        "buyer-1",
-        "order-1",
-        "so-1",
-        { reason: "Đặt nhầm địa chỉ giao hàng" },
-      );
+      await expect(
+        service.requestCancellation(
+          "buyer-1",
+          "order-1",
+          "so-1",
+          { reason: "Đặt nhầm địa chỉ giao hàng" },
+        ),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(prisma.sellerOrder.update).not.toHaveBeenCalled();
+      expect(prisma.orderStatusHistory.create).not.toHaveBeenCalled();
+    });
 
-      expect(res).toBeDefined();
-      expect(prisma.sellerOrder.update).toHaveBeenCalledWith({
-        where: { id: "so-1" },
+    it("rejects direct package cancellation after seller confirmation", async () => {
+      prisma.order.findFirst.mockResolvedValue(mockPackingOrder);
+
+      await expect(
+        service.cancelBuyerSubOrder("buyer-1", "order-1", "so-1", {
+          reason: "Đổi ý",
+          itemIds: ["item-1"],
+        }),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(reservations.release).not.toHaveBeenCalled();
+    });
+
+    it("cancels only the selected Combo line and records its item-level refund", async () => {
+      const comboItem = {
+        id: "item-combo",
+        bookId: "book-combo",
+        bookTitle: "Combo",
+        format: "BOTH",
+        quantity: 1,
+        subtotal: 80,
+        netAmount: 70,
+        physicalAmount: 42,
+        digitalAmount: 28,
+        cancelledAt: null,
+      };
+      const remainingItem = {
+        id: "item-paper",
+        bookId: "book-paper",
+        bookTitle: "Sách giấy khác",
+        format: "PHYSICAL",
+        quantity: 1,
+        subtotal: 50,
+        netAmount: 45,
+        cancelledAt: null,
+      };
+      prisma.order.findFirst.mockResolvedValue({
+        id: "order-1",
+        code: "ORD-12345",
+        userId: "buyer-1",
+        status: OrderStatus.PROCESSING,
+        paymentMethod: PaymentMethod.ONLINE_PAYMENT,
+        paymentStatus: PaymentStatus.SUCCEEDED,
+        itemSubtotal: 130,
+        shippingTotal: 30,
+        discountTotal: 10,
+        grandTotal: 145,
+        payments: [{
+          id: "payment-1",
+          amount: 145,
+          status: PaymentStatus.SUCCEEDED,
+          provider: "PAYOS",
+        }],
+        sellerOrders: [{
+          id: "so-1",
+          code: "SO-1",
+          storeId: "default-store",
+          ownerUserId: "seller-1",
+          status: SellerOrderStatus.PENDING_CONFIRMATION,
+          itemSubtotal: 130,
+          shippingFee: 30,
+          grandTotal: 145,
+          requiresShipping: true,
+          items: [comboItem, remainingItem],
+        }],
+      });
+
+      await service.cancelBuyerSubOrder("buyer-1", "order-1", "so-1", {
+        reason: "Đặt nhầm",
+        itemIds: ["item-combo"],
+        bankAccount: {
+          bankName: "VCB",
+          accountNumber: "123",
+          accountHolderName: "BUYER",
+        },
+      });
+
+      expect(prisma.orderItem.updateMany).toHaveBeenCalledWith({
+        where: {
+          id: "item-combo",
+          sellerOrderId: "so-1",
+          cancelledAt: null,
+        },
         data: expect.objectContaining({
-          cancelReason: "Đặt nhầm địa chỉ giao hàng",
+          cancelledAt: expect.any(Date),
+          cancelReason: "Đặt nhầm",
+          netAmount: 70,
         }),
       });
-      expect(prisma.orderStatusHistory.create).toHaveBeenCalledWith(
-        expect.objectContaining({
-          data: expect.objectContaining({
-            title: "Buyer requested cancellation during packing",
-          }),
+      expect(prisma.refund.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          orderItemId: "item-combo",
+          amount: 70,
+          paymentId: "payment-1",
+          requestedBy: "buyer-1",
         }),
+      });
+      expect(prisma.sellerOrder.updateMany).toHaveBeenCalledWith({
+        where: {
+          id: "so-1",
+          status: {
+            in: [
+              SellerOrderStatus.PENDING_PAYMENT,
+              SellerOrderStatus.PENDING_CONFIRMATION,
+            ],
+          },
+        },
+        data: expect.objectContaining({
+          itemSubtotal: 50,
+          grandTotal: 75,
+        }),
+      });
+      expect(reservations.release).toHaveBeenCalledWith(
+        expect.anything(),
+        "order-1",
+        ["item-combo"],
       );
-      expect(prisma.outboxEvent.create).toHaveBeenCalledWith(
-        expect.objectContaining({
-          data: expect.objectContaining({
-            type: "ORDER_CANCEL_REQUESTED",
-          }),
-        }),
+      expect(flashSales.releaseOrder).toHaveBeenCalledWith(
+        "order-1",
+        ["book-combo"],
       );
     });
 

@@ -52,6 +52,7 @@ export type SyncEventType =
   | 'ORDER_PAYMENT_SUCCEEDED'
   | 'ORDER_STATUS_CHANGED'
   | 'ORDER_CANCELLED'
+  | 'ORDER_ITEM_CANCELLED'
   | 'INVENTORY_UPDATED'
   | 'DRM_READER_JOINED'
   | 'DRM_READER_LEFT'
@@ -174,6 +175,9 @@ export function getDefaultRolesForEventType(type: SyncEventType): NotificationRo
 
     case 'ORDER_CANCELLED':
       return ['BUYER', 'SELLER', 'ADMIN'];
+
+    case 'ORDER_ITEM_CANCELLED':
+      return ['BUYER', 'SELLER', 'SHIPPER', 'ADMIN'];
 
     case 'ESCROW_FROZEN':
       return ['ADMIN', 'SELLER', 'BUYER'];
