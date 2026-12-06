@@ -383,11 +383,16 @@ function SellerProductsContent() {
   // Open Full Book In-Page Edit Form
   const openEditForm = (book: SellerBookItem) => {
     setEditingBook(book);
+    const rawCatId = book.category?.id || book.categoryId || '';
+    const rawCatName = (book.category?.name || (book as any).categoryName || '').trim().toLowerCase();
+    const matchedCat = categories.find(
+      (c) => (rawCatId && c.id === rawCatId) || (rawCatName && c.name.toLowerCase() === rawCatName)
+    );
     setBookFormData({
       title: book.title || '',
       authorName: (typeof book.author === 'object' ? book.author?.name : book.author) || '',
       publisherName: (typeof book.publisher === 'object' ? book.publisher?.name : book.publisher) || 'HUKI EBOOK',
-      categoryId: book.category?.id || book.categoryId || '',
+      categoryId: matchedCat?.id || rawCatId || '',
       price: book.price != null ? Number(book.price) : 0,
       originalPrice: book.originalPrice != null ? Number(book.originalPrice) : (book.price != null ? Number(book.price) : 0),
       format: (book.format as BookFormat) || 'PHYSICAL',
@@ -1269,7 +1274,7 @@ function SellerProductsContent() {
               </div>
             </div>
 
-            <div className="grid sm:grid-cols-3 gap-4 p-3.5 rounded-xl bg-slate-50 border border-slate-100">
+            <div className="grid sm:grid-cols-2 gap-4 p-3.5 rounded-xl bg-slate-50 border border-slate-100">
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">
                   Giá Bán Sàn (₫) <span className="text-rose-500">*</span>
@@ -1282,21 +1287,6 @@ function SellerProductsContent() {
                   value={bookFormData.price}
                   onChange={(e) => setBookFormData((prev) => ({ ...prev, price: Number(e.target.value) }))}
                   className="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-bold text-slate-900 focus:outline-none focus:border-amber-500"
-                  placeholder="0"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Giá Bìa Gốc (₫)
-                </label>
-                <input
-                  type="number"
-                  min="0"
-                  step="1000"
-                  value={bookFormData.originalPrice}
-                  onChange={(e) => setBookFormData((prev) => ({ ...prev, originalPrice: Number(e.target.value) }))}
-                  className="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs text-slate-700 focus:outline-none focus:border-amber-500"
                   placeholder="0"
                 />
               </div>
