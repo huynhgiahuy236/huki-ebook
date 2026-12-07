@@ -96,6 +96,16 @@ export default function ShipperHistoryView() {
       width: '24%',
       render: (_, row) => {
         const isDelivered = row.status === 'DELIVERED';
+        const rawTime = row.completedAt || row.createdAt;
+        const formattedTime = rawTime && !isNaN(new Date(rawTime).getTime())
+          ? new Date(rawTime).toLocaleString('vi-VN', {
+              day: '2-digit',
+              month: '2-digit',
+              year: 'numeric',
+              hour: '2-digit',
+              minute: '2-digit',
+            })
+          : rawTime;
         return (
           <div className="space-y-1 py-1">
             <div className="flex items-center gap-1.5 flex-wrap">
@@ -111,10 +121,10 @@ export default function ShipperHistoryView() {
               </span>
             </div>
             <div className="text-[11px] text-slate-500">
-              Hoàn tất: {row.completedAt || row.createdAt}
+              {isDelivered ? 'Hoàn tất' : 'Ghi nhận'}: {formattedTime}
             </div>
             <div className="text-[10.5px] text-slate-400">
-              {row.items?.map((it: any) => `${it.quantity}x ${it.title}`).join(', ') || '1 kiện sách'}
+              {row.items?.length || 1} tựa sách
             </div>
           </div>
         );
@@ -126,16 +136,9 @@ export default function ShipperHistoryView() {
       width: '24%',
       render: (_, row) => {
         return (
-          <div className="text-xs space-y-1 py-1">
-            <div className="font-bold text-slate-800 break-words line-clamp-2 leading-snug">
+          <div className="text-xs py-1">
+            <div className="font-bold text-slate-800 break-words line-clamp-1 leading-snug" title={row.shopName}>
               {row.shopName}
-            </div>
-            <div className="text-slate-500 text-[11px] break-words line-clamp-2 leading-snug">
-              {row.shopAddress}
-            </div>
-            <div className="text-[11px] text-[#00875A] font-semibold flex items-center gap-0.5 pt-0.5">
-              <span className="material-symbols-outlined text-[13px]">call</span>
-              <span>{row.shopPhone}</span>
             </div>
           </div>
         );
@@ -146,18 +149,10 @@ export default function ShipperHistoryView() {
       title: 'Điểm Giao Hàng (Khách)',
       width: '24%',
       render: (_, row) => {
-        const fullAddr = `${row.deliveryAddress}, ${row.deliveryWard || ''}, ${row.deliveryDistrict || ''}, ${row.deliveryProvince || ''}`;
         return (
-          <div className="text-xs space-y-1 py-1">
-            <div className="font-bold text-slate-800 break-words line-clamp-2 leading-snug">
+          <div className="text-xs py-1">
+            <div className="font-bold text-slate-800 break-words line-clamp-1 leading-snug" title={row.customerName}>
               {row.customerName}
-            </div>
-            <div className="text-slate-500 text-[11px] break-words line-clamp-2 leading-snug">
-              {fullAddr}
-            </div>
-            <div className="text-[11px] text-[#00875A] font-semibold flex items-center gap-0.5 pt-0.5">
-              <span className="material-symbols-outlined text-[13px]">call</span>
-              <span>{row.customerPhone}</span>
             </div>
           </div>
         );
@@ -398,7 +393,18 @@ export default function ShipperHistoryView() {
                     </div>
 
                     <div className="pt-2 text-[10.5px] text-slate-400 border-t border-slate-100">
-                      Ghi nhận ngày: {row.completedAt || row.createdAt}
+                      Ghi nhận ngày: {(() => {
+                        const raw = row.completedAt || row.createdAt;
+                        return raw && !isNaN(new Date(raw).getTime())
+                          ? new Date(raw).toLocaleString('vi-VN', {
+                              day: '2-digit',
+                              month: '2-digit',
+                              year: 'numeric',
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })
+                          : raw;
+                      })()}
                     </div>
                   </div>
                 </div>

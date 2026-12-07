@@ -4512,3 +4512,11 @@ Nhằm ngăn ngừa xung đột lợi ích, tự trục lợi hoa hồng và cá
   - [web/src/app/book/[id]/page.tsx](file:///e:/HuKi/web/src/app/book/%5Bid%5D/page.tsx): Ẩn icon trên màn hình nhỏ (`hidden sm:inline-flex`), thêm `flex-wrap`, `whitespace-nowrap`, `px-2.5 sm:px-3.5` cho 3 nút (`Theo dõi` / `Đang theo dõi`, `Chat Với Shop`, `Xem Gian Hàng`) để không vỡ hàng ở mobile.
   - [web/src/ui/components/review/ReviewCard.tsx](file:///e:/HuKi/web/src/ui/components/review/ReviewCard.tsx): Giữ icon `thumb_up` + số lượng `(N)` và icon `flag`, ẩn bớt chữ `"Hữu ích"` / `"Báo cáo"` / `"Đánh giá chính thức trên HUKI"` trên màn hình nhỏ (`hidden sm:inline`).
 - **Kiểm chứng:** `git diff --check`, `web run typecheck` và `web run build` (`144/144` pages) → **Exit code 0**.
+
+
+---
+
+### Tinh Chỉnh UI Shipper (`/shipper/returns` & `/shipper/history`)
+- [ShipperReturnsView.tsx](file:///e:/HuKi/web/src/ui/components/shipper/ShipperReturnsView.tsx): Rút gọn hàng chính (chỉ giữ mã hoàn + badge + số tựa sách + tên & SĐT); đưa địa chỉ chi tiết, tên sách, lý do và 1 bộ nút gọn (`Gọi Khách`, `Chỉ đường (Buyer)`, `Chỉ đường (Shop)`) xuống phần sổ xuống mũi tên, bỏ trùng lặp.
+- [ShipperHistoryView.tsx](file:///e:/HuKi/web/src/ui/components/shipper/ShipperHistoryView.tsx): Rút gọn hàng chính (bỏ danh sách tên sách dài & địa chỉ lặp, chỉ giữ tên Shop, tên Khách, số tựa sách và format thời gian `dd/MM/yyyy HH:mm` thay cho ISO raw ở cả hàng chính lẫn card Quyết toán tài chính).
+- **Kiểm chứng:** `git diff --check`, `web run typecheck` và `web run build` (`144/144` pages) → **Exit code 0**.

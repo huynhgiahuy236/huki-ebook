@@ -228,14 +228,9 @@ export default function ShipperReturnsView() {
                 {isStep1 ? 'B1: Lấy từ khách' : 'B2: Trả về kho Shop'}
               </span>
             </div>
-            <div className="text-[11.5px] text-slate-600 break-words line-clamp-2 leading-snug">
-              {row.items?.map((it: any) => `${it.quantity}x ${it.title}`).join(', ') || '1 kiện sách hoàn'}
+            <div className="text-[11px] text-slate-500">
+              {row.items?.length || 1} tựa sách hoàn
             </div>
-            {row.returnReason && (
-              <div className="text-[10.5px] text-rose-600 break-words line-clamp-2 leading-snug font-medium">
-                Lý do: {row.returnReason}
-              </div>
-            )}
           </div>
         );
       },
@@ -245,35 +240,18 @@ export default function ShipperReturnsView() {
       title: 'Điểm Lấy Hàng (Khách)',
       width: '24%',
       render: (_, row) => {
-        const fullAddr = `${row.deliveryAddress}, ${row.deliveryWard || ''}, ${row.deliveryDistrict || ''}, ${row.deliveryProvince || ''}`;
-        const mapUrl = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(fullAddr)}`;
-
         return (
           <div className="text-xs space-y-1 py-1">
-            <div className="font-bold text-slate-800 break-words line-clamp-2 leading-snug" title={row.customerName}>
+            <div className="font-bold text-slate-800 break-words line-clamp-1 leading-snug" title={row.customerName}>
               {row.customerName}
             </div>
-            <div className="text-slate-500 text-[11px] break-words line-clamp-2 leading-snug" title={fullAddr}>
-              {row.deliveryAddress}, {row.deliveryWard}
-            </div>
-            <div className="flex items-center gap-2 pt-0.5">
-              <a
-                href={`tel:${row.customerPhone}`}
-                className="text-[#00875A] font-semibold text-[11px] hover:underline flex items-center gap-0.5"
-              >
-                <span className="material-symbols-outlined text-[13px]">call</span>
-                <span>{row.customerPhone}</span>
-              </a>
-              <a
-                href={mapUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-slate-500 hover:text-slate-800 font-semibold text-[11px] flex items-center gap-0.5"
-              >
-                <span className="material-symbols-outlined text-[13px]">navigation</span>
-                <span>Chỉ đường</span>
-              </a>
-            </div>
+            <a
+              href={`tel:${row.customerPhone}`}
+              className="text-[#00875A] font-semibold text-[11px] hover:underline inline-flex items-center gap-0.5"
+            >
+              <span className="material-symbols-outlined text-[13px]">call</span>
+              <span>{row.customerPhone}</span>
+            </a>
           </div>
         );
       },
@@ -283,34 +261,18 @@ export default function ShipperReturnsView() {
       title: 'Điểm Trả Sách (Kho Shop)',
       width: '24%',
       render: (_, row) => {
-        const mapUrl = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(row.shopAddress)}`;
-
         return (
           <div className="text-xs space-y-1 py-1">
-            <div className="font-bold text-slate-800 break-words line-clamp-2 leading-snug">
+            <div className="font-bold text-slate-800 break-words line-clamp-1 leading-snug">
               {isUuid(row.shopName) ? 'Kho Sách HuKi (Đối Tác)' : (row.shopName || 'Kho Sách HuKi')}
             </div>
-            <div className="text-slate-500 text-[11px] break-words line-clamp-2 leading-snug" title={row.shopAddress}>
-              {row.shopAddress}
-            </div>
-            <div className="flex items-center gap-2 pt-0.5">
-              <a
-                href={`tel:${row.shopPhone}`}
-                className="text-[#00875A] font-semibold text-[11px] hover:underline flex items-center gap-0.5"
-              >
-                <span className="material-symbols-outlined text-[13px]">call</span>
-                <span>{row.shopPhone}</span>
-              </a>
-              <a
-                href={mapUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-slate-500 hover:text-slate-800 font-semibold text-[11px] flex items-center gap-0.5"
-              >
-                <span className="material-symbols-outlined text-[13px]">navigation</span>
-                <span>Chỉ đường</span>
-              </a>
-            </div>
+            <a
+              href={`tel:${row.shopPhone}`}
+              className="text-[#00875A] font-semibold text-[11px] hover:underline inline-flex items-center gap-0.5"
+            >
+              <span className="material-symbols-outlined text-[13px]">call</span>
+              <span>{row.shopPhone}</span>
+            </a>
           </div>
         );
       },
@@ -646,10 +608,10 @@ export default function ShipperReturnsView() {
                     <span className="text-slate-600">Kho: <strong>{shopDisplayName}</strong></span>
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 flex-wrap">
                     <a
                       href={`tel:${row.customerPhone}`}
-                      className="px-2 py-1 rounded bg-white dark:bg-neutral-800 border border-slate-200 dark:border-neutral-700 text-[#00875A] font-semibold text-[11px] hover:bg-slate-50 flex items-center gap-1"
+                      className="px-2.5 py-1 rounded-lg bg-white dark:bg-neutral-800 border border-slate-200 dark:border-neutral-700 text-[#00875A] font-semibold text-[11px] hover:bg-slate-50 flex items-center gap-1"
                     >
                       <span className="material-symbols-outlined text-[13px]">call</span>
                       <span>Gọi Khách</span>
@@ -658,20 +620,31 @@ export default function ShipperReturnsView() {
                       href={customerMapUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="px-2 py-1 rounded bg-white dark:bg-neutral-800 border border-slate-200 dark:border-neutral-700 text-slate-600 font-semibold text-[11px] hover:bg-slate-50 flex items-center gap-1"
+                      className="px-2.5 py-1 rounded-lg bg-white dark:bg-neutral-800 border border-slate-200 dark:border-neutral-700 text-slate-700 font-semibold text-[11px] hover:bg-slate-50 flex items-center gap-1"
                     >
                       <span className="material-symbols-outlined text-[13px]">navigation</span>
-                      <span>Chỉ đường</span>
+                      <span>Chỉ đường (Buyer)</span>
                     </a>
                     <a
                       href={shopMapUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="px-2 py-1 rounded bg-white dark:bg-neutral-800 border border-slate-200 dark:border-neutral-700 text-slate-600 font-semibold text-[11px] hover:bg-slate-50 flex items-center gap-1"
+                      className="px-2.5 py-1 rounded-lg bg-white dark:bg-neutral-800 border border-slate-200 dark:border-neutral-700 text-slate-700 font-semibold text-[11px] hover:bg-slate-50 flex items-center gap-1"
                     >
-                      <span className="material-symbols-outlined text-[13px]">warehouse</span>
-                      <span>Kho Shop</span>
+                      <span className="material-symbols-outlined text-[13px]">navigation</span>
+                      <span>Chỉ đường (Shop)</span>
                     </a>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-[11px] text-slate-600 pb-1 border-b border-slate-200/60">
+                  <div>
+                    <span className="font-bold text-slate-700">Lấy hàng (Buyer): </span>
+                    <span>{fullAddr}</span>
+                  </div>
+                  <div>
+                    <span className="font-bold text-slate-700">Trả sách (Shop · {row.shopPhone}): </span>
+                    <span>{row.shopAddress}</span>
                   </div>
                 </div>
 
