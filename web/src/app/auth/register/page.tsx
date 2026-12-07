@@ -491,8 +491,8 @@ export default function RegisterPage() {
           />
 
           {/* Footer: Bottom Links */}
-          <div className="mt-8 pt-4 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
-            <div>
+          <div className="mt-8 pt-4 border-t border-slate-100 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs text-slate-500">
+            <div className="whitespace-nowrap">
               Đã có tài khoản?{' '}
               <Link href="/auth/login" className="font-bold text-[#003b2b] hover:underline">
                 Đăng nhập ngay
@@ -500,10 +500,10 @@ export default function RegisterPage() {
             </div>
             <Link
               href="/seller/register"
-              className="font-bold text-[#ac2c19] hover:underline inline-flex items-center gap-1.5"
+              className="font-bold text-[#ac2c19] hover:underline inline-flex items-center gap-1.5 whitespace-nowrap"
             >
-              <span className="material-symbols-outlined text-base">storefront</span>
-              Trở thành Nhà Bán Hàng HUKI
+              <span className="material-symbols-outlined text-base shrink-0">storefront</span>
+              <span>Trở thành Nhà Bán Hàng HUKI</span>
             </Link>
           </div>
         </section>

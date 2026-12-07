@@ -830,9 +830,51 @@ export default function UniversalNotificationBell({
           // ignore network check failure
         }
       }
-      if (card.actionUrl) {
+      const rawUrl = String(card.actionUrl || '').trim();
+      const basePath = rawUrl.split('?')[0].split('#')[0].replace(/\/+$/, '') || '/';
+      const VALID_ROUTE_PREFIXES = [
+        '/orders',
+        '/account/orders',
+        '/account/messages',
+        '/account/affiliate',
+        '/returns',
+        '/book',
+        '/books',
+        '/flash-sale',
+        '/library',
+        '/reader',
+        '/profile',
+        '/seller',
+        '/admin/accounts',
+        '/admin/affiliates',
+        '/admin/appeals',
+        '/admin/banners',
+        '/admin/book-moderation',
+        '/admin/books',
+        '/admin/business-requests',
+        '/admin/business-update-requests',
+        '/admin/businesses',
+        '/admin/disputes',
+        '/admin/escrow',
+        '/admin/finance',
+        '/admin/flash-sales',
+        '/admin/moderation',
+        '/admin/notifications',
+        '/admin/promotions',
+        '/admin/reports',
+        '/admin/return-requests',
+        '/admin/stores',
+        '/admin/users',
+        '/shipper',
+      ];
+      const isValidTarget =
+        rawUrl.startsWith('/') &&
+        rawUrl !== '#' &&
+        VALID_ROUTE_PREFIXES.some((prefix) => basePath === prefix || basePath.startsWith(`${prefix}/`));
+
+      if (isValidTarget) {
         setIsDrawerOpen(false);
-        router.push(card.actionUrl);
+        router.push(rawUrl);
       } else {
         setActiveModalNotif(card);
       }

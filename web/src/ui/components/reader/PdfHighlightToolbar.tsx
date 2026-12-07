@@ -26,16 +26,16 @@ export default function PdfHighlightToolbar({ bookId, pageNum }: PdfHighlightToo
   if (!isHighlighterActive) return null;
 
   return (
-    <div className="flex items-center gap-2 bg-[#1c1f26]/95 text-white px-3 py-1.5 rounded-xl shadow-2xl border border-zinc-700/80 backdrop-blur-md text-xs select-none z-50 animate-fade-in">
+    <div className="flex items-center gap-1.5 sm:gap-2 max-w-[calc(100vw-24px)] overflow-x-auto no-scrollbar bg-[#1c1f26]/95 text-white px-2.5 sm:px-3 py-1.5 rounded-xl shadow-2xl border border-zinc-700/80 backdrop-blur-md text-xs select-none z-50 animate-fade-in">
       {/* Tool / Shape Selector */}
-      <div className="flex items-center bg-black/40 p-0.5 rounded-lg border border-white/5">
+      <div className="flex items-center bg-black/40 p-0.5 rounded-lg border border-white/5 shrink-0">
         {/* Rectangle Highlight (Sniper / Screen-drag style) */}
         <button
           onClick={() => {
             setHighlighterMode('draw');
             setHighlighterShape('rect');
           }}
-          className={`flex items-center gap-1 px-2.5 py-1 rounded-md transition-all font-medium cursor-pointer ${
+          className={`flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-md whitespace-nowrap transition-all font-medium cursor-pointer ${
             highlighterMode === 'draw' && highlighterShape === 'rect'
               ? 'bg-theme-secondary text-white shadow-sm'
               : 'text-zinc-400 hover:text-white'
@@ -52,7 +52,7 @@ export default function PdfHighlightToolbar({ bookId, pageNum }: PdfHighlightToo
             setHighlighterMode('draw');
             setHighlighterShape('freehand');
           }}
-          className={`flex items-center gap-1 px-2.5 py-1 rounded-md transition-all font-medium cursor-pointer ${
+          className={`flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-md whitespace-nowrap transition-all font-medium cursor-pointer ${
             highlighterMode === 'draw' && highlighterShape === 'freehand'
               ? 'bg-theme-secondary text-white shadow-sm'
               : 'text-zinc-400 hover:text-white'

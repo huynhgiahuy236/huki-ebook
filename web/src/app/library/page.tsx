@@ -709,7 +709,7 @@ export default function LibraryPage() {
                       )}
 
                       <div className="flex items-center justify-between gap-1.5">
-                        {/* Chỉ hiển thị nút nghe AI Audio khi sách thực sự có hỗ trợ âm thanh */}
+                        {/* Tạm ẩn nút Nghe Audio theo yêu cầu UI (giữ nguyên code)
                         {hasAudio ? (
                           <Link
                             href={`/reader?book=${bookKey}&autoplay=true`}
@@ -724,6 +724,10 @@ export default function LibraryPage() {
                             {book.status === 'WISHLIST' ? 'Yêu thích' : book.format === 'PHYSICAL' ? 'Sách in' : 'Ebook DRM'}
                           </span>
                         )}
+                        */}
+                        <span className="text-[11px] font-medium text-slate-400 px-1 truncate">
+                          {book.status === 'WISHLIST' ? 'Yêu thích' : book.format === 'PHYSICAL' ? 'Sách in' : 'Ebook DRM'}
+                        </span>
 
                         {/* Tạm ẩn nút xóa khỏi tủ sách (giữ nguyên code)
                         <button

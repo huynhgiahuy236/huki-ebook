@@ -4527,3 +4527,8 @@ Nhằm ngăn ngừa xung đột lợi ích, tự trục lợi hoa hồng và cá
 - [account/messages/page.tsx](file:///e:/HuKi/web/src/app/account/messages/page.tsx) (mobile 375px): Thu gọn top header (ẩn chữ nút phụ trên `< sm`), đổi chat thread header sang `min-h-14` + `flex-nowrap` + `truncate` tên shop để không cắt chữ ở 375px.
 - [UniversalNotificationBell.tsx](file:///e:/HuKi/web/src/ui/components/common/UniversalNotificationBell.tsx): Sửa `pl-0 sm:pl-10` và `w-full sm:w-screen max-w-full sm:max-w-[440px]` để Drawer thông báo không tràn mép phải 40px trên mobile 375px.
 - **Kiểm chứng:** `git diff --check`, `web run typecheck` và `web run build` (`144/144` pages) → **Exit code 0**.
+
+- [library/page.tsx](file:///e:/HuKi/web/src/app/library/page.tsx): Comment tạm ẩn nút `Nghe Audio` (giữ nguyên code).
+- [PdfHighlightToolbar.tsx](file:///e:/HuKi/web/src/ui/components/reader/PdfHighlightToolbar.tsx): Thêm `max-w-[calc(100vw-24px)] overflow-x-auto no-scrollbar` & `whitespace-nowrap` tránh cắt mép trái trên mobile.
+- [auth/register/page.tsx](file:///e:/HuKi/web/src/app/auth/register/page.tsx) & [PolicyQuickModal.tsx](file:///e:/HuKi/web/src/ui/components/policy/PolicyQuickModal.tsx): Xếp cột trên mobile (`flex-col sm:flex-row`, `whitespace-nowrap`) tránh đè nút/chữ.
+- [UniversalNotificationBell.tsx](file:///e:/HuKi/web/src/ui/components/common/UniversalNotificationBell.tsx): `handleSafeNavigateCard` đối chiếu `VALID_ROUTE_PREFIXES` trước khi `router.push`; nếu không có route hợp lệ thì auto mở popup `setActiveModalNotif(card)` (không qua 404). Kiểm chứng `typecheck` & `next build` (`144/144` pages) → **Exit code 0**.

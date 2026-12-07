@@ -98,20 +98,20 @@ export const PolicyQuickModal: React.FC<PolicyQuickModalProps> = ({ isOpen, onCl
         </div>
 
         {/* Footer */}
-        <div className="px-6 py-4 border-t border-stone-100 dark:border-stone-800 flex items-center justify-between bg-stone-50/50 dark:bg-stone-900/50">
+        <div className="px-4 sm:px-6 py-4 border-t border-stone-100 dark:border-stone-800 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-stone-50/50 dark:bg-stone-900/50">
           <Link
             href={`/policy/${policy.slug}`}
             target="_blank"
-            className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-800 dark:text-emerald-400 hover:underline"
+            className="inline-flex items-center justify-center sm:justify-start gap-1.5 text-xs font-semibold text-emerald-800 dark:text-emerald-400 hover:underline whitespace-nowrap"
           >
             <span>Mở toàn văn trang chính sách</span>
-            <span className="material-symbols-outlined text-sm">open_in_new</span>
+            <span className="material-symbols-outlined text-sm shrink-0">open_in_new</span>
           </Link>
           <button
             onClick={onClose}
-            className="px-5 py-2 rounded-xl bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900 text-xs font-bold hover:bg-stone-800 dark:hover:bg-white transition"
+            className="px-5 py-2.5 rounded-xl bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900 text-xs font-bold hover:bg-stone-800 dark:hover:bg-white transition whitespace-nowrap text-center cursor-pointer"
           >
-            Tôi Đã Hiểu & Đóng
+            Tôi Đã Hiểu &amp; Đóng
           </button>
         </div>
       </div>
