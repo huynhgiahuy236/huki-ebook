@@ -6,6 +6,7 @@ import EscrowTableBadge from './EscrowTableBadge';
 import type { SellerEscrowItem } from '@/ui/api/walletApi';
 import { formatVND } from '@/ui/utils/sellerFinanceEngine';
 import { useToast } from '@/ui/context/ToastContext';
+import { matchesNormalizedSearch } from '@/ui/utils/searchNormalize';
 import { ESCROW_CONFIG } from '@/ui/constants/escrowConfig';
 
 export interface SellerGroupedOrderTableProps {
@@ -65,12 +66,17 @@ export function SellerGroupedOrderTable({
 
       // Search term
       if (searchTerm.trim()) {
-        const query = searchTerm.toLowerCase();
-        const matchCode = it.orderCode?.toLowerCase().includes(query);
-        const matchTitle = it.bookTitle?.toLowerCase().includes(query);
-        const matchCustomer = it.customerName?.toLowerCase().includes(query);
-        const matchPhone = it.customerPhone?.includes(query);
-        if (!matchCode && !matchTitle && !matchCustomer && !matchPhone) return false;
+        if (
+          !matchesNormalizedSearch(
+            searchTerm,
+            it.orderCode,
+            it.bookTitle,
+            it.customerName,
+            it.customerPhone,
+          )
+        ) {
+          return false;
+        }
       }
 
       return true;

@@ -13,6 +13,7 @@ import { businessApi } from '@/ui/api/businessApi';
 import { reviewApi, ReviewItemData, ReviewReplyItem } from '@/ui/api/reviewApi';
 import { useAuth } from '@/ui/context/AuthContext';
 import { useToast } from '@/ui/context/ToastContext';
+import { matchesNormalizedSearch } from '@/ui/utils/searchNormalize';
 import {
   SellerTableContainer,
   SellerStatusBadge,
@@ -495,13 +496,16 @@ export function SellerReviewsView() {
 
       // Search query
       if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase();
-        const matchesBook = r.bookTitle?.toLowerCase().includes(q);
-        const matchesAuthor = r.bookAuthor?.toLowerCase().includes(q);
-        const matchesCustomer = r.author?.fullName?.toLowerCase().includes(q);
-        const matchesTitle = r.title?.toLowerCase().includes(q);
-        const matchesContent = r.content?.toLowerCase().includes(q);
-        if (!matchesBook && !matchesAuthor && !matchesCustomer && !matchesTitle && !matchesContent) {
+        if (
+          !matchesNormalizedSearch(
+            searchQuery,
+            r.bookTitle,
+            r.bookAuthor,
+            r.author?.fullName,
+            r.title,
+            r.content,
+          )
+        ) {
           return false;
         }
       }

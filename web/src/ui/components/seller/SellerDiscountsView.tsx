@@ -11,6 +11,7 @@ import { discountApi, BookDiscount, DiscountType, DiscountTargetFormat } from '@
 import { getCachedFlashSale, preloadActiveFlashSales } from '@/ui/api/flashSaleApi';
 import { useAuth } from '@/ui/context/AuthContext';
 import { useToast } from '@/ui/context/ToastContext';
+import { matchesNormalizedSearch } from '@/ui/utils/searchNormalize';
 import { realtimeSyncBus } from '@/ui/services/realtimeSyncBus';
 import {
   SellerTableContainer,
@@ -386,8 +387,7 @@ export function SellerDiscountsView() {
     return books.filter((b) => {
       const matchesSearch =
         !searchQuery.trim() ||
-        b.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        b.id.toLowerCase().includes(searchQuery.toLowerCase());
+        matchesNormalizedSearch(searchQuery, b.title, b.id, (b as any).isbn);
 
       const hasDisc = Boolean(discountsMap[b.id]);
       let matchesTab = true;

@@ -1326,6 +1326,16 @@ export default function BookDetailPage() {
   const isSelectedFormatDrmLocked =
     isDrmLocked && (selectedFormat === 'ebook' || selectedFormat === 'hybrid');
 
+  useEffect(() => {
+    if (
+      isDrmLocked &&
+      (selectedFormat === 'ebook' || selectedFormat === 'hybrid') &&
+      (formatPricing as any)?.physical
+    ) {
+      setSelectedFormat('physical');
+    }
+  }, [isDrmLocked, selectedFormat, formatPricing]);
+
   const isOwnerOfBook = Boolean(
     user && (
       (user.id && (user.id === realBook?.ownerUserId || user.id === (book as any)?.ownerUserId)) ||
@@ -1692,7 +1702,9 @@ export default function BookDetailPage() {
                 <span className="block text-[11px] font-bold uppercase tracking-wider text-gray-500 mb-2.5">Chọn hình thức mua:</span>
                 <div className="grid grid-cols-1 gap-3">
                   {Object.values(formatPricing).map((fmt) => {
-                    const isSelected = selectedFormat === fmt.type;
+                    const isFmtDrmLocked =
+                      isDrmLocked && (fmt.type === 'ebook' || fmt.type === 'hybrid');
+                    const isSelected = !isFmtDrmLocked && selectedFormat === fmt.type;
                     const isFormatFlashSale = doesFlashSaleMatchPurchaseFormat(
                       flashSaleInfo,
                       fmt.type,
@@ -1714,34 +1726,32 @@ export default function BookDetailPage() {
                     return (
                       <div
                         key={fmt.type}
+                        aria-disabled={isFmtDrmLocked}
                         onClick={() => {
+                          if (isFmtDrmLocked) return;
                           hasManualFormatChoiceRef.current = true;
                           setSelectedFormat(fmt.type);
                         }}
-                        className={`relative p-3.5 rounded-xl cursor-pointer transition-all border-[1.5px] flex items-center justify-between gap-3 select-none ${isFormatFlashSale ? 'mt-1.5' : ''
-                          } ${isSelected
-                            ? isFormatFlashSale
-                              ? 'border-rose-500 bg-rose-50/40 shadow-xs'
-                              : 'border-[#006953] bg-[#006953]/5 shadow-2xs'
-                            : isFormatFlashSale
-                              ? 'border-rose-300 bg-rose-50/15 hover:border-rose-400'
-                              : isDiscounted
-                                ? 'border-emerald-300/80 bg-emerald-50/15 hover:border-emerald-400'
-                                : 'border-gray-200 bg-white hover:border-gray-300'
+                        className={`relative p-3.5 rounded-xl transition-all border-[1.5px] flex items-center justify-between gap-3 select-none ${isFormatFlashSale && !isFmtDrmLocked ? 'mt-1.5' : ''
+                          } ${isFmtDrmLocked
+                            ? 'border-gray-200 bg-gray-100/80 opacity-60 cursor-not-allowed'
+                            : isSelected
+                              ? isFormatFlashSale
+                                ? 'border-rose-500 bg-rose-50/40 shadow-xs cursor-pointer'
+                                : 'border-[#006953] bg-[#006953]/5 shadow-2xs cursor-pointer'
+                              : isFormatFlashSale
+                                ? 'border-rose-300 bg-rose-50/15 hover:border-rose-400 cursor-pointer'
+                                : isDiscounted
+                                  ? 'border-emerald-300/80 bg-emerald-50/15 hover:border-emerald-400 cursor-pointer'
+                                  : 'border-gray-200 bg-white hover:border-gray-300 cursor-pointer'
                           }`}
                       >
-                        {isDrmLocked && (fmt.type === 'ebook' || fmt.type === 'hybrid') && (
-                          <span className="absolute -top-2.5 left-3 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-bold tracking-wide shadow-xs ring-2 ring-white">
-                            <span className="material-symbols-outlined text-[11px]">lock</span>
-                            <span>Ebook đã khóa</span>
-                          </span>
-                        )}
-                        {isFormatFlashSale && (
+                        {isFormatFlashSale && !isFmtDrmLocked && (
                           <span className="absolute -top-2.5 right-3 inline-flex items-center px-2.5 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-bold tracking-wide shadow-xs ring-2 ring-white">
                             Flash Sale{fsPct > 0 ? ` -${fsPct}%` : ''}
                           </span>
                         )}
-                        {!isFormatFlashSale && isDiscounted && (
+                        {!isFormatFlashSale && isDiscounted && !isFmtDrmLocked && (
                           <span className="absolute -top-2.5 right-3 inline-flex items-center px-2.5 py-0.5 rounded-full bg-[#00875A] text-white text-[10px] font-bold tracking-wide shadow-xs ring-2 ring-white">
                             Ưu đãi
                           </span>
@@ -1758,9 +1768,17 @@ export default function BookDetailPage() {
                           </div>
 
                           <div className="min-w-0">
-                            <span className={`text-xs font-bold block truncate ${isSelected ? (isFormatFlashSale ? 'text-rose-700' : 'text-[#006953]') : 'text-[#17201f]'}`}>
-                              {fmt.title}
-                            </span>
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className={`text-xs font-bold truncate ${isFmtDrmLocked ? 'text-gray-500' : isSelected ? (isFormatFlashSale ? 'text-rose-700' : 'text-[#006953]') : 'text-[#17201f]'}`}>
+                                {fmt.title}
+                              </span>
+                              {isFmtDrmLocked && (
+                                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-rose-100 text-rose-700 text-[10px] font-bold shrink-0">
+                                  <span className="material-symbols-outlined text-[11px]">lock</span>
+                                  <span>Đã khóa</span>
+                                </span>
+                              )}
+                            </div>
                             <span className="text-[10.5px] text-gray-500 block truncate mt-0.5">
                               {fmt.subtitle}
                             </span>

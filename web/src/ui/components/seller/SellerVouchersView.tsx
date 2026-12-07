@@ -9,6 +9,7 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import Link from 'next/link';
 import { useAuth } from '@/ui/context/AuthContext';
 import { useToast } from '@/ui/context/ToastContext';
+import { matchesNormalizedSearch } from '@/ui/utils/searchNormalize';
 import { businessApi, type StoreData } from '@/ui/api/businessApi';
 import CountdownConfirmModal from '@/ui/components/common/CountdownConfirmModal';
 import {
@@ -649,10 +650,7 @@ export function SellerVouchersView() {
 
       // Search query
       if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase().trim();
-        const codeMatch = v.code.toLowerCase().includes(q);
-        const nameMatch = v.name?.toLowerCase().includes(q);
-        if (!codeMatch && !nameMatch) return false;
+        if (!matchesNormalizedSearch(searchQuery, v.code, v.name)) return false;
       }
 
       return true;

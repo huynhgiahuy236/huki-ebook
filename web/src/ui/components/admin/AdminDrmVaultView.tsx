@@ -607,6 +607,9 @@ export function AdminDrmVaultView() {
                           </div>
                           <div className="text-[10.5px] text-gray-500 mt-0.5">
                             Đã cấp quyền: {item.issuedLicenses.toLocaleString('vi-VN')}
+                            {item.securityStatus === 'revoked' && item.issuedLicenses > 0 && (
+                              <span className="ml-1 text-rose-600 font-semibold">(Đang tạm chặn)</span>
+                            )}
                           </div>
                         </td>
 

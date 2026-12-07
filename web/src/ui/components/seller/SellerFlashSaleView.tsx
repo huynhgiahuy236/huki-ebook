@@ -9,6 +9,7 @@ import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import Link from 'next/link';
 import { useAuth } from '@/ui/context/AuthContext';
 import { useToast } from '@/ui/context/ToastContext';
+import { matchesNormalizedSearch } from '@/ui/utils/searchNormalize';
 import { catalogApi, type BookData } from '@/ui/api/catalogApi';
 import { businessApi } from '@/ui/api/businessApi';
 import { flashSaleApi, invalidateFlashSaleCache, type FlashSaleSlot } from '@/ui/api/flashSaleApi';
@@ -1031,9 +1032,13 @@ export function SellerFlashSaleView() {
   const studioBooks = useMemo(() => {
     return rawBooks.filter((b) => {
       const matchSearch =
-        !bookSearchQuery ||
-        b.title.toLowerCase().includes(bookSearchQuery.toLowerCase()) ||
-        (b.author?.name || (b as any).author || '').toLowerCase().includes(bookSearchQuery.toLowerCase());
+        !bookSearchQuery.trim() ||
+        matchesNormalizedSearch(
+          bookSearchQuery,
+          b.title,
+          b.author?.name || (b as any).author,
+          b.isbn,
+        );
 
       const catName = b.category?.name || (b as any).categoryName || (b as any).category;
       const matchCategory = bookCategoryFilter === 'ALL' || catName === bookCategoryFilter;
@@ -1795,12 +1800,12 @@ export function SellerFlashSaleView() {
 
       // Search filter within items or slot name
       const matchingItems = entry.items.filter((item) => {
-        if (!searchQuery) return true;
-        const q = searchQuery.toLowerCase();
-        return (
-          item.book?.title?.toLowerCase().includes(q) ||
-          item.book?.author?.toLowerCase().includes(q) ||
-          entry.slot.name?.toLowerCase().includes(q)
+        if (!searchQuery.trim()) return true;
+        return matchesNormalizedSearch(
+          searchQuery,
+          item.book?.title,
+          item.book?.author,
+          entry.slot.name,
         );
       });
 

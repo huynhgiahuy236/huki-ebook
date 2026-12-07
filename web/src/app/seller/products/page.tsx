@@ -2,6 +2,7 @@
 
 import React, { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
+import { matchesNormalizedSearch } from '@/ui/utils/searchNormalize';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { normalizeSearchText } from '@/ui/utils/searchUtils';
 import { catalogApi, BookFormat } from '@/ui/api/catalogApi';
@@ -488,17 +489,12 @@ function SellerProductsContent() {
   // Filtered books
   const filteredBooks = useMemo(() => {
     return books.filter(b => {
-      // Search filter (normalized: accent-insensitive, lowercase, collapsed spaces)
-      const normQ = normalizeSearchText(searchQuery);
-      if (normQ) {
-        const matchTitle = normalizeSearchText(b.title).includes(normQ);
-        const matchSlug = normalizeSearchText(b.slug).includes(normQ);
-        const matchId = normalizeSearchText(b.id).includes(normQ);
-        const matchIsbn = normalizeSearchText(b.isbn).includes(normQ);
-        const matchSku = normalizeSearchText((b as any).sku).includes(normQ);
+      // Search filter (normalized: accent-insensitive, spaceless, lowercase)
+      if (searchQuery.trim()) {
         const authorName = typeof b.author === 'string' ? b.author : (b.author as any)?.name || '';
-        const matchAuthor = normalizeSearchText(authorName).includes(normQ);
-        if (!matchTitle && !matchSlug && !matchId && !matchIsbn && !matchSku && !matchAuthor) return false;
+        if (!matchesNormalizedSearch(searchQuery, b.title, b.slug, b.id, b.isbn, (b as any).sku, authorName)) {
+          return false;
+        }
       }
 
       // Format filter
@@ -795,7 +791,18 @@ function SellerProductsContent() {
         width: 115,
         align: 'center',
         render: (_val, book) => (
-          <SellerStatusBadge status={book.status || 'DRAFT'} />
+          <div className="flex flex-col items-center gap-1">
+            <SellerStatusBadge status={book.status || 'DRAFT'} />
+            {(book as any).drmLocked && (
+              <span
+                title={(book as any).drmLockReason || 'Phiên bản Ebook đang bị Quản trị viên khóa'}
+                className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-bold whitespace-nowrap"
+              >
+                <span className="material-symbols-outlined text-[11px]">lock</span>
+                <span>Ebook bị khóa</span>
+              </span>
+            )}
+          </div>
         ),
       },
       {

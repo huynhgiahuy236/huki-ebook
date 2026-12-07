@@ -7,6 +7,7 @@ import { memberApi, BusinessMemberItem } from '@/ui/api/memberApi';
 import { businessApi } from '@/ui/api/businessApi';
 import { useAuth } from '@/ui/context/AuthContext';
 import { useToast } from '@/ui/context/ToastContext';
+import { matchesNormalizedSearch } from '@/ui/utils/searchNormalize';
 import { PERMISSION_GROUPS, ROLE_PRESETS, PermissionKey } from '@/ui/utils/permissions';
 import {
   SellerTableContainer,
@@ -772,10 +773,8 @@ export function SellerStaffView() {
       const query = searchQuery.toLowerCase().trim();
 
       const matchesSearch =
-        !query ||
-        name.toLowerCase().includes(query) ||
-        email.toLowerCase().includes(query) ||
-        phone.toLowerCase().includes(query);
+        !searchQuery.trim() ||
+        matchesNormalizedSearch(searchQuery, name, email, phone);
 
       const matchesStatus =
         statusFilter === 'ALL' || member.status === statusFilter;
