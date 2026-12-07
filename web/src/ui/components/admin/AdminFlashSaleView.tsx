@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { useToast } from "../../context/ToastContext";
+import { matchesNormalizedSearch } from '@/ui/utils/searchNormalize';
 import { flashSaleApi, invalidateFlashSaleCache, type FlashSaleSlot } from "../../api/flashSaleApi";
 import { catalogApi, type BookData } from "../../api/catalogApi";
 import { AdminStatusBadge } from './AdminUI';
@@ -348,10 +349,7 @@ export function AdminFlashSaleView() {
       if (s.scope && s.scope !== "PLATFORM") return false;
       if (s.storeId) return false;
       if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase().trim();
-        const matchName = s.name?.toLowerCase().includes(q);
-        const matchDesc = s.description?.toLowerCase().includes(q);
-        if (!matchName && !matchDesc) return false;
+        if (!matchesNormalizedSearch(searchQuery, s.name, s.description)) return false;
       }
       if (activeTab === 'ALL') return true;
       return s.status === activeTab;
@@ -407,7 +405,7 @@ export function AdminFlashSaleView() {
         isSelected: existingBookIds.has(b.id),
         targetFormat: defaultFmt,
         salePrice: sale,
-        stock: 20,
+        stock: 10,
         maxPerUser: Number(slot.maxPerUser || 1),
       };
     });
@@ -430,10 +428,8 @@ export function AdminFlashSaleView() {
   const studioFilteredBooks = useMemo(() => {
     return catalogBooks.filter((b) => {
       if (bookSearchQuery.trim()) {
-        const q = bookSearchQuery.toLowerCase().trim();
-        const matchTitle = b.title?.toLowerCase().includes(q);
-        const matchAuthor = (typeof b.author === 'object' ? b.author?.name : b.author)?.toLowerCase().includes(q);
-        if (!matchTitle && !matchAuthor) return false;
+        const authorName = typeof b.author === 'object' ? b.author?.name : b.author;
+        if (!matchesNormalizedSearch(bookSearchQuery, b.title, authorName, b.isbn)) return false;
       }
       const bStoreName = (b as any).store?.name || (b as any).storeName;
       if (bookStoreFilter !== 'ALL' && bStoreName !== bookStoreFilter) {
@@ -934,8 +930,10 @@ export function AdminFlashSaleView() {
         render: (_val, slot) => {
           const items = slot.items || [];
           const sold = items.reduce((s: number, i: any) => s + Number(i.sold || 0), 0);
-          const stock = items.reduce((s: number, i: any) => s + Number(i.stock || 0), 0);
-          const total = sold + stock;
+          const total = items.reduce(
+            (s: number, i: any) => s + Number(i.totalAllocated ?? (Number(i.sold || 0) + Number(i.stock || 0))),
+            0,
+          );
           const pct = total > 0 ? Math.min(100, Math.round((sold / total) * 100)) : 0;
           const rev = items.reduce((s: number, i: any) => s + Number(i.sold || 0) * Number(i.salePrice || 0), 0);
 

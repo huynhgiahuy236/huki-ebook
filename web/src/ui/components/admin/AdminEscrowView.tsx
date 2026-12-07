@@ -4,6 +4,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { adminApi, type AdminEscrowFinanceStats } from '../../api/adminApi';
 import { orderApi } from '../../api/orderApi';
 import { useToast } from '../../context/ToastContext';
+import { matchesNormalizedSearch } from '@/ui/utils/searchNormalize';
 import { AdminFilterTabs } from './AdminUI';
 import GroupedDataTable, { Column } from '../common/GroupedDataTable';
 import {
@@ -758,12 +759,16 @@ export function AdminEscrowView() {
         if (kind !== formatFilter) return false;
       }
       if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase();
-        const matchStore = (it.storeName || '').toLowerCase().includes(q) || (it.storeId || '').toLowerCase().includes(q);
-        const matchCustomer = (it.customerName || '').toLowerCase().includes(q) || (it.customerPhone || '').includes(q);
-        const matchOrder = (it.orderCode || '').toLowerCase().includes(q);
-        const matchBook = (it.bookTitle || '').toLowerCase().includes(q) || (it.bookId || '').toLowerCase().includes(q);
-        return matchStore || matchCustomer || matchOrder || matchBook;
+        return matchesNormalizedSearch(
+          searchQuery,
+          it.storeName,
+          it.storeId,
+          it.customerName,
+          it.customerPhone,
+          it.orderCode,
+          it.bookTitle,
+          it.bookId,
+        );
       }
       return true;
     });

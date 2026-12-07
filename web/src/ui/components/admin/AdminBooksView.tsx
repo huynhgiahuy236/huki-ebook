@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { adminApi } from '../../api/adminApi';
 import { useToast } from '../../context/ToastContext';
 import { useSmartFormCollapse } from '../../utils/formHooks';
+import { matchesNormalizedSearch } from '@/ui/utils/searchNormalize';
 import { AdminStatusBadge, AdminFilterTabs, AdminPagination, AdminTableContainer } from './AdminUI';
 import {
   DataTableFilterBar,
@@ -160,12 +161,14 @@ export function AdminBooksView() {
 
       // Search query
       if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase();
-        const matchTitle = b.title?.toLowerCase().includes(q);
-        const matchAuthor = b.author?.name?.toLowerCase().includes(q);
-        const matchCategory = b.category?.name?.toLowerCase().includes(q);
-        const matchBiz = b.businessId?.toLowerCase().includes(q);
-        return matchTitle || matchAuthor || matchCategory || matchBiz;
+        return matchesNormalizedSearch(
+          searchQuery,
+          b.title,
+          b.author?.name,
+          b.category?.name,
+          b.businessId,
+          b.isbn,
+        );
       }
 
       return true;

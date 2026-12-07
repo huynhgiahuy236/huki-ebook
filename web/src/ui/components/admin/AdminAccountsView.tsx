@@ -7,6 +7,7 @@ import { useSmartFormCollapse } from '../../utils/formHooks';
 import { AdminStatusBadge, AdminPagination, AdminTableContainer, AdminActionButton } from './AdminUI';
 import GroupedDataTable, { Column } from '../common/GroupedDataTable';
 import DataTableFilterBar, { DateFilterValue, matchesDateFilter, BulkActionGroup } from '../common/DataTableFilterBar';
+import { matchesNormalizedSearch } from '@/ui/utils/searchNormalize';
 import AuditHistoryTimeline, { AuditLogItem } from '../common/AuditHistoryTimeline';
 import { realtimeSyncBus } from '../../services/realtimeSyncBus';
 
@@ -206,13 +207,7 @@ export function AdminAccountsView() {
         return false;
       }
       if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase().trim();
-        const nameMatch = u.fullName?.toLowerCase().includes(q);
-        const emailMatch = u.email?.toLowerCase().includes(q);
-        const phoneMatch = u.phone?.toLowerCase().includes(q);
-        const storeMatch = u.storeName?.toLowerCase().includes(q);
-        const roleMatch = u.roleLabel?.toLowerCase().includes(q);
-        if (!nameMatch && !emailMatch && !phoneMatch && !storeMatch && !roleMatch) {
+        if (!matchesNormalizedSearch(searchQuery, u.fullName, u.email, u.phone, u.storeName, u.roleLabel)) {
           return false;
         }
       }

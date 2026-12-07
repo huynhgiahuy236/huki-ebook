@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { adminApi } from '../../api/adminApi';
 import { businessApi } from '../../api/businessApi';
 import { useToast } from '../../context/ToastContext';
+import { matchesNormalizedSearch } from '@/ui/utils/searchNormalize';
 import {
   taxRegistryService,
   COMPLIANCE_33_FIELDS,
@@ -586,12 +587,13 @@ export function AdminBusinessesView() {
         return false;
       }
       if (debouncedSearch.trim()) {
-        const q = debouncedSearch.toLowerCase();
-        const matchName = biz.name?.toLowerCase().includes(q);
-        const matchTax = biz.taxCode?.toLowerCase().includes(q);
-        const matchEmail = biz.email?.toLowerCase().includes(q);
-        const matchPhone = biz.phone?.toLowerCase().includes(q);
-        return matchName || matchTax || matchEmail || matchPhone;
+        return matchesNormalizedSearch(
+          debouncedSearch,
+          biz.name,
+          biz.taxCode,
+          biz.email,
+          biz.phone,
+        );
       }
       return true;
     });

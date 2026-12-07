@@ -20,6 +20,7 @@ import {
   type FlashSaleTargetFormat,
 } from '@/ui/utils/flashSaleFormat';
 import { sanitizeImageUrl } from '@/ui/utils/imageUtils';
+import { matchesNormalizedSearch } from '@/ui/utils/searchNormalize';
 
 interface AddableBookConfig {
   book: BookData;
@@ -117,11 +118,10 @@ export default function SellerFlashSaleDetailPage() {
         }
       }
 
-      const [slotsRes, itemsRes, booksRes, ordersRes] = await Promise.all([
+      const [slotsRes, itemsRes, booksRes] = await Promise.all([
         flashSaleApi.getSellerSlots(),
         flashSaleApi.getSellerMyItems(),
         catalogApi.getSellerBooks({ limit: 100, ...(bizId ? { business: bizId } : {}) }).catch(() => null),
-        orderApi.getSellerOrders({ limit: 100 }).catch(() => null),
       ]);
 
       const rawSlots = slotsRes.success && slotsRes.data
@@ -150,6 +150,14 @@ export default function SellerFlashSaleDetailPage() {
 
       setSlot(matchedSlot);
       setItems(slotItems);
+
+      const ordersRes = await orderApi
+        .getSellerOrders({
+          limit: 500,
+          ...(matchedSlot?.startsAt ? { startDate: matchedSlot.startsAt } : {}),
+          ...(matchedSlot?.endsAt ? { endDate: matchedSlot.endsAt } : {}),
+        })
+        .catch(() => null);
 
       const rawBooksList: BookData[] = booksRes?.success && booksRes.data
         ? Array.isArray(booksRes.data)
@@ -293,6 +301,20 @@ export default function SellerFlashSaleDetailPage() {
       const fallbackRev = Number(item.sold || 0) * Number(item.salePrice || 0);
       const orderBasedRev = completedCashflow + pendingCashflow;
       const effectiveRevenue = orderBasedRev > 0 ? orderBasedRev : fallbackRev;
+      const slotIsEnded = Boolean(
+        (slot?.endsAt && new Date(slot.endsAt).getTime() < Date.now()) ||
+          slot?.status === 'ENDED' ||
+          slot?.status === 'CANCELLED'
+      );
+
+      if (totalOrders === 0 && Number(item.sold || 0) > 0) {
+        totalOrders = Number(item.sold || 0);
+        if (slotIsEnded) {
+          completedCashflow = fallbackRev;
+        } else {
+          pendingCashflow = fallbackRev;
+        }
+      }
 
       map.set(item.id, {
         totalOrders,
@@ -329,7 +351,10 @@ export default function SellerFlashSaleDetailPage() {
   const metrics = useMemo(() => {
     const totalSold = items.reduce((sum, i) => sum + Number(i.sold || 0), 0);
     const totalRemaining = items.reduce((sum, i) => sum + Number(i.stock || 0), 0);
-    const totalQuota = totalSold + totalRemaining;
+    const totalQuota = items.reduce(
+      (sum, i) => sum + Number((i as any).totalAllocated ?? (Number(i.sold || 0) + Number(i.stock || 0))),
+      0,
+    );
 
     let revenue = 0;
     let totalOrders = 0;

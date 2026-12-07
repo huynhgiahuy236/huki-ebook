@@ -1930,8 +1930,10 @@ export function SellerFlashSaleView() {
         width: 190,
         render: (_val, row) => {
           const sold = row.items.reduce((s, i) => s + Number(i.sold || 0), 0);
-          const stock = row.items.reduce((s, i) => s + Number(i.stock || 0), 0);
-          const total = sold + stock;
+          const total = row.items.reduce(
+            (s, i) => s + Number((i as any).totalAllocated ?? (Number(i.sold || 0) + Number(i.stock || 0))),
+            0,
+          );
           const pct = total > 0 ? Math.min(100, Math.round((sold / total) * 100)) : 0;
           return (
             <div className="py-1 space-y-1.5">

@@ -1,6 +1,7 @@
-﻿"use client";
+"use client";
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useToast } from '../../context/ToastContext';
+import { matchesNormalizedSearch } from '@/ui/utils/searchNormalize';
 import { realtimeSyncBus } from '@/ui/services/realtimeSyncBus';
 import {
   payoutApi,
@@ -421,12 +422,15 @@ export function AdminFinanceView() {
       if (statusFilter !== 'ALL' && req.status !== statusFilter) return false;
       if (!matchesDateFilter(req.createdAt, dateFilterLive)) return false;
       if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase();
-        const matchId = req.id.toLowerCase().includes(q);
-        const matchStore = req.storeId.toLowerCase().includes(q);
-        const matchHolder = req.bankSnapshot?.accountHolder?.toLowerCase().includes(q) || false;
-        const matchAccount = (req.bankSnapshot?.maskedAccountNumber?.includes(q) || req.bankSnapshot?.accountNumberMasked?.includes(q) || req.bankSnapshot?.accountNumber?.includes(q)) || false;
-        return matchId || matchStore || matchHolder || matchAccount;
+        return matchesNormalizedSearch(
+          searchQuery,
+          req.id,
+          req.storeId,
+          req.bankSnapshot?.accountHolder,
+          req.bankSnapshot?.maskedAccountNumber,
+          req.bankSnapshot?.accountNumberMasked,
+          req.bankSnapshot?.accountNumber,
+        );
       }
       return true;
     });

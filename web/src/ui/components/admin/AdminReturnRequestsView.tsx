@@ -6,6 +6,7 @@ import { useToast } from '../../context/ToastContext';
 import { AdminStatusBadge, AdminActionButton } from './AdminUI';
 import GroupedDataTable, { Column } from '../common/GroupedDataTable';
 import DataTableFilterBar, { DateFilterValue, matchesDateFilter, BulkActionGroup } from '../common/DataTableFilterBar';
+import { matchesNormalizedSearch } from '@/ui/utils/searchNormalize';
 import { useSmartFormCollapse } from '../../utils/formHooks';
 
 interface ReturnItem {
@@ -258,17 +259,14 @@ export default function AdminReturnRequestsView() {
       }
       if (!searchQuery.trim()) return true;
 
-      const q = searchQuery.toLowerCase();
-      const orderCode = (it.order?.code || it.orderId || '').toLowerCase();
-      const storeName = (it.store?.name || '').toLowerCase();
-      const userName = (it.user?.name || it.user?.fullName || '').toLowerCase();
-      const bookTitle = (it.orderItem?.title || '').toLowerCase();
-
-      return (
-        orderCode.includes(q) ||
-        storeName.includes(q) ||
-        userName.includes(q) ||
-        bookTitle.includes(q)
+      return matchesNormalizedSearch(
+        searchQuery,
+        it.order?.code,
+        it.orderId,
+        it.store?.name,
+        it.user?.name,
+        it.user?.fullName,
+        it.orderItem?.title,
       );
     });
   }, [items, activeTab, searchQuery, dateFilter]);

@@ -2,6 +2,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { catalogApi } from '../../api/catalogApi';
 import { useToast } from '../../context/ToastContext';
+import { matchesNormalizedSearch } from '@/ui/utils/searchNormalize';
 import { AdminPagination } from './AdminUI';
 
 export function AdminCategoriesView() {
@@ -59,17 +60,17 @@ export function AdminCategoriesView() {
 
   const filteredCategories = categories.filter((c) => {
     if (!searchQuery.trim()) return true;
-    return c.name?.toLowerCase().includes(searchQuery.toLowerCase()) || c.slug?.toLowerCase().includes(searchQuery.toLowerCase());
+    return matchesNormalizedSearch(searchQuery, c.name, c.slug);
   });
 
   const filteredAuthors = authors.filter((a) => {
     if (!searchQuery.trim()) return true;
-    return a.name?.toLowerCase().includes(searchQuery.toLowerCase()) || a.slug?.toLowerCase().includes(searchQuery.toLowerCase());
+    return matchesNormalizedSearch(searchQuery, a.name, a.slug);
   });
 
   const filteredPublishers = publishers.filter((p) => {
     if (!searchQuery.trim()) return true;
-    return p.name?.toLowerCase().includes(searchQuery.toLowerCase()) || p.slug?.toLowerCase().includes(searchQuery.toLowerCase());
+    return matchesNormalizedSearch(searchQuery, p.name, p.slug);
   });
 
   // Active list và pagination slices

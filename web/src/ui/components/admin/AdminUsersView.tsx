@@ -14,6 +14,7 @@ import {
   BulkActionGroup,
 } from '../common';
 import { realtimeSyncBus } from '../../services/realtimeSyncBus';
+import { matchesNormalizedSearch } from '@/ui/utils/searchNormalize';
 
 export interface DrmDevice {
   id: string;
@@ -572,13 +573,13 @@ export default function AdminUsersView() {
       if (!matchesDateFilter(parseVNDate(user.joinedDate), dateFilter)) return false;
 
       if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase();
-        return (
-          user.name.toLowerCase().includes(q) ||
-          user.email.toLowerCase().includes(q) ||
-          user.phone.includes(q) ||
-          user.id.toLowerCase().includes(q) ||
-          (user.storeName && user.storeName.toLowerCase().includes(q))
+        return matchesNormalizedSearch(
+          searchQuery,
+          user.name,
+          user.email,
+          user.phone,
+          user.id,
+          user.storeName,
         );
       }
       return true;

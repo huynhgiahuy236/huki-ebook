@@ -5,6 +5,7 @@ import { useToast } from "../../context/ToastContext";
 import { voucherApi, Voucher } from "../../api/voucherApi";
 import { AdminStatusBadge, AdminPagination } from './AdminUI';
 import DataTableFilterBar, { DateFilterValue, matchesDateFilter, BulkActionGroup } from '../common/DataTableFilterBar';
+import { matchesNormalizedSearch } from '@/ui/utils/searchNormalize';
 import CountdownConfirmModal from '../common/CountdownConfirmModal';
 
 export function AdminVouchersView() {
@@ -126,10 +127,7 @@ export function AdminVouchersView() {
 
       // Search
       if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase().trim();
-        const matchCode = v.code?.toLowerCase().includes(q);
-        const matchName = v.name?.toLowerCase().includes(q);
-        if (!matchCode && !matchName) return false;
+        if (!matchesNormalizedSearch(searchQuery, v.code, v.name)) return false;
       }
 
       // Tabs

@@ -2,6 +2,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import Link from 'next/link';
 import { useToast } from '../../context/ToastContext';
+import { matchesNormalizedSearch } from '@/ui/utils/searchNormalize';
 import { businessApi } from '../../api/businessApi';
 import { useSmartFormCollapse } from '../../utils/formHooks';
 import { AdminStatusBadge } from './AdminUI';
@@ -215,12 +216,7 @@ export function AdminPublishersView() {
       if (!matchesDateFilter(p.createdAt, dateFilter)) return false;
 
       if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase().trim();
-        const matchName = p.name.toLowerCase().includes(q);
-        const matchTax = p.taxCode && p.taxCode.toLowerCase().includes(q);
-        const matchEmail = p.email && p.email.toLowerCase().includes(q);
-        const matchRep = p.rep && p.rep.toLowerCase().includes(q);
-        if (!matchName && !matchTax && !matchEmail && !matchRep) return false;
+        if (!matchesNormalizedSearch(searchQuery, p.name, p.taxCode, p.email, p.rep)) return false;
       }
       return true;
     });

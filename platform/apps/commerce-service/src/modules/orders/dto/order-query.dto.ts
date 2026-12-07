@@ -5,13 +5,13 @@ import { OrderStatus, SellerOrderStatus } from '../../../../prisma/generated/cli
 
 export class OrderQueryDto {
   @ApiPropertyOptional({ default: 1 }) @Type(() => Number) @IsOptional() @IsInt() @Min(1) page = 1;
-  @ApiPropertyOptional({ default: 20 }) @Type(() => Number) @IsOptional() @IsInt() @Min(1) @Max(100) limit = 20;
+  @ApiPropertyOptional({ default: 20 }) @Type(() => Number) @IsOptional() @IsInt() @Min(1) @Max(500) limit = 20;
   @ApiPropertyOptional({ enum: OrderStatus }) @IsOptional() @IsEnum(OrderStatus) status?: OrderStatus;
 }
 
 export class SellerOrderQueryDto {
   @ApiPropertyOptional({ default: 1 }) @Type(() => Number) @IsOptional() @IsInt() @Min(1) page = 1;
-  @ApiPropertyOptional({ default: 20 }) @Type(() => Number) @IsOptional() @IsInt() @Min(1) @Max(100) limit = 20;
+  @ApiPropertyOptional({ default: 20 }) @Type(() => Number) @IsOptional() @IsInt() @Min(1) @Max(500) limit = 20;
   @ApiPropertyOptional({ enum: SellerOrderStatus })
   @IsOptional()
   @Transform(({ value }) => {
@@ -25,6 +25,8 @@ export class SellerOrderQueryDto {
   @ApiPropertyOptional({ format: 'uuid' }) @IsOptional() business?: string;
   @ApiPropertyOptional({ format: 'uuid' }) @IsOptional() store?: string;
   @ApiPropertyOptional() @IsOptional() search?: string;
+  @ApiPropertyOptional() @IsOptional() startDate?: string;
+  @ApiPropertyOptional() @IsOptional() endDate?: string;
 }
 
 

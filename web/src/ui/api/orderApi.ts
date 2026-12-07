@@ -101,6 +101,8 @@ export interface OrderQuery {
   search?: string;
   business?: string;
   store?: string;
+  startDate?: string;
+  endDate?: string;
 }
 
 export interface ShipOrderPayload {
@@ -306,6 +308,8 @@ export const orderApi = {
       if (params.business) query.append('business', params.business);
       if (params.store) query.append('store', params.store);
       if (params.search) query.append('search', params.search);
+      if (params.startDate) query.append('startDate', params.startDate);
+      if (params.endDate) query.append('endDate', params.endDate);
     }
 
     const queryString = query.toString();

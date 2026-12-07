@@ -239,6 +239,21 @@ export class OrdersService {
       ];
     }
 
+    if (query.startDate || query.endDate) {
+      const createdAtFilter: Record<string, Date> = {};
+      if (query.startDate) {
+        const d = new Date(query.startDate);
+        if (!Number.isNaN(d.getTime())) createdAtFilter.gte = d;
+      }
+      if (query.endDate) {
+        const d = new Date(query.endDate);
+        if (!Number.isNaN(d.getTime())) createdAtFilter.lte = d;
+      }
+      if (Object.keys(createdAtFilter).length > 0) {
+        where.createdAt = createdAtFilter;
+      }
+    }
+
     const [items, total] = await this.prisma.$transaction([
       this.prisma.sellerOrder.findMany({
         where,

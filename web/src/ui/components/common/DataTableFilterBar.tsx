@@ -235,8 +235,13 @@ export function DataTableFilterBar<TStatus extends string = string>(props: DataT
     setInternalSearch(val);
     if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
     debounceTimerRef.current = setTimeout(() => {
-      onSearchChange?.(val);
-    }, 1000);
+      onSearchChange?.(val.trim().replace(/\s+/g, ' '));
+    }, 500);
+  };
+
+  const handleSearchImmediate = (val: string) => {
+    if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+    onSearchChange?.(val.trim().replace(/\s+/g, ' '));
   };
 
   const handleClearSearch = () => {
@@ -778,6 +783,12 @@ export function DataTableFilterBar<TStatus extends string = string>(props: DataT
                 type="text"
                 value={internalSearch}
                 onChange={(e) => handleSearchInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleSearchImmediate(internalSearch);
+                  }
+                }}
                 placeholder={searchPlaceholder}
                 className="w-full h-9 pl-3 pr-7 rounded-xl text-xs border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-neutral-800 dark:text-neutral-200 placeholder:text-neutral-400 focus:outline-hidden focus:ring-1 focus:ring-primary focus:border-primary transition-colors font-medium"
               />

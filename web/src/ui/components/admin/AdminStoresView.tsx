@@ -12,6 +12,7 @@ import {
 } from './AdminUI';
 import GroupedDataTable, { Column } from '../common/GroupedDataTable';
 import DataTableFilterBar, { DateFilterValue, matchesDateFilter, BulkActionGroup } from '../common/DataTableFilterBar';
+import { matchesNormalizedSearch } from '@/ui/utils/searchNormalize';
 
 const STATUS_TABS = [
   { key: 'ALL', label: 'Tất Cả' },
@@ -95,13 +96,15 @@ export function AdminStoresView() {
         return false;
       }
       if (debouncedSearch.trim()) {
-        const q = debouncedSearch.toLowerCase();
-        const matchName = st.name?.toLowerCase().includes(q);
-        const matchSlug = st.slug?.toLowerCase().includes(q);
-        const matchEmail = st.email?.toLowerCase().includes(q);
-        const matchPhone = st.phone?.toLowerCase().includes(q);
-        const matchBiz = st.business?.name?.toLowerCase().includes(q) || st.businessId?.toLowerCase().includes(q);
-        return matchName || matchSlug || matchEmail || matchPhone || matchBiz;
+        return matchesNormalizedSearch(
+          debouncedSearch,
+          st.name,
+          st.slug,
+          st.email,
+          st.phone,
+          st.business?.name,
+          st.businessId,
+        );
       }
       return true;
     });

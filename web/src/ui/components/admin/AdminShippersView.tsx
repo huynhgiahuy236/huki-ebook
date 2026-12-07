@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import Link from 'next/link';
+import { matchesNormalizedSearch } from '@/ui/utils/searchNormalize';
 import { orderApi } from '@/ui/api/orderApi';
 import { adminApi } from '@/ui/api/adminApi';
 import { realtimeSyncBus } from '@/ui/services/realtimeSyncBus';
@@ -175,10 +176,7 @@ export default function AdminShippersView() {
       const matchDate = matchesDateFilter(parseVNDate(s.joinDate), dateFilterFleet);
       const matchQuery =
         !searchQuery.trim() ||
-        s.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        s.code.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        s.phone.includes(searchQuery) ||
-        s.licensePlate.toLowerCase().includes(searchQuery.toLowerCase());
+        matchesNormalizedSearch(searchQuery, s.name, s.code, s.phone, s.licensePlate);
       return matchStatus && matchDate && matchQuery;
     });
   }, [shippers, statusFilter, dateFilterFleet, searchQuery]);
