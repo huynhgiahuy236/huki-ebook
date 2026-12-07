@@ -451,9 +451,28 @@ export default function BookDetailPage() {
   useEffect(() => {
     if (!realBook?.id) return undefined;
     const unsubscribe = realtimeSyncBus.subscribe((message) => {
-      if (message.type !== 'BOOK_UPDATED') return;
+      if (
+        message.type !== 'BOOK_UPDATED' &&
+        message.type !== 'DRM_LICENSE_REVOKED' &&
+        message.type !== 'DRM_LICENSE_RESTORED'
+      ) {
+        return;
+      }
       const payload = message.payload as any;
       if (String(payload?.bookId || '') !== realBook.id) return;
+
+      if (message.type === 'DRM_LICENSE_REVOKED' || message.type === 'DRM_LICENSE_RESTORED') {
+        const isLocked = message.type === 'DRM_LICENSE_REVOKED';
+        setRealBook((prev: any) =>
+          prev
+            ? {
+                ...prev,
+                drmLocked: isLocked,
+                drmLockReason: isLocked ? payload?.reason || 'Ebook đang bị tạm khóa bản quyền' : null,
+              }
+            : prev
+        );
+      }
 
       const fetchTarget = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(realBook.id)
         ? catalogApi.getBookById(realBook.id)
@@ -1773,9 +1792,8 @@ export default function BookDetailPage() {
                                 {fmt.title}
                               </span>
                               {isFmtDrmLocked && (
-                                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-rose-100 text-rose-700 text-[10px] font-bold shrink-0">
-                                  <span className="material-symbols-outlined text-[11px]">lock</span>
-                                  <span>Đã khóa</span>
+                                <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 text-[10px] font-bold shrink-0">
+                                  Đã khóa
                                 </span>
                               )}
                             </div>

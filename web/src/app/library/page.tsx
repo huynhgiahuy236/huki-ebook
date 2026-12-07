@@ -9,6 +9,7 @@ import BookCover from '@/ui/components/common/BookCover';
 import CountdownConfirmModal from '@/ui/components/common/CountdownConfirmModal';
 
 import { userApi } from '@/ui/api/userApi';
+import { realtimeSyncBus } from '@/ui/services/realtimeSyncBus';
 
 type FilterTab = 'all' | 'reading' | 'favorite' | 'completed';
 
@@ -232,6 +233,25 @@ export default function LibraryPage() {
       console.warn('Lỗi cập nhật yêu thích:', err);
     }
   };
+
+  // Đồng bộ realtime khi Admin khóa/mở khóa Ebook
+  useEffect(() => {
+    const unsub = realtimeSyncBus.subscribe((event) => {
+      if (event.type !== 'DRM_LICENSE_REVOKED' && event.type !== 'DRM_LICENSE_RESTORED') return;
+      const p = event.payload as any;
+      const targetBookId = String(p?.bookId || '');
+      const isLocked = event.type === 'DRM_LICENSE_REVOKED';
+      if (!targetBookId) return;
+      setBooks((prev) =>
+        prev.map((b) =>
+          (b.bookId || b.id) === targetBookId
+            ? { ...b, drmLocked: isLocked }
+            : b
+        )
+      );
+    });
+    return unsub;
+  }, []);
 
   // Danh sách toàn bộ sách yêu thích thực tế (gộp sách trong tủ + sách ngoài sàn từ DB)
   // Danh sách toàn bộ sách yêu thích thực tế (gộp sách trong tủ + sách ngoài sàn từ DB, loại bỏ trùng lặp 100%)
@@ -694,8 +714,7 @@ export default function LibraryPage() {
                           <span>{book.format === 'PHYSICAL' ? 'Xem Sách In' : 'Xem & Mua'}</span>
                         </Link>
                       ) : (book as any).drmLocked ? (
-                        <div className="w-full py-2 px-3 rounded-xl bg-rose-50 text-rose-700 text-xs font-bold text-center flex items-center justify-center gap-1.5 border border-rose-200">
-                          <span className="material-symbols-outlined text-[15px] shrink-0">lock</span>
+                        <div className="w-full py-2 px-3 rounded-xl bg-rose-50 text-rose-700 text-xs font-bold text-center flex items-center justify-center border border-rose-200">
                           <span>Ebook đã bị khóa</span>
                         </div>
                       ) : book.hasPdf === false ? (

@@ -552,9 +552,8 @@ export default function BookCard({
         {/* Genuine Format / Flash Sale / Discount / DRM Lock Badges in Top-Left */}
         <div className="absolute top-1.5 left-1.5 z-10 flex flex-col gap-1 pointer-events-none">
           {book.drmLocked && (
-            <span className="bg-rose-600 text-white text-[9px] sm:text-[10px] font-bold px-1.5 py-0.5 rounded shadow-2xs inline-flex items-center gap-0.5">
-              <span className="material-symbols-outlined text-[10px]">lock</span>
-              <span>Ebook đã khóa</span>
+            <span className="bg-rose-600 text-white text-[9px] sm:text-[10px] font-bold px-1.5 py-0.5 rounded shadow-2xs inline-flex items-center">
+              Ebook đã khóa
             </span>
           )}
           {discountLabel && (

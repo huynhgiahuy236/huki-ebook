@@ -287,6 +287,24 @@ function SellerProductsContent() {
         void loadBooks(true);
       } else if (event.type === 'BOOK_APPEALED') {
         void loadBooks(true);
+      } else if (event.type === 'DRM_LICENSE_REVOKED' || event.type === 'DRM_LICENSE_RESTORED') {
+        const p = event.payload as any;
+        const targetBookId = String(p?.bookId || '');
+        const isLocked = event.type === 'DRM_LICENSE_REVOKED';
+        if (targetBookId) {
+          setBooks((prev) =>
+            prev.map((b) =>
+              b.id === targetBookId
+                ? {
+                    ...b,
+                    drmLocked: isLocked,
+                    drmLockReason: isLocked ? p?.reason || 'Ebook đang bị tạm khóa bản quyền' : null,
+                  }
+                : b
+            )
+          );
+        }
+        void loadBooks(true);
       }
     });
 
@@ -796,9 +814,9 @@ function SellerProductsContent() {
             {(book as any).drmLocked && (
               <span
                 title={(book as any).drmLockReason || 'Phiên bản Ebook đang bị Quản trị viên khóa'}
-                className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-bold whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 text-[11px] font-semibold whitespace-nowrap"
               >
-                <span className="material-symbols-outlined text-[11px]">lock</span>
+                <span className="w-1.5 h-1.5 rounded-full bg-rose-500 inline-block shrink-0" />
                 <span>Ebook bị khóa</span>
               </span>
             )}
