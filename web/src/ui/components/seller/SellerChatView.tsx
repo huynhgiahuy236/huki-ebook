@@ -1220,13 +1220,13 @@ export function SellerChatView({ initialCustomers }: SellerChatViewProps) {
                       <span className="absolute bottom-0 right-0 w-2.5 h-2.5 bg-emerald-500 border-2 border-white rounded-full" />
                     )}
                   </div>
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <h3 className="font-bold text-sm text-slate-900 truncate">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <h3 className="font-bold text-xs sm:text-sm text-slate-900 truncate">
                         {currentCustomer.name}
                       </h3>
                       {currentCustomer.tier && (
-                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 whitespace-nowrap shrink-0">
                           {currentCustomer.tier}
                         </span>
                       )}
@@ -1239,12 +1239,12 @@ export function SellerChatView({ initialCustomers }: SellerChatViewProps) {
                 </div>
 
                 {/* Right Header Action Icons */}
-                <div className="flex items-center gap-1.5 text-slate-600">
+                <div className="flex items-center gap-1 sm:gap-1.5 text-slate-600 shrink-0">
                   <button
                     type="button"
                     disabled
                     aria-disabled="true"
-                    className="w-9 h-9 rounded-xl text-slate-400 opacity-40 cursor-not-allowed pointer-events-none flex items-center justify-center transition-colors"
+                    className="hidden sm:flex w-9 h-9 rounded-xl text-slate-400 opacity-40 cursor-not-allowed pointer-events-none items-center justify-center transition-colors"
                     title="Tính năng gọi thoại trực tiếp đang trong lộ trình phát triển"
                   >
                     <span className="material-symbols-outlined text-lg">call</span>
@@ -1254,7 +1254,7 @@ export function SellerChatView({ initialCustomers }: SellerChatViewProps) {
                     type="button"
                     disabled
                     aria-disabled="true"
-                    className="w-9 h-9 rounded-xl text-slate-400 opacity-40 cursor-not-allowed pointer-events-none flex items-center justify-center transition-colors"
+                    className="hidden sm:flex w-9 h-9 rounded-xl text-slate-400 opacity-40 cursor-not-allowed pointer-events-none items-center justify-center transition-colors"
                     title="Tính năng gọi video trực tiếp đang trong lộ trình phát triển"
                   >
                     <span className="material-symbols-outlined text-lg">videocam</span>
@@ -1644,7 +1644,7 @@ export function SellerChatView({ initialCustomers }: SellerChatViewProps) {
                   </div>
                 )}
 
-                <div className="flex items-center gap-2.5">
+                <div className="flex items-center gap-1 sm:gap-2.5 min-w-0">
                   {/* Hidden file input */}
                   <input
                     ref={sellerFileInputRef}
@@ -1659,30 +1659,30 @@ export function SellerChatView({ initialCustomers }: SellerChatViewProps) {
                   <button
                     type="button"
                     onClick={() => sellerFileInputRef.current?.click()}
-                    className="w-9 h-9 rounded-xl text-slate-500 hover:text-emerald-700 hover:bg-emerald-50 flex items-center justify-center transition-colors cursor-pointer"
+                    className="w-8 h-8 sm:w-9 sm:h-9 shrink-0 rounded-xl text-slate-500 hover:text-emerald-700 hover:bg-emerald-50 flex items-center justify-center transition-colors cursor-pointer"
                     title="Đính kèm ảnh hoặc video cận cảnh sách"
                   >
-                    <span className="material-symbols-outlined text-xl">add_photo_alternate</span>
+                    <span className="material-symbols-outlined text-lg sm:text-xl">add_photo_alternate</span>
                   </button>
 
                   {/* Button: Đính kèm sách của shop (CA-005) */}
                   <button
                     type="button"
                     onClick={() => setIsBookPickerModalOpen(true)}
-                    className="w-9 h-9 rounded-xl text-slate-500 hover:text-emerald-700 hover:bg-emerald-50 flex items-center justify-center transition-colors cursor-pointer"
+                    className="w-8 h-8 sm:w-9 sm:h-9 shrink-0 rounded-xl text-slate-500 hover:text-emerald-700 hover:bg-emerald-50 flex items-center justify-center transition-colors cursor-pointer"
                     title="Đính kèm sách tư vấn cho khách (CA-005)"
                   >
-                    <span className="material-symbols-outlined text-xl">menu_book</span>
+                    <span className="material-symbols-outlined text-lg sm:text-xl">menu_book</span>
                   </button>
 
                   {/* Button: Tặng voucher shop */}
                   <button
                     type="button"
                     onClick={handleOpenVoucherModal}
-                    className="w-9 h-9 rounded-xl text-slate-500 hover:text-amber-600 hover:bg-amber-50 flex items-center justify-center transition-colors cursor-pointer"
+                    className="w-8 h-8 sm:w-9 sm:h-9 shrink-0 rounded-xl text-slate-500 hover:text-amber-600 hover:bg-amber-50 flex items-center justify-center transition-colors cursor-pointer"
                     title="Chọn voucher của shop để tặng"
                   >
-                    <span className="material-symbols-outlined text-xl">confirmation_number</span>
+                    <span className="material-symbols-outlined text-lg sm:text-xl">confirmation_number</span>
                   </button>
 
                   {/* Button: Cài đặt phím tắt tin nhắn nhanh (/mã) */}
@@ -1694,10 +1694,10 @@ export function SellerChatView({ initialCustomers }: SellerChatViewProps) {
                       setIsQuickReplyModalOpen(true);
                       setIsSlashOpen(false);
                     }}
-                    className="w-9 h-9 rounded-xl text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 flex items-center justify-center transition-colors cursor-pointer"
+                    className="w-8 h-8 sm:w-9 sm:h-9 shrink-0 rounded-xl text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 flex items-center justify-center transition-colors cursor-pointer"
                     title="Cài đặt phím tắt tin nhắn nhanh (/mã)"
                   >
-                    <span className="material-symbols-outlined text-xl">tune</span>
+                    <span className="material-symbols-outlined text-lg sm:text-xl">tune</span>
                   </button>
 
                   <input
@@ -1737,17 +1737,17 @@ export function SellerChatView({ initialCustomers }: SellerChatViewProps) {
                     }}
                     placeholder={
                       sellerFilePreviews.length > 0
-                        ? "Thêm ghi chú đính kèm... (Gõ / để mở phím tắt)"
-                        : "Nhập nội dung tư vấn... (Gõ / để mở phím tắt tin nhắn nhanh)"
+                        ? "Thêm ghi chú đính kèm..."
+                        : "Nhập nội dung tư vấn..."
                     }
-                    className="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-700 focus:bg-white font-medium transition-all"
+                    className="min-w-0 flex-1 bg-slate-50 border border-slate-200 rounded-xl px-2.5 sm:px-4 py-2 sm:py-2.5 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-700 focus:bg-white font-medium transition-all"
                   />
 
                   <button
                     type="button"
                     onClick={() => handleSendMessage()}
                     disabled={(!messageInput.trim() && sellerFilePreviews.length === 0) || isSellerUploading}
-                    className={`px-4 py-2.5 rounded-xl font-bold text-xs flex items-center gap-1.5 transition-all cursor-pointer ${
+                    className={`px-3 sm:px-4 py-2 sm:py-2.5 rounded-xl font-bold text-xs flex items-center gap-1.5 shrink-0 whitespace-nowrap transition-all cursor-pointer ${
                       (messageInput.trim() || sellerFilePreviews.length > 0) && !isSellerUploading
                         ? 'bg-emerald-800 hover:bg-emerald-900 text-white shadow-sm'
                         : 'bg-slate-100 text-slate-400 cursor-not-allowed'
@@ -1757,7 +1757,7 @@ export function SellerChatView({ initialCustomers }: SellerChatViewProps) {
                       <span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></span>
                     ) : (
                       <>
-                        <span>Gửi</span>
+                        <span className="hidden sm:inline">Gửi</span>
                         <span className="material-symbols-outlined text-sm">send</span>
                       </>
                     )}
