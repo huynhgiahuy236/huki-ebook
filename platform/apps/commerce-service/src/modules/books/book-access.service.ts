@@ -33,7 +33,7 @@ export class BookAccessService {
     // 1. Lấy thông tin sách
     const book = await this.prisma.book.findUnique({
       where: { id: bookId },
-      include: { digitalDetails: true },
+      include: { digitalDetails: true, drmLicense: true },
     });
 
     if (!book) {
@@ -57,6 +57,16 @@ export class BookAccessService {
         allowed: false,
         reason: AccessReason.BOOK_NOT_PUBLISHED,
         message: 'Sách không hỗ trợ định dạng số',
+      };
+    }
+
+    if (book.drmLicense?.securityStatus === 'REVOKED') {
+      return {
+        allowed: false,
+        reason: AccessReason.ACCESS_REVOKED,
+        message:
+          book.drmLicense.statusLabel ||
+          'Ebook này hiện đang bị khóa quyền đọc bởi Quản trị viên.',
       };
     }
 

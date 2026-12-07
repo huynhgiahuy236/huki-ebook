@@ -21,7 +21,7 @@ export function AdminDrmVaultView() {
 
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
-  const [activeTab, setActiveTab] = useState<'all' | 'secure' | 'upgrade_needed' | 'revoked'>('all');
+  const [activeTab, setActiveTab] = useState<'all' | 'secure' | 'revoked'>('all');
   const [currentPage, setCurrentPage] = useState(1);
   const pageSize = 10;
 
@@ -30,7 +30,6 @@ export function AdminDrmVaultView() {
   const [totalItems, setTotalItems] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
   const [isLoading, setIsLoading] = useState(true);
-  const [isRotatingId, setIsRotatingId] = useState<string | null>(null);
   const [isRevokingId, setIsRevokingId] = useState<string | null>(null);
   const [isRestoringId, setIsRestoringId] = useState<string | null>(null);
   const [isScanning, setIsScanning] = useState(false);
@@ -45,20 +44,6 @@ export function AdminDrmVaultView() {
     preset: 'ALL',
   });
   const [bulkLoading, setBulkLoading] = useState(false);
-  const [copiedKeyId, setCopiedKeyId] = useState<string | null>(null);
-
-  const handleCopyMasterKey = (licId: string, keyVal: string) => {
-    try {
-      navigator.clipboard.writeText(keyVal);
-      setCopiedKeyId(licId);
-      showToast?.('Đã sao chép DRM Master Key vào bộ nhớ tạm!', 'success');
-      setTimeout(() => {
-        setCopiedKeyId((prev) => (prev === licId ? null : prev));
-      }, 2000);
-    } catch {
-      showToast?.('Không thể sao chép vào bộ nhớ tạm', 'error');
-    }
-  };
 
   // Debounce tìm kiếm 300ms
   useEffect(() => {
@@ -169,27 +154,7 @@ export function AdminDrmVaultView() {
     };
   }, [fetchOverview, fetchLicenses]);
 
-  // Xử lý luân chuyển khóa (Rotate Key)
-  const handleRotateKey = async (licId: string) => {
-    if (isRotatingId) return;
-    setIsRotatingId(licId);
-    try {
-      const res = await adminDrmApi.rotateKey(licId);
-      if (res.success || res.data) {
-        showToast?.(`Đã luân chuyển (Rotate) khóa bảo mật cho ${licId} thành công!`, 'success');
-        await Promise.all([fetchLicenses(true), fetchOverview()]);
-      } else {
-        showToast?.(res.error?.message || 'Không thể luân chuyển khóa', 'error');
-      }
-    } catch (err: any) {
-      console.error('Lỗi rotate key:', err);
-      showToast?.(err?.message || 'Lỗi khi luân chuyển khóa DRM', 'error');
-    } finally {
-      setIsRotatingId(null);
-    }
-  };
-
-  // Xử lý thu hồi giấy phép DRM tức thì (Instant Kill-Switch chống đọc lậu)
+  // Xử lý khóa Ebook tức thì (ngắt phiên đọc & gửi thông báo)
   const handleRevokeLicense = (item: DrmLicenseItem) => {
     if (isRevokingId) return;
     setRevokeTarget(item);
@@ -204,76 +169,72 @@ export function AdminDrmVaultView() {
     try {
       const res = await adminDrmApi.revokeLicense(
         item.id,
-        `Ban Quản Trị đã thu hồi giấy phép bản quyền của tác phẩm "${item.bookTitle}" do phát hiện vi phạm chính sách bản quyền POL-04.`
+        'Vi phạm chính sách bản quyền hoặc tạm ngưng lưu hành theo quyết định của Quản trị viên.'
       );
       if (res.success || res.data) {
-        showToast?.(`Đã thu hồi giấy phép DRM của tác phẩm "${item.bookTitle}"! Phiên đọc đã bị khóa từ xa.`, 'success');
+        showToast?.(`Đã khóa Ebook "${item.bookTitle}", ngắt phiên đọc trực tuyến và gửi thông báo!`, 'success');
         realtimeSyncBus.publish('DRM_LICENSE_REVOKED', {
           licenseId: item.id,
           bookId: item.bookId,
-          reason: 'Giấy phép đọc tác phẩm đã bị thu hồi tức thì bởi Ban Quản Trị (POL-04).',
+          reason: `Ebook "${item.bookTitle}" đã bị Quản trị viên tạm khóa quyền đọc.`,
         });
         await Promise.all([fetchLicenses(true), fetchOverview()]);
       } else {
-        showToast?.(res.error?.message || 'Không thể thu hồi giấy phép', 'error');
+        showToast?.(res.error?.message || 'Không thể khóa Ebook', 'error');
       }
     } catch (err: any) {
-      console.error('Lỗi thu hồi DRM:', err);
-      showToast?.(err?.message || 'Lỗi khi thu hồi giấy phép DRM', 'error');
+      console.error('Lỗi khóa Ebook:', err);
+      showToast?.(err?.message || 'Lỗi khi khóa quyền đọc Ebook', 'error');
     } finally {
       setIsRevokingId(null);
     }
   };
 
-  // Xử lý khôi phục giấy phép DRM hợp lệ
+  // Xử lý mở khóa quyền đọc Ebook
   const handleRestoreLicense = async (item: DrmLicenseItem) => {
     if (isRestoringId) return;
     setIsRestoringId(item.id);
     try {
       const res = await adminDrmApi.restoreLicense(item.id);
       if (res.success || res.data) {
-        showToast?.(`Đã khôi phục giấy phép DRM hợp lệ cho "${item.bookTitle}" thành công!`, 'success');
+        showToast?.(`Đã mở khóa Ebook "${item.bookTitle}" và gửi thông báo tới độc giả!`, 'success');
         realtimeSyncBus.publish('DRM_LICENSE_RESTORED', {
           licenseId: item.id,
           bookId: item.bookId,
         });
         await Promise.all([fetchLicenses(true), fetchOverview()]);
       } else {
-        showToast?.(res.error?.message || 'Không thể khôi phục giấy phép', 'error');
+        showToast?.(res.error?.message || 'Không thể mở khóa Ebook', 'error');
       }
     } catch (err: any) {
-      console.error('Lỗi khôi phục DRM:', err);
-      showToast?.(err?.message || 'Lỗi khi khôi phục giấy phép DRM', 'error');
+      console.error('Lỗi mở khóa Ebook:', err);
+      showToast?.(err?.message || 'Lỗi khi mở khóa quyền đọc Ebook', 'error');
     } finally {
       setIsRestoringId(null);
     }
   };
 
-  // Xử lý quét toàn vẹn bản quyền (Integrity Scan)
+  // Đồng bộ danh sách Ebook số còn thiếu
   const handleScanIntegrity = async () => {
     if (isScanning) return;
     setIsScanning(true);
-    showToast?.('Bắt đầu quét toàn vẹn bản quyền DRM trên cụm đám mây...', 'info');
+    showToast?.('Đang đồng bộ danh sách Ebook số từ hệ thống...', 'info');
 
     try {
       const res = await adminDrmApi.scanIntegrity();
       if (res.data) {
-        const { scannedCount, kmsLatencyMs, scanDurationMs, compromisedCount } = res.data;
-        if (scannedCount === 0) {
-          showToast?.('Kho bản quyền hiện chưa có chứng chỉ DRM nào để quét đối chiếu.', 'info');
-        } else {
-          showToast?.(
-            `Quét hoàn tất ${scannedCount} giấy phép DRM (${scanDurationMs}ms, KMS: ${kmsLatencyMs}ms). ${compromisedCount} tệp rò rỉ!`,
-            'success'
-          );
-        }
-      } else {
-        showToast?.('Kho bản quyền chưa có chứng chỉ nào.', 'info');
+        const { scannedCount } = res.data;
+        showToast?.(
+          scannedCount === 0
+            ? 'Hiện chưa có Ebook số nào trong hệ thống.'
+            : `Đã đồng bộ xong ${scannedCount} đầu sách Ebook.`,
+          'success'
+        );
       }
-      await fetchOverview();
+      await Promise.all([fetchLicenses(true), fetchOverview()]);
     } catch (err: any) {
-      console.error('Lỗi quét toàn vẹn DRM:', err);
-      showToast?.(err?.message || 'Lỗi trong quá trình quét toàn vẹn DRM', 'error');
+      console.error('Lỗi đồng bộ Ebook:', err);
+      showToast?.(err?.message || 'Lỗi trong quá trình đồng bộ Ebook', 'error');
     } finally {
       setIsScanning(false);
     }
@@ -289,10 +250,17 @@ export function AdminDrmVaultView() {
   };
 
   const tabs = [
-    { key: 'all', label: 'Tất Cả Khóa', count: overview ? overview.totalEncryptedBooks : totalItems },
-    { key: 'secure', label: 'An Toàn Tuyệt Đối', count: overview ? overview.totalEncryptedBooks : totalItems },
-    { key: 'upgrade_needed', label: 'Cần Nâng Cấp Khóa', count: 0 },
-    { key: 'revoked', label: 'Bị Thu Hồi (Đọc Lậu)', count: overview ? overview.revokedDevicesCount : 0 },
+    { key: 'all', label: 'Tất Cả Ebook', count: overview ? overview.totalEncryptedBooks : totalItems },
+    {
+      key: 'secure',
+      label: 'Đang Hoạt Động',
+      count: overview ? (overview.activeBooksCount ?? overview.totalEncryptedBooks) : totalItems,
+    },
+    {
+      key: 'revoked',
+      label: 'Đã Khóa',
+      count: overview ? (overview.revokedBooksCount ?? 0) : 0,
+    },
   ];
 
   const filteredLicenses = useMemo(() => {
@@ -302,31 +270,23 @@ export function AdminDrmVaultView() {
   const drmBulkActionGroups: BulkActionGroup[] = useMemo(
     () => [
       {
-        label: 'Vận Hành Khóa Bản Quyền',
+        label: 'Quản Lý Quyền Đọc Ebook',
         actions: [
           {
-            value: 'ROTATE_KEYS',
-            label: 'Luân chuyển khóa (Rotate Key)',
-            icon: 'sync',
-            color: 'primary',
-            confirmTitle: 'Luân chuyển khóa AES-GCM-256?',
-            confirmMessage: `Bạn có chắc muốn cấp phát và luân chuyển khóa mã hóa mới cho ${selectedDrmIds.length} giấy phép DRM đã chọn?`,
-          },
-          {
             value: 'REVOKE_KEYS',
-            label: 'Thu hồi giấy phép (Kill-Switch)',
+            label: 'Khóa Ebook (Ngắt phiên đọc)',
             icon: 'block',
             color: 'danger',
-            confirmTitle: 'Thu hồi giấy phép bản quyền?',
-            confirmMessage: `Bạn có chắc muốn thu hồi từ xa ${selectedDrmIds.length} giấy phép DRM đã chọn? Các phiên đọc số liên quan sẽ bị ngắt kết nối ngay lập tức.`,
+            confirmTitle: 'Khóa các Ebook đã chọn?',
+            confirmMessage: `Bạn có chắc muốn khóa quyền đọc ${selectedDrmIds.length} Ebook đã chọn? Người đang đọc sẽ bị ngắt kết nối ngay lập tức và nhận thông báo.`,
           },
           {
             value: 'RESTORE_KEYS',
-            label: 'Khôi phục giấy phép',
+            label: 'Mở khóa Ebook',
             icon: 'lock_open',
             color: 'success',
-            confirmTitle: 'Khôi phục giấy phép DRM?',
-            confirmMessage: `Bạn có chắc muốn khôi phục quyền truy cập cho ${selectedDrmIds.length} giấy phép đã chọn?`,
+            confirmTitle: 'Mở khóa các Ebook đã chọn?',
+            confirmMessage: `Bạn có chắc muốn mở khóa quyền đọc cho ${selectedDrmIds.length} Ebook đã chọn?`,
           },
         ],
       },
@@ -338,26 +298,21 @@ export function AdminDrmVaultView() {
     if (selectedDrmIds.length === 0) return;
     setBulkLoading(true);
     try {
-      if (action === 'ROTATE_KEYS') {
-        let count = 0;
-        for (const id of selectedDrmIds) {
-          try {
-            await adminDrmApi.rotateKey(id);
-            count++;
-          } catch {}
-        }
-        showToast?.(`Đã luân chuyển khóa thành công cho ${count}/${selectedDrmIds.length} giấy phép!`, 'success');
-        setSelectedDrmIds([]);
-        await Promise.all([fetchLicenses(true), fetchOverview()]);
-      } else if (action === 'REVOKE_KEYS') {
+      if (action === 'REVOKE_KEYS') {
         let count = 0;
         for (const id of selectedDrmIds) {
           try {
             await adminDrmApi.revokeLicense(id);
+            const matched = licenses.find((l) => l.id === id);
+            realtimeSyncBus.publish('DRM_LICENSE_REVOKED', {
+              licenseId: id,
+              bookId: matched?.bookId,
+              reason: 'Ebook đã bị Quản trị viên tạm khóa quyền đọc.',
+            });
             count++;
           } catch {}
         }
-        showToast?.(`Đã thu hồi thành công ${count}/${selectedDrmIds.length} giấy phép DRM!`, 'warning');
+        showToast?.(`Đã khóa thành công ${count}/${selectedDrmIds.length} Ebook!`, 'warning');
         setSelectedDrmIds([]);
         await Promise.all([fetchLicenses(true), fetchOverview()]);
       } else if (action === 'RESTORE_KEYS') {
@@ -365,10 +320,15 @@ export function AdminDrmVaultView() {
         for (const id of selectedDrmIds) {
           try {
             await adminDrmApi.restoreLicense(id);
+            const matched = licenses.find((l) => l.id === id);
+            realtimeSyncBus.publish('DRM_LICENSE_RESTORED', {
+              licenseId: id,
+              bookId: matched?.bookId,
+            });
             count++;
           } catch {}
         }
-        showToast?.(`Đã khôi phục thành công ${count}/${selectedDrmIds.length} giấy phép DRM!`, 'success');
+        showToast?.(`Đã mở khóa thành công ${count}/${selectedDrmIds.length} Ebook!`, 'success');
         setSelectedDrmIds([]);
         await Promise.all([fetchLicenses(true), fetchOverview()]);
       }
@@ -385,10 +345,10 @@ export function AdminDrmVaultView() {
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-2 border-b border-gray-200">
         <div>
           <h1 className="text-xl sm:text-2xl font-bold text-gray-900 tracking-tight font-editorial">
-            Quản Trị Khóa Bản Quyền DRM Vault
+            Quản Lý Quyền Đọc &amp; Khóa Ebook
           </h1>
           <p className="text-xs text-gray-500 mt-0.5">
-            Giám sát mã hóa AES-GCM-256, cụm KMS và chứng chỉ bản quyền tác phẩm số
+            Khóa hoặc mở khóa lưu hành Ebook, ngắt phiên đọc trực tuyến tức thì và gửi thông báo tới người mua
           </p>
         </div>
 
@@ -401,37 +361,37 @@ export function AdminDrmVaultView() {
             }`}
           >
             <span className={`material-symbols-outlined text-[16px] ${isScanning ? 'animate-spin' : ''}`}>
-              {isScanning ? 'sync' : 'verified_user'}
+              {isScanning ? 'sync' : 'sync'}
             </span>
-            <span>{isScanning ? 'Đang Quét Toàn Vẹn...' : 'Quét Toàn Vẹn Bản Quyền (Integrity Scan)'}</span>
+            <span>{isScanning ? 'Đang Đồng Bộ...' : 'Đồng Bộ Danh Sách Ebook'}</span>
           </button>
         </div>
       </div>
 
       {/* 2. STATS OVERVIEW CARDS */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* Card 1: Tổng khóa */}
+        {/* Card 1: Tổng Ebook */}
         <div className="p-4 rounded-2xl bg-white border border-gray-200 shadow-2xs flex items-center justify-between">
           <div>
-            <div className="text-[11px] text-gray-500 font-bold uppercase tracking-wider">Tổng Khóa Mã Hóa</div>
+            <div className="text-[11px] text-gray-500 font-bold uppercase tracking-wider">Tổng Ebook Quản Lý</div>
             <div className="text-2xl font-extrabold text-gray-900 font-editorial mt-1">
               {overview ? overview.totalEncryptedBooks.toLocaleString('vi-VN') : '0'}
             </div>
-            <div className={`text-[11px] font-medium mt-0.5 ${overview && overview.totalEncryptedBooks > 0 ? 'text-emerald-600' : 'text-gray-500'}`}>
-              {overview && overview.totalEncryptedBooks > 0 ? 'Đã kích hoạt bảo vệ AES-GCM-256' : 'Chưa có sách cấp chứng chỉ'}
+            <div className="text-[11px] font-medium mt-0.5 text-emerald-700">
+              {overview ? `${(overview.activeBooksCount ?? overview.totalEncryptedBooks).toLocaleString('vi-VN')} đang hoạt động` : 'Đang tải...'}
             </div>
           </div>
           <div className="w-10 h-10 rounded-xl bg-purple-50 text-purple-700 flex items-center justify-center">
-            <span className="material-symbols-outlined text-[20px]">key</span>
+            <span className="material-symbols-outlined text-[20px]">menu_book</span>
           </div>
         </div>
 
-        {/* Card 2: Độc giả */}
+        {/* Card 2: Độc giả đang đọc */}
         <div className={`p-4 rounded-2xl bg-white border border-gray-200 shadow-2xs flex items-center justify-between transition-all duration-300 ${
           hasActiveReadersPulse ? 'ring-2 ring-emerald-500 scale-[1.02]' : ''
         }`}>
           <div>
-            <div className="text-[11px] text-gray-500 font-bold uppercase tracking-wider">Độc Giả Đang Đọc</div>
+            <div className="text-[11px] text-gray-500 font-bold uppercase tracking-wider">Đang Đọc Trực Tuyến</div>
             <div className="text-2xl font-extrabold text-emerald-700 font-editorial mt-1 flex items-center gap-2">
               <span>{overview ? overview.activeReadersCount.toLocaleString('vi-VN') : '0'}</span>
               {overview && overview.activeReadersCount > 0 && (
@@ -439,7 +399,7 @@ export function AdminDrmVaultView() {
               )}
             </div>
             <div className="text-[11px] text-gray-500 font-medium mt-0.5">
-              {overview && overview.activeReadersCount > 0 ? 'Gắn Dynamic Canvas Watermark' : 'Chưa có phiên đọc trực tuyến'}
+              {overview && overview.activeReadersCount > 0 ? 'Phiên đọc trực tuyến thực tế' : 'Chưa có phiên đọc trực tuyến'}
             </div>
           </div>
           <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center">
@@ -447,35 +407,37 @@ export function AdminDrmVaultView() {
           </div>
         </div>
 
-        {/* Card 3: Thiết bị thu hồi */}
+        {/* Card 3: Lượt cấp quyền */}
         <div className="p-4 rounded-2xl bg-white border border-gray-200 shadow-2xs flex items-center justify-between">
           <div>
-            <div className="text-[11px] text-gray-500 font-bold uppercase tracking-wider">Thiết Bị Bị Thu Hồi</div>
-            <div className="text-2xl font-extrabold text-rose-600 font-editorial mt-1">
-              {overview ? overview.revokedDevicesCount.toLocaleString('vi-VN') : '0'}
+            <div className="text-[11px] text-gray-500 font-bold uppercase tracking-wider">Lượt Cấp Quyền Đọc</div>
+            <div className="text-2xl font-extrabold text-blue-700 font-editorial mt-1">
+              {overview ? (overview.totalIssuedAccessCount ?? 0).toLocaleString('vi-VN') : '0'}
             </div>
             <div className="text-[11px] text-gray-500 font-medium mt-0.5">
-              {overview && overview.revokedDevicesCount > 0 ? 'Vượt ngưỡng 3 thiết bị / POL-04' : 'Không có thiết bị vi phạm'}
-            </div>
-          </div>
-          <div className="w-10 h-10 rounded-xl bg-rose-50 text-rose-700 flex items-center justify-center">
-            <span className="material-symbols-outlined text-[20px]">block</span>
-          </div>
-        </div>
-
-        {/* Card 4: KMS Cluster */}
-        <div className="p-4 rounded-2xl bg-white border border-gray-200 shadow-2xs flex items-center justify-between">
-          <div>
-            <div className="text-[11px] text-gray-500 font-bold uppercase tracking-wider">KMS Hardware Cluster</div>
-            <div className="text-2xl font-extrabold text-purple-700 font-editorial mt-1">
-              {overview ? overview.kmsHardwareClusters : 'Chưa cấu hình'}
-            </div>
-            <div className="text-[11px] text-gray-500 font-medium mt-0.5">
-              {overview && overview.kmsLatencyMs > 0 ? `Hardware Latency ${overview.kmsLatencyMs}ms` : 'Hạ tầng KMS ở chế độ chờ'}
+              Tổng quyền sở hữu Ebook hợp lệ
             </div>
           </div>
           <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-700 flex items-center justify-center">
-            <span className="material-symbols-outlined text-[20px]">dns</span>
+            <span className="material-symbols-outlined text-[20px]">verified_user</span>
+          </div>
+        </div>
+
+        {/* Card 4: Ebook bị khóa */}
+        <div className="p-4 rounded-2xl bg-white border border-gray-200 shadow-2xs flex items-center justify-between">
+          <div>
+            <div className="text-[11px] text-gray-500 font-bold uppercase tracking-wider">Ebook Đang Bị Khóa</div>
+            <div className="text-2xl font-extrabold text-rose-600 font-editorial mt-1">
+              {overview ? (overview.revokedBooksCount ?? 0).toLocaleString('vi-VN') : '0'}
+            </div>
+            <div className="text-[11px] text-gray-500 font-medium mt-0.5">
+              {overview && overview.revokedDevicesCount > 0
+                ? `${overview.revokedDevicesCount} thiết bị đã thu hồi`
+                : 'Chặn mua mới & ngắt phiên đọc'}
+            </div>
+          </div>
+          <div className="w-10 h-10 rounded-xl bg-rose-50 text-rose-700 flex items-center justify-center">
+            <span className="material-symbols-outlined text-[20px]">lock</span>
           </div>
         </div>
       </div>
@@ -534,31 +496,30 @@ export function AdminDrmVaultView() {
                 </th>
                 <th className="py-3 px-2 w-8 text-center"></th>
                 <th className="py-3 px-2 w-10 text-center">STT</th>
-                <th className="py-3 px-3.5">Tác phẩm & Bản quyền</th>
-                <th className="py-3 px-3.5">Thuật toán KMS</th>
-                <th className="py-3 px-3.5">Độc giả cấp quyền</th>
-                <th className="py-3 px-4 text-right">Trạng thái & Thao tác</th>
+                <th className="py-3 px-3.5">Tác phẩm &amp; NXB</th>
+                <th className="py-3 px-3.5">Độc giả &amp; Phiên đọc</th>
+                <th className="py-3 px-4 text-right">Trạng thái &amp; Thao tác</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100 font-normal">
               {isLoading ? (
                 <tr>
-                  <td colSpan={7} className="py-12 text-center text-gray-400">
+                  <td colSpan={6} className="py-12 text-center text-gray-400">
                     <span className="material-symbols-outlined text-4xl text-purple-400 animate-spin block mb-2">
                       progress_activity
                     </span>
-                    Đang nạp dữ liệu chứng chỉ DRM từ máy chủ...
+                    Đang tải danh sách Ebook từ máy chủ...
                   </td>
                 </tr>
               ) : filteredLicenses.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-16 text-center text-gray-400">
+                  <td colSpan={6} className="py-16 text-center text-gray-400">
                     <span className="material-symbols-outlined text-4xl text-gray-300 block mb-2">
-                      enhanced_encryption
+                      menu_book
                     </span>
-                    <div className="text-sm font-semibold text-gray-700">Chưa Có Giấy Phép DRM Nào Được Phát Hành</div>
+                    <div className="text-sm font-semibold text-gray-700">Chưa Có Ebook Nào Trong Hệ Thống</div>
                     <div className="text-xs text-gray-400 mt-1 max-w-md mx-auto">
-                      Hệ thống hiện tại chưa có ấn bản sách số nào được đóng gói hoặc cấp phát chứng chỉ DRM. Khi có tác phẩm số kích hoạt bản quyền, thông tin mã hóa sẽ hiển thị tại đây.
+                      Khi có ấn bản sách số được phát hành, thông tin quyền đọc và trạng thái khóa/mở sẽ hiển thị tại đây.
                     </div>
                   </td>
                 </tr>
@@ -566,7 +527,6 @@ export function AdminDrmVaultView() {
                 filteredLicenses.map((item: DrmLicenseItem, idx: number) => {
                   const itemIndex = (currentPage - 1) * pageSize + idx + 1;
                   const isExpanded = expandedDrmIds.has(item.id);
-                  const isRotating = isRotatingId === item.id;
                   const isSelected = selectedDrmIds.includes(item.id);
 
                   return (
@@ -639,17 +599,6 @@ export function AdminDrmVaultView() {
                           </div>
                         </td>
 
-                        {/* Thuật Toán & Cụm KMS */}
-                        <td className="py-3 px-3.5">
-                          <div className="font-semibold text-gray-800 text-xs">
-                            {item.algorithm}
-                          </div>
-                          <div className="text-[10.5px] text-gray-500 mt-0.5 flex items-center gap-1">
-                            <span className="material-symbols-outlined text-[12px] text-purple-600">cloud</span>
-                            <span>{item.encryptionCluster}</span>
-                          </div>
-                        </td>
-
                         {/* Độc Giả */}
                         <td className="py-3 px-3.5">
                           <div className="text-xs font-bold text-gray-900">
@@ -657,7 +606,7 @@ export function AdminDrmVaultView() {
                             <span className="font-normal text-[11px] text-gray-500">đang đọc</span>
                           </div>
                           <div className="text-[10.5px] text-gray-500 mt-0.5">
-                            Tổng cấp: {item.issuedLicenses.toLocaleString('vi-VN')}
+                            Đã cấp quyền: {item.issuedLicenses.toLocaleString('vi-VN')}
                           </div>
                         </td>
 
@@ -665,14 +614,8 @@ export function AdminDrmVaultView() {
                         <td className="py-3 px-4 text-right">
                           <div className="flex items-center justify-end gap-1.5">
                             <AdminStatusBadge
-                              status={
-                                item.securityStatus === 'secure'
-                                  ? 'ACTIVE'
-                                  : item.securityStatus === 'revoked'
-                                  ? 'ERROR'
-                                  : 'WARNING'
-                              }
-                              label={item.statusLabel}
+                              status={item.securityStatus === 'revoked' ? 'ERROR' : 'ACTIVE'}
+                              label={item.securityStatus === 'revoked' ? 'Đã khóa' : 'Đang hoạt động'}
                             />
 
                             {item.securityStatus === 'revoked' ? (
@@ -684,51 +627,33 @@ export function AdminDrmVaultView() {
                                     ? 'bg-emerald-100 text-emerald-400 cursor-not-allowed'
                                     : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800'
                                 }`}
-                                title="Khôi phục giấy phép DRM"
+                                title="Mở khóa quyền đọc Ebook"
                               >
                                 {isRestoringId === item.id ? (
                                   <span className="material-symbols-outlined text-[12px] animate-spin">sync</span>
                                 ) : (
-                                  <span className="material-symbols-outlined text-[12px]">check_circle</span>
+                                  <span className="material-symbols-outlined text-[12px]">lock_open</span>
                                 )}
-                                <span>{isRestoringId === item.id ? 'Đang mở...' : 'Khôi Phục'}</span>
+                                <span>{isRestoringId === item.id ? 'Đang mở...' : 'Mở Khóa'}</span>
                               </button>
                             ) : (
-                              <>
-                                <button
-                                  onClick={() => handleRotateKey(item.id)}
-                                  disabled={isRotating}
-                                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer flex items-center gap-1 ${
-                                    isRotating
-                                      ? 'bg-purple-100 text-purple-400 cursor-not-allowed'
-                                      : 'bg-purple-50 hover:bg-purple-100 text-purple-800'
-                                  }`}
-                                  title="Luân chuyển khóa mã hóa"
-                                >
-                                  {isRotating && (
-                                    <span className="material-symbols-outlined text-[12px] animate-spin">sync</span>
-                                  )}
-                                  <span>{isRotating ? 'Đang đổi...' : 'Đổi Khóa'}</span>
-                                </button>
-
-                                <button
-                                  onClick={() => handleRevokeLicense(item)}
-                                  disabled={isRevokingId === item.id}
-                                  className={`px-2 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer flex items-center gap-1 ${
-                                    isRevokingId === item.id
-                                      ? 'bg-rose-100 text-rose-400 cursor-not-allowed'
-                                      : 'bg-rose-50 hover:bg-rose-100 text-rose-700'
-                                  }`}
-                                  title="Thu hồi giấy phép / Khóa đọc lậu tức thì"
-                                >
-                                  {isRevokingId === item.id ? (
-                                    <span className="material-symbols-outlined text-[12px] animate-spin">sync</span>
-                                  ) : (
-                                    <span className="material-symbols-outlined text-[12px]">block</span>
-                                  )}
-                                  <span>{isRevokingId === item.id ? 'Đang khóa...' : 'Thu Hồi'}</span>
-                                </button>
-                              </>
+                              <button
+                                onClick={() => handleRevokeLicense(item)}
+                                disabled={isRevokingId === item.id}
+                                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer flex items-center gap-1 ${
+                                  isRevokingId === item.id
+                                    ? 'bg-rose-100 text-rose-400 cursor-not-allowed'
+                                    : 'bg-rose-50 hover:bg-rose-100 text-rose-700'
+                                }`}
+                                title="Khóa Ebook, ngắt phiên đang đọc & thông báo người mua"
+                              >
+                                {isRevokingId === item.id ? (
+                                  <span className="material-symbols-outlined text-[12px] animate-spin">sync</span>
+                                ) : (
+                                  <span className="material-symbols-outlined text-[12px]">lock</span>
+                                )}
+                                <span>{isRevokingId === item.id ? 'Đang khóa...' : 'Khóa Ebook'}</span>
+                              </button>
                             )}
                           </div>
                         </td>
@@ -737,63 +662,52 @@ export function AdminDrmVaultView() {
                       {/* Master-Detail Expandable Subcard */}
                       {isExpanded && (
                         <tr className="bg-purple-50/20 border-b border-purple-100">
-                          <td colSpan={7} className="p-4 sm:p-5">
+                          <td colSpan={6} className="p-4 sm:p-5">
                             <div className="grid grid-cols-1 md:grid-cols-3 gap-4 bg-white rounded-xl p-4 border border-purple-200/70 shadow-xs">
-                              {/* Cột 1: Cấu hình khóa */}
+                              {/* Cột 1: Thông tin tác phẩm */}
                               <div className="space-y-2 text-xs border-r border-gray-100 pr-3">
                                 <div className="text-[11px] font-bold uppercase tracking-wider text-purple-800 flex items-center gap-1.5">
-                                  <span className="material-symbols-outlined text-[14px]">key</span>
-                                  <span>Cấu Hình Khóa &amp; Fingerprint</span>
+                                  <span className="material-symbols-outlined text-[14px]">menu_book</span>
+                                  <span>Thông Tin Tác Phẩm</span>
                                 </div>
                                 <div className="space-y-1.5 pt-1 text-[11px]">
+                                  <div>
+                                    <span className="text-gray-400">Mã quản lý: </span>
+                                    <span className="font-mono font-semibold">{item.id}</span>
+                                  </div>
                                   <div>
                                     <span className="text-gray-400">Mã ISBN: </span>
                                     <span className="font-mono font-semibold">{item.isbn}</span>
                                   </div>
                                   <div>
-                                    <div className="flex items-center justify-between text-gray-400">
-                                      <span>Vân tay Master Key AES-256:</span>
-                                      <button
-                                        type="button"
-                                        onClick={() => handleCopyMasterKey(item.id, item.keyFingerprint)}
-                                        className="inline-flex items-center gap-1 text-[10px] font-semibold text-purple-700 hover:text-purple-900 cursor-pointer bg-purple-50 hover:bg-purple-100 px-1.5 py-0.5 rounded transition-colors"
-                                        title="Sao chép Master Key vào bộ nhớ tạm"
-                                      >
-                                        <span className={`material-symbols-outlined text-[12px] ${copiedKeyId === item.id ? 'text-emerald-600' : ''}`}>
-                                          {copiedKeyId === item.id ? 'check' : 'content_copy'}
-                                        </span>
-                                        <span>{copiedKeyId === item.id ? 'Đã chép' : 'Sao chép'}</span>
-                                      </button>
-                                    </div>
-                                    <span className="font-mono text-[10px] text-gray-700 block break-all bg-gray-50 p-1.5 rounded border border-gray-100 mt-0.5">
-                                      {item.keyFingerprint}
+                                    <span className="text-gray-400">Cập nhật: </span>
+                                    <span className="font-semibold">
+                                      {new Date(item.updatedAt).toLocaleString('vi-VN')}
                                     </span>
-                                  </div>
-                                  <div>
-                                    <span className="text-gray-400">Cụm KMS: </span>
-                                    <span className="font-semibold">{item.encryptionCluster}</span>
                                   </div>
                                 </div>
                               </div>
 
-                              {/* Cột 2: Watermark & Thu hồi */}
+                              {/* Cột 2: Quyền đọc & Bảo vệ */}
                               <div className="space-y-2 text-xs border-r border-gray-100 pr-3">
                                 <div className="text-[11px] font-bold uppercase tracking-wider text-purple-800 flex items-center gap-1.5">
-                                  <span className="material-symbols-outlined text-[14px]">water_drop</span>
-                                  <span>Chống Sao Chép &amp; Watermark</span>
+                                  <span className="material-symbols-outlined text-[14px]">shield</span>
+                                  <span>Tình Hình Truy Cập</span>
                                 </div>
                                 <div className="space-y-1.5 pt-1 text-[11px]">
                                   <div>
-                                    <span className="text-gray-400">Watermark Engine: </span>
-                                    <span className="font-semibold text-emerald-800">{item.watermarkEngine}</span>
+                                    <span className="text-gray-400">Đang đọc trực tuyến: </span>
+                                    <span className="font-semibold text-emerald-700">{item.activeReaders} người</span>
                                   </div>
                                   <div>
-                                    <span className="text-gray-400">Thiết bị thu hồi: </span>
-                                    <span className="font-semibold text-rose-700">{item.revokedDevices} thiết bị</span>
+                                    <span className="text-gray-400">Tổng người sở hữu: </span>
+                                    <span className="font-semibold text-gray-800">{item.issuedLicenses} tài khoản</span>
                                   </div>
                                   <div>
-                                    <span className="text-gray-400">Trạng thái an ninh: </span>
-                                    <span className="font-semibold">{item.statusLabel}</span>
+                                    <span className="text-gray-400">Trạng thái: </span>
+                                    <span className={`font-semibold ${item.securityStatus === 'revoked' ? 'text-rose-700' : 'text-emerald-700'}`}>
+                                      {item.statusLabel}
+                                    </span>
                                   </div>
                                 </div>
                               </div>
@@ -802,13 +716,13 @@ export function AdminDrmVaultView() {
                               <div className="space-y-2 text-xs flex flex-col justify-between">
                                 <div>
                                   <div className="text-[11px] font-bold uppercase tracking-wider text-purple-800 flex items-center gap-1.5">
-                                    <span className="material-symbols-outlined text-[14px]">build</span>
-                                    <span>Thao Tác Bảo Mật DRM &amp; Kill-Switch</span>
+                                    <span className="material-symbols-outlined text-[14px]">admin_panel_settings</span>
+                                    <span>Kiểm Soát Lưu Hành Ebook</span>
                                   </div>
                                   <p className="text-[11px] text-gray-500 mt-1">
                                     {item.securityStatus === 'revoked'
-                                      ? 'Giấy phép tác phẩm hiện đang bị đình chỉ do vi phạm bản quyền hoặc phát hiện đọc lậu (POL-04).'
-                                      : 'Luân chuyển khóa AES-GCM-256 mới hoặc thu hồi giấy phép từ xa để ngắt kết nối thiết bị đọc lậu.'}
+                                      ? 'Ebook đang bị khóa: không thể mua mới, không thể mở đọc và người đang đọc đã bị ngắt kết nối.'
+                                      : 'Khóa Ebook sẽ chặn mua mới, ngắt phiên đọc đang mở tức thì và gửi thông báo tới người mua.'}
                                   </p>
                                 </div>
                                 <div className="flex flex-wrap gap-2 pt-2">
@@ -822,43 +736,22 @@ export function AdminDrmVaultView() {
                                           : 'bg-emerald-600 hover:bg-emerald-700'
                                       }`}
                                     >
-                                      <span className="material-symbols-outlined text-[14px]">check_circle</span>
-                                      <span>{isRestoringId === item.id ? 'Đang Khôi Phục...' : 'Khôi Phục Bản Quyền Tác Phẩm'}</span>
+                                      <span className="material-symbols-outlined text-[14px]">lock_open</span>
+                                      <span>{isRestoringId === item.id ? 'Đang Mở Khóa...' : 'Mở Khóa Ebook'}</span>
                                     </button>
                                   ) : (
-                                    <>
-                                      <button
-                                        onClick={() => handleRotateKey(item.id)}
-                                        disabled={isRotating}
-                                        className={`px-3 py-1.5 rounded-lg text-white font-bold text-xs flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer ${
-                                          isRotating
-                                            ? 'bg-purple-400 cursor-not-allowed'
-                                            : 'bg-purple-700 hover:bg-purple-800'
-                                        }`}
-                                      >
-                                        <span
-                                          className={`material-symbols-outlined text-[14px] ${
-                                            isRotating ? 'animate-spin' : ''
-                                          }`}
-                                        >
-                                          sync
-                                        </span>
-                                        <span>{isRotating ? 'Đang Luân Chuyển Khóa...' : 'Luân Chuyển Khóa (Rotate)'}</span>
-                                      </button>
-
-                                      <button
-                                        onClick={() => handleRevokeLicense(item)}
-                                        disabled={isRevokingId === item.id}
-                                        className={`px-3 py-1.5 rounded-lg text-white font-bold text-xs flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer ${
-                                          isRevokingId === item.id
-                                            ? 'bg-rose-400 cursor-not-allowed'
-                                            : 'bg-rose-600 hover:bg-rose-700'
-                                        }`}
-                                      >
-                                        <span className="material-symbols-outlined text-[14px]">devices_off</span>
-                                        <span>{isRevokingId === item.id ? 'Đang Thu Hồi Khóa...' : 'Thu Hồi Bản Quyền (Kill-Switch Đọc Lậu)'}</span>
-                                      </button>
-                                    </>
+                                    <button
+                                      onClick={() => handleRevokeLicense(item)}
+                                      disabled={isRevokingId === item.id}
+                                      className={`px-3 py-1.5 rounded-lg text-white font-bold text-xs flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer ${
+                                        isRevokingId === item.id
+                                          ? 'bg-rose-400 cursor-not-allowed'
+                                          : 'bg-rose-600 hover:bg-rose-700'
+                                      }`}
+                                    >
+                                      <span className="material-symbols-outlined text-[14px]">lock</span>
+                                      <span>{isRevokingId === item.id ? 'Đang Khóa...' : 'Khóa Ebook & Đá Người Đọc'}</span>
+                                    </button>
                                   )}
                                 </div>
                               </div>
@@ -885,10 +778,10 @@ export function AdminDrmVaultView() {
       </AdminTableContainer>
       <CountdownConfirmModal
         isOpen={Boolean(revokeTarget)}
-        title="Xác nhận thu hồi giấy phép DRM"
-        description={`Xác nhận THU HỒI giấy phép DRM của tác phẩm "${revokeTarget?.bookTitle || ''}" (${revokeTarget?.id || ''})? Mọi thiết bị đọc lậu đang mở tác phẩm này sẽ bị ngắt kết nối và khóa nội dung tức thì (POL-04).`}
-        countdownSeconds={5}
-        confirmLabel="Thu hồi giấy phép"
+        title="Xác nhận khóa Ebook & đá người đọc"
+        description={`Xác nhận KHÓA Ebook "${revokeTarget?.bookTitle || ''}"? Người đang đọc sẽ bị ngắt kết nối ngay lập tức, không thể mua mới định dạng Ebook và hệ thống sẽ gửi thông báo tới người mua.`}
+        countdownSeconds={3}
+        confirmLabel="Khóa Ebook ngay"
         loading={Boolean(revokeTarget && isRevokingId === revokeTarget.id)}
         onCancel={() => setRevokeTarget(null)}
         onConfirm={executeRevokeLicense}

@@ -217,7 +217,7 @@ export function AdminLayout({ children }: AdminLayoutProps) {
     '/admin/flash-sales': { parent: 'Quản Lý Ưu Đãi & Truyền Thông', title: 'Flash Sale Giờ Vàng Toàn Sàn' },
     '/admin/marketing': { parent: 'Quản Lý Ưu Đãi & Truyền Thông', title: 'Tiếp Thị & Banner Trang Chủ' },
     '/admin/affiliates': { parent: 'Quản Lý Ưu Đãi & Truyền Thông', title: 'Quản Lý & Duyệt Tiếp Thị Liên Kết' },
-    '/admin/drm-vault': { parent: 'Hạ Tầng Kỹ Thuật', title: 'Kho Khóa Bảo Mật DRM' },
+    '/admin/drm-vault': { parent: 'Quản Lý Nội Dung Số', title: 'Quản Lý Quyền Đọc Ebook' },
     '/admin/reports': { parent: 'Báo Cáo & Phân Tích', title: 'Phân Tích Dữ Liệu' },
     '/admin/calendar': { parent: 'Vận Hành & Sự Kiện', title: 'Lịch Làm Việc & Sự Kiện' },
     '/admin/integrations': { parent: 'Hạ Tầng Kỹ Thuật', title: 'Tích Hợp Bên Thứ Ba' },

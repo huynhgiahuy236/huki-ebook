@@ -3,7 +3,10 @@ import type { ApiResponse } from './types';
 
 export interface DrmOverviewData {
   totalEncryptedBooks: number;
+  activeBooksCount?: number;
+  revokedBooksCount?: number;
   activeReadersCount: number;
+  totalIssuedAccessCount?: number;
   revokedDevicesCount: number;
   kmsHardwareClusters: string;
   kmsLatencyMs: number;

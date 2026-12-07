@@ -1322,6 +1322,9 @@ export default function BookDetailPage() {
     (realBook as any)?.status === 'BLOCKED' ||
     book.status === 'SUSPENDED'
   );
+  const isDrmLocked = Boolean((realBook as any)?.drmLocked || (book as any)?.drmLocked);
+  const isSelectedFormatDrmLocked =
+    isDrmLocked && (selectedFormat === 'ebook' || selectedFormat === 'hybrid');
 
   const isOwnerOfBook = Boolean(
     user && (
@@ -1727,6 +1730,12 @@ export default function BookDetailPage() {
                                 : 'border-gray-200 bg-white hover:border-gray-300'
                           }`}
                       >
+                        {isDrmLocked && (fmt.type === 'ebook' || fmt.type === 'hybrid') && (
+                          <span className="absolute -top-2.5 left-3 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-bold tracking-wide shadow-xs ring-2 ring-white">
+                            <span className="material-symbols-outlined text-[11px]">lock</span>
+                            <span>Ebook đã khóa</span>
+                          </span>
+                        )}
                         {isFormatFlashSale && (
                           <span className="absolute -top-2.5 right-3 inline-flex items-center px-2.5 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-bold tracking-wide shadow-xs ring-2 ring-white">
                             Flash Sale{fsPct > 0 ? ` -${fsPct}%` : ''}
@@ -1883,6 +1892,11 @@ export default function BookDetailPage() {
                   <div className="flex items-center gap-2 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold justify-center">
                     <span className="material-symbols-outlined text-[18px]">lock</span>
                     <span>Tác phẩm đang tạm khóa lưu hành</span>
+                  </div>
+                ) : isSelectedFormatDrmLocked ? (
+                  <div className="flex items-center gap-2 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold justify-center text-center">
+                    <span className="material-symbols-outlined text-[18px] shrink-0">lock</span>
+                    <span>{(realBook as any)?.drmLockReason || 'Ebook này hiện đang bị khóa bản quyền, không thể mua'}</span>
                   </div>
                 ) : (
                   <div className="flex items-center gap-2 pt-1">
@@ -2623,7 +2637,7 @@ export default function BookDetailPage() {
         <button
           type="button"
           onClick={handleAddToCart}
-          disabled={isOutOfStock || isOwnerOfBook || isSuspended}
+          disabled={isOutOfStock || isOwnerOfBook || isSuspended || isSelectedFormatDrmLocked}
           className="flex-1 h-10 rounded-lg border border-[#006953] text-[#006953] hover:bg-[#006953]/10 text-xs font-bold flex items-center justify-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
         >
           <span className="material-symbols-outlined text-[17px]">add_shopping_cart</span>
@@ -2632,10 +2646,10 @@ export default function BookDetailPage() {
         <button
           type="button"
           onClick={handleBuyNow}
-          disabled={isOutOfStock || isOwnerOfBook || isSuspended}
+          disabled={isOutOfStock || isOwnerOfBook || isSuspended || isSelectedFormatDrmLocked}
           className="flex-1 h-10 rounded-lg bg-[#006953] hover:bg-[#00523c] text-white text-xs font-bold flex items-center justify-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed shadow-xs transition-colors cursor-pointer"
         >
-          <span>{isSuspended ? 'Tác phẩm tạm khóa' : 'Mua ngay'}</span>
+          <span>{isSuspended ? 'Tác phẩm tạm khóa' : isSelectedFormatDrmLocked ? 'Ebook đã khóa' : 'Mua ngay'}</span>
         </button>
       </div>
       {/* Book Report Modal */}

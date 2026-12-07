@@ -693,6 +693,11 @@ export default function LibraryPage() {
                           </span>
                           <span>{book.format === 'PHYSICAL' ? 'Xem Sách In' : 'Xem & Mua'}</span>
                         </Link>
+                      ) : (book as any).drmLocked ? (
+                        <div className="w-full py-2 px-3 rounded-xl bg-rose-50 text-rose-700 text-xs font-bold text-center flex items-center justify-center gap-1.5 border border-rose-200">
+                          <span className="material-symbols-outlined text-[15px] shrink-0">lock</span>
+                          <span>Ebook đã bị khóa</span>
+                        </div>
                       ) : book.hasPdf === false ? (
                         <div className="w-full py-2 px-3 rounded-xl bg-slate-100 text-slate-500 text-xs font-semibold text-center flex items-center justify-center gap-1.5 border border-slate-200">
                           <span className="material-symbols-outlined text-[15px] shrink-0">description</span>

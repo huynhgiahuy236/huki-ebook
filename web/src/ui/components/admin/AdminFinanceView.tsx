@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useToast } from '../../context/ToastContext';
 import { realtimeSyncBus } from '@/ui/services/realtimeSyncBus';
@@ -47,7 +47,7 @@ export function AdminFinanceView() {
   const { showToast } = useToast();
 
   // Primary Section Tab: Live Payout Requests Queue vs EOD Reconciliation vs Wallet Transactions
-  const [viewSection, setViewSection] = useState<'live_requests' | 'eod_reconciliation' | 'wallet_transactions'>('live_requests');
+  const [viewSection, setViewSection] = useState<'live_requests' | 'wallet_transactions'>('live_requests');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'PENDING' | 'APPROVED' | 'PROCESSING' | 'COMPLETED' | 'FAILED' | 'REJECTED'>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -874,17 +874,6 @@ export function AdminFinanceView() {
         </button>
 
         <button
-          onClick={() => setViewSection('eod_reconciliation')}
-          className={`px-3.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-all ${viewSection === 'eod_reconciliation'
-            ? 'bg-[#00875A] text-white shadow-xs'
-            : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
-            }`}
-        >
-          <span className="material-symbols-outlined text-[16px]">account_balance_wallet</span>
-          <span>Đối Soát Cuối Ngày ({eodRuns.length})</span>
-        </button>
-
-        <button
           onClick={() => setViewSection('wallet_transactions')}
           className={`px-3.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-all ${viewSection === 'wallet_transactions'
             ? 'bg-[#00875A] text-white shadow-xs'
@@ -968,143 +957,6 @@ export function AdminFinanceView() {
               totalItems: filteredLiveRequests.length,
               pageSize,
               onPageChange: setCurrentPageLive,
-            }}
-          />
-        </div>
-      )}
-
-      {/* SECTION 2: EOD FINANCIAL RECONCILIATION & AUDIT REPORTS */}
-      {viewSection === 'eod_reconciliation' && (
-        <div className="space-y-5">
-          {/* Controls & Trigger Header */}
-          <div className="bg-white rounded-2xl p-4 border border-[#E2E8F0] shadow-2xs flex flex-col md:flex-row items-center justify-between gap-4">
-            <div className="space-y-0.5">
-              <div className="flex items-center gap-2">
-                <h3 className="font-extrabold text-gray-900 text-sm">Đối Soát Tài Chính Cuối Ngày</h3>
-                {latestEodRun && (
-                  <AdminStatusBadge
-                    variant={
-                      latestEodRun.status === 'COMPLETED_PASS'
-                        ? 'success'
-                        : latestEodRun.status === 'COMPLETED_WARNING' || latestEodRun.status === 'COMPLETED_FAIL'
-                          ? 'warning'
-                          : latestEodRun.status === 'RUNNING'
-                            ? 'info'
-                            : 'danger'
-                    }
-                    label={
-                      latestEodRun.status === 'COMPLETED_PASS'
-                        ? 'Đạt chuẩn'
-                        : latestEodRun.status === 'COMPLETED_WARNING'
-                          ? 'Có cảnh báo'
-                          : latestEodRun.status === 'COMPLETED_FAIL'
-                            ? 'Có sai lệch'
-                            : latestEodRun.status === 'RUNNING'
-                              ? 'Đang chạy'
-                              : 'Lỗi chạy'
-                    }
-                    className="rounded-md border-0"
-                  />
-                )}
-              </div>
-              <p className="text-[11px] text-gray-500">
-                Kiểm tra đối khớp sổ cái kép, số dư ví Seller, ký quỹ đơn hàng và các lệnh rút tiền trong hệ thống.
-              </p>
-            </div>
-
-            <div className="flex items-center gap-2.5 w-full md:w-auto">
-              <input
-                type="date"
-                value={eodDateInput}
-                onChange={(e) => setEodDateInput(e.target.value)}
-                className="px-3 py-1.5 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] text-xs text-gray-700 focus:outline-none focus:border-[#00875A]"
-                placeholder="YYYY-MM-DD"
-              />
-              <button
-                type="button"
-                disabled={isRunningEod}
-                onClick={handleRunEod}
-                className="px-4 py-2 rounded-xl bg-[#00875A] hover:bg-[#00734c] text-white text-xs font-bold shadow-xs cursor-pointer flex items-center gap-1.5 disabled:opacity-50 transition-all shrink-0"
-              >
-                <span className={`material-symbols-outlined text-[15px] ${isRunningEod ? 'animate-spin' : ''}`}>
-                  {isRunningEod ? 'sync' : 'play_arrow'}
-                </span>
-                <span>{isRunningEod ? 'Đang Đối Soát...' : 'Chạy Đối Soát EOD'}</span>
-              </button>
-            </div>
-          </div>
-
-          {/* 3. Latest EOD Financial Control Summary Cards */}
-          {latestEodRun?.summary && (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3.5">
-              <div className="bg-white rounded-2xl p-4 border border-[#E2E8F0] shadow-2xs space-y-1.5">
-                <div className="flex justify-between items-center text-xs text-gray-500 font-semibold">
-                  <span>Ví Seller &amp; Số Dư</span>
-                  <span className="material-symbols-outlined text-emerald-600 text-[16px]">account_balance_wallet</span>
-                </div>
-                <div className="text-lg font-extrabold text-gray-900">
-                  {latestEodRun.summary.walletsHealthy} / {latestEodRun.summary.walletsAudited} Ví Hợp Lệ
-                </div>
-                <div className="text-[10.5px] text-gray-500">
-                  Số dư không âm &amp; khớp lịch sử giao dịch 100%
-                </div>
-              </div>
-
-              <div className="bg-white rounded-2xl p-4 border border-[#E2E8F0] shadow-2xs space-y-1.5">
-                <div className="flex justify-between items-center text-xs text-gray-500 font-semibold">
-                  <span>Sổ Cái Kép &amp; Ký Quỹ</span>
-                  <span className="material-symbols-outlined text-blue-600 text-[16px]">receipt_long</span>
-                </div>
-                <div className="text-lg font-extrabold text-gray-900">
-                  {latestEodRun.summary.ledgerTransactionsAudited} Bút toán / {latestEodRun.summary.escrowRecordsAudited} Đơn
-                </div>
-                <div className="text-[10.5px] text-gray-500">
-                  Tổng Nợ = Tổng Có &amp; giải phóng ký quỹ hợp lệ
-                </div>
-              </div>
-
-              <div className="bg-white rounded-2xl p-4 border border-[#E2E8F0] shadow-2xs space-y-1.5">
-                <div className="flex justify-between items-center text-xs text-gray-500 font-semibold">
-                  <span>Rút Tiền &amp; Chi Trả Seller</span>
-                  <span className="material-symbols-outlined text-indigo-600 text-[16px]">payments</span>
-                </div>
-                <div className="text-lg font-extrabold text-gray-900">
-                  {formatVND(latestEodRun.summary.totalPayoutsCompletedAmount)}
-                </div>
-                <div className="text-[10.5px] text-gray-500">
-                  {latestEodRun.summary.payoutsCompleted} Đã chi, {latestEodRun.summary.payoutsPending + latestEodRun.summary.payoutsApproved} Đang phong tỏa ({formatVND(latestEodRun.summary.totalPayoutsReservedAmount)})
-                </div>
-              </div>
-
-              <div className="bg-white rounded-2xl p-4 border border-[#E2E8F0] shadow-2xs space-y-1.5">
-                <div className="flex justify-between items-center text-xs text-gray-500 font-semibold">
-                  <span>Tài Khoản Thanh Toán Bù Trừ</span>
-                  <span className="material-symbols-outlined text-amber-600 text-[16px]">balance</span>
-                </div>
-                <div className="text-lg font-extrabold font-mono text-gray-900">
-                  {formatVND(latestEodRun.summary.actualPayoutClearingNetBalance)}
-                </div>
-                <div className="text-[10.5px] text-gray-500">
-                  Kỳ vọng: {formatVND(latestEodRun.summary.expectedOpenPayoutClearingAmount)} | Lệch: <span className="font-bold text-[#00875A]">{formatVND(latestEodRun.summary.payoutClearingDifference)}</span>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* 4. Historical EOD Runs GroupedDataTable */}
-          <GroupedDataTable<EodReconciliationRunView>
-            data={paginatedEodRuns}
-            columns={eodColumns}
-            keyField="id"
-            loading={isLoadingEod}
-            emptyTitle="Chưa Có Đợt Đối Soát EOD Nào"
-            emptyMessage="Chưa có đợt đối soát EOD nào được ghi nhận. Bấm 'Chạy Đối Soát EOD' để thực hiện đợt đầu tiên."
-            pagination={{
-              currentPage: currentPageEod,
-              totalPages: totalPagesEod,
-              totalItems: eodRuns.length,
-              pageSize,
-              onPageChange: setCurrentPageEod,
             }}
           />
         </div>

@@ -1,11 +1,15 @@
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import * as crypto from 'crypto';
 import { DrmSecurityStatus } from '../../../prisma/generated/client';
+import { NotificationService, NotificationType } from '../notifications/notification.service';
 
 export interface DrmOverviewStats {
   totalEncryptedBooks: number;
+  activeBooksCount: number;
+  revokedBooksCount: number;
   activeReadersCount: number;
+  totalIssuedAccessCount: number;
   revokedDevicesCount: number;
   kmsHardwareClusters: string;
   kmsLatencyMs: number;
@@ -22,8 +26,35 @@ export interface GetDrmLicensesQuery {
 @Injectable()
 export class DrmVaultService {
   private readonly logger = new Logger(DrmVaultService.name);
+  private readonly activeBookSessions = new Map<string, Map<string, number>>();
+  private readonly sessionTtlMs = 65_000;
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly notificationService?: NotificationService,
+  ) {}
+
+  private pruneAndCountSessions(bookId: string): number {
+    const map = this.activeBookSessions.get(bookId);
+    if (!map) return 0;
+    const now = Date.now();
+    for (const [key, expiresAt] of map.entries()) {
+      if (expiresAt <= now) map.delete(key);
+    }
+    if (map.size === 0) {
+      this.activeBookSessions.delete(bookId);
+      return 0;
+    }
+    return map.size;
+  }
+
+  private getTotalLiveReadersCount(): number {
+    let total = 0;
+    for (const bookId of Array.from(this.activeBookSessions.keys())) {
+      total += this.pruneAndCountSessions(bookId);
+    }
+    return total;
+  }
 
   /**
    * Tự động khởi tạo giấy phép bảo mật DRM Vault cho một cuốn sách số mới
@@ -89,26 +120,31 @@ export class DrmVaultService {
    */
   async getOverview(): Promise<DrmOverviewStats> {
     const t0 = Date.now();
-    const fifteenMinutesAgo = new Date(Date.now() - 15 * 60 * 1000);
-    const [totalEncryptedBooks, activeReadersCount, revokedDevicesCount] = await Promise.all([
+    const [
+      totalEncryptedBooks,
+      revokedBooksCount,
+      totalIssuedAccessCount,
+      revokedDevicesCount,
+    ] = await Promise.all([
       this.prisma.drmLicense.count(),
-      this.prisma.drmDevice.count({
-        where: {
-          isRevoked: false,
-          lastActiveAt: { gte: fifteenMinutesAgo },
-        },
-      }),
+      this.prisma.drmLicense.count({ where: { securityStatus: DrmSecurityStatus.REVOKED } }),
+      this.prisma.bookAccess.count({ where: { status: 'ACTIVE' } }),
       this.prisma.drmDevice.count({ where: { isRevoked: true } }),
     ]);
+    const activeBooksCount = Math.max(0, totalEncryptedBooks - revokedBooksCount);
+    const activeReadersCount = this.getTotalLiveReadersCount();
     const kmsLatencyMs = totalEncryptedBooks > 0 ? Math.max(1, Date.now() - t0) : 0;
 
     return {
       totalEncryptedBooks,
+      activeBooksCount,
+      revokedBooksCount,
       activeReadersCount,
+      totalIssuedAccessCount,
       revokedDevicesCount,
-      kmsHardwareClusters: totalEncryptedBooks > 0 ? 'PostgreSQL KMS + R2 Vault' : 'Chưa kích hoạt',
+      kmsHardwareClusters: totalEncryptedBooks > 0 ? 'PostgreSQL DRM + R2 Vault' : 'Chưa kích hoạt',
       kmsLatencyMs,
-      algorithmSummary: 'AES-GCM-256 + Cloudflare R2',
+      algorithmSummary: 'Kiểm soát quyền đọc & thiết bị',
     };
   }
 
@@ -176,7 +212,7 @@ export class DrmVaultService {
       isbn: lic.book?.isbn || '-',
       algorithm: lic.algorithm,
       issuedLicenses: accessMap.get(lic.bookId) ?? 0,
-      activeReaders: lic.licenseCode.startsWith('LIC-S') && lic.activeReaders === 12 ? 0 : lic.activeReaders,
+      activeReaders: lic.securityStatus === DrmSecurityStatus.REVOKED ? 0 : this.pruneAndCountSessions(lic.bookId),
       encryptionCluster: lic.encryptionCluster,
       keyFingerprint: lic.keyFingerprint,
       watermarkEngine: lic.watermarkEngine,
@@ -306,11 +342,14 @@ export class DrmVaultService {
       throw new NotFoundException(`Không tìm thấy giấy phép DRM: ${licenseCodeOrId}`);
     }
 
+    const cleanReason = reason?.trim() || 'Vi phạm bản quyền hoặc tạm ngưng lưu hành';
+    this.activeBookSessions.delete(license.bookId);
+
     const updated = await this.prisma.drmLicense.update({
       where: { id: license.id },
       data: {
         securityStatus: DrmSecurityStatus.REVOKED,
-        statusLabel: 'Bị Thu Hồi (Đọc Lậu / POL-04)',
+        statusLabel: `Đã khóa: ${cleanReason}`,
         activeReaders: 0,
         revokedDevices: { increment: 1 },
         updatedAt: new Date(),
@@ -322,9 +361,17 @@ export class DrmVaultService {
         licenseId: license.id,
         action: 'REVOKE_LICENSE',
         operatorId: operatorId || 'ADMIN_HUKI',
-        details: reason || `Admin đã thu hồi giấy phép DRM của tác phẩm "${license.book?.title || license.licenseCode}". Các phiên đọc bị ngắt ngay lập tức.`,
+        details: `Admin đã khóa Ebook "${license.book?.title || license.licenseCode}". Lý do: ${cleanReason}`,
       },
     });
+
+    await this.dispatchDrmStatusNotifications(
+      license.bookId,
+      license.book?.title || license.licenseCode,
+      license.book?.ownerUserId,
+      true,
+      cleanReason,
+    );
 
     this.logger.warn(`Revoked DRM license ${license.licenseCode} for book ${license.bookId}`);
 
@@ -357,7 +404,7 @@ export class DrmVaultService {
       where: { id: license.id },
       data: {
         securityStatus: DrmSecurityStatus.SECURE,
-        statusLabel: 'An Toàn Tuyệt Đối',
+        statusLabel: 'Đang hoạt động',
         updatedAt: new Date(),
       },
     });
@@ -367,9 +414,16 @@ export class DrmVaultService {
         licenseId: license.id,
         action: 'RESTORE_LICENSE',
         operatorId: operatorId || 'ADMIN_HUKI',
-        details: `Đã khôi phục giấy phép DRM hợp lệ cho tác phẩm "${license.book?.title || license.licenseCode}".`,
+        details: `Đã mở khóa quyền đọc Ebook cho tác phẩm "${license.book?.title || license.licenseCode}".`,
       },
     });
+
+    await this.dispatchDrmStatusNotifications(
+      license.bookId,
+      license.book?.title || license.licenseCode,
+      license.book?.ownerUserId,
+      false,
+    );
 
     return {
       success: true,
@@ -449,11 +503,20 @@ export class DrmVaultService {
       });
     }
 
-    // Tăng số active readers của cuốn sách
+    // Ghi nhận session live theo TTL (không cộng dồn khi heartbeat lặp lại)
+    const sessionKey = `${userId || 'guest'}:${deviceId || 'web'}`;
+    let bookSessions = this.activeBookSessions.get(license.bookId);
+    if (!bookSessions) {
+      bookSessions = new Map<string, number>();
+      this.activeBookSessions.set(license.bookId, bookSessions);
+    }
+    bookSessions.set(sessionKey, Date.now() + this.sessionTtlMs);
+    const liveReaders = this.pruneAndCountSessions(license.bookId);
+
     await this.prisma.drmLicense.update({
       where: { id: license.id },
       data: {
-        activeReaders: { increment: 1 },
+        activeReaders: liveReaders,
       },
     });
 
@@ -464,28 +527,79 @@ export class DrmVaultService {
       keyFingerprint: license.keyFingerprint,
       watermarkEngine: license.watermarkEngine,
       encryptionCluster: license.encryptionCluster,
-      activeReaders: license.activeReaders + 1,
+      activeReaders: liveReaders,
     };
+  }
+
+  private async dispatchDrmStatusNotifications(
+    bookId: string,
+    bookTitle: string,
+    sellerOwnerId: string | null | undefined,
+    isLocked: boolean,
+    reason?: string,
+  ) {
+    if (!this.notificationService) return;
+    try {
+      const accesses = await this.prisma.bookAccess.findMany({
+        where: { bookId, status: 'ACTIVE' },
+        select: { userId: true },
+      });
+      const buyerIds = Array.from(new Set(accesses.map((a) => a.userId))).filter(Boolean);
+      const sellerId = sellerOwnerId && !buyerIds.includes(sellerOwnerId) ? sellerOwnerId : null;
+
+      await Promise.all([
+        ...buyerIds.map((uid) =>
+          this.notificationService!.create({
+            userId: uid,
+            type: NotificationType.SYSTEM,
+            title: isLocked ? 'Ebook đã bị tạm khóa' : 'Ebook đã được mở khóa',
+            message: isLocked
+              ? `Tác phẩm "${bookTitle}" đã bị tạm khóa quyền đọc bởi Quản trị viên.${reason ? ` Lý do: ${reason}` : ''}`
+              : `Tác phẩm "${bookTitle}" đã được mở khóa lại. Bạn có thể tiếp tục đọc trong Tủ sách.`,
+            data: { actionUrl: '/library', bookId },
+          }).catch(() => null),
+        ),
+        sellerId
+          ? this.notificationService!.create({
+              userId: sellerId,
+              type: NotificationType.SYSTEM,
+              title: isLocked ? 'Ebook của shop đã bị khóa' : 'Ebook của shop đã được mở khóa',
+              message: isLocked
+                ? `Tác phẩm "${bookTitle}" đã bị Quản trị viên tạm khóa quyền đọc.${reason ? ` Lý do: ${reason}` : ''}`
+                : `Tác phẩm "${bookTitle}" đã được Quản trị viên mở khóa trở lại.`,
+              data: { actionUrl: '/seller/products', bookId },
+            }).catch(() => null)
+          : Promise.resolve(),
+      ]);
+    } catch (err: any) {
+      this.logger.warn(`Failed to dispatch DRM status notifications for book ${bookId}: ${err?.message}`);
+    }
   }
 
   /**
    * Kết thúc phiên đọc sách
    */
-  async endSession(bookIdOrCode: string) {
+  async endSession(bookIdOrCode: string, payload?: { userId?: string; deviceId?: string }) {
     const license = await this.prisma.drmLicense.findFirst({
       where: {
         OR: [{ id: bookIdOrCode }, { licenseCode: bookIdOrCode }, { bookId: bookIdOrCode }],
       },
     });
 
-    if (!license || license.activeReaders <= 0) {
+    if (!license) {
       return { success: true };
     }
+
+    if (payload?.userId || payload?.deviceId) {
+      const sessionKey = `${payload.userId || 'guest'}:${payload.deviceId || 'web'}`;
+      this.activeBookSessions.get(license.bookId)?.delete(sessionKey);
+    }
+    const liveReaders = this.pruneAndCountSessions(license.bookId);
 
     await this.prisma.drmLicense.update({
       where: { id: license.id },
       data: {
-        activeReaders: Math.max(license.activeReaders - 1, 0),
+        activeReaders: liveReaders,
       },
     });
 

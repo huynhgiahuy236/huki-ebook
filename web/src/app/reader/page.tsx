@@ -157,7 +157,7 @@ function ReaderContent() {
 
     sendJoinSession();
 
-    // Heartbeat định kỳ mỗi 30 giây theo đặc tả RT-05
+    // Heartbeat định kỳ mỗi 10 giây để phát hiện lệnh khóa tức thì trên mọi trình duyệt
     const heartbeatTimer = setInterval(async () => {
       if (isTerminated) return;
       try {
@@ -185,7 +185,7 @@ function ReaderContent() {
       } catch (e) {
         console.warn('DRM heartbeat error:', e);
       }
-    }, 30000);
+    }, 10000);
 
     // Lắng nghe lệnh Thu Hồi Bản Quyền từ xa (Instant Kill-Switch) từ Admin DRM Vault
     const unsubscribeBus = realtimeSyncBus.subscribe((msg) => {
@@ -219,14 +219,29 @@ function ReaderContent() {
       });
 
       const leaveUrl = `/api/v1/admin/drm/licenses/${encodeURIComponent(effectiveBookId)}/session-leave`;
+      const leavePayload = JSON.stringify({
+        userId: user?.id || 'guest_reader',
+        deviceId: deviceId || 'web_browser_01',
+      });
       if (typeof navigator !== 'undefined' && navigator.sendBeacon) {
         try {
-          navigator.sendBeacon(leaveUrl, '');
+          const blob = new Blob([leavePayload], { type: 'application/json' });
+          navigator.sendBeacon(leaveUrl, blob);
         } catch {
-          fetch(leaveUrl, { method: 'POST', keepalive: true }).catch(() => { });
+          fetch(leaveUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: leavePayload,
+            keepalive: true,
+          }).catch(() => { });
         }
       } else {
-        fetch(leaveUrl, { method: 'POST', keepalive: true }).catch(() => { });
+        fetch(leaveUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: leavePayload,
+          keepalive: true,
+        }).catch(() => { });
       }
     };
 
@@ -283,7 +298,7 @@ function ReaderContent() {
           <div className="w-16 h-16 rounded-2xl bg-red-500/15 text-red-400 flex items-center justify-center mx-auto">
             <span className="material-symbols-outlined text-4xl">block</span>
           </div>
-          <h2 className="font-editorial text-2xl font-bold text-white">Quyền Đọc Sách Đã Bị Thu Hồi</h2>
+          <h2 className="font-editorial text-2xl font-bold text-white">Ebook Đã Bị Khóa Quyền Đọc</h2>
           <p className="text-sm text-gray-400 leading-relaxed">
             {accessMessage || 'Bản quyền số của tài khoản cho cuốn sách này đã bị thu hồi do đơn hàng đã hoàn tiền hoặc hết hạn quyền truy cập.'}
           </p>

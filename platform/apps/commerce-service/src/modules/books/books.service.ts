@@ -508,6 +508,7 @@ export class BooksService implements OnModuleInit {
         translator: true,
         physicalDetails: true,
         digitalDetails: true,
+        drmLicense: { select: { securityStatus: true, statusLabel: true } },
         affiliateSetting: true,
       },
     });
@@ -895,6 +896,7 @@ export class BooksService implements OnModuleInit {
           translator: true,
           physicalDetails: true,
           digitalDetails: true,
+          drmLicense: { select: { securityStatus: true, statusLabel: true } },
           affiliateSetting: true,
         },
         orderBy,
@@ -918,6 +920,7 @@ export class BooksService implements OnModuleInit {
         translator: true,
         physicalDetails: true,
         digitalDetails: true,
+        drmLicense: { select: { securityStatus: true, statusLabel: true } },
       },
     });
 
@@ -958,6 +961,7 @@ export class BooksService implements OnModuleInit {
       include: {
         physicalDetails: true,
         digitalDetails: true,
+        drmLicense: { select: { securityStatus: true, statusLabel: true } },
       },
     });
     if (!existing) throwNotFound(ErrorCode.BOOK_NOT_FOUND);
@@ -1611,6 +1615,11 @@ export class BooksService implements OnModuleInit {
       dimensions: physical?.dimensions ?? null,
       physicalEnabled: physical?.physicalEnabled ?? book.format !== BookFormat.DIGITAL,
       digitalEnabled: digital?.digitalEnabled ?? book.format !== BookFormat.PHYSICAL,
+      drmLocked: book.drmLicense?.securityStatus === 'REVOKED',
+      drmLockReason:
+        book.drmLicense?.securityStatus === 'REVOKED'
+          ? book.drmLicense?.statusLabel || 'Ebook đang bị tạm khóa bản quyền'
+          : null,
       accessType: digital?.accessType ?? null,
       isAffiliateEligible: Boolean(book.affiliateSetting?.isEligible),
       hasPdf:

@@ -92,8 +92,11 @@ export class DrmVaultController {
   @ApiOperation({ summary: 'Kết thúc phiên đọc sách và giải phóng session DRM' })
   @ApiSuccessResponse(undefined, { status: 201, description: 'DRM session ended' })
   @ApiStandardErrors(404)
-  async endSession(@Param('id') id: string) {
-    const data = await this.drmVaultService.endSession(id);
+  async endSession(
+    @Param('id') id: string,
+    @Body() payload?: { userId?: string; deviceId?: string },
+  ) {
+    const data = await this.drmVaultService.endSession(id, payload);
     return { success: true, data };
   }
 

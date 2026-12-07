@@ -177,6 +177,16 @@ export class CheckoutService {
         }
       }
       if (needsDigital) {
+        const drm = await (this.prisma as any).drmLicense?.findUnique?.({
+          where: { bookId: book.id },
+          select: { securityStatus: true },
+        });
+        if (drm?.securityStatus === 'REVOKED') {
+          throwConflict(
+            ErrorCode.BOOK_SUSPENDED,
+            `Phiên bản Ebook của "${book.title}" hiện đang bị khóa bản quyền, không thể đặt mua.`,
+          );
+        }
         if (!book.digitalDetails && [BookFormat.DIGITAL, BookFormat.BOTH].includes(book.format as any)) {
           await this.prisma.digitalBookDetails.create({
             data: {
@@ -296,6 +306,16 @@ export class CheckoutService {
             }
           }
           if (needsDigital) {
+            const drm = await (this.prisma as any).drmLicense?.findUnique?.({
+              where: { bookId: book.id },
+              select: { securityStatus: true },
+            });
+            if (drm?.securityStatus === 'REVOKED') {
+              throwConflict(
+                ErrorCode.BOOK_SUSPENDED,
+                `Phiên bản Ebook của "${book.title}" hiện đang bị khóa bản quyền, vui lòng bỏ chọn trước khi thanh toán.`,
+              );
+            }
             if (
               ![BookFormat.DIGITAL, BookFormat.BOTH].includes(book.format) ||
               !book.digitalDetails?.digitalEnabled
