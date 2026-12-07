@@ -27,6 +27,24 @@ export function AdminLayout({ children }: AdminLayoutProps) {
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
   const [openSections, setOpenSections] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const urlQ = params.get('search') ?? params.get('q') ?? '';
+    setSearchQuery(urlQ);
+  }, [pathname]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleSync = (e: Event) => {
+      const detail = (e as CustomEvent<{ query?: string; source?: string }>).detail;
+      if (!detail || detail.source !== 'table') return;
+      setSearchQuery(detail.query ?? '');
+    };
+    window.addEventListener('huki_admin_search_sync', handleSync);
+    return () => window.removeEventListener('huki_admin_search_sync', handleSync);
+  }, []);
   useEffect(() => {
     if (!isLoading) {
       if (!isLoggedIn || user?.role !== 'PLATFORM_ADMIN') {
@@ -379,10 +397,55 @@ export function AdminLayout({ children }: AdminLayoutProps) {
     setOpenSections((prev) => ({ ...prev, [group]: !prev[group] }));
   };
 
+  const syncHeaderSearchToTable = useCallback((val: string) => {
+    if (typeof window === 'undefined') return;
+    const url = new URL(window.location.href);
+    if (val.trim()) {
+      url.searchParams.set('search', val);
+    } else {
+      url.searchParams.delete('search');
+      url.searchParams.delete('q');
+    }
+    window.history.replaceState({}, '', url.pathname + url.search);
+    window.dispatchEvent(
+      new CustomEvent('huki_admin_search_sync', { detail: { query: val, source: 'header' } })
+    );
+  }, []);
+
+  const handleHeaderSearchChange = (val: string) => {
+    setSearchQuery(val);
+    syncHeaderSearchToTable(val);
+  };
+
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
     const q = searchQuery.trim();
-    if (!q) return;
+    if (!q) {
+      syncHeaderSearchToTable('');
+      return;
+    }
+    // Nếu đang ở trang danh sách có ô tìm kiếm bên dưới, đồng bộ trực tiếp không cần điều hướng
+    const listPaths = [
+      '/admin/books',
+      '/admin/drm-vault',
+      '/admin/users',
+      '/admin/accounts',
+      '/admin/stores',
+      '/admin/businesses',
+      '/admin/escrow',
+      '/admin/finance',
+      '/admin/vouchers',
+      '/admin/publishers',
+      '/admin/return-requests',
+      '/admin/shippers',
+      '/admin/moderation',
+      '/admin/book-moderation',
+      '/admin/disputes',
+    ];
+    if (listPaths.some((p) => pathname.startsWith(p))) {
+      syncHeaderSearchToTable(searchQuery);
+      return;
+    }
     if (/^#?ORD-/i.test(q)) {
       const cleanCode = q.replace(/^#/, '');
       router.push(`/admin/escrow?q=${encodeURIComponent(cleanCode)}`);
@@ -463,13 +526,13 @@ export function AdminLayout({ children }: AdminLayoutProps) {
               type="text"
               placeholder="Tìm sách, doanh nghiệp, ISBN..."
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={(e) => handleHeaderSearchChange(e.target.value)}
               className="w-full h-9 pl-11 pr-14 rounded-full bg-[#F8FAFC] hover:bg-[#F1F5F9] focus:bg-white border border-[#E2E8F0] focus:border-[#003B2B] text-xs font-medium text-slate-800 placeholder:text-slate-400 focus:outline-none transition-all shadow-2xs focus:shadow-xs"
             />
             {searchQuery ? (
               <button
                 type="button"
-                onClick={() => setSearchQuery('')}
+                onClick={() => handleHeaderSearchChange('')}
                 className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5 rounded-full hover:bg-slate-200 transition-colors cursor-pointer"
                 aria-label="Xóa tìm kiếm"
               >

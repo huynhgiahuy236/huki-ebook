@@ -226,26 +226,63 @@ export function DataTableFilterBar<TStatus extends string = string>(props: DataT
   // Local state for search debounce
   const [internalSearch, setInternalSearch] = useState(searchQuery);
   const debounceTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const onSearchChangeRef = useRef(onSearchChange);
+  onSearchChangeRef.current = onSearchChange;
 
   useEffect(() => {
     setInternalSearch(searchQuery);
   }, [searchQuery]);
 
+  // Đồng bộ từ thanh tìm kiếm trên Header Admin hoặc URL ?search= / ?q=
+  useEffect(() => {
+    if (typeof window === 'undefined' || !onSearchChangeRef.current) return;
+    if (window.location.pathname.startsWith('/admin')) {
+      const params = new URLSearchParams(window.location.search);
+      const urlQ = params.get('search') ?? params.get('q') ?? '';
+      if (urlQ && !searchQuery) {
+        setInternalSearch(urlQ);
+        onSearchChangeRef.current(urlQ);
+      }
+    }
+    const handleSync = (e: Event) => {
+      const detail = (e as CustomEvent<{ query?: string; source?: string }>).detail;
+      if (!detail || detail.source !== 'header') return;
+      const nextVal = detail.query ?? '';
+      if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+      setInternalSearch(nextVal);
+      onSearchChangeRef.current?.(nextVal);
+    };
+    window.addEventListener('huki_admin_search_sync', handleSync);
+    return () => window.removeEventListener('huki_admin_search_sync', handleSync);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const syncTableSearchToHeader = (val: string) => {
+    if (typeof window !== 'undefined' && window.location.pathname.startsWith('/admin')) {
+      window.dispatchEvent(
+        new CustomEvent('huki_admin_search_sync', { detail: { query: val, source: 'table' } })
+      );
+    }
+  };
+
   const handleSearchInput = (val: string) => {
     setInternalSearch(val);
+    syncTableSearchToHeader(val);
     if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
     debounceTimerRef.current = setTimeout(() => {
-      onSearchChange?.(val.trim().replace(/\s+/g, ' '));
+      onSearchChange?.(val);
     }, 500);
   };
 
   const handleSearchImmediate = (val: string) => {
     if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
-    onSearchChange?.(val.trim().replace(/\s+/g, ' '));
+    syncTableSearchToHeader(val);
+    onSearchChange?.(val);
   };
 
   const handleClearSearch = () => {
     setInternalSearch('');
+    syncTableSearchToHeader('');
     if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
     onSearchChange?.('');
   };

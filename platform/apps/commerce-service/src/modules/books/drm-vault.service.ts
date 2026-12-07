@@ -176,6 +176,7 @@ export class DrmVaultService {
         .replace(/\s+/g, ' ');
 
     const normalizedQuery = query.search ? normalizeSearch(query.search) : '';
+    const normalizedCompact = normalizedQuery.replace(/\s+/g, '');
 
     let total = 0;
     let items: any[] = [];
@@ -201,7 +202,11 @@ export class DrmVaultService {
           lic.book?.publisher?.name,
           lic.book?.author?.name,
         ];
-        return fields.some((f) => normalizeSearch(f).includes(normalizedQuery));
+        return fields.some((f) => {
+          const norm = normalizeSearch(f);
+          if (norm.includes(normalizedQuery)) return true;
+          return normalizedCompact.length > 0 && norm.replace(/\s+/g, '').includes(normalizedCompact);
+        });
       });
       total = matched.length;
       items = matched.slice(skip, skip + limit);

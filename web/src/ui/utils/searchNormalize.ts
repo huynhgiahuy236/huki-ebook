@@ -22,5 +22,10 @@ export function normalizeSearchText(input: unknown): string {
 export function matchesNormalizedSearch(query: string, ...fields: unknown[]): boolean {
   const q = normalizeSearchText(query);
   if (!q) return true;
-  return fields.some((field) => normalizeSearchText(field).includes(q));
+  const qCompact = q.replace(/\s+/g, '');
+  return fields.some((field) => {
+    const norm = normalizeSearchText(field);
+    if (norm.includes(q)) return true;
+    return qCompact.length > 0 && norm.replace(/\s+/g, '').includes(qCompact);
+  });
 }
