@@ -9,7 +9,11 @@ export interface WalletTxDisplayMeta {
   affectsAvailable: boolean;
 }
 
-export function getWalletTransactionMeta(type: string): WalletTxDisplayMeta {
+export function getWalletTransactionMeta(
+  type: string,
+  referenceType?: string | null,
+  description?: string | null,
+): WalletTxDisplayMeta {
   switch (type) {
     case 'CREDIT_AVAILABLE':
       return {
@@ -38,15 +42,22 @@ export function getWalletTransactionMeta(type: string): WalletTxDisplayMeta {
         isPositive: true,
         affectsAvailable: false,
       };
-    case 'DEBIT_AVAILABLE':
+    case 'DEBIT_AVAILABLE': {
+      const refUpper = String(referenceType || '').toUpperCase();
+      const descLower = String(description || '').toLowerCase();
+      const isReturnShipping =
+        refUpper === 'RETURN_SHIPPING_FEE' ||
+        descLower.includes('phí ship thu hồi') ||
+        descLower.includes('phí ship hoàn');
       return {
-        label: '- Rút tiền về STK',
+        label: isReturnShipping ? '- Phí ship hoàn hàng' : '- Rút tiền về STK',
         badgeClass: 'bg-rose-50 text-rose-700 border-rose-200',
-        icon: 'arrow_upward',
+        icon: isReturnShipping ? 'local_shipping' : 'arrow_upward',
         sign: '-',
         isPositive: false,
         affectsAvailable: true,
       };
+    }
     case 'MOVE_AVAILABLE_TO_FROZEN':
       return {
         label: 'Phong tỏa khiếu nại',

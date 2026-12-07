@@ -402,7 +402,42 @@ export class WalletService {
         0,
       );
 
-      const calculatedAvailable = Math.max(0, totalDeliveredNet - totalWithdrawn);
+      // Include non-payout available debits (e.g. RETURN_SHIPPING_FEE) and non-settlement credits
+      // so getWallet reconciliation never overwrites deducted return shipping fees or adjustments.
+      const extraWalletTxs = this.prisma.walletTransaction?.findMany
+        ? await this.prisma.walletTransaction.findMany({
+            where: {
+              walletId: { in: walletIds },
+              type: {
+                in: [WalletTransactionType.DEBIT_AVAILABLE, WalletTransactionType.CREDIT_AVAILABLE],
+              },
+            },
+            select: {
+              type: true,
+              amount: true,
+              referenceType: true,
+            },
+          })
+        : [];
+
+      const PAYOUT_REF_TYPES = new Set(['PAYOUT', 'PAYOUT_REQUEST', 'WITHDRAWAL']);
+      const SETTLEMENT_REF_TYPES = new Set(['SETTLEMENT', 'ORDER_ESCROW_RELEASE', 'ESCROW_SETTLEMENT']);
+      let extraDebits = 0;
+      let extraCredits = 0;
+      for (const tx of extraWalletTxs || []) {
+        const refType = String(tx.referenceType || '').toUpperCase();
+        const amt = tx.amount ? Number(tx.amount) : 0;
+        if (tx.type === WalletTransactionType.DEBIT_AVAILABLE && !PAYOUT_REF_TYPES.has(refType)) {
+          extraDebits += amt;
+        } else if (tx.type === WalletTransactionType.CREDIT_AVAILABLE && !SETTLEMENT_REF_TYPES.has(refType)) {
+          extraCredits += amt;
+        }
+      }
+
+      const calculatedAvailable = Math.max(
+        0,
+        totalDeliveredNet + extraCredits - totalWithdrawn - extraDebits,
+      );
       const calculatedPending = Math.max(0, totalPendingNet);
       const calculatedFrozen = Math.max(0, totalFrozenNet);
 

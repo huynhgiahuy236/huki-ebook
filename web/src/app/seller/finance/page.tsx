@@ -737,7 +737,7 @@ export default function SellerFinancePage() {
                   </thead>
                   <tbody className="divide-y divide-gray-100">
                     {paginatedTransactions.map((tx) => {
-                      const meta = getWalletTransactionMeta(tx.type);
+                      const meta = getWalletTransactionMeta(tx.type, tx.referenceType, tx.description);
                       const desc = formatWalletTransactionDescription(tx.description, tx.metadata);
                       return (
                         <tr key={tx.id} className="hover:bg-gray-50/70 transition-colors">
