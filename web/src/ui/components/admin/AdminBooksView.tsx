@@ -107,12 +107,38 @@ export function AdminBooksView() {
   const fetchBooks = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await adminApi.getBooks({ limit: 100, status: 'ALL' });
-      if (res.success && Array.isArray(res.data)) {
-        setBooks(res.data);
-      } else {
+      const pageSizeLimit = 100;
+      const firstRes = await adminApi.getBooks({ page: 1, limit: pageSizeLimit, status: 'ALL' });
+      if (!firstRes.success || !Array.isArray(firstRes.data)) {
         setBooks([]);
+        return;
       }
+      let allBooks = [...firstRes.data];
+      const totalPagesFromMeta = Number(
+        (firstRes as any).pagination?.totalPages ??
+          (firstRes as any).meta?.totalPages ??
+          0,
+      );
+      if (totalPagesFromMeta > 1) {
+        const rest = await Promise.all(
+          Array.from({ length: totalPagesFromMeta - 1 }, (_, i) =>
+            adminApi.getBooks({ page: i + 2, limit: pageSizeLimit, status: 'ALL' }),
+          ),
+        );
+        for (const r of rest) {
+          if (r.success && Array.isArray(r.data)) allBooks.push(...r.data);
+        }
+      } else if (firstRes.data.length === pageSizeLimit) {
+        let nextPage = 2;
+        while (nextPage <= 20) {
+          const r = await adminApi.getBooks({ page: nextPage, limit: pageSizeLimit, status: 'ALL' });
+          if (!r.success || !Array.isArray(r.data) || r.data.length === 0) break;
+          allBooks.push(...r.data);
+          if (r.data.length < pageSizeLimit) break;
+          nextPage += 1;
+        }
+      }
+      setBooks(allBooks);
     } catch (err: any) {
       console.warn('Lỗi khi tải danh mục sách quản trị:', err);
       showToast?.({
