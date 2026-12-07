@@ -60,6 +60,13 @@ function ReaderContent() {
 
         if (isMounted && res.data) {
           setRealBook(res.data);
+          if ((res.data as any).drmLocked) {
+            setAccessStatus('REVOKED');
+            setAccessMessage(
+              (res.data as any).drmLockReason ||
+                'Ebook này hiện đang bị khóa quyền đọc bởi Quản trị viên.'
+            );
+          }
         }
       } catch (err) {
         console.warn('Không thể nạp sách thật từ CSDL:', err);
@@ -183,6 +190,21 @@ function ReaderContent() {
           setAccessStatus('UNAUTHORIZED');
           setAccessMessage(payload.message || 'Tài khoản đã đạt giới hạn tối đa 5 thiết bị đọc sách DRM. Vui lòng thu hồi bớt thiết bị cũ trong Cài đặt tài khoản > Thiết bị.');
           return;
+        }
+
+        // Dự phòng: kiểm tra trực tiếp trạng thái drmLocked trên đầu sách nếu startSession trả null
+        if (!payload) {
+          const bRes = await catalogApi.getBookById(effectiveBookId).catch(() => null);
+          if ((bRes?.data as any)?.drmLocked) {
+            isTerminated = true;
+            clearInterval(heartbeatTimer);
+            setAccessStatus('REVOKED');
+            setAccessMessage(
+              (bRes?.data as any)?.drmLockReason ||
+                'Ebook này đã bị khóa quyền đọc bởi Quản trị viên.'
+            );
+            return;
+          }
         }
       } catch (e) {
         console.warn('DRM heartbeat error:', e);

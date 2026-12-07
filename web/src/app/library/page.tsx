@@ -10,6 +10,8 @@ import CountdownConfirmModal from '@/ui/components/common/CountdownConfirmModal'
 
 import { userApi } from '@/ui/api/userApi';
 import { realtimeSyncBus } from '@/ui/services/realtimeSyncBus';
+import { StandardPaginationBar } from '@/ui/components/common/GroupedDataTable';
+import { matchesNormalizedSearch } from '@/ui/utils/searchNormalize';
 
 type FilterTab = 'all' | 'reading' | 'favorite' | 'completed';
 
@@ -22,6 +24,8 @@ export default function LibraryPage() {
   const [activeTab, setActiveTabState] = useState<FilterTab>('all');
   const [removeTarget, setRemoveTarget] = useState<{ bookId: string; title: string } | null>(null);
   const [isRemoving, setIsRemoving] = useState(false);
+  const [currentPage, setCurrentPage] = useState(1);
+  const pageSize = 15;
   const setActiveTab = (tab: FilterTab) => {
     setActiveTabState(tab);
     if (typeof window !== 'undefined') {
@@ -298,12 +302,8 @@ export default function LibraryPage() {
 
     // Lọc theo tìm kiếm
     if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase().trim();
-      result = result.filter(
-        (b) =>
-          b.title?.toLowerCase().includes(q) ||
-          b.author?.toLowerCase().includes(q) ||
-          b.category?.toLowerCase().includes(q)
+      result = result.filter((b) =>
+        matchesNormalizedSearch(searchQuery, b.title, b.author, b.category)
       );
     }
 
@@ -333,6 +333,17 @@ export default function LibraryPage() {
 
     return deduplicated;
   }, [books, activeTab, searchQuery, sortBy, wishlistIds]);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [activeTab, searchQuery, sortBy]);
+
+  const totalLibraryPages = Math.max(1, Math.ceil(filteredBooks.length / pageSize));
+  const safeCurrentPage = Math.min(currentPage, totalLibraryPages);
+  const paginatedBooks = useMemo(() => {
+    const start = (safeCurrentPage - 1) * pageSize;
+    return filteredBooks.slice(start, start + pageSize);
+  }, [filteredBooks, safeCurrentPage]);
 
   return (
     <div className="w-full bg-[#f8fafc] min-h-screen font-sans pb-24 text-slate-900">
@@ -595,7 +606,7 @@ export default function LibraryPage() {
             </div>
           ) : (
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4 sm:gap-5">
-              {filteredBooks.map((book) => {
+              {paginatedBooks.map((book) => {
                 const bookKey = book.bookId || book.id;
                 const isFav = wishlistIds.includes(bookKey);
                 const progress = Math.min(100, Math.max(0, book.readingProgress || 0));
@@ -778,6 +789,23 @@ export default function LibraryPage() {
                   </div>
                 );
               })}
+            </div>
+          )}
+          {!isLoading && filteredBooks.length > 0 && (
+            <div className="mt-6 bg-white rounded-2xl border border-slate-200/80 shadow-2xs overflow-hidden">
+              <StandardPaginationBar
+                currentPage={safeCurrentPage}
+                totalPages={totalLibraryPages}
+                totalItems={filteredBooks.length}
+                pageSize={pageSize}
+                onPageChange={(p) => {
+                  setCurrentPage(p);
+                  if (typeof window !== 'undefined') {
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }
+                }}
+                itemLabel="tác phẩm"
+              />
             </div>
           )}
         </section>

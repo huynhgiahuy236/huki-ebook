@@ -276,8 +276,10 @@ export default function BookCard({
     })
   );
 
+  const isDigitalOnlyLocked = Boolean(book.drmLocked) && formatType === 'ebook';
+
   const handleAddToCart = (e: React.MouseEvent) => {
-    if (isMock || isSingleUnitInCart) return;
+    if (isMock || isSingleUnitInCart || isDigitalOnlyLocked) return;
     e.preventDefault();
     e.stopPropagation();
     const effectiveStoreId =
@@ -339,7 +341,7 @@ export default function BookCard({
   };
 
   const handleDirectBuy = (e: React.MouseEvent) => {
-    if (isMock) return;
+    if (isMock || isDigitalOnlyLocked) return;
     e.preventDefault();
     e.stopPropagation();
 
