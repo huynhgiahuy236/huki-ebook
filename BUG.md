@@ -4522,3 +4522,8 @@ Nhằm ngăn ngừa xung đột lợi ích, tự trục lợi hoa hồng và cá
 - **Kiểm chứng:** `git diff --check`, `web run typecheck` và `web run build` (`144/144` pages) → **Exit code 0**.
 
 - [ShipperActiveDeliveriesView.tsx](file:///e:/HuKi/web/src/ui/components/shipper/ShipperActiveDeliveriesView.tsx): Rút gọn cột Điểm Lấy Hàng (Shop) & Điểm Giao Hàng (Khách) trên hàng chính (bỏ địa chỉ & nút Chỉ đường lặp vì đã có trong header nhóm và phần sổ xuống mũi tên), sửa lỗi thừa ký tự `$` ở cột Cước & Thu Hộ (`+$180.000đ` → `+180.000đ`), thêm `whitespace-nowrap` cho nút `Giao xong (POD)` / `Đã lấy` và fallback ảnh bìa lỗi. Kiểm chứng `typecheck` & `next build` (`144/144` pages) → **Exit code 0**.
+
+- [ShipperAvailableOrdersView.tsx](file:///e:/HuKi/web/src/ui/components/shipper/ShipperAvailableOrdersView.tsx): Rút gọn cột Shop & Khách ở hàng chính (bỏ địa chỉ & nút Chỉ đường lặp), xóa ký tự `$` thừa ở cột Tiền Công & COD, fallback ảnh bìa lỗi.
+- [account/messages/page.tsx](file:///e:/HuKi/web/src/app/account/messages/page.tsx) (mobile 375px): Thu gọn top header (ẩn chữ nút phụ trên `< sm`), đổi chat thread header sang `min-h-14` + `flex-nowrap` + `truncate` tên shop để không cắt chữ ở 375px.
+- [UniversalNotificationBell.tsx](file:///e:/HuKi/web/src/ui/components/common/UniversalNotificationBell.tsx): Sửa `pl-0 sm:pl-10` và `w-full sm:w-screen max-w-full sm:max-w-[440px]` để Drawer thông báo không tràn mép phải 40px trên mobile 375px.
+- **Kiểm chứng:** `git diff --check`, `web run typecheck` và `web run build` (`144/144` pages) → **Exit code 0**.

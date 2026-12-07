@@ -1115,29 +1115,30 @@ function MessengerContent() {
   return (
     <div className="h-screen w-full flex flex-col overflow-hidden bg-white select-none font-sans">
       {/* ================= TOP APP HEADER: STANDARD HUKI BRAND & ACTIONS ================= */}
-      <header className="h-14 bg-white border-b border-gray-200 px-4 sm:px-6 flex items-center justify-between shrink-0 z-30 shadow-2xs">
-        <div className="flex items-center gap-3">
-          <Link href="/" className="flex flex-col group select-none">
-            <span className="font-editorial text-lg md:text-xl font-black tracking-tight text-[#003B2B] leading-none">
+      <header className="h-14 bg-white border-b border-gray-200 px-3 sm:px-6 flex items-center justify-between gap-2 shrink-0 z-30 shadow-2xs">
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+          <Link href="/" className="flex flex-col group select-none shrink-0">
+            <span className="font-editorial text-base sm:text-lg md:text-xl font-black tracking-tight text-[#003B2B] leading-none whitespace-nowrap">
               HUKI EBOOK
             </span>
-            <span className="text-[7.5px] md:text-[8px] uppercase tracking-widest text-[#ac2c19] font-bold mt-0.5">
+            <span className="text-[7px] sm:text-[8px] uppercase tracking-widest text-[#ac2c19] font-bold mt-0.5 whitespace-nowrap">
               Sách Số &amp; Sách In
             </span>
           </Link>
 
-          <div className="h-4 w-px bg-gray-200 mx-2 hidden sm:block"></div>
+          <div className="h-4 w-px bg-gray-200 mx-1 sm:mx-2 hidden sm:block"></div>
 
           <Link
             href="/"
-            className="inline-flex items-center gap-1 text-xs font-semibold text-gray-500 hover:text-[#003B2B] px-2.5 py-1.5 rounded-lg hover:bg-gray-100 transition-colors"
+            className="inline-flex items-center gap-1 text-xs font-semibold text-gray-500 hover:text-[#003B2B] px-2 sm:px-2.5 py-1.5 rounded-lg hover:bg-gray-100 transition-colors shrink-0"
+            title="Trang chủ"
           >
             <span className="material-symbols-outlined text-[16px]">arrow_back</span>
-            <span>Trang chủ</span>
+            <span className="hidden sm:inline">Trang chủ</span>
           </Link>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <Link
             href="/books"
             className="text-xs font-semibold text-gray-600 hover:text-[#003B2B] px-3 py-1.5 rounded-lg hover:bg-gray-100 transition-colors hidden md:inline-flex items-center gap-1"
@@ -1147,18 +1148,19 @@ function MessengerContent() {
           </Link>
           <Link
             href="/cart"
-            className="text-xs font-semibold text-gray-600 hover:text-[#003B2B] px-3 py-1.5 rounded-lg hover:bg-gray-100 transition-colors inline-flex items-center gap-1"
+            className="text-xs font-semibold text-gray-600 hover:text-[#003B2B] px-2 sm:px-3 py-1.5 rounded-lg hover:bg-gray-100 transition-colors inline-flex items-center gap-1"
+            title="Giỏ hàng"
           >
             <span className="material-symbols-outlined text-[16px]">shopping_cart</span>
-            <span>Giỏ hàng</span>
+            <span className="hidden sm:inline">Giỏ hàng</span>
           </Link>
           <Link
             href="/profile"
-            className="flex items-center gap-2 p-1 pl-1 pr-2.5 rounded-full border border-gray-200 hover:border-[#003B2B] hover:bg-gray-50 transition-all cursor-pointer shadow-2xs group"
+            className="flex items-center gap-2 p-1 sm:pr-2.5 rounded-full border border-gray-200 hover:border-[#003B2B] hover:bg-gray-50 transition-all cursor-pointer shadow-2xs group"
             title="Tài khoản cá nhân"
           >
             <UserAvatar user={user} size="sm" />
-            <span className="text-xs font-bold text-gray-800 group-hover:text-[#003B2B] max-w-[130px] truncate transition-colors">
+            <span className="hidden sm:inline text-xs font-bold text-gray-800 group-hover:text-[#003B2B] max-w-[130px] truncate transition-colors">
               {user?.fullName || user?.name || (user as any)?.username || (user?.email ? user.email.split('@')[0] : 'Tài khoản')}
             </span>
           </Link>
@@ -1317,7 +1319,7 @@ function MessengerContent() {
           {activeChannelData ? (
             <>
               {/* Chat Thread Top Header Bar */}
-              <div className="h-14 sm:h-16 px-3 sm:px-6 bg-white border-b border-gray-200 flex items-center justify-between gap-2 shrink-0 shadow-2xs z-10">
+              <div className="min-h-14 sm:min-h-16 py-2 px-3 sm:px-6 bg-white border-b border-gray-200 flex items-center justify-between gap-2 shrink-0 shadow-2xs z-10">
                 <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
                   <button
                     type="button"
@@ -1328,7 +1330,7 @@ function MessengerContent() {
                     <span className="material-symbols-outlined text-xl">arrow_back</span>
                   </button>
                   <div className="relative shrink-0">
-                    <div className="w-10 h-10 rounded-full overflow-hidden border border-gray-200 shrink-0 bg-white">
+                    <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-full overflow-hidden border border-gray-200 shrink-0 bg-white">
                       <StoreLogoImg
                         src={activeChannelData.avatar}
                         alt={activeChannelData.name}
@@ -1342,13 +1344,13 @@ function MessengerContent() {
                     )}
                   </div>
 
-                  <div className="min-w-0 truncate flex-1">
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <h3 className="font-bold text-sm text-gray-900 truncate">{activeChannelData.name}</h3>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <h3 className="font-bold text-xs sm:text-sm text-gray-900 truncate">{activeChannelData.name}</h3>
                       {activeChannelData.verified && (
-                        <span className="material-symbols-outlined text-sm text-[#006953]">verified</span>
+                        <span className="material-symbols-outlined text-sm text-[#006953] shrink-0">verified</span>
                       )}
-                      <span className="px-1.5 py-0.2 rounded bg-[#006953]/10 text-[#006953] text-[10px] font-bold">
+                      <span className="hidden sm:inline-flex px-1.5 py-0.2 rounded bg-[#006953]/10 text-[#006953] text-[10px] font-bold shrink-0">
                         {activeChannelData.typeLabel}
                       </span>
                     </div>
