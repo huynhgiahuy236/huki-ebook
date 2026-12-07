@@ -336,7 +336,11 @@ function SellerOrdersContent() {
   // Instant cross-tab sync via BroadcastChannel / LocalStorage
   useEffect(() => {
     const unsubscribe = realtimeSyncBus.subscribe((msg) => {
-      if (msg.type === 'ORDER_CREATED' || msg.type === 'ORDER_PAYMENT_SUCCEEDED') {
+      if (
+        msg.type === 'ORDER_CREATED' ||
+        msg.type === 'ORDER_PAYMENT_SUCCEEDED' ||
+        msg.type === 'RETURN_REPLACEMENT_SHIPPED'
+      ) {
         loadData(true);
       } else if (
         msg.type === 'ORDER_STATUS_CHANGED' ||
@@ -430,8 +434,17 @@ function SellerOrdersContent() {
 
       // Format filter
       if (formatFilter !== 'ALL') {
-        const hasFormat = order.items?.some((it) => it.format === formatFilter);
-        if (!hasFormat) return false;
+        const isReplacement = Boolean(
+          (order as any).isReplacementOrder ||
+            order.code?.startsWith('ORD-RPL-') ||
+            order.items?.some((it: any) => String(it.bookTitle || it.title || '').startsWith('[ĐỔI HÀNG 0Đ]'))
+        );
+        if (formatFilter === 'REPLACEMENT') {
+          if (!isReplacement) return false;
+        } else {
+          const hasFormat = order.items?.some((it) => it.format === formatFilter);
+          if (!hasFormat) return false;
+        }
       }
 
       // Multi-tier Date filter
@@ -848,23 +861,35 @@ function SellerOrdersContent() {
         key: 'totalAmount',
         title: 'Tổng Tiền & Thanh Toán',
         width: 175,
-        render: (_val, order) => (
-          <div className="py-1">
-            <span className="font-mono text-xs font-bold text-slate-900 block">
-              {order.grandTotal ? `${order.grandTotal.toLocaleString('vi-VN')} đ` : '0 đ'}
-            </span>
-            <div className="mt-1 flex items-center gap-1.5 flex-wrap">
-              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-slate-100 text-slate-600 border border-slate-200">
-                <span>{order.order?.paymentMethod || 'PayOS'}</span>
+        render: (_val, order) => {
+          const isReplacement = Boolean(
+            (order as any).isReplacementOrder ||
+              order.code?.startsWith('ORD-RPL-') ||
+              order.items?.some((it: any) => String(it.bookTitle || it.title || '').startsWith('[ĐỔI HÀNG 0Đ]'))
+          );
+          return (
+            <div className="py-1">
+              <span className="font-mono text-xs font-bold text-slate-900 block">
+                {order.grandTotal ? `${order.grandTotal.toLocaleString('vi-VN')} đ` : '0 đ'}
               </span>
-              {order.shippingFee !== undefined && order.shippingFee > 0 && (
-                <span className="text-[10px] text-slate-400 font-mono">
-                  Ship: {order.shippingFee.toLocaleString('vi-VN')} đ
+              <div className="mt-1 flex items-center gap-1.5 flex-wrap">
+                {isReplacement && (
+                  <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
+                    Đơn đổi hàng 0đ
+                  </span>
+                )}
+                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-slate-100 text-slate-600 border border-slate-200">
+                  <span>{order.order?.paymentMethod || 'PayOS'}</span>
                 </span>
-              )}
+                {order.shippingFee !== undefined && order.shippingFee > 0 && (
+                  <span className="text-[10px] text-slate-400 font-mono">
+                    Ship: {order.shippingFee.toLocaleString('vi-VN')} đ
+                  </span>
+                )}
+              </div>
             </div>
-          </div>
-        ),
+          );
+        },
       },
       {
         key: 'actions',
@@ -1345,6 +1370,7 @@ function SellerOrdersContent() {
             <option value="PHYSICAL">Sách In (Giấy)</option>
             <option value="DIGITAL">Ebook (Bản Quyền)</option>
             <option value="BOTH">Combo (Giấy + Ebook)</option>
+            <option value="REPLACEMENT">Đơn đổi / hoàn hàng (0đ)</option>
           </select>
         }
         bulkActionGroups={orderBulkActionGroups}

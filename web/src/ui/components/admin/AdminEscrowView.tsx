@@ -92,6 +92,7 @@ export interface EscrowTableItem {
     shipperCode: string;
   } | null;
   isCodRemitted?: boolean;
+  isReplacementOrder?: boolean;
 }
 
 function isReturnRefundEligible(item: EscrowTableItem): boolean {

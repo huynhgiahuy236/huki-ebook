@@ -1890,6 +1890,10 @@ export class OrdersService {
       buyerName: buyerProfile?.fullName ?? null,
       buyerPhone: buyerProfile?.phone ?? null,
       buyerEmail: buyerProfile?.email ?? null,
+      isReplacementOrder: Boolean(
+        sellerOrder.order?.code?.startsWith('ORD-RPL-') ||
+          sellerOrder.items?.some((it: any) => String(it.bookTitle || '').startsWith('[ĐỔI HÀNG 0Đ]')),
+      ),
       items: sellerOrder.items,
       order: sellerOrder.order
         ? {
@@ -3458,6 +3462,10 @@ export class OrdersService {
                 scope: 'STORE',
               } : null,
               escrowStatus,
+              isReplacementOrder: Boolean(
+                order.code?.startsWith('ORD-RPL-') ||
+                  String(item.bookTitle || '').startsWith('[ĐỔI HÀNG 0Đ]'),
+              ),
               returnRequestId: activeReturn?.id || null,
               returnRequestStatus: activeReturn?.status || null,
               returnReason: activeReturn?.reasonDetail || activeReturn?.reason || null,
@@ -5485,14 +5493,45 @@ export class OrdersService {
 
     const receivedAt = new Date();
 
+    const isReplacement = req.returnType === ReturnType.REPLACE;
     const updated = await this.prisma.returnRequest.update({
       where: { id: returnRequestId },
       data: {
         returnShipmentStatus: 'STORE_RECEIVED',
         sellerReceivedAt: receivedAt,
         sellerReceivedBy: actor.sub,
+        ...(isReplacement
+          ? {
+              status: ReturnRequestStatus.REPLACED,
+              replacementStatus: 'DELIVERED',
+              replacementDeliveredAt: receivedAt,
+            }
+          : {}),
       },
     });
+
+    // Nếu là đơn đổi hàng 0đ: khi Shop đã nhận lại sách cũ, giải phóng tiền đóng băng của đơn gốc về Seller
+    if (isReplacement) {
+      try {
+        await this.prisma.orderStatusHistory.create({
+          data: {
+            orderId: req.orderId,
+            sellerOrderId: req.sellerOrderId,
+            fromStatus: 'ESCROW_FROZEN',
+            toStatus: 'ESCROW_UNFROZEN',
+            title: 'Mở đóng băng ký quỹ đơn gốc (Hoàn tất đổi hàng 1-1)',
+            description: `Khách đã nhận sách đổi 0đ và Shop đã nhận lại sách cũ "${req.bookTitle}". Tiền ký quỹ đơn gốc được giải ngân bình thường cho Seller.`,
+            actorType: 'SYSTEM',
+            actorId: actor?.sub || 'system_replacement',
+            metadata: {
+              returnRequestId: req.id,
+              ruling: 'REPLACEMENT_COMPLETED',
+              unfrozenAt: receivedAt.toISOString(),
+            },
+          },
+        });
+      } catch {}
+    }
 
     // Sổ cái OrderStatusHistory
     try {
@@ -5996,25 +6035,117 @@ export class OrdersService {
     ) {
       throwConflict(ErrorCode.REFUND_NOT_ALLOWED, 'Yêu cầu chưa được chấp thuận gửi hàng thay thế.');
     }
-    const returnShipmentStatus = req.returnShipmentStatus || req.replacementStatus;
-    if (returnShipmentStatus !== 'STORE_RECEIVED' && returnShipmentStatus !== 'COMPLETED') {
-      throwConflict(ErrorCode.REFUND_NOT_ALLOWED, 'Shop cần xác nhận đã nhận sách hoàn trước khi gửi sách thay thế.');
+
+    if (req.replacementTrackingCode?.startsWith('ORD-RPL-')) {
+      return this.formatReturnRequest(req);
     }
 
     const resolvedCarrier = dto.carrier?.trim() || 'HuKi Express';
-    const resolvedTracking =
-      dto.trackingCode?.trim() ||
-      `HUKI-RPL-${req.id.slice(0, 6).toUpperCase()}-${Date.now().toString(36).slice(-4).toUpperCase()}`;
+    const rplOrderCode = `ORD-RPL-${req.id.replace(/-/g, '').slice(0, 8).toUpperCase()}`;
 
-    const updated = await this.prisma.returnRequest.update({
-      where: { id: returnRequestId },
-      data: {
-        replacementCarrier: resolvedCarrier,
-        replacementTrackingCode: resolvedTracking,
-        replacementStatus: 'SHIPPED',
-        replacementShippedAt: new Date(),
-      },
+    const [origOrder, origSellerOrder] = await Promise.all([
+      this.prisma.order.findUnique({ where: { id: req.orderId } }),
+      this.prisma.sellerOrder.findUnique({ where: { id: req.sellerOrderId } }),
+    ]);
+
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const existingOrder = await tx.order.findUnique({ where: { code: rplOrderCode } });
+      if (!existingOrder) {
+        const createdOrder = await tx.order.create({
+          data: {
+            code: rplOrderCode,
+            userId: origOrder?.userId || req.userId,
+            idempotencyKey: `rpl-${req.id}`,
+            itemSubtotal: 0,
+            shippingTotal: 0,
+            discountTotal: 0,
+            grandTotal: 0,
+            paymentMethod: PaymentMethod.ONLINE_PAYMENT,
+            paymentStatus: PaymentStatus.SUCCEEDED,
+            status: OrderStatus.PROCESSING,
+            shippingAddress: (origOrder?.shippingAddress as any) ?? {},
+            note: `Đơn đổi hàng 0đ từ yêu cầu #${req.id.slice(0, 8)}`,
+          },
+        });
+
+        const createdSellerOrder = await tx.sellerOrder.create({
+          data: {
+            orderId: createdOrder.id,
+            code: `${rplOrderCode}-S1`,
+            storeId: origSellerOrder?.storeId || req.storeId,
+            ownerUserId: origSellerOrder?.ownerUserId || actor.sub,
+            requiresShipping: true,
+            itemSubtotal: 0,
+            shippingFee: 0,
+            grandTotal: 0,
+            status: SellerOrderStatus.PENDING_CONFIRMATION,
+            carrier: resolvedCarrier,
+          },
+        });
+
+        await tx.orderItem.create({
+          data: {
+            sellerOrderId: createdSellerOrder.id,
+            bookId: req.bookId,
+            bookTitle: `[ĐỔI HÀNG 0Đ] ${req.bookTitle}`,
+            bookCoverUrl: req.bookCoverUrl,
+            format: 'PHYSICAL',
+            quantity: req.quantity || 1,
+            unitPrice: 0,
+            subtotal: 0,
+            netAmount: 0,
+            physicalAmount: 0,
+            digitalAmount: 0,
+          },
+        });
+
+        await tx.orderStatusHistory.create({
+          data: {
+            orderId: createdOrder.id,
+            sellerOrderId: createdSellerOrder.id,
+            fromStatus: 'CREATED',
+            toStatus: 'PENDING_CONFIRMATION',
+            title: 'Khởi tạo đơn đổi hàng 0đ',
+            description: `Đơn đổi hàng 0đ thay thế cho đơn gốc #${origOrder?.code || req.orderId}.`,
+            actorType: 'SELLER',
+            actorId: actor.sub,
+            metadata: {
+              isReplacementOrder: true,
+              sourceReturnRequestId: req.id,
+              sourceOrderId: req.orderId,
+            },
+          },
+        });
+      }
+
+      return tx.returnRequest.update({
+        where: { id: returnRequestId },
+        data: {
+          replacementCarrier: resolvedCarrier,
+          replacementTrackingCode: rplOrderCode,
+          replacementStatus: 'ORDER_CREATED',
+          replacementShippedAt: new Date(),
+        },
+      });
     });
+
+    try {
+      await this.prisma.outboxEvent.create({
+        data: {
+          eventId: randomBytes(16).toString('hex'),
+          type: 'RETURN_REPLACEMENT_SHIPPED',
+          aggregateId: req.orderId,
+          payload: {
+            returnRequestId: req.id,
+            orderId: req.orderId,
+            replacementOrderCode: rplOrderCode,
+            storeId: req.storeId,
+            userId: req.userId,
+          },
+          status: 'PENDING',
+        },
+      });
+    } catch {}
 
     return this.formatReturnRequest(updated);
   }
@@ -6038,12 +6169,6 @@ export class OrdersService {
           ReturnRequestStatus.REPLACED,
         ],
       },
-      OR: [
-        { returnShipmentStatus: 'STORE_RECEIVED' },
-        { returnShipmentStatus: 'COMPLETED' },
-        { replacementStatus: { in: ['STORE_RECEIVED', 'COMPLETED', 'SHIPPED', 'DELIVERED'] } },
-        { status: ReturnRequestStatus.REPLACED },
-      ],
     };
 
     if (!scope.isPlatformAdmin && storeIds.length > 0) {
@@ -6684,8 +6809,19 @@ export class OrdersService {
     return result;
   }
 
-  async shipperDeliverOrder(actor?: BookActor, id?: string, dto?: { note?: string; podImageUrl?: string; evidenceImageUrl?: string }) {
+  async shipperDeliverOrder(
+    actor?: BookActor,
+    id?: string,
+    dto?: { note?: string; podImageUrl?: string; evidenceImageUrl?: string; oldBookImageUrl?: string },
+  ) {
     if (!id) throwNotFound(ErrorCode.SELLER_ORDER_NOT_FOUND);
+    const proofImage = dto?.podImageUrl || dto?.evidenceImageUrl;
+    if (!proofImage) {
+      throwBadRequest(
+        ErrorCode.VALIDATION_REQUIRED,
+        'Bắt buộc phải tải lên hình ảnh minh chứng trước khi xác nhận giao/bàn giao.',
+      );
+    }
 
     // 1. Check if id is a return request
     const returnReq = await this.prisma.returnRequest.findUnique({
@@ -6911,6 +7047,17 @@ export class OrdersService {
     });
     if (!sellerOrder) throwNotFound(ErrorCode.SELLER_ORDER_NOT_FOUND);
 
+    const isReplacementOrder = Boolean(
+      sellerOrder.order?.code?.startsWith('ORD-RPL-') ||
+        sellerOrder.items?.some((it: any) => String(it.bookTitle || '').startsWith('[ĐỔI HÀNG 0Đ]')),
+    );
+    if (isReplacementOrder && !dto?.oldBookImageUrl && !dto?.podImageUrl && !dto?.evidenceImageUrl) {
+      throwBadRequest(
+        ErrorCode.VALIDATION_REQUIRED,
+        'Đơn đổi hàng 0đ bắt buộc phải có ảnh minh chứng đã thu hồi được cuốn sách cũ từ khách.',
+      );
+    }
+
     const now = new Date();
     const result = await this.prisma.$transaction(async (tx) => {
       const updated = await tx.sellerOrder.update({
@@ -6927,9 +7074,12 @@ export class OrdersService {
           sellerOrderId: sellerOrder.id,
           fromStatus: sellerOrder.status,
           toStatus: SellerOrderStatus.DELIVERED,
-          title: 'Bưu tá đã giao hàng thành công cho khách',
-          description:
-            sellerOrder.order.paymentMethod === PaymentMethod.COD
+          title: isReplacementOrder
+            ? 'Bưu tá đã giao sách đổi 0đ & thu hồi sách cũ'
+            : 'Bưu tá đã giao hàng thành công cho khách',
+          description: isReplacementOrder
+            ? 'Đã giao ấn phẩm mới và chụp ảnh thu hồi sách cũ; đang mang sách cũ về nộp lại kho Shop'
+            : sellerOrder.order.paymentMethod === PaymentMethod.COD
               ? 'Đã thu tiền COD; đang chờ bưu tá nộp tiền về sàn'
               : 'Đơn đã được giao thành công',
           actorType: 'SHIPPER',
@@ -6937,10 +7087,40 @@ export class OrdersService {
           metadata: {
             note: dto?.note,
             podImageUrl: dto?.podImageUrl || dto?.evidenceImageUrl,
+            oldBookImageUrl: dto?.oldBookImageUrl || dto?.podImageUrl || dto?.evidenceImageUrl,
+            isReplacementOrder,
             verifiedAt: now.toISOString(),
           },
         },
       });
+
+      if (isReplacementOrder && sellerOrder.order?.code) {
+        const linkedReturn = await tx.returnRequest.findFirst({
+          where: { replacementTrackingCode: sellerOrder.order.code },
+        });
+        if (linkedReturn) {
+          const prevEv = ((linkedReturn.customerEvidence as any) || {}) as Record<string, any>;
+          const oldBookProof = dto?.oldBookImageUrl || dto?.podImageUrl || dto?.evidenceImageUrl;
+          await tx.returnRequest.update({
+            where: { id: linkedReturn.id },
+            data: {
+              returnShipmentStatus: 'RETURNING',
+              returnTrackingCode:
+                linkedReturn.returnTrackingCode ||
+                `HUKI-RET-${linkedReturn.id.replace(/-/g, '').slice(0, 8).toUpperCase()}`,
+              replacementStatus: 'DELIVERED',
+              replacementDeliveredAt: now,
+              customerEvidence: {
+                ...prevEv,
+                shipperPickupImages: [
+                  ...(Array.isArray(prevEv.shipperPickupImages) ? prevEv.shipperPickupImages : []),
+                  ...(oldBookProof ? [oldBookProof] : []),
+                ],
+              },
+            },
+          });
+        }
+      }
 
       await this.completion.completeIfReady(tx, sellerOrder.orderId);
 

@@ -67,6 +67,7 @@ export default function ShipperReturnsView() {
   // SH-006: Modal xác nhận bàn giao sách hoàn về kho shop (Bỏ OTP)
   const [handoverModalOrder, setHandoverModalOrder] = useState<ShipperOrder | null>(null);
   const [handoverNote, setHandoverNote] = useState('');
+  const [handoverImages, setHandoverImages] = useState<string[]>([]);
   const [handoverError, setHandoverError] = useState('');
   const [handoverSubmitting, setHandoverSubmitting] = useState(false);
 
@@ -120,15 +121,37 @@ export default function ShipperReturnsView() {
   const handleOpenHandoverModal = (order: ShipperOrder) => {
     setHandoverModalOrder(order);
     setHandoverNote('');
+    setHandoverImages([]);
     setHandoverError('');
+  };
+
+  const handleHandoverImage = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setHandoverError('Vui lòng chỉ tải lên file ảnh.');
+      return;
+    }
+    try {
+      const compressed = await compressImageToDataUrl(file, 1200, 1200, 0.82);
+      setHandoverImages((prev) => [...prev.slice(0, 4), compressed]);
+      setHandoverError('');
+    } catch {
+      setHandoverError('Không thể đọc ảnh minh chứng. Vui lòng thử lại.');
+    }
   };
 
   const handleConfirmHandover = async () => {
     if (!handoverModalOrder) return;
+    if (handoverImages.length === 0) {
+      setHandoverError('Bắt buộc phải chụp hoặc tải ít nhất 1 ảnh minh chứng bàn giao.');
+      return;
+    }
     setHandoverSubmitting(true);
     try {
       const note = handoverNote.trim() || 'Bàn giao sách hoàn về kho Shop thành công';
-      await completeDelivery(handoverModalOrder.id, note);
+      await completeDelivery(handoverModalOrder.id, note, handoverImages[0]);
       setHandoverModalOrder(null);
     } catch (err: any) {
       setHandoverError(err?.message || 'Có lỗi khi xác nhận bàn giao kho');
@@ -191,15 +214,7 @@ export default function ShipperReturnsView() {
   const handleBulkComplete = async () => {
     const transitList = filteredOrders.filter((o) => selectedIds[o.id] && o.status === 'IN_TRANSIT');
     if (transitList.length === 0) return;
-    setBulkLoading(true);
-    try {
-      for (const ord of transitList) {
-        await completeDelivery(ord.id);
-      }
-      setSelectedIds({});
-    } finally {
-      setBulkLoading(false);
-    }
+    handleOpenHandoverModal(transitList[0]);
   };
 
   const returnBulkGroups: BulkActionGroup[] = useMemo(
@@ -843,8 +858,33 @@ export default function ShipperReturnsView() {
               </div>
             </div>
 
-            <div className="space-y-1.5">
+            <div className="space-y-2">
               <label className="block text-xs font-bold text-slate-700">
+                Ảnh minh chứng bàn giao (Bắt buộc) <span className="text-rose-500">*</span>
+              </label>
+              <label className="flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl border border-dashed border-emerald-400 bg-emerald-50/40 hover:bg-emerald-50 text-emerald-800 text-xs font-semibold cursor-pointer">
+                <span className="material-symbols-outlined text-[16px]">add_a_photo</span>
+                <span>Chụp / Tải ảnh minh chứng bàn giao</span>
+                <input type="file" accept="image/*" onChange={handleHandoverImage} className="hidden" />
+              </label>
+              {handoverImages.length > 0 && (
+                <div className="flex flex-wrap gap-2 pt-1">
+                  {handoverImages.map((img, i) => (
+                    <div key={i} className="relative w-14 h-14 rounded-lg overflow-hidden border border-slate-200">
+                      <img src={img} alt="Minh chứng" className="w-full h-full object-cover" />
+                      <button
+                        type="button"
+                        onClick={() => setHandoverImages((prev) => prev.filter((_, idx) => idx !== i))}
+                        className="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-black/60 text-white text-[10px] flex items-center justify-center cursor-pointer"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <label className="block text-xs font-bold text-slate-700 pt-1">
                 Ghi chú bàn giao kho (Tùy chọn)
               </label>
               <input

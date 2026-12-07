@@ -254,12 +254,13 @@ export default function ShipperActiveDeliveriesView() {
   const handleBulkComplete = async () => {
     const transitList = selectedOrderList.filter((o) => o.status === 'IN_TRANSIT');
     if (transitList.length === 0) return;
-    setBulkLoading(true);
-    for (const ord of transitList) {
-      await completeDelivery(ord.id);
+    if (transitList.length === 1) {
+      setPodModalOrder(transitList[0]);
+      setPodImagePreview(null);
+      setPodReceiverNote('');
+      return;
     }
-    setSelectedIds({});
-    setBulkLoading(false);
+    showToast('Vui lòng bấm Giao xong (POD) trên từng đơn để chụp/tải ảnh minh chứng bắt buộc!', 'warning');
   };
 
   const shipperBulkGroups: BulkActionGroup[] = [
@@ -1054,7 +1055,10 @@ export default function ShipperActiveDeliveriesView() {
                 <div className="pt-2 border-t border-slate-200 dark:border-neutral-700 flex items-center justify-between">
                   <span className="text-emerald-700 font-bold text-[11px]">Thanh toán:</span>
                   <span className="text-emerald-700 font-bold text-xs bg-emerald-50 px-2.5 py-0.5 rounded-lg border border-emerald-200">
-                    Đã thanh toán Online (Thu 0đ)
+                    {podModalOrder.code?.startsWith('ORD-RPL-') ||
+                    podModalOrder.items?.some((it) => it.title?.startsWith('[ĐỔI HÀNG 0Đ]'))
+                      ? 'Đơn đổi hàng 0đ (Bắt buộc lấy lại sách cũ)'
+                      : 'Đã thanh toán Online (Thu 0đ)'}
                   </span>
                 </div>
               )}
@@ -1063,7 +1067,11 @@ export default function ShipperActiveDeliveriesView() {
             {/* Bước Chụp / Tải ảnh POD */}
             <div className="space-y-2">
               <label className="block text-xs font-bold text-slate-800 uppercase tracking-wide">
-                1. Ảnh Chụp Bằng Chứng Giao Hàng <span className="text-rose-600">*</span>:
+                {podModalOrder.code?.startsWith('ORD-RPL-') ||
+                podModalOrder.items?.some((it) => it.title?.startsWith('[ĐỔI HÀNG 0Đ]'))
+                  ? '1. Ảnh Minh Chứng Thu Hồi Sách Cũ & Giao Sách Mới'
+                  : '1. Ảnh Chụp Bằng Chứng Giao Hàng'}{' '}
+                <span className="text-rose-600">*</span>:
               </label>
               {podImagePreview ? (
                 <div className="relative rounded-xl overflow-hidden border-2 border-emerald-500 bg-black/5 aspect-video flex items-center justify-center">
