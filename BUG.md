@@ -4275,3 +4275,119 @@ Nhằm ngăn ngừa xung đột lợi ích, tự trục lợi hoa hồng và cá
   - *Expected:* Đơn hàng hoặc kiện hàng (`sellerOrder`) đã ở trạng thái `CANCELLED` tuyệt đối không bao giờ được tự động chuyển sang `COMPLETED` / `DELIVERED`.
   - *Actual:* Có hiện tượng đơn hàng tự động hoàn thành dù trước đó đã hủy.
 - **Evidence:** Báo cáo trực tiếp từ User ngày 04/12/2026. Cần kiểm tra phạm vi ảnh hưởng trên Local, UAT và Production.
+
+
+---
+
+## Đợt Xử Lý Bug Ngày 07/12/2026 (`BUG-100` → `BUG-103`) — Bước 1: Chuẩn Hóa Hồ Sơ Lỗi (5W1H)
+
+### `BUG-100`: `/admin/escrow` chưa realtime hoặc cập nhật rất chậm ở một số trường hợp (đặc biệt là đổi trả)
+- **Who (Role):** `PLATFORM_ADMIN`
+- **Where (Route/Screen):** `/admin/escrow` (`https://huki-uat.duckdns.org/admin/escrow`)
+- **What (Expected vs Actual):**
+  - *Expected:* Mọi thay đổi trạng thái đơn hàng, đổi trả (`ReturnRequest`), khiếu nại/hoàn tiền hoặc ký quỹ (`Escrow`) phải được đồng bộ realtime tức thì lên `/admin/escrow`.
+  - *Actual:* Một số trường hợp (ví dụ các vụ đổi trả) chưa realtime hoặc mất rất lâu mới cập nhật trên `/admin/escrow`.
+- **Evidence:** Báo cáo trực tiếp từ User ngày 07/12/2026 trên môi trường UAT.
+
+### `BUG-101`: `/seller/finance` ghi sổ cái biến động ví quá sớm (`Tạm giữ ký quỹ`), gây sai lệch khi đơn có hủy/hoàn
+- **Who (Role):** `SELLER`
+- **Where (Route/Screen):** `/seller/finance` & liên thông `/seller/escrow` (`https://huki-uat.duckdns.org/seller/finance`)
+- **What (Expected vs Actual):**
+  - *Expected:* Chờ toàn bộ kiện hàng (`sellerOrder`) của đơn hàng (kể cả đơn đa shop) hoàn tất (`done`) bên `/seller/escrow` mới bắt đầu ghi nhận sổ cái biến động ví trên `/seller/finance`, đảm bảo không ghi nhận trước các khoản sau đó bị hủy hoặc hoàn trả.
+  - *Actual:* Sổ cái biến động ví đang ghi sớm bút toán `Tạm giữ ký quỹ` (ví dụ `#ORD-MXCY0SYK-E4EA9564-S1` ghi `151.942đ`) ngay cả khi đơn có hủy/hoàn khiến số liệu sổ cái sai lệch.
+- **Evidence:** Ảnh chụp màn hình `/seller/finance` do User cung cấp ngày 07/12/2026 (`#ORD-MXCY0SYK-E4EA9564-S1`, `Tạm giữ ký quỹ`, `151.942đ`).
+
+### `BUG-102`: `/seller/escrow` Grouped Data Table bị load lại liên tục
+- **Who (Role):** `SELLER`
+- **Where (Route/Screen):** `/seller/escrow` (`https://huki-uat.duckdns.org/seller/escrow`)
+- **What (Expected vs Actual):**
+  - *Expected:* Bảng dữ liệu nhóm trên `/seller/escrow` chỉ fetch dữ liệu khi khởi tạo, thay đổi bộ lọc/phân trang, hoặc nhận event realtime hợp lệ, tuyệt đối không tự reload lặp lại liên tục.
+  - *Actual:* Grouped data table tại `/seller/escrow` bị load lại liên tục.
+- **Evidence:** Báo cáo trực tiếp từ User ngày 07/12/2026 trên môi trường UAT.
+
+### `BUG-103`: Khi Admin phân xử (quyết định ai thắng) chưa gửi kèm tin nhắn Admin nhập cho Seller
+- **Who (Role):** `PLATFORM_ADMIN`, `SELLER`
+- **Where (Route/Screen):** Luồng Admin phân xử đổi trả / tranh chấp (`/admin/escrow` / `/admin/returns`) → Notification / Message gửi `SELLER`
+- **What (Expected vs Actual):**
+  - *Expected:* Khi Admin ra quyết định phân xử bên thắng cuộc và nhập nội dung tin nhắn/ghi chú, hệ thống phải gửi kèm đầy đủ tin nhắn đó tới Seller.
+  - *Actual:* Tin nhắn/ghi chú Admin nhập chưa được gửi kèm cho Seller khi phân xử xong.
+- **Evidence:** Báo cáo trực tiếp từ User ngày 07/12/2026.
+
+
+---
+
+### Bước 2 — Giai đoạn 1: Phân Tích Nguyên Nhân Gốc Rễ 4 Tầng & Ma Trận Domino (`BUG-100`, `BUG-101`, `BUG-102`)
+
+#### 1. `BUG-100`: `/admin/escrow` chưa realtime hoặc cập nhật rất chậm ở các vụ đổi trả
+- **Tầng 1 (Database):** Không lỗi schema; lịch sử `OrderHistory` (`RETURN_STORE_RECEIVED`, `RETURN_PICKED_UP`, `RETURN_DELIVERED_TO_STORE`, `ESCROW_FROZEN`, `ESCROW_REFUNDED`) được ghi đầy đủ trong `commerce-service`.
+- **Tầng 2 (Backend Services — `commerce-service` & `community-service`):**
+  1. Trong `platform/apps/commerce-service/src/modules/orders/orders.service.ts` (~dòng 5487), khi Shop xác nhận đã nhận hàng hoàn (`confirmReturnReceived`), hệ thống mới ghi `orderHistory` (`toStatus: 'RETURN_STORE_RECEIVED'`) mà **thiếu phát Outbox Event** qua RabbitMQ.
+  2. Trong `platform/apps/community-service/src/modules/notifications/notification-event.consumer.ts` (dòng 65–73 có đăng ký routing key `RETURN_PICKED_UP`, `RETURN_DELIVERED_TO_STORE`, `RETURN_COMPLETED`, nhưng `switch (eventType)` ở dòng 829–1003 lại **bị thiếu hẳn các `case`** `RETURN_PICKED_UP`, `RETURN_DELIVERED_TO_STORE`, `RETURN_STORE_RECEIVED`, `RETURN_COMPLETED`, `RETURN_REQUESTED`), khiến `targets` rỗng (`[]`) và **không phát bất kỳ Socket.IO event nào về cho `admin_channel`**.
+- **Tầng 3 (Gateway & Socket.IO Bridge):** `useRealtimeNotifications.ts` dòng 503–511 có map `RETURN_*` sang `publishEscrowRealtimeEvent(...)`, nhưng do backend không đẩy socket tới `ADMIN` nên FE không nhận được sự kiện.
+- **Tầng 4 (Frontend Client — `AdminEscrowView.tsx`):** Dòng 383–446 chỉ subscribe một số event (`RETURN_REQUESTED`, `RETURN_SELLER_ACCEPTED`, `RETURN_SELLER_DISPUTED`, `DISPUTE_ARBITRATED`, `RETURN_COMPLETED`, `ESCROW_UPDATED`), **thiếu** `RETURN_PICKED_UP`, `RETURN_DELIVERED_TO_STORE`, `RETURN_STORE_RECEIVED`, `ESCROW_REFUNDED`, `RETURN_RESOLVED`, `RETURN_FORWARDED` nên mọi bước đổi trả từ Shipper/Shop đều phải chờ fallback polling 30s mới hiện.
+- **Ma trận Domino:** Bổ sung đủ event emit/consume/subscribe không ảnh hưởng công thức tiền; cần chú ý dedup/debounce phía `AdminEscrowView` để tránh gọi `fetchEscrowItems(true)` nhiều lần cùng lúc khi nhiều event đi kèm nhau (ví dụ `RETURN_COMPLETED` + `ESCROW_UPDATED`).
+
+#### 2. `BUG-101`: `/seller/finance` ghi sổ cái biến động ví quá sớm (`Tạm giữ ký quỹ`), gây sai lệch khi hủy/hoàn
+- **Tầng 1 (Database):** Bảng `wallet_transactions` được `SettlementService.ensureOpeningEscrowIngested()` (`settlement.service.ts` dòng 842) ghi sẵn 1 dòng `CREDIT_PENDING` (`referenceType: 'ORDER_PAYMENT'`, số tiền `calculation.sellerNet` ban đầu, ví dụ `151.942đ`) ngay tại thời điểm khách thanh toán xong — trước khi đơn hàng giao xong hoặc hoàn tất đối soát ký quỹ.
+- **Tầng 2 (Backend Services — `wallet.service.ts` & `settlement.service.ts`):**
+  1. `wallet.service.ts` (`getTransactions`, dòng 490–585) trả thẳng các dòng `CREDIT_PENDING` (`ORDER_PAYMENT`) ra Sổ Cái Biến Động Ví `/seller/finance`.
+  2. Bộ lọc `voidedSellerOrderIds` (dòng 562–574) chỉ ẩn dòng `ORDER_PAYMENT` khi **toàn bộ** `sellerOrder` bị hủy/hoàn (`allItemsCancelledOrRefunded`). Nếu đơn hủy/hoàn **một phần** hoặc đang ở trạng thái chờ giao/chờ xử lý bên `/seller/escrow`, dòng `CREDIT_PENDING` ban đầu (`151.942đ`) vẫn hiển thị trong Sổ Cái `/seller/finance` dù giá trị thực tế sau hủy/hoàn đã giảm hoặc bằng `0`.
+  3. Ngoài ra, đối với đơn hàng đa shop (nhiều `sellerOrders` cùng `orderId`), nếu một kiện chưa done bên `/seller/escrow` mà kiện khác hoặc `ORDER_PAYMENT` đã ghi sớm vào sổ cái ví thì tổng quan biến động ví bị lệch trước khi toàn bộ đơn hàng kết thúc chu kỳ ký quỹ.
+  4. `total` ở dòng 604 đang đếm trước khi lọc `rawItems`, khiến con số trên tab `Sổ Cái Biến Động Ví (67)` có thể lệch với danh sách thực tế.
+- **Tầng 3 & Tầng 4 (Frontend `/seller/finance`):** Giao diện `web/src/app/seller/finance/page.tsx` hiển thị trực tiếp danh sách từ `walletApi.getTransactions()`.
+- **Ma trận Domino:** Ảnh hưởng trực tiếp đến số liệu hiển thị tại `/seller/finance` (Sổ Cái Biến Động Ví), tab count `(N)`, và phân trang. Lưu ý tách bạch rõ: `pendingBalance` / `/seller/escrow` vẫn theo dõi tiền đang ký quỹ, còn Sổ Cái Biến Động Ví `/seller/finance` chỉ ghi/hiển thị sau khi đơn hàng (toàn bộ kiện `sellerOrders` của `orderId`) đã `done` bên `/seller/escrow` (và phản ánh đúng phần thực nhận / hoàn / hủy).
+
+#### 3. `BUG-102`: `/seller/escrow` Grouped Data Table bị load lại liên tục
+- **Tầng 1–3:** Không phải lỗi DB hay Backend.
+- **Tầng 4 (Frontend Client — `web/src/app/seller/escrow/page.tsx` & `EscrowTableBadge.tsx`):**
+  1. Trong `web/src/app/seller/escrow/page.tsx` dòng 130–169: `fetchEscrowItems` có dependency `[businessDetail, storeId]`, nhưng bên trong lại gọi `setBusinessDetail(b)` (dòng 144). Mỗi lần `businessDetail` thay đổi, `fetchEscrowItems` bị tạo lại reference mới → kích hoạt lại `useEffect(() => { fetchEscrowItems(); }, [fetchEscrowItems])` (gây re-fetch với `setIsLoading(true)` → unmount/remount bảng `EscrowGroupedDataTable`) và đồng thời hủy/tạo lại `pollTimer` + `realtimeSyncBus.subscribe`.
+  2. Khi bảng bị unmount/remount lúc `setIsLoading(true)` → `false`, `autoTriggeredRef` trong `EscrowTableBadge.tsx` (dòng 47, 64–66) bị reset về `false`. Với các đơn `HOLDING` đã qua thời hạn đếm ngược (`remaining <= 0`) nhưng chưa giải ngân (do đang đóng băng/đổi trả hoặc chờ worker/COD remit), `EscrowTableBadge` lại bắn `onAutoRelease(item)` → gọi `fetchEscrowItems(true)` liên tục!
+  3. Ngoài ra, `fetchEscrowItems(true)` được gọi trực tiếp không qua debounce khi nhận các event từ `realtimeSyncBus` (dòng 187–208).
+- **Ma trận Domino:** Gây giật UI bảng nhóm trên `/seller/escrow`, mất trạng thái đang mở/collapse của các dòng trong Grouped Data Table, và tăng tải API không cần thiết lên `commerce-service`.
+
+
+---
+
+### Bước 2 — Giai đoạn 2: Phân Tích Nguyên Nhân Gốc Rễ 4 Tầng & Ma Trận Domino (`BUG-103`)
+
+#### 4. `BUG-103`: Khi Admin phân xử (quyết định ai thắng) chưa gửi kèm tin nhắn Admin nhập cho Seller
+- **Tầng 1 (Database):** Trường `arbitrationNotes` trong bảng `return_requests` đã được `orders.service.ts` (dòng 5691) lưu từ `dto.notes || dto.reason || ''`.
+- **Tầng 2 (Backend Services — `commerce-service` & `community-service`):**
+  1. Trong `platform/apps/commerce-service/src/modules/orders/orders.service.ts` (dòng 5889–5912), khi phát Outbox Event `DISPUTE_ARBITRATED`, trường `notes: rulingNotes` **đã có sẵn trong payload**. (Cần kiểm tra thêm nhánh `PARTIAL_SETTLEMENT` nếu Admin chọn hòa giải một phần tại dòng 2743+).
+  2. Trong `platform/apps/community-service/src/modules/notifications/notification-event.consumer.ts` (dòng 908–938, `case "DISPUTE_ARBITRATED":`), hàm dựng thông báo **hoàn toàn bỏ qua `payload.notes` / `payload.reason`** — chỉ gửi chuỗi cứng mặc định cho cả Seller (`BUSINESS`) và Buyer (`USER`), khiến tin nhắn/ghi chú Admin nhập bị rơi mất ở tầng Notification/Message.
+- **Tầng 3 (Gateway & Socket.IO):** `useRealtimeNotifications.ts` chuyển tiếp toàn bộ `newNoti.payload`, nhưng do nội dung `message` từ `community-service` không có ghi chú Admin nên Seller không đọc được tin nhắn phán quyết.
+- **Tầng 4 (Frontend Client — Seller UI):** Trang chi tiết đổi trả của Seller (`web/src/app/seller/returns/[id]/page.tsx`) chưa render trường `arbitrationNotes` (ghi chú phán quyết của Admin) để Seller xem lại bất cứ lúc nào trong hồ sơ khiếu nại.
+- **Ma trận Domino:** Cần thống nhất kênh gửi tin nhắn (Thông báo chuông + Box kết luận trong `/seller/returns/[id]`, hoặc gửi thêm vào hộp thoại Chat nếu cần) và đảm bảo cả `BUYER_WINS`, `SELLER_WINS`, `PARTIAL_SETTLEMENT` đều kèm `notes` đầy đủ.
+
+
+---
+
+### Bước 3 — Giai đoạn 1: Phương Án Giải Pháp Đã Phê Duyệt & Acceptance Criteria (`BUG-100`, `BUG-101`, `BUG-102`)
+
+1. **`BUG-100` (Phương án đã chọn — Chuẩn Shopee):**
+   - `commerce-service` (`orders.service.ts`): Phát Outbox Event `RETURN_STORE_RECEIVED` khi Shop xác nhận đã nhận sách hoàn (`confirmReturnReceived`).
+   - `community-service` (`notification-event.consumer.ts`): Bổ sung các `case` còn thiếu (`RETURN_PICKED_UP`, `RETURN_DELIVERED_TO_STORE`, `RETURN_STORE_RECEIVED`, `RETURN_COMPLETED`, `RETURN_REQUESTED`) để đẩy Socket.IO realtime tới `admin_channel` (kèm Buyer/Seller phù hợp).
+   - `web` (`AdminEscrowView.tsx`): Subscribe đầy đủ các event `RETURN_FORWARDED`, `RETURN_PICKED_UP`, `RETURN_DELIVERED_TO_STORE`, `RETURN_STORE_RECEIVED`, `ESCROW_REFUNDED`, `RETURN_RESOLVED`, `RETURN_COMPLETED` kèm debounce `400ms` chống gọi trùng.
+   - **AC (BDD):** *Given* Admin đang mở `/admin/escrow`, *When* Shipper lấy hàng hoàn / giao hàng hoàn về Shop / Shop xác nhận nhận hàng hoặc Admin hoàn tiền, *Then* `/admin/escrow` tự động cập nhật trạng thái mới trong `< 2s` mà không cần F5 hay chờ 30s.
+
+2. **`BUG-101` (Phương án đã chọn — Chuẩn Shopee):**
+   - `commerce-service` (`wallet.service.ts` `getTransactions`): Chỉ hiển thị/ghi nhận giao dịch đơn hàng lên Sổ Cái Biến Động Ví (`/seller/finance`) sau khi **toàn bộ các kiện hàng (`sellerOrders`) của `orderId` cha (kể cả đơn đa shop) đã kết thúc chu kỳ ký quỹ bên `/seller/escrow`** (mọi kiện đều đã `RELEASED`/settled, `REFUNDED`, hoặc `CANCELLED` — không còn kiện nào đang `HOLDING`/`FROZEN`).
+   - Ẩn hoàn toàn các dòng tạm giữ sớm `ORDER_PAYMENT` (`CREDIT_PENDING`, ví dụ `151.942đ`) khi đơn chưa done hết hoặc đã hủy/hoàn, chỉ giữ lại các dòng biến động thực tế sau khi đơn done (giải ngân `SETTLEMENT` / `CREDIT_AVAILABLE`, rút tiền, điều chỉnh/phí ship hoàn nếu có) và tính lại `total` khớp 100% số dòng sau lọc.
+   - **AC (BDD):** *Given* đơn hàng có 1 hoặc nhiều kiện shop đang `HOLDING`/`FROZEN` hoặc đã hủy/hoàn, *When* Seller mở `/seller/finance`, *Then* Sổ Cái Biến Động Ví không hiển thị dòng `Tạm giữ ký quỹ` sớm gây sai lệch; chỉ khi toàn bộ kiện của đơn `done` bên `/seller/escrow` mới ghi nhận biến động ví thực tế và tab count khớp chính xác số lượng.
+
+3. **`BUG-102` (Phương án đã chọn — Chuẩn Shopee):**
+   - `web/src/app/seller/escrow/page.tsx`: Tách `businessApi.getMyBusiness()` ra `useEffect` riêng chạy 1 lần lúc mount (hoặc dùng ref), loại `businessDetail` khỏi dependency của `fetchEscrowItems` để không tự re-run `useEffect` lặp và không bật `isLoading=true` lại.
+   - `EscrowTableBadge.tsx`: Không kích hoạt `onAutoRelease` với item đang đóng băng (`isFrozen`), đang có `returnRequestStatus` chưa kết thúc, hoặc COD chưa remit (`isCodRemitted === false`).
+   - Debounce `400ms` cho các sự kiện `realtimeSyncBus` trên `/seller/escrow` (chỉ silent refresh `isSilent=true`).
+   - **AC (BDD):** *Given* Seller đang mở `/seller/escrow`, *When* đứng yên trên trang hoặc mở nhóm đơn hàng (Grouped Data Table), *Then* bảng chỉ tải 1 lần duy nhất khi vào trang, giữ nguyên trạng thái expand/collapse và không bị reload lặp lại.
+
+
+---
+
+### Bước 3 — Giai đoạn 2: Phương Án Giải Pháp Đã Phê Duyệt & Acceptance Criteria (`BUG-103`)
+
+4. **`BUG-103` (Phương án đã chọn — Chuẩn Shopee):**
+   - `community-service` (`notification-event.consumer.ts`, `case "DISPUTE_ARBITRATED":`): Đọc `payload.notes || payload.reason` và nối trực tiếp vào `message` của Notification gửi cho Seller (`BUSINESS`) và Buyer (`USER`), áp dụng cho cả `BUYER_WINS`, `SELLER_WINS` và `PARTIAL_SETTLEMENT`.
+   - `commerce-service` (`orders.service.ts`): Đảm bảo nhánh `PARTIAL_SETTLEMENT` cũng phát Outbox Event `DISPUTE_ARBITRATED` kèm `notes` nếu chưa có; và đảm bảo API chi tiết đơn hoàn trả của Seller trả về đầy đủ `arbitrationRuling`, `arbitrationNotes`, `arbitratedAt`, `arbitratedBy`.
+   - `web` (`/seller/returns/[id]/page.tsx`): Hiển thị rõ ràng box **"Phán quyết & Ghi chú của Trọng tài Sàn"** (bên thắng cuộc + nguyên văn tin nhắn/ghi chú Admin nhập + thời gian phân xử).
+   - **AC (BDD):** *Given* Admin phân xử chọn bên thắng cuộc và nhập ghi chú `"Shop đóng gói thiếu lớp chống sốc..."`, *When* bấm xác nhận, *Then* Notification của Seller nhận được thông báo có kèm nguyên văn ghi chú đó và trang `/seller/returns/[id]` hiển thị đầy đủ box phán quyết kèm ghi chú Admin.
