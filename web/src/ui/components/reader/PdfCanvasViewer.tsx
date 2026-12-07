@@ -409,12 +409,55 @@ export default function PdfCanvasViewer({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [currentPage, pdfDoc, viewMode, setCurrentPage]);
 
+  const touchStartRef = useRef<{ x: number; y: number; time: number } | null>(null);
+
+  const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (isHighlighterActive || e.touches.length !== 1) return;
+    const touch = e.touches[0];
+    touchStartRef.current = { x: touch.clientX, y: touch.clientY, time: Date.now() };
+  };
+
+  const handleTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    const start = touchStartRef.current;
+    touchStartRef.current = null;
+    if (!start || isHighlighterActive || e.changedTouches.length !== 1) return;
+
+    const touch = e.changedTouches[0];
+    const dx = touch.clientX - start.x;
+    const dy = touch.clientY - start.y;
+    const dt = Date.now() - start.time;
+    const step = viewMode === 'spread' ? 2 : 1;
+    const total = pdfDoc?.numPages || 1;
+
+    // Swipe left/right to turn page on mobile
+    if (dt < 700 && Math.abs(dx) >= 48 && Math.abs(dx) > Math.abs(dy) * 1.35) {
+      if (dx < 0 && currentPage < total) {
+        setCurrentPage(Math.min(total, currentPage + step));
+      } else if (dx > 0 && currentPage > 1) {
+        setCurrentPage(Math.max(1, currentPage - step));
+      }
+      return;
+    }
+
+    // Tap left/right 15% edge on mobile to turn page
+    if (typeof window !== 'undefined' && window.innerWidth < 768 && dt < 260 && Math.abs(dx) < 10 && Math.abs(dy) < 10) {
+      const ratioX = touch.clientX / window.innerWidth;
+      if (ratioX >= 0.85 && currentPage < total) {
+        setCurrentPage(Math.min(total, currentPage + step));
+      } else if (ratioX <= 0.15 && currentPage > 1) {
+        setCurrentPage(Math.max(1, currentPage - step));
+      }
+    }
+  };
+
   return (
     <div
       ref={containerRef}
       onContextMenu={(e) => e.preventDefault()}
-      className="flex-1 overflow-y-auto overflow-x-auto p-4 sm:p-8 flex flex-col items-center select-none relative bg-[#121212] custom-scrollbar"
-      style={{ userSelect: 'none', WebkitUserSelect: 'none' }}
+      onTouchStart={handleTouchStart}
+      onTouchEnd={handleTouchEnd}
+      className="flex-1 overflow-y-auto overflow-x-auto p-3 sm:p-8 flex flex-col items-center select-none relative bg-[#121212] custom-scrollbar"
+      style={{ userSelect: 'none', WebkitUserSelect: 'none', touchAction: 'pan-y pinch-zoom' }}
     >
       {/* Loading state */}
       {loading && (

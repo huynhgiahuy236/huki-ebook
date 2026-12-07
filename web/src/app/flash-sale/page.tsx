@@ -453,23 +453,23 @@ export default function FlashSalePage() {
             MAIN TABS SELECTOR: HUKI FLASH SALE VS SHOPS FLASH SALE
         ========================================================================= */}
         <div className="bg-white rounded-3xl shadow-sm border border-slate-200/80 p-2.5 mb-6 flex flex-col sm:flex-row items-center justify-between gap-3">
-          <div className="flex items-center gap-2 w-full sm:w-auto">
+          <div className="flex items-center gap-2 w-full sm:w-auto overflow-x-auto no-scrollbar">
             {/* Tab 1: Huki Flash Sale */}
             <button
               type="button"
               onClick={() => setActiveTab("huki")}
-              className={`flex-1 sm:flex-initial flex items-center justify-center gap-2 px-6 py-3 rounded-2xl font-bold text-sm transition-all cursor-pointer ${
+              className={`flex-1 sm:flex-initial flex items-center justify-center gap-1.5 sm:gap-2 px-3.5 sm:px-6 py-2.5 sm:py-3 rounded-2xl font-bold text-xs sm:text-sm whitespace-nowrap shrink-0 transition-all cursor-pointer ${
                 activeTab === "huki"
-                  ? "bg-gradient-to-r from-[#003b2b] to-[#006953] text-white shadow-md shadow-emerald-900/20 scale-[1.02]"
+                  ? "bg-gradient-to-r from-[#003b2b] to-[#006953] text-white shadow-md shadow-emerald-900/20"
                   : "bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200/60"
               }`}
             >
-              <span className="material-symbols-outlined text-[19px]">
+              <span className="material-symbols-outlined text-[18px] sm:text-[19px] shrink-0">
                 local_fire_department
               </span>
               <span>Huki Flash Sale</span>
               <span
-                className={`text-[11px] px-2 py-0.5 rounded-full font-black ${
+                className={`text-[10px] sm:text-[11px] px-2 py-0.5 rounded-full font-black shrink-0 ${
                   activeTab === "huki"
                     ? "bg-white/25 text-white"
                     : "bg-emerald-100 text-[#003b2b]"
@@ -483,18 +483,18 @@ export default function FlashSalePage() {
             <button
               type="button"
               onClick={() => setActiveTab("shops")}
-              className={`flex-1 sm:flex-initial flex items-center justify-center gap-2 px-6 py-3 rounded-2xl font-bold text-sm transition-all cursor-pointer ${
+              className={`flex-1 sm:flex-initial flex items-center justify-center gap-1.5 sm:gap-2 px-3.5 sm:px-6 py-2.5 sm:py-3 rounded-2xl font-bold text-xs sm:text-sm whitespace-nowrap shrink-0 transition-all cursor-pointer ${
                 activeTab === "shops"
-                  ? "bg-gradient-to-r from-[#003B2B] to-[#005a41] text-white shadow-md shadow-emerald-900/20 scale-[1.02]"
+                  ? "bg-gradient-to-r from-[#003B2B] to-[#005a41] text-white shadow-md shadow-emerald-900/20"
                   : "bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200/60"
               }`}
             >
-              <span className="material-symbols-outlined text-[19px]">
+              <span className="material-symbols-outlined text-[18px] sm:text-[19px] shrink-0">
                 storefront
               </span>
               <span>Shops Flash Sale</span>
               <span
-                className={`text-[11px] px-2 py-0.5 rounded-full font-black ${
+                className={`text-[10px] sm:text-[11px] px-2 py-0.5 rounded-full font-black shrink-0 ${
                   activeTab === "shops"
                     ? "bg-white/25 text-white"
                     : "bg-emerald-100 text-[#003B2B]"

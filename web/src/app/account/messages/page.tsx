@@ -100,9 +100,10 @@ function MessengerContent() {
   const [activeTabFilter, setActiveTabFilter] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
   
-  // Collapse controls for Left & Right sidebars (BUG-046: right info panel closed by default)
+  // Collapse controls for Left & Right sidebars (BUG-046 & BUG-105 mobile/tablet responsive)
   const [isLeftCollapsed, setIsLeftCollapsed] = useState(false);
   const [showRightPanel, setShowRightPanel] = useState(false);
+  const [mobileView, setMobileView] = useState<'list' | 'chat'>('list');
 
   // Accordion states in Right panel (Facebook Messenger style)
   const [expandedSection, setExpandedSection] = useState({
@@ -1166,10 +1167,12 @@ function MessengerContent() {
 
       {/* ================= 3-COLUMN MESSENGER BODY ================= */}
       <div className="flex-1 flex overflow-hidden min-h-0 relative">
-        {/* ================= 1. LEFT COLUMN: CONVERSATION LIST (COLLAPSIBLE) ================= */}
+        {/* ================= 1. LEFT COLUMN: CONVERSATION LIST (COLLAPSIBLE / MOBILE MASTER-DETAIL) ================= */}
         <aside
-          className={`border-r border-gray-200 bg-white flex flex-col shrink-0 transition-all duration-300 relative ${
-            isLeftCollapsed ? 'w-[72px]' : 'w-[280px] lg:w-[320px]'
+          className={`border-r border-gray-200 bg-white flex-col shrink-0 transition-all duration-300 relative ${
+            mobileView === 'chat' && activeChannelData ? 'hidden md:flex' : 'flex w-full'
+          } ${
+            isLeftCollapsed ? 'md:w-[72px]' : 'md:w-[280px] lg:w-[320px]'
           }`}
         >
           {/* Left Header */}
@@ -1241,7 +1244,10 @@ function MessengerContent() {
               return (
                 <div
                   key={c.id}
-                  onClick={() => setActiveChannel(c.id)}
+                  onClick={() => {
+                    setActiveChannel(c.id);
+                    setMobileView('chat');
+                  }}
                   className={`flex items-center gap-3 p-2.5 rounded-xl cursor-pointer transition-all ${
                     isActive
                       ? 'bg-[#006953]/10 text-[#006953]'
@@ -1302,13 +1308,25 @@ function MessengerContent() {
         </aside>
 
         {/* ================= 2. MIDDLE COLUMN: SPACIOUS CHAT THREAD ================= */}
-        <main className="flex-1 flex flex-col min-w-0 h-full bg-[#f6f8f7] relative">
+        <main
+          className={`flex-1 flex-col min-w-0 h-full bg-[#f6f8f7] relative ${
+            mobileView === 'list' && activeChannelData ? 'hidden md:flex' : 'flex'
+          }`}
+        >
           
           {activeChannelData ? (
             <>
               {/* Chat Thread Top Header Bar */}
-              <div className="h-16 px-6 bg-white border-b border-gray-200 flex items-center justify-between shrink-0 shadow-2xs z-10">
-                <div className="flex items-center gap-3 min-w-0 flex-1">
+              <div className="h-14 sm:h-16 px-3 sm:px-6 bg-white border-b border-gray-200 flex items-center justify-between gap-2 shrink-0 shadow-2xs z-10">
+                <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
+                  <button
+                    type="button"
+                    onClick={() => setMobileView('list')}
+                    className="md:hidden p-1.5 -ml-1 rounded-lg text-gray-600 hover:bg-gray-100 flex items-center justify-center shrink-0 cursor-pointer"
+                    title="Quay lại danh sách đoạn chat"
+                  >
+                    <span className="material-symbols-outlined text-xl">arrow_back</span>
+                  </button>
                   <div className="relative shrink-0">
                     <div className="w-10 h-10 rounded-full overflow-hidden border border-gray-200 shrink-0 bg-white">
                       <StoreLogoImg
@@ -1791,7 +1809,23 @@ function MessengerContent() {
 
         {/* ================= 3. RIGHT COLUMN: FACEBOOK MESSENGER STYLE PROFILE & ACCORDION ================= */}
         {showRightPanel && activeChannelData && (
-          <aside className="w-[300px] lg:w-[340px] border-l border-gray-200 bg-white flex flex-col shrink-0 overflow-y-auto custom-scrollbar animate-fade-in">
+          <>
+            <div
+              onClick={() => setShowRightPanel(false)}
+              className="fixed inset-0 bg-black/30 z-40 xl:hidden"
+            />
+            <aside className="fixed inset-y-0 right-0 z-50 w-[300px] max-w-[85vw] shadow-2xl xl:static xl:z-auto xl:shadow-none xl:w-[320px] border-l border-gray-200 bg-white flex flex-col shrink-0 overflow-y-auto custom-scrollbar animate-fade-in">
+              <div className="xl:hidden flex items-center justify-between px-4 py-3 border-b border-gray-100">
+                <span className="text-xs font-bold text-gray-700">Thông tin hội thoại</span>
+                <button
+                  type="button"
+                  onClick={() => setShowRightPanel(false)}
+                  className="p-1 rounded-lg text-gray-500 hover:bg-gray-100 cursor-pointer"
+                  aria-label="Đóng bảng thông tin"
+                >
+                  <span className="material-symbols-outlined text-lg">close</span>
+                </button>
+              </div>
             
             {/* Profile Header (Facebook Messenger style) */}
             <div className="p-6 text-center border-b border-gray-100 flex flex-col items-center">
@@ -1996,6 +2030,7 @@ function MessengerContent() {
               </div>
             </div>
           </aside>
+          </>
         )}
       </div>
 

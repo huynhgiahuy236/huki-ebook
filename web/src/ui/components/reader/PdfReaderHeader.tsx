@@ -115,9 +115,9 @@ export default function PdfReaderHeader({
   };
 
   return (
-    <header className="h-14 bg-[#18181b] border-b border-[#27272a] px-4 md:px-6 flex items-center justify-between z-40 shrink-0 text-white select-none">
+    <header className="h-14 bg-[#18181b] border-b border-[#27272a] px-2.5 sm:px-4 md:px-6 flex items-center justify-between gap-2 z-40 shrink-0 text-white select-none">
       {/* Left Section: Back, TOC Drawer Toggle, Book Title & Author */}
-      <div className="flex items-center gap-3 min-w-0">
+      <div className="flex items-center gap-2 sm:gap-3 min-w-0">
         <button
           type="button"
           onClick={() => {
@@ -127,15 +127,17 @@ export default function PdfReaderHeader({
               router.push(bookId ? `/book/${bookId}` : '/library');
             }
           }}
-          className="p-2 rounded-lg text-zinc-300 hover:text-white hover:bg-white/10 transition-colors flex items-center justify-center cursor-pointer"
+          className="p-2 rounded-lg text-zinc-300 hover:text-white hover:bg-white/10 transition-colors flex items-center justify-center cursor-pointer shrink-0"
           title="Quay lại"
         >
           <span className="material-symbols-outlined text-xl">arrow_back</span>
         </button>
 
+        <div className="h-4 w-px bg-zinc-700/80 shrink-0" />
+
         <button
           onClick={() => setShowToc(!showToc)}
-          className={`p-2 rounded-lg transition-all flex items-center justify-center cursor-pointer ${
+          className={`p-2 rounded-lg transition-all flex items-center justify-center cursor-pointer shrink-0 ${
             showToc ? 'bg-[#006953] text-white shadow-sm' : 'text-zinc-300 hover:text-white hover:bg-white/10'
           }`}
           title="Bật/Tắt Mục lục & Trang thu nhỏ"
@@ -144,9 +146,9 @@ export default function PdfReaderHeader({
           <span className="material-symbols-outlined text-xl">menu</span>
         </button>
 
-        <div className="h-4 w-px bg-zinc-700 hidden sm:block" />
+        <div className="h-4 w-px bg-zinc-700 hidden sm:block shrink-0" />
 
-        <div className="min-w-0 max-w-[96px] sm:max-w-xs md:max-w-md truncate">
+        <div className="min-w-0 max-w-[130px] sm:max-w-xs md:max-w-md truncate">
           <h1 className="font-bold text-xs sm:text-sm text-white truncate leading-tight">
             {bookTitle}
           </h1>
@@ -156,8 +158,8 @@ export default function PdfReaderHeader({
         </div>
       </div>
 
-      {/* Center Section: Navigation < [ 3 ] / 166 > and Status Badge */}
-      <div className="flex items-center gap-1 sm:gap-3 shrink-0">
+      {/* Center Section: Navigation < [ 3 ] / 166 > (Desktop/Tablet; Mobile uses bottom bar + swipe) */}
+      <div className="hidden sm:flex items-center gap-1 sm:gap-3 shrink-0">
         {/* Prev Page */}
         <button
           onClick={handlePrevPage}

@@ -4448,3 +4448,58 @@ Nhằm ngăn ngừa xung đột lợi ích, tự trục lợi hoa hồng và cá
    - **Gate 2 (Prisma Schema Validate):** 6/6 schemas (`analytics`, `business`, `commerce`, `identity`, `promotion`, `shipping`) → **Valid**.
    - **Gate 3 (Backend Build & Unit Tests):** `build:shared`, `build:commerce`, `build:community` → **Exit code 0**; Jest 3 suites (`wallet.service.spec.ts`, `orders.service.spec.ts`, `settlement.service.spec.ts`) → **100/100 passed**.
    - **Gate 4 (Frontend Typecheck & Production Build):** `web run typecheck` & `web run build` (`144/144` pages) → **Exit code 0**.
+
+
+---
+
+## Đợt Xử Lý Bug Mới Ngày 07/12/2026 (`BUG-104` → `BUG-106`) — Bước 1: Hồ Sơ Lỗi 5W1H
+
+### `BUG-104`: `/flash-sale` phần chọn loại HuKi Flash Sale bị nhảy hàng
+- **Who (Role):** `BUYER` / `GUEST`
+- **Where (Route/Screen):** `/flash-sale` (`https://huki-uat.duckdns.org/flash-sale`)
+- **What (Expected vs Actual):**
+  - *Expected:* Bộ lọc/tab chọn loại HuKi Flash Sale nằm gọn trên 1 hàng (hoặc cuộn ngang mượt), không bị rớt/nhảy dòng lộn xộn.
+  - *Actual:* Phần chọn loại HuKi Flash Sale bị nhảy hàng.
+
+### `BUG-105`: `/account/messages` lỗi responsive trên Mobile & Tablet
+- **Who (Role):** `BUYER`
+- **Where (Route/Screen):** `/account/messages` (`https://huki-uat.duckdns.org/account/messages`)
+- **What (Expected vs Actual):**
+  - *Expected:* Trên Mobile & Tablet, danh sách hội thoại và khung chat chuyển đổi gọn gàng, không tràn ngang, không bị che/cắt nút hay header.
+  - *Actual:* Bị lỗi responsive trên Mobile & Tablet.
+
+### `BUG-106`: Giao diện đọc sách (`/reader`) nút back/out dính nhau và mobile kéo không qua trang
+- **Who (Role):** `BUYER` / `READER`
+- **Where (Route/Screen):** `/reader` (`PdfReaderHeader.tsx` & khung đọc sách mobile)
+- **What (Expected vs Actual):**
+  - *Expected:* Nút Back (thoát) và nút Menu/Prev Page tách khoảng cách rõ ràng; trên Mobile hỗ trợ vuốt ngang (swipe) hoặc chạm mép để chuyển trang mượt mà.
+  - *Actual:* Nút back/out dính nhau trên header, và trên Mobile kéo/vuốt không qua trang (phải bấm nút).
+
+
+---
+
+### Bước 2: Phân Tích Nguyên Nhân Gốc Rễ (`BUG-104`, `BUG-105`, `BUG-106`)
+
+1. **`BUG-104` (`/flash-sale` chọn loại HuKi Flash Sale nhảy hàng):**
+   - Tại `web/src/app/flash-sale/page.tsx` (dòng 456–506), hai nút tab `Huki Flash Sale` và `Shops Flash Sale` dùng `px-6 py-3` và không có `whitespace-nowrap`, lại chứa pill số lượng dài (`{shopGroups.length} Shop ({totalShopCampaigns} đợt)`), nên ở màn hình nhỏ/trung bình chữ bị rớt xuống 2 hàng lệch nhau.
+2. **`BUG-105` (`/account/messages` lỗi responsive Mobile & Tablet):**
+   - Tại `web/src/app/account/messages/page.tsx`:
+     - Cột danh sách chat bên trái (dòng 1170) luôn cố định `w-[280px] lg:w-[320px]`, không tự chuyển đổi dạng Master-Detail (chỉ hiện danh sách hoặc khung chat trên mobile `< md`) và không có nút Back quay lại danh sách.
+     - Cột thông tin Shop bên phải (dòng 1794) cố định `w-[300px] lg:w-[340px]` ngay trong flex row, khiến trên Tablet (`md`) hai `<aside>` chiếm `580px` bóp nghẹt khung chat `<main>`, còn trên Mobile thì tràn ngang hoàn toàn.
+3. **`BUG-106` (`/reader` nút back/out dính nhau & mobile kéo không qua trang):**
+   - Tại `web/src/ui/components/reader/PdfReaderHeader.tsx` (dòng 120–192): Trên mobile, nút `arrow_back` (Thoát), nút `menu` (Mục lục) và nút `chevron_left` (Prev page) nằm gần nhau không có khoảng đệm tách nhóm rõ ràng (hoặc bị ép sát bởi tiêu đề sách).
+   - Tại `web/src/ui/components/reader/PdfCanvasViewer.tsx` (dòng 416–512): Khung đọc chỉ render 1 trang (`currentPage`) trong container scroll dọc/ngang, **không có sự kiện cảm ứng vuốt ngang (`onTouchStart`/`onTouchEnd`)** nên người dùng mobile kéo/vuốt không qua được trang mà buộc phải bấm nút `<` / `>`.
+
+
+---
+
+### Bước 3 → Bước 6: Khắc Phục & Kiểm Chứng (`BUG-104`, `BUG-105`, `BUG-106`)
+
+1. **`BUG-104` ([web/src/app/flash-sale/page.tsx](file:///e:/HuKi/web/src/app/flash-sale/page.tsx)):** Thêm `whitespace-nowrap shrink-0`, `overflow-x-auto no-scrollbar` và thu gọn padding mobile (`px-3.5 sm:px-6 text-xs sm:text-sm`) để 2 nút `Huki Flash Sale` & `Shops Flash Sale` luôn thẳng trên 1 hàng không nhảy dòng.
+2. **`BUG-105` ([web/src/app/account/messages/page.tsx](file:///e:/HuKi/web/src/app/account/messages/page.tsx)):** Áp dụng bố cục Master-Detail trên Mobile (`< md`) với nút Back quay lại danh sách hội thoại (`mobileView === 'list' | 'chat'`); chuyển Right Info Panel dưới màn hình `xl` sang dạng Drawer overlay kèm nút đóng và backdrop để không ép khung chat trên Tablet/Mobile.
+3. **`BUG-106` (`PdfReaderHeader.tsx`, `PdfReaderFooter.tsx`, `PdfCanvasViewer.tsx`):**
+   - `PdfReaderHeader.tsx`: Tách nút `arrow_back` và `menu` bằng divider rõ ràng (`gap-2 sm:gap-3` + `border`), chuyển cụm `< [page] / total >` xuống `PdfReaderFooter.tsx` trên mobile (`sm:hidden`) giúp header mobile thoáng, không dính nút.
+   - `PdfCanvasViewer.tsx`: Bổ sung `onTouchStart` / `onTouchEnd` hỗ trợ **vuốt ngang trái/phải (`>= 48px`)** và **chạm 15% mép trái/phải** trên mobile để lật trang mượt mà khi không bật bút highlight.
+4. **Kiểm chứng (Gate 1 & Gate 4):**
+   - `git diff --check` → **Exit code 0**.
+   - `npm --prefix web run typecheck` & `npm --prefix web run build` (`144/144` pages) → **Exit code 0**.
