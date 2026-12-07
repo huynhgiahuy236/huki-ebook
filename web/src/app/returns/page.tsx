@@ -175,7 +175,7 @@ function ReturnProgressContent() {
     ];
 
     const lineWidthPercent =
-      currentStep === 1 ? '15%' : currentStep === 2 ? '45%' : currentStep === 3 ? '78%' : '100%';
+      currentStep === 1 ? '0%' : currentStep === 2 ? '34%' : currentStep === 3 ? '67%' : '100%';
 
     return { steps, currentStep, lineWidthPercent };
   }, [status, returnReq, isRefund, isDigitalItem, isComboItem]);
@@ -231,6 +231,21 @@ function ReturnProgressContent() {
           badgeClass: 'bg-emerald-100 text-emerald-800 border-emerald-300',
           icon: 'verified',
           desc: 'Ban Trọng tài Sàn HUKI đã chấp thuận khiếu nại của bạn. Sàn đang chuyển khoản hoàn trả 100% tiền về tài khoản ngân hàng bạn đã đăng ký.',
+        };
+      case 'REPLACED':
+      case 'COMPLETED':
+        return {
+          title: isRefund
+            ? 'Đã Hoàn Tất - Hoàn Tiền Thành Công'
+            : 'Đã Hoàn Tất - Đổi Ấn Phẩm Mới Thành Công',
+          badge: isRefund ? 'Hoàn Tiền 100%' : 'Đã Đổi Ấn Phẩm Mới',
+          color: 'emerald',
+          bgClass: 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800/80 text-emerald-900 dark:text-emerald-200',
+          badgeClass: 'bg-emerald-100 text-emerald-800 border-emerald-300',
+          icon: 'verified',
+          desc: isRefund
+            ? 'Yêu cầu đổi trả đã được giải quyết trọn vẹn. Số tiền ký quỹ được hoàn trả 100% về tài khoản ngân hàng của bạn.'
+            : 'Ấn phẩm đổi mới 0đ đã được giao thành công và thu hồi sách cũ hoàn tất. Quy trình đổi trả đã khép lại.',
         };
       case 'REFUNDED':
         return {
@@ -406,13 +421,13 @@ function ReturnProgressContent() {
 
         {/* Stepper Bar */}
         <div className="relative flex flex-col md:flex-row items-center justify-between w-full gap-6 md:gap-0 px-2 sm:px-6">
-          {/* Horizontal Background Line */}
-          <div className="hidden md:block absolute left-12 right-12 top-5 h-1 bg-slate-100 -z-0"></div>
-          {/* Horizontal Active Line */}
-          <div
-            className="hidden md:block absolute left-12 top-5 h-1 bg-[#003B2B] -z-0 transition-all duration-700"
-            style={{ width: stepperData.lineWidthPercent }}
-          ></div>
+          {/* Horizontal Background & Active Progress Track */}
+          <div className="hidden md:block absolute left-14 right-14 top-5 h-1 bg-slate-100 -z-0 overflow-hidden rounded-full">
+            <div
+              className="h-full bg-[#003B2B] transition-all duration-700 rounded-full"
+              style={{ width: stepperData.lineWidthPercent }}
+            ></div>
+          </div>
 
           {stepperData.steps.map((st) => {
             const isCompleted = st.status === 'completed';
@@ -514,24 +529,77 @@ function ReturnProgressContent() {
                       <span>Đổi Ấn Phẩm Mới</span>
                     </span>
                   )}
-                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
-                    <span className="material-symbols-outlined text-xs">lock_clock</span>
-                    <span>Ký Quỹ Đang Đóng Băng</span>
-                  </span>
+                  {status === 'REPLACED' || status === 'COMPLETED' ? (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
+                      <span className="material-symbols-outlined text-xs">verified</span>
+                      <span>{isRefund ? 'Đã Hoàn Tiền' : 'Đã Giải Ngân (Đổi Hàng)'}</span>
+                    </span>
+                  ) : status === 'REFUNDED' ? (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
+                      <span className="material-symbols-outlined text-xs">verified</span>
+                      <span>Đã Hoàn Tiền 100%</span>
+                    </span>
+                  ) : status === 'ARBITRATED_SELLER_WINS' ? (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-slate-700 border border-slate-200">
+                      <span className="material-symbols-outlined text-xs">lock_open</span>
+                      <span>Đã Giải Ngân Cho Shop</span>
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                      <span className="material-symbols-outlined text-xs">lock_clock</span>
+                      <span>Ký Quỹ Đang Đóng Băng</span>
+                    </span>
+                  )}
                 </div>
               </div>
             </div>
 
             {/* Escrow highlight block */}
-            <div className="p-4 rounded-2xl bg-amber-50/60 border border-amber-200/80 flex items-center justify-between text-xs">
-              <div className="flex items-center gap-2 text-amber-900">
-                <span className="material-symbols-outlined text-xl text-amber-600">account_balance_wallet</span>
-                <span>Số tiền Sàn đang bảo vệ cho bạn:</span>
+            {status === 'REPLACED' || status === 'COMPLETED' ? (
+              <div className="p-4 rounded-2xl bg-emerald-50/70 border border-emerald-200/80 flex items-center justify-between text-xs">
+                <div className="flex items-center gap-2 text-emerald-900">
+                  <span className="material-symbols-outlined text-xl text-emerald-600">verified</span>
+                  <span>
+                    {isRefund
+                      ? 'Số tiền Sàn đã hoàn trả cho bạn:'
+                      : 'Hoàn tất đổi ấn phẩm mới 0đ (đã giải ngân ký quỹ cho Shop):'}
+                  </span>
+                </div>
+                <span className="font-mono font-bold text-base text-[#003B2B]">
+                  {isRefund ? `${Number(returnReq.amount || 0).toLocaleString('vi-VN')}₫` : 'Hoàn tất'}
+                </span>
               </div>
-              <span className="font-mono font-bold text-base text-[#003B2B]">
-                {Number(returnReq.amount || 0).toLocaleString('vi-VN')}₫
-              </span>
-            </div>
+            ) : status === 'REFUNDED' ? (
+              <div className="p-4 rounded-2xl bg-emerald-50/70 border border-emerald-200/80 flex items-center justify-between text-xs">
+                <div className="flex items-center gap-2 text-emerald-900">
+                  <span className="material-symbols-outlined text-xl text-emerald-600">payments</span>
+                  <span>Số tiền Sàn đã hoàn trả cho bạn:</span>
+                </div>
+                <span className="font-mono font-bold text-base text-[#003B2B]">
+                  {Number(returnReq.amount || 0).toLocaleString('vi-VN')}₫
+                </span>
+              </div>
+            ) : status === 'ARBITRATED_SELLER_WINS' ? (
+              <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-between text-xs">
+                <div className="flex items-center gap-2 text-slate-700">
+                  <span className="material-symbols-outlined text-xl text-slate-500">gavel</span>
+                  <span>Phán quyết ký quỹ: Đã giải ngân cho Shop</span>
+                </div>
+                <span className="font-mono font-bold text-base text-slate-700">
+                  {Number(returnReq.amount || 0).toLocaleString('vi-VN')}₫
+                </span>
+              </div>
+            ) : (
+              <div className="p-4 rounded-2xl bg-amber-50/60 border border-amber-200/80 flex items-center justify-between text-xs">
+                <div className="flex items-center gap-2 text-amber-900">
+                  <span className="material-symbols-outlined text-xl text-amber-600">account_balance_wallet</span>
+                  <span>Số tiền Sàn đang bảo vệ cho bạn:</span>
+                </div>
+                <span className="font-mono font-bold text-base text-[#003B2B]">
+                  {Number(returnReq.amount || 0).toLocaleString('vi-VN')}₫
+                </span>
+              </div>
+            )}
           </div>
 
           {/* CARD 2: BANK ACCOUNT INFO (FOR REFUNDS) */}
