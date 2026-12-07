@@ -4544,10 +4544,10 @@ export class OrdersService {
       );
     }
 
-    // A Combo is one return and one refund; its physical component requires reverse shipping.
+    // Ebook (DIGITAL) and Combo (BOTH) only support REFUND; only PHYSICAL supports REPLACE.
     const rawType = String(dto.type || dto.returnType || 'REFUND').toUpperCase();
     const returnType =
-      originalFormat === 'BOTH'
+      originalFormat === 'BOTH' || originalFormat === 'DIGITAL'
         ? ReturnType.REFUND
         : rawType.includes('REPLACE')
           ? ReturnType.REPLACE
@@ -6001,11 +6001,16 @@ export class OrdersService {
       throwConflict(ErrorCode.REFUND_NOT_ALLOWED, 'Shop cần xác nhận đã nhận sách hoàn trước khi gửi sách thay thế.');
     }
 
+    const resolvedCarrier = dto.carrier?.trim() || 'HuKi Express';
+    const resolvedTracking =
+      dto.trackingCode?.trim() ||
+      `HUKI-RPL-${req.id.slice(0, 6).toUpperCase()}-${Date.now().toString(36).slice(-4).toUpperCase()}`;
+
     const updated = await this.prisma.returnRequest.update({
       where: { id: returnRequestId },
       data: {
-        replacementCarrier: dto.carrier,
-        replacementTrackingCode: dto.trackingCode,
+        replacementCarrier: resolvedCarrier,
+        replacementTrackingCode: resolvedTracking,
         replacementStatus: 'SHIPPED',
         replacementShippedAt: new Date(),
       },

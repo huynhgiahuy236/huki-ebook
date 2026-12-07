@@ -4,6 +4,7 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import Link from 'next/link';
 import { orderApi, ReturnRequestData } from '@/ui/api/orderApi';
 import { useToast } from '@/ui/context/ToastContext';
+import { matchesNormalizedSearch } from '@/ui/utils/searchNormalize';
 import GroupedDataTable, { Column } from '@/ui/components/common/GroupedDataTable';
 import {
   SellerTableContainer,
@@ -59,20 +60,24 @@ export default function SellerReplacementOrdersPage() {
   }, [fetchReplacements]);
 
   const handleOpenShipForm = (item: ReturnRequestData) => {
-    setCarrier(item.replacementCarrier || 'Viettel Post');
-    setTrackingCode(item.replacementTrackingCode || '');
+    const autoTracking = `HUKI-RPL-${item.id.slice(0, 6).toUpperCase()}-${Date.now().toString(36).slice(-4).toUpperCase()}`;
+    setCarrier(item.replacementCarrier || 'HuKi Express');
+    setTrackingCode(item.replacementTrackingCode || autoTracking);
     setShippingTarget(item);
   };
 
   const handleShipSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!shippingTarget || !trackingCode.trim()) return;
+    if (!shippingTarget) return;
+    const finalTracking =
+      trackingCode.trim() ||
+      `HUKI-RPL-${shippingTarget.id.slice(0, 6).toUpperCase()}-${Date.now().toString(36).slice(-4).toUpperCase()}`;
 
     try {
       setIsSubmitting(true);
       const res = await orderApi.sellerShipReplacement(shippingTarget.id, {
-        carrier,
-        trackingCode: trackingCode.trim(),
+        carrier: carrier.trim() || 'HuKi Express',
+        trackingCode: finalTracking,
       });
 
       if (res.success) {
@@ -107,12 +112,17 @@ export default function SellerReplacementOrdersPage() {
 
       // Search
       if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase();
-        const code = (it.order?.code || it.orderId || '').toLowerCase();
-        const title = (it.orderItem?.title || '').toLowerCase();
-        const customer = (it.user?.fullName || it.user?.name || '').toLowerCase();
-        const track = (it.replacementTrackingCode || '').toLowerCase();
-        if (!code.includes(q) && !title.includes(q) && !customer.includes(q) && !track.includes(q)) {
+        if (
+          !matchesNormalizedSearch(
+            searchQuery,
+            it.order?.code,
+            it.orderId,
+            it.orderItem?.title,
+            it.user?.fullName,
+            it.user?.name,
+            it.replacementTrackingCode,
+          )
+        ) {
           return false;
         }
       }

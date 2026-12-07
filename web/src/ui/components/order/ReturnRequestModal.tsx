@@ -594,7 +594,7 @@ export default function ReturnRequestModal({
             <label className="block text-xs font-black uppercase tracking-wider text-on-surface mb-2.5">
               3. Hình thức giải quyết mong muốn <span className="text-red-500">*</span>
             </label>
-            <div className={`grid grid-cols-1 ${isDigital ? '' : 'sm:grid-cols-2'} gap-3`}>
+            <div className={`grid grid-cols-1 ${isDigital || isCombo ? '' : 'sm:grid-cols-2'} gap-3`}>
               <label
                 className={`p-3.5 rounded-xl border cursor-pointer transition-all flex items-start gap-3 ${
                   effectiveReturnType === 'REFUND'
