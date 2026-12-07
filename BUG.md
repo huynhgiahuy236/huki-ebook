@@ -4435,3 +4435,16 @@ Nhằm ngăn ngừa xung đột lợi ích, tự trục lợi hoa hồng và cá
 3. **Kiểm chứng GĐ2:**
    - `npm --prefix platform run build:community` → **Exit code 0**.
    - `npm --prefix web run typecheck` → **Exit code 0**.
+
+
+---
+
+### Bước 5 & Bước 6: Hoàn Thiện Logic Đa Kiện `/orders` & 4 Cổng Kiểm Soát CI/CD Local
+
+1. **Chuẩn hóa hiển thị đa kiện tại [web/src/app/orders/page.tsx](file:///e:/HuKi/web/src/app/orders/page.tsx):**
+   - Bổ sung `getPrimarySellerOrder(ord)` ưu tiên chọn kiện hàng còn hoạt động (`status !== 'CANCELLED'`) thay vì lấy cứng `sellerOrders[0]`; lọc bỏ item đã hủy khi tính `isPureEbook` nếu còn item hoạt động. Đảm bảo đơn đa kiện có 1 kiện hủy + 1 kiện còn sống luôn ăn theo trạng thái kiện còn sống.
+2. **Kết quả 4 Cổng Kiểm Soát Local (Step 6):**
+   - **Gate 1 (Git Hygiene):** `git diff --check` → **Exit code 0**.
+   - **Gate 2 (Prisma Schema Validate):** 6/6 schemas (`analytics`, `business`, `commerce`, `identity`, `promotion`, `shipping`) → **Valid**.
+   - **Gate 3 (Backend Build & Unit Tests):** `build:shared`, `build:commerce`, `build:community` → **Exit code 0**; Jest 3 suites (`wallet.service.spec.ts`, `orders.service.spec.ts`, `settlement.service.spec.ts`) → **100/100 passed**.
+   - **Gate 4 (Frontend Typecheck & Production Build):** `web run typecheck` & `web run build` (`144/144` pages) → **Exit code 0**.

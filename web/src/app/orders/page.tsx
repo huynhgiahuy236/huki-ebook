@@ -185,6 +185,11 @@ export default function OrdersPage() {
     return () => unsub();
   }, [fetchReturnRequests, fetchOrders, showToast]);
 
+  const getPrimarySellerOrder = (ord: any) => {
+    const sos = Array.isArray(ord?.sellerOrders) ? ord.sellerOrders : [];
+    return sos.find((so: any) => String(so?.status || '').toUpperCase() !== 'CANCELLED') || sos[0] || null;
+  };
+
   // Status Translator matching Shopee style
   const getStatusBadge = (orderOrStatus: any) => {
     let statusStr = '';
@@ -194,12 +199,14 @@ export default function OrdersPage() {
     if (typeof orderOrStatus === 'string') {
       statusStr = orderOrStatus;
     } else if (orderOrStatus && typeof orderOrStatus === 'object') {
-      const primarySo = orderOrStatus.sellerOrders?.[0];
+      const primarySo = getPrimarySellerOrder(orderOrStatus);
       statusStr = primarySo?.status || orderOrStatus.status || 'PENDING_CONFIRMATION';
 
       const allItems = orderOrStatus.sellerOrders?.flatMap((so: any) => so.items || []) || [];
-      const hasPhysical = allItems.some((it: any) => it.format !== 'DIGITAL' && it.format !== 'EBOOK');
-      const hasEbook = allItems.some((it: any) => it.format === 'DIGITAL' || it.format === 'EBOOK');
+      const activeItems = allItems.filter((it: any) => !it.cancelledAt);
+      const sourceItems = activeItems.length > 0 ? activeItems : allItems;
+      const hasPhysical = sourceItems.some((it: any) => it.format !== 'DIGITAL' && it.format !== 'EBOOK');
+      const hasEbook = sourceItems.some((it: any) => it.format === 'DIGITAL' || it.format === 'EBOOK');
       isPureEbook = hasEbook && !hasPhysical;
 
       isPaid =
@@ -299,7 +306,8 @@ export default function OrdersPage() {
 
       // 2. Status Tab Filter
       if (activeTab !== 'ALL' && activeTab !== 'RETURNS') {
-        const effectiveStatus = (ord.sellerOrders?.[0]?.status || ord.status || '').toUpperCase();
+        const primarySo = getPrimarySellerOrder(ord);
+        const effectiveStatus = (primarySo?.status || ord.status || '').toUpperCase();
 
         if (activeTab === 'PENDING') {
           if (
@@ -601,8 +609,9 @@ export default function OrdersPage() {
                     const badge = getStatusBadge(ord);
                     const allItems = ord.sellerOrders?.flatMap((so: any) => so.items || []) || [];
                     const totalItemsCount = allItems.reduce((sum: number, it: any) => sum + (it.quantity || 1), 0);
-                    const storeName = ord.sellerOrders?.[0]?.storeName || ord.sellerOrders?.[0]?.store?.name || 'Alpha Books Official';
-                    const storeId = ord.sellerOrders?.[0]?.storeId || ord.sellerOrders?.[0]?.store?.id || 'alpha-books';
+                    const primarySo = getPrimarySellerOrder(ord);
+                    const storeName = primarySo?.storeName || primarySo?.store?.name || 'Alpha Books Official';
+                    const storeId = primarySo?.storeId || primarySo?.store?.id || 'alpha-books';
 
                     const ordTime = new Date(ord.createdAt || ord.created_at || Date.now()).toLocaleTimeString('vi-VN', {
                       hour: '2-digit',
@@ -726,7 +735,8 @@ export default function OrdersPage() {
 
                         {/* BUG-024: Card Action Buttons Row - Border-top like Seller Finance */}
                         {(() => {
-                          const effectiveStatus = (ord.sellerOrders?.[0]?.status || ord.status || '').toUpperCase();
+                          const primarySo = getPrimarySellerOrder(ord);
+                          const effectiveStatus = (primarySo?.status || ord.status || '').toUpperCase();
                           const isOnlinePayment = ord.paymentMethod !== 'COD';
                           const isPendingPayment = isOnlinePayment &&
                             (effectiveStatus === 'PENDING_PAYMENT' || ord.paymentStatus === 'PENDING');
