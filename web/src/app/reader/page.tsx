@@ -15,6 +15,7 @@ import PdfCanvasViewer from '@/ui/components/reader/PdfCanvasViewer';
 import PdfHighlightToolbar from '@/ui/components/reader/PdfHighlightToolbar';
 import ReaderSettingsPanel from '@/ui/components/reader/ReaderSettingsPanel';
 import DRMGuard from '@/ui/components/reader/DRMGuard';
+import { useFlashSaleRealtimeSync } from '@/ui/hooks/useFlashSaleRealtimeSync';
 
 function ReaderContent() {
   const params = useParams();
@@ -87,6 +88,13 @@ function ReaderContent() {
   const currentTitle = realBook?.title || fallbackMockBook.title;
   const currentAuthor = realBook?.author?.name || fallbackMockBook.author || 'Tác giả HUKI';
   const effectiveBookId = realBook?.id || targetBookId;
+
+  // Giữ kết nối WebSocket /notifications ngay trong Reader để nhận lệnh khóa Ebook tức thì
+  useFlashSaleRealtimeSync({
+    enabled: Boolean(isBookResolved && effectiveBookId),
+    bookIds: effectiveBookId ? [effectiveBookId] : [],
+    onUpdate: () => {},
+  });
   const hasKnownPdfSource = Boolean(
     realBook?.hasPdf === true ||
       realBook?.hasSourceFile === true ||

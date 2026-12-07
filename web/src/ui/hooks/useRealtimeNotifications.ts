@@ -533,6 +533,22 @@ export function useRealtimeNotifications(options: UseRealtimeNotificationsOption
       realtimeSyncBus.publish('BOOK_MODERATED' as any, evt);
     });
 
+    socket.on('book:updated', (evt: any) => {
+      realtimeSyncBus.publish('BOOK_UPDATED', evt);
+      if (evt?.drmAction === 'REVOKED' || evt?.drmLocked === true) {
+        realtimeSyncBus.publish('DRM_LICENSE_REVOKED', {
+          bookId: evt.bookId,
+          licenseId: evt.licenseId,
+          reason: evt.drmLockReason || 'Ebook đã bị tạm khóa quyền đọc bởi Quản trị viên.',
+        });
+      } else if (evt?.drmAction === 'RESTORED' || evt?.drmLocked === false) {
+        realtimeSyncBus.publish('DRM_LICENSE_RESTORED', {
+          bookId: evt.bookId,
+          licenseId: evt.licenseId,
+        });
+      }
+    });
+
     socket.on('book:appealed', (evt: any) => {
       realtimeSyncBus.publish('BOOK_APPEALED' as any, evt);
     });

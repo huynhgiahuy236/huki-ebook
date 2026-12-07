@@ -1,8 +1,10 @@
 import { Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import * as crypto from 'crypto';
+import { randomUUID } from 'crypto';
 import { DrmSecurityStatus } from '../../../prisma/generated/client';
 import { NotificationService, NotificationType } from '../notifications/notification.service';
+import { DomainEvent, RabbitMqEventBus } from '@huki/shared';
 
 export interface DrmOverviewStats {
   totalEncryptedBooks: number;
@@ -32,6 +34,7 @@ export class DrmVaultService {
   constructor(
     private readonly prisma: PrismaService,
     @Optional() private readonly notificationService?: NotificationService,
+    @Optional() private readonly eventBus?: RabbitMqEventBus,
   ) {}
 
   private pruneAndCountSessions(bookId: string): number {
@@ -412,6 +415,8 @@ export class DrmVaultService {
       cleanReason,
     );
 
+    await this.emitDrmBookSocketEvent(license.bookId, license.licenseCode, true, cleanReason);
+
     this.logger.warn(`Revoked DRM license ${license.licenseCode} for book ${license.bookId}`);
 
     return {
@@ -463,6 +468,8 @@ export class DrmVaultService {
       license.book?.ownerUserId,
       false,
     );
+
+    await this.emitDrmBookSocketEvent(license.bookId, license.licenseCode, false);
 
     return {
       success: true,
@@ -612,6 +619,49 @@ export class DrmVaultService {
       ]);
     } catch (err: any) {
       this.logger.warn(`Failed to dispatch DRM status notifications for book ${bookId}: ${err?.message}`);
+    }
+  }
+
+  private async emitDrmBookSocketEvent(
+    bookId: string,
+    licenseCode: string,
+    isLocked: boolean,
+    reason?: string,
+  ) {
+    const occurredAt = new Date().toISOString();
+    const payload = {
+      bookId,
+      licenseId: licenseCode,
+      drmLocked: isLocked,
+      drmLockReason: isLocked ? reason || 'Ebook đã bị tạm khóa quyền đọc bởi Quản trị viên.' : null,
+      drmAction: isLocked ? 'REVOKED' : 'RESTORED',
+      updatedAt: occurredAt,
+    };
+
+    try {
+      await this.prisma.outboxEvent.create({
+        data: {
+          eventId: randomUUID(),
+          aggregateId: bookId,
+          type: 'BOOK_UPDATED',
+          payload,
+        },
+      });
+    } catch {}
+
+    if (this.eventBus) {
+      const event: DomainEvent = {
+        eventId: randomUUID(),
+        eventType: 'BOOK_UPDATED',
+        occurredAt,
+        producer: 'commerce-service',
+        version: 1,
+        aggregateId: bookId,
+        payload,
+      };
+      void this.eventBus.publish(event).catch((err: any) =>
+        this.logger.warn(`Immediate BOOK_UPDATED (DRM) publish failed; outbox will retry: ${err?.message || err}`),
+      );
     }
   }
 

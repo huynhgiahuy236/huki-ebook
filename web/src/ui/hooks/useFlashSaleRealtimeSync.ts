@@ -78,6 +78,18 @@ function ensureFallbackSocket() {
     });
     socket.on('book:updated', (payload: any) => {
       realtimeSyncBus.publish('BOOK_UPDATED', payload);
+      if (payload?.drmAction === 'REVOKED' || payload?.drmLocked === true) {
+        realtimeSyncBus.publish('DRM_LICENSE_REVOKED', {
+          bookId: payload.bookId,
+          licenseId: payload.licenseId,
+          reason: payload.drmLockReason || 'Ebook đã bị tạm khóa quyền đọc bởi Quản trị viên.',
+        });
+      } else if (payload?.drmAction === 'RESTORED' || payload?.drmLocked === false) {
+        realtimeSyncBus.publish('DRM_LICENSE_RESTORED', {
+          bookId: payload.bookId,
+          licenseId: payload.licenseId,
+        });
+      }
     });
     sharedGuestSocket = socket;
   }, 200);
