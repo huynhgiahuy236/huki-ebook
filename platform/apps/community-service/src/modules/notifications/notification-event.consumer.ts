@@ -77,6 +77,7 @@ export class NotificationEventConsumer implements OnApplicationBootstrap {
   ];
 
   private redisClient?: Redis | null;
+  private readonly localDedupCache = new Map<string, number>();
 
   constructor(
     private readonly bus: RabbitMqEventBus,
@@ -86,10 +87,10 @@ export class NotificationEventConsumer implements OnApplicationBootstrap {
     @Optional() private readonly config?: ConfigService,
   ) {}
 
-  private async invalidateAiCatalogCache(): Promise<void> {
+  private getRedisClient(): Redis | null {
     try {
       const host = this.config?.get<string>("REDIS_HOST") || process.env.REDIS_HOST;
-      if (!host) return;
+      if (!host) return null;
       if (!this.redisClient) {
         const port = Number(this.config?.get<number>("REDIS_PORT") || process.env.REDIS_PORT || 6379);
         const password = this.config?.get<string>("REDIS_PASSWORD") || process.env.REDIS_PASSWORD || undefined;
@@ -103,10 +104,85 @@ export class NotificationEventConsumer implements OnApplicationBootstrap {
         });
         this.redisClient.on("error", () => {});
       }
-      await this.redisClient.del("ai:books:catalog:v2").catch(() => {});
+      return this.redisClient;
+    } catch {
+      return null;
+    }
+  }
+
+  private async invalidateAiCatalogCache(): Promise<void> {
+    try {
+      const client = this.getRedisClient();
+      if (!client) return;
+      await client.del("ai:books:catalog:v2").catch(() => {});
     } catch {
       // non-blocking cache invalidation
     }
+  }
+
+  private getActionDedupGroup(eventType: string, payload: Record<string, any>): string | null {
+    switch (eventType) {
+      case "ORDER_CREATED":
+      case "order.created":
+      case "order.paid":
+      case "payment.succeeded":
+      case "ORDER_PAYMENT_SUCCEEDED":
+        return "ORDER_CREATE_OR_PAID";
+      case "ORDER_CANCELLED":
+      case "order.cancelled":
+      case "ORDER_ITEMS_CANCELLED":
+        return "ORDER_CANCEL_OR_REFUND";
+      case "refund.succeeded":
+        return payload?.returnRequestId ? "RETURN_REFUND_FLOW" : "ORDER_CANCEL_OR_REFUND";
+      case "RETURN_SELLER_ACCEPTED":
+      case "DISPUTE_ARBITRATED":
+        return "RETURN_REFUND_FLOW";
+      case "ESCROW_STATUS_UPDATED":
+        if (payload?.status === "REFUNDED") return "RETURN_REFUND_FLOW";
+        return null;
+      case "shipping.delivered":
+      case "order.delivered":
+      case "SHIPPER_DELIVERED":
+      case "ORDER_DELIVERED":
+        return "ORDER_DELIVERED_FLOW";
+      default:
+        return null;
+    }
+  }
+
+  private async shouldDeliverNotification(target: Target, event: DomainEvent): Promise<boolean> {
+    const payload = (event.payload || {}) as Record<string, any>;
+    const actionGroup = this.getActionDedupGroup(event.eventType, payload);
+    const aggregateKey = String(
+      payload.returnRequestId || payload.orderId || payload.orderCode || event.aggregateId || "",
+    ).trim();
+
+    if (!actionGroup || !aggregateKey) return true;
+
+    const dedupKey = `notif_dedup:${target.recipientType}:${target.recipientId}:${aggregateKey}:${actionGroup}`;
+    const client = this.getRedisClient();
+    if (client) {
+      try {
+        const acquired = await client.set(dedupKey, "1", "EX", 20, "NX");
+        if (acquired === "OK") return true;
+        if (acquired === null) return false;
+      } catch {
+        // Fallback to local in-memory dedup if Redis is temporarily unavailable
+      }
+    }
+
+    const now = Date.now();
+    const existingExpiry = this.localDedupCache.get(dedupKey);
+    if (existingExpiry && existingExpiry > now) {
+      return false;
+    }
+    this.localDedupCache.set(dedupKey, now + 20_000);
+    if (this.localDedupCache.size > 500) {
+      for (const [k, exp] of this.localDedupCache.entries()) {
+        if (exp <= now) this.localDedupCache.delete(k);
+      }
+    }
+    return true;
   }
 
   onApplicationBootstrap(): void {
@@ -162,16 +238,18 @@ export class NotificationEventConsumer implements OnApplicationBootstrap {
       );
     }
     await Promise.all(
-      targets.map((target) =>
-        this.delivery.deliver({
+      targets.map(async (target) => {
+        const allowed = await this.shouldDeliverNotification(target, event);
+        if (!allowed) return;
+        await this.delivery.deliver({
           ...target,
           sourceKey: `${event.eventId}:${target.recipientId}:${target.type}`,
           payload: {
             ...(event.payload || {}),
             eventType: event.eventType,
           },
-        }),
-      ),
+        });
+      }),
     );
   }
 
