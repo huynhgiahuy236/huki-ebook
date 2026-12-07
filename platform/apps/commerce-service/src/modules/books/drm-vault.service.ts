@@ -165,22 +165,24 @@ export class DrmVaultService {
       where.securityStatus = DrmSecurityStatus.REVOKED;
     }
 
-    if (query.search && query.search.trim()) {
-      const q = query.search.trim();
-      where.OR = [
-        { licenseCode: { contains: q, mode: 'insensitive' } },
-        { book: { title: { contains: q, mode: 'insensitive' } } },
-        { book: { isbn: { contains: q, mode: 'insensitive' } } },
-        { book: { publisher: { name: { contains: q, mode: 'insensitive' } } } },
-      ];
-    }
+    const normalizeSearch = (val: unknown) =>
+      String(val ?? '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/đ/g, 'd')
+        .replace(/Đ/g, 'd')
+        .toLowerCase()
+        .trim()
+        .replace(/\s+/g, ' ');
 
-    const [total, items] = await Promise.all([
-      this.prisma.drmLicense.count({ where }),
-      this.prisma.drmLicense.findMany({
+    const normalizedQuery = query.search ? normalizeSearch(query.search) : '';
+
+    let total = 0;
+    let items: any[] = [];
+
+    if (normalizedQuery) {
+      const allCandidates = await this.prisma.drmLicense.findMany({
         where,
-        skip,
-        take: limit,
         orderBy: { createdAt: 'desc' },
         include: {
           book: {
@@ -190,8 +192,40 @@ export class DrmVaultService {
             },
           },
         },
-      }),
-    ]);
+      });
+      const matched = allCandidates.filter((lic) => {
+        const fields = [
+          lic.licenseCode,
+          lic.book?.title,
+          lic.book?.isbn,
+          lic.book?.publisher?.name,
+          lic.book?.author?.name,
+        ];
+        return fields.some((f) => normalizeSearch(f).includes(normalizedQuery));
+      });
+      total = matched.length;
+      items = matched.slice(skip, skip + limit);
+    } else {
+      const [cnt, rows] = await Promise.all([
+        this.prisma.drmLicense.count({ where }),
+        this.prisma.drmLicense.findMany({
+          where,
+          skip,
+          take: limit,
+          orderBy: { createdAt: 'desc' },
+          include: {
+            book: {
+              include: {
+                publisher: true,
+                author: true,
+              },
+            },
+          },
+        }),
+      ]);
+      total = cnt;
+      items = rows;
+    }
 
     const bookIds = items.map((lic) => lic.bookId);
     const accessCounts = bookIds.length

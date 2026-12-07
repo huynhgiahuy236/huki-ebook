@@ -969,14 +969,6 @@ export function SellerStaffView() {
                 type="button"
                 variant="ghost"
                 size="sm"
-                icon="key"
-                title="Đặt lại mật khẩu"
-                onClick={() => setResetPasswordMemberId(isResettingPassThis ? null : member.id)}
-              />
-              <SellerActionButton
-                type="button"
-                variant="ghost"
-                size="sm"
                 icon={member.status === 'ACTIVE' ? 'block' : 'lock_open'}
                 title={member.status === 'ACTIVE' ? 'Tạm khóa' : 'Mở khóa'}
                 loading={togglingStatusId === member.id}
@@ -1073,19 +1065,11 @@ export function SellerStaffView() {
             <p className="text-[11px] text-slate-500 mt-2">
               {isOwner
                 ? 'Tài khoản chủ gian hàng có toàn quyền tối cao trên sàn.'
-                : 'Bạn có thể đặt lại mật khẩu hoặc khóa tức thì tài khoản nhân sự này khi cần.'}
+                : 'Bạn có thể khóa tức thì tài khoản nhân sự này khi cần.'}
             </p>
           </div>
           {!isOwner && (
             <div className="flex items-center gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setResetPasswordMemberId(member.id)}
-                className="flex-1 py-1.5 px-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg font-semibold text-xs transition-colors flex items-center justify-center gap-1 cursor-pointer"
-              >
-                <span className="material-symbols-outlined text-[14px]">key</span>
-                <span>Đổi Mật Khẩu</span>
-              </button>
               <button
                 type="button"
                 onClick={() => handleToggleStatus(member)}
