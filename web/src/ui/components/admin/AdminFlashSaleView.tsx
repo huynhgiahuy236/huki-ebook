@@ -1050,6 +1050,7 @@ export function AdminFlashSaleView() {
           <span>Khung Giờ Flash Sale Toàn Sàn</span>
         </button>
 
+        {/* Tạm ẩn UI Sao Quả Tạ & Thẩm Định Kháng Nghị (giữ nguyên code)
         <button
           onClick={() => setPrimaryViewMode('PENALTY_ARBITRATION')}
           className={`flex items-center gap-2 px-4 py-2.5 rounded-xl font-bold text-xs transition-all cursor-pointer ${primaryViewMode === 'PENALTY_ARBITRATION'
@@ -1065,6 +1066,7 @@ export function AdminFlashSaleView() {
             </span>
           )}
         </button>
+        */}
       </div>
 
       {primaryViewMode === 'PENALTY_ARBITRATION' ? (

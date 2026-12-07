@@ -146,7 +146,7 @@ export default function PdfReaderHeader({
 
         <div className="h-4 w-px bg-zinc-700 hidden sm:block" />
 
-        <div className="min-w-0 max-w-[160px] sm:max-w-xs md:max-w-md truncate">
+        <div className="min-w-0 max-w-[96px] sm:max-w-xs md:max-w-md truncate">
           <h1 className="font-bold text-xs sm:text-sm text-white truncate leading-tight">
             {bookTitle}
           </h1>
@@ -157,38 +157,38 @@ export default function PdfReaderHeader({
       </div>
 
       {/* Center Section: Navigation < [ 3 ] / 166 > and Status Badge */}
-      <div className="flex items-center gap-2 sm:gap-3">
+      <div className="flex items-center gap-1 sm:gap-3 shrink-0">
         {/* Prev Page */}
         <button
           onClick={handlePrevPage}
           disabled={currentPage <= 1}
-          className="p-1.5 rounded-lg text-zinc-300 hover:text-white hover:bg-white/10 disabled:opacity-20 disabled:hover:bg-transparent transition-colors flex items-center justify-center cursor-pointer disabled:cursor-not-allowed"
+          className="p-1 sm:p-1.5 rounded-lg text-zinc-300 hover:text-white hover:bg-white/10 disabled:opacity-20 disabled:hover:bg-transparent transition-colors flex items-center justify-center cursor-pointer disabled:cursor-not-allowed"
           title="Trang trước (←)"
         >
-          <span className="material-symbols-outlined text-xl">chevron_left</span>
+          <span className="material-symbols-outlined text-lg sm:text-xl">chevron_left</span>
         </button>
 
         {/* Page Input Form */}
-        <form onSubmit={handlePageSubmit} className="flex items-center gap-1.5 text-xs sm:text-sm">
+        <form onSubmit={handlePageSubmit} className="flex items-center gap-1 sm:gap-1.5 text-xs sm:text-sm">
           <input
             type="text"
             value={inputPage}
             onChange={(e) => setInputPage(e.target.value)}
             onBlur={handlePageSubmit}
-            className="w-11 sm:w-12 h-8 text-center rounded-lg bg-[#27272a] border border-zinc-600 text-white font-mono font-bold focus:outline-none focus:border-[#006953] focus:ring-1 focus:ring-[#006953] transition-all"
+            className="w-9 sm:w-12 h-7 sm:h-8 text-center rounded-lg bg-[#27272a] border border-zinc-600 text-white font-mono font-bold focus:outline-none focus:border-[#006953] focus:ring-1 focus:ring-[#006953] transition-all"
             title="Nhập số trang và nhấn Enter"
           />
-          <span className="text-zinc-400 text-xs font-medium">/ {totalPages}</span>
+          <span className="text-zinc-400 text-[11px] sm:text-xs font-medium whitespace-nowrap">/ {totalPages}</span>
         </form>
 
         {/* Next Page */}
         <button
           onClick={handleNextPage}
           disabled={currentPage >= totalPages}
-          className="p-1.5 rounded-lg text-zinc-300 hover:text-white hover:bg-white/10 disabled:opacity-20 disabled:hover:bg-transparent transition-colors flex items-center justify-center cursor-pointer disabled:cursor-not-allowed"
+          className="p-1 sm:p-1.5 rounded-lg text-zinc-300 hover:text-white hover:bg-white/10 disabled:opacity-20 disabled:hover:bg-transparent transition-colors flex items-center justify-center cursor-pointer disabled:cursor-not-allowed"
           title="Trang tiếp (→)"
         >
-          <span className="material-symbols-outlined text-xl">chevron_right</span>
+          <span className="material-symbols-outlined text-lg sm:text-xl">chevron_right</span>
         </button>
 
         {/* Saved Progress Badge */}
@@ -276,7 +276,7 @@ export default function PdfReaderHeader({
           </span>
         </button>
 
-        {/* Theme Selector */}
+        {/* Theme Selector (tạm ẩn theo yêu cầu UI)
         <div className="relative">
           <button
             onClick={() => setShowThemeMenu(!showThemeMenu)}
@@ -321,8 +321,9 @@ export default function PdfReaderHeader({
             </div>
           )}
         </div>
+        */}
 
-        {/* Typography & Appearance Settings (Task 52) */}
+        {/* Typography & Appearance Settings (Task 52 - tạm ẩn theo yêu cầu UI)
         <button
           onClick={() => setIsSettingsOpen(!isSettingsOpen)}
           className={`p-2 rounded-lg transition-colors flex items-center justify-center cursor-pointer ${
@@ -332,6 +333,7 @@ export default function PdfReaderHeader({
         >
           <span className="material-symbols-outlined text-xl">format_size</span>
         </button>
+        */}
 
         {/* Fullscreen Button */}
         <button

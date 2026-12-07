@@ -427,7 +427,7 @@ export default function LibraryPage() {
               </button>
             </div>
 
-            {/* Link sang Quản lý thiết bị DRM */}
+            {/* Link sang Quản lý thiết bị DRM (tạm ẩn theo yêu cầu UI)
             <Link
               href="/library/devices"
               className="px-3 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:text-[#00875A] hover:bg-emerald-50 border border-slate-200 flex items-center gap-1.5 shrink-0 transition-colors"
@@ -436,6 +436,7 @@ export default function LibraryPage() {
               <span className="material-symbols-outlined text-base">devices</span>
               <span className="hidden sm:inline">Quản Lý Thiết Bị DRM</span>
             </Link>
+            */}
           </div>
 
           {/* Hàng Thanh Công Cụ: Tìm kiếm + Sắp xếp */}
@@ -724,6 +725,7 @@ export default function LibraryPage() {
                           </span>
                         )}
 
+                        {/* Tạm ẩn nút xóa khỏi tủ sách (giữ nguyên code)
                         <button
                           type="button"
                           onClick={(e) => handleRemoveBook(bookKey, book.title, e)}
@@ -732,6 +734,7 @@ export default function LibraryPage() {
                         >
                           <span className="material-symbols-outlined text-[15px]">delete</span>
                         </button>
+                        */}
                       </div>
                     </div>
                   </div>

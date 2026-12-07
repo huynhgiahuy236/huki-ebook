@@ -909,17 +909,27 @@ export class NotificationEventConsumer implements OnApplicationBootstrap {
       case "DISPUTE_ARBITRATED": {
         const retId = String(payload.returnRequestId || payload.disputeId || "");
         const isBuyerWin = payload.ruling === "BUYER_WINS";
+        const isPartial = payload.ruling === "PARTIAL_SETTLEMENT";
         const bookLabel = payload.bookTitle ? `"${payload.bookTitle}"` : "sản phẩm";
+        const adminNotes = String(payload.notes || payload.reason || "").trim();
+        const notesSuffix = adminNotes ? ` Lời nhắn Trọng tài: "${adminNotes}"` : "";
+
         if (payload.userId) {
           targets.push({
             recipientId: String(payload.userId),
             recipientType: "USER",
             type: "ORDER_STATUS",
             priority: "HIGH",
-            title: isBuyerWin ? "Phán quyết Sàn: Bạn thắng khiếu nại" : "Phán quyết Sàn: Từ chối hoàn trả",
-            message: isBuyerWin
+            title: isBuyerWin
+              ? "Phán quyết Sàn: Bạn thắng khiếu nại"
+              : isPartial
+                ? "Phán quyết Sàn: Hòa giải một phần"
+                : "Phán quyết Sàn: Từ chối hoàn trả",
+            message: (isBuyerWin
               ? `Trọng tài Sàn HUKI chấp thuận hoàn tiền cho ${bookLabel} (Đơn #${code}). Sàn đang chuyển khoản hoàn tiền về STK của bạn.`
-              : `Trọng tài Sàn HUKI bác bỏ yêu cầu hoàn trả ${bookLabel} (Đơn #${code}). Tiền hàng đã được giải ngân cho Shop.`,
+              : isPartial
+                ? `Trọng tài Sàn HUKI đã ra phán quyết hòa giải cho ${bookLabel} (Đơn #${code}).`
+                : `Trọng tài Sàn HUKI bác bỏ yêu cầu hoàn trả ${bookLabel} (Đơn #${code}). Tiền hàng đã được giải ngân cho Shop.`) + notesSuffix,
             actionUrl: `/returns?orderId=${encodeURIComponent(String(payload.orderId || ""))}&returnId=${encodeURIComponent(retId)}`,
           });
         }
@@ -930,10 +940,16 @@ export class NotificationEventConsumer implements OnApplicationBootstrap {
             recipientType: "BUSINESS",
             type: "ORDER_STATUS",
             priority: "HIGH",
-            title: isBuyerWin ? "Phán quyết Sàn: Khách hàng thắng kiện" : "Phán quyết Sàn: Shop thắng kiện",
-            message: isBuyerWin
+            title: isBuyerWin
+              ? "Phán quyết Sàn: Khách hàng thắng kiện"
+              : isPartial
+                ? "Phán quyết Sàn: Hòa giải một phần"
+                : "Phán quyết Sàn: Shop thắng kiện",
+            message: (isBuyerWin
               ? `Trọng tài Sàn HUKI phán quyết hoàn tiền cho khách đối với ${bookLabel} (Đơn #${code}).`
-              : `Trọng tài Sàn HUKI bảo vệ quyền lợi Shop cho ${bookLabel} (Đơn #${code}). Doanh thu ròng đã giải ngân về Ví.`,
+              : isPartial
+                ? `Trọng tài Sàn HUKI đã ra phán quyết hòa giải cho ${bookLabel} (Đơn #${code}).`
+                : `Trọng tài Sàn HUKI bảo vệ quyền lợi Shop cho ${bookLabel} (Đơn #${code}). Doanh thu ròng đã giải ngân về Ví.`) + notesSuffix,
             actionUrl: retId ? `/seller/returns/${retId}` : "/seller/returns",
           });
         }
@@ -943,7 +959,7 @@ export class NotificationEventConsumer implements OnApplicationBootstrap {
           type: "ORDER_STATUS",
           priority: "NORMAL",
           title: "Đã ban hành phán quyết trọng tài",
-          message: `Đơn #${code}: ${isBuyerWin ? "Khách thắng kiện (Chờ hoàn tiền Buyer)" : "Shop thắng kiện (Đã giải ngân)"}.`,
+          message: `Đơn #${code}: ${isBuyerWin ? "Khách thắng kiện (Chờ hoàn tiền Buyer)" : isPartial ? "Hòa giải một phần" : "Shop thắng kiện (Đã giải ngân)"}.${notesSuffix}`,
           actionUrl: "/admin/escrow",
         });
         break;

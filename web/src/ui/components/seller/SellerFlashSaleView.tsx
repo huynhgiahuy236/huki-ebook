@@ -2049,7 +2049,7 @@ export function SellerFlashSaleView() {
         </div>
 
         <div className="flex items-center gap-2 flex-wrap justify-end shrink-0 max-w-full">
-          {/* Shop Health & Sao Quả Tạ Badge */}
+          {/* Shop Health & Sao Quả Tạ Badge (tạm ẩn theo yêu cầu UI)
           <button
             type="button"
             onClick={() => {
@@ -2068,7 +2068,6 @@ export function SellerFlashSaleView() {
             <span>Sao Quả Tạ: {penaltyProfile.penaltyPoints}/3 ★</span>
           </button>
 
-          {/* Platform Flash Sale Criteria Policy Button */}
           <button
             type="button"
             onClick={() => {
@@ -2080,6 +2079,7 @@ export function SellerFlashSaleView() {
             <span className="material-symbols-outlined text-[15px] text-slate-500">verified_user</span>
             <span>Tiêu chuẩn sàn</span>
           </button>
+          */}
 
           {/* Inline Existing Slot Notification Pill */}
           {existingShopSlot && !isFormOpen && (
@@ -2228,7 +2228,7 @@ export function SellerFlashSaleView() {
           </div>
         </div>
 
-        {/* Realtime Shop Health & Platform Flash Sale Eligibility Banner */}
+        {/* Realtime Shop Health & Platform Flash Sale Eligibility Banner (tạm ẩn phần Sao Quả Tạ theo yêu cầu UI)
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl bg-slate-50/80 border border-slate-200/70 text-xs">
           <div className="flex items-center gap-2.5">
             <span className={`w-2 h-2 rounded-full shrink-0 ${platformEligibility.eligible ? 'bg-emerald-600' : 'bg-rose-600'}`} />
@@ -2258,6 +2258,7 @@ export function SellerFlashSaleView() {
             {platformEligibility.eligible ? 'Xem 5 Tiêu Chuẩn Sàn →' : 'Gửi Khiếu Nại / Xem Chi Tiết →'}
           </button>
         </div>
+        */}
 
         {platformSlot ? (
           <PlatformSlotCountdownCard
@@ -3159,8 +3160,8 @@ export function SellerFlashSaleView() {
         </div>
       )}
 
-      {/* 6. SAO QUẢ TẠ TRANSPARENCY, ELIGIBILITY CRITERIA & APPEAL MODAL */}
-      {isPolicyModalOpen && (
+      {/* 6. SAO QUẢ TẠ TRANSPARENCY, ELIGIBILITY CRITERIA & APPEAL MODAL (tạm ẩn theo yêu cầu UI) */}
+      {false && isPolicyModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto animate-in fade-in duration-150">
           <div className="bg-white rounded-3xl max-w-6xl w-full border border-gray-200 shadow-2xl flex flex-col max-h-[92vh] overflow-hidden animate-in zoom-in-95 duration-150">
             {/* Modal Header */}

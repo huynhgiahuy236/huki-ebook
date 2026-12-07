@@ -4417,3 +4417,21 @@ Nhằm ngăn ngừa xung đột lợi ích, tự trục lợi hoa hồng và cá
    - `npx jest src/modules/wallet/wallet.service.spec.ts src/modules/orders/orders.service.spec.ts` → **82/82 passed** (`2/2` suites).
    - `npm --prefix platform run build:community` & `build:commerce` → **Exit code 0**.
    - `npm --prefix web run typecheck` → **Exit code 0**.
+
+
+---
+
+### Bước 4 — Giai đoạn 2: Khắc Phục `BUG-103` & Tinh Chỉnh UI Tạm Ẩn / Responsive
+
+1. **`BUG-103` (Gửi kèm tin nhắn Admin phân xử tới Seller):**
+   - `platform/apps/community-service/src/modules/notifications/notification-event.consumer.ts` (`case "DISPUTE_ARBITRATED":`): Đọc `payload.notes || payload.reason` và nối trực tiếp `"Lời nhắn Trọng tài: ..."` vào thông báo gửi cho Seller (`BUSINESS`), Buyer (`USER`) và Admin (`ADMIN`), hỗ trợ cả `BUYER_WINS`, `SELLER_WINS`, `PARTIAL_SETTLEMENT`.
+   - `web/src/app/seller/returns/[id]/page.tsx`: Bổ sung box **"Phán Quyết & Lời Nhắn Từ Trọng Tài Sàn HUKI"** hiển thị bên thắng cuộc, nguyên văn ghi chú Admin (`returnReq.adminRulingReason`) và thời gian phân xử (`arbitratedAt`); đồng thời cập nhật toast realtime hiển thị kèm ghi chú nếu có.
+
+2. **Tạm ẩn UI bằng comment (không xóa code) & Responsive Header Reader:**
+   - `web/src/app/library/page.tsx`: Comment tạm ẩn nút `"Quản Lý Thiết Bị DRM"` (Hình 4) và nút thùng rác `"Bỏ khỏi tủ sách"` (Hình 1).
+   - `web/src/ui/components/reader/PdfReaderHeader.tsx`: Comment tạm ẩn Theme Selector (icon con mắt) & Typography Settings (`format_size` / `TT`) (Hình 2); đồng thời chỉnh responsive header mobile (`max-w-[96px]`, `gap-1`, `whitespace-nowrap`) tránh cắt icon/chữ ở màn hình hẹp (Hình 5).
+   - `web/src/ui/components/seller/SellerFlashSaleView.tsx` & `web/src/ui/components/admin/AdminFlashSaleView.tsx`: Comment / vô hiệu hóa render UI `"Sao Quả Tạ"` & `"Tiêu chuẩn sàn"` ở cả Seller và Admin (giữ nguyên mã nguồn).
+
+3. **Kiểm chứng GĐ2:**
+   - `npm --prefix platform run build:community` → **Exit code 0**.
+   - `npm --prefix web run typecheck` → **Exit code 0**.

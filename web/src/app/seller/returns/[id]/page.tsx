@@ -65,11 +65,13 @@ export default function SellerReturnDetailPage() {
         if (!payload.returnRequestId || payload.returnRequestId === id) {
           fetchDetail();
           const isSellerWin = payload.ruling === 'SELLER_WINS';
+          const rulingLabel = isSellerWin ? 'Người bán đã thắng kiện!' : 'Người mua đã thắng kiện!';
+          const noteText = String(payload.notes || payload.reason || '').trim();
           playChatChimeSound();
           showToast(
             {
               title: 'Phán quyết trọng tài sàn HUKI',
-              message: isSellerWin ? 'Người bán đã thắng kiện!' : 'Người mua đã thắng kiện!',
+              message: noteText ? `${rulingLabel} Lời nhắn: "${noteText}"` : rulingLabel,
             },
             isSellerWin ? 'success' : 'error'
           );
@@ -562,6 +564,48 @@ export default function SellerReturnDetailPage() {
                     </a>
                   ))}
                 </div>
+              )}
+            </div>
+          )}
+
+          {/* BUG-103: Phán quyết & Lời nhắn từ Trọng tài Sàn HUKI */}
+          {(returnReq.adminRuling ||
+            returnReq.adminRulingReason ||
+            returnReq.status === 'ARBITRATED_BUYER_WINS' ||
+            returnReq.status === 'ARBITRATED_SELLER_WINS') && (
+            <div className="p-5 rounded-2xl bg-indigo-50/60 border border-indigo-200/80 space-y-2.5">
+              <div className="flex items-center justify-between flex-wrap gap-2">
+                <div className="flex items-center gap-2 text-indigo-950 font-bold text-xs">
+                  <span className="material-symbols-outlined text-[18px] text-indigo-600">balance</span>
+                  <span>Phán Quyết &amp; Lời Nhắn Từ Trọng Tài Sàn HUKI</span>
+                </div>
+                <span
+                  className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
+                    returnReq.adminRuling === 'SELLER_WINS' || returnReq.status === 'ARBITRATED_SELLER_WINS'
+                      ? 'bg-emerald-100 text-emerald-800'
+                      : 'bg-rose-100 text-rose-800'
+                  }`}
+                >
+                  {returnReq.adminRuling === 'SELLER_WINS' || returnReq.status === 'ARBITRATED_SELLER_WINS'
+                    ? 'Shop thắng kiện'
+                    : returnReq.adminRuling === 'PARTIAL_SETTLEMENT'
+                      ? 'Hòa giải một phần'
+                      : 'Người mua thắng kiện'}
+                </span>
+              </div>
+              {returnReq.adminRulingReason ? (
+                <p className="text-xs text-slate-800 bg-white p-3.5 rounded-xl border border-indigo-200/70 leading-relaxed whitespace-pre-wrap">
+                  {returnReq.adminRulingReason}
+                </p>
+              ) : (
+                <p className="text-xs text-indigo-800/80 italic">
+                  Trọng tài Sàn đã ban hành phán quyết chính thức cho yêu cầu đổi trả này.
+                </p>
+              )}
+              {returnReq.arbitratedAt && (
+                <p className="text-[11px] text-indigo-700/80">
+                  Thời gian phân xử: {new Date(returnReq.arbitratedAt).toLocaleString('vi-VN')}
+                </p>
               )}
             </div>
           )}
