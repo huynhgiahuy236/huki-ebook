@@ -50,8 +50,17 @@ export default function EscrowTableBadge({ item, onAutoRelease }: EscrowTableBad
     setSecondsLeft(calculateRemaining());
   }, [item.escrowStatus, item.orderStatus, item.deliveredAt, item.paidAt, isDelivered]);
 
+  const canTriggerAutoRelease =
+    isDelivered &&
+    item.escrowStatus === 'HOLDING' &&
+    !(item as any).isFrozen &&
+    !(item.paymentMethod === 'COD' && !item.isCodRemitted) &&
+    !['REQUESTED', 'PENDING', 'SELLER_ACCEPTED', 'SELLER_DISPUTED', 'ARBITRATED_BUYER_WINS'].includes(
+      String((item as any).returnRequestStatus || ''),
+    );
+
   useEffect(() => {
-    if (!isDelivered || item.escrowStatus !== 'HOLDING') {
+    if (!canTriggerAutoRelease) {
       return;
     }
 
@@ -69,7 +78,8 @@ export default function EscrowTableBadge({ item, onAutoRelease }: EscrowTableBad
     }, 1000);
 
     return () => clearInterval(timer);
-  }, [isDelivered, item.escrowStatus, onAutoRelease, item]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canTriggerAutoRelease, item.id, item.escrowStatus, onAutoRelease]);
 
   const renderPill = (label: string, className: string, title?: string) => (
     <span

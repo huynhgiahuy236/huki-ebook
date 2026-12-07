@@ -417,7 +417,7 @@ describe('WalletService (Task 70 / POL-15 WAL-001)', () => {
     expect(service).not.toHaveProperty('disburseFunds');
   });
 
-  // 18. Get transactions: Owner can read own transactions
+  // 18. Get transactions: Owner can read own settled transactions
   it('18. allows store owner to query operational wallet transaction history with pagination', async () => {
     const wallet = createMockWallet();
     prisma.wallet.findUnique.mockResolvedValueOnce(wallet);
@@ -426,22 +426,21 @@ describe('WalletService (Task 70 / POL-15 WAL-001)', () => {
         {
           id: 'wtx-1',
           walletId: wallet.id,
-          type: WalletTransactionType.CREDIT_PENDING,
+          type: WalletTransactionType.MOVE_PENDING_TO_AVAILABLE,
           amount: new Decimal(195500),
           availableBefore: new Decimal(0),
-          availableAfter: new Decimal(0),
-          pendingBefore: new Decimal(0),
-          pendingAfter: new Decimal(195500),
+          availableAfter: new Decimal(195500),
+          pendingBefore: new Decimal(195500),
+          pendingAfter: new Decimal(0),
           frozenBefore: new Decimal(0),
           frozenAfter: new Decimal(0),
-          referenceType: 'ORDER_PAYMENT',
+          referenceType: 'SETTLEMENT',
           referenceId: 'so-1',
-          description: 'Payment pending',
+          description: 'Escrow released net proceeds for sub-order ORD-TEST-S1',
           metadata: null,
           createdAt: new Date('2026-09-19T00:00:00Z'),
         },
       ]),
-      count: jest.fn().mockResolvedValueOnce(1),
     };
 
     const result = await service.getTransactions(mockStoreId, {
@@ -487,8 +486,8 @@ describe('WalletService (Task 70 / POL-15 WAL-001)', () => {
     ).rejects.toBeInstanceOf(ForbiddenException);
   });
 
-  // 21. BUG-32: No ORDER_ITEM auto-backfill + deduplication + Vietnamese normalization
-  it('21. deduplicates legacy ORDER_ITEM rows when canonical ORDER_PAYMENT/SETTLEMENT exists and normalizes English descriptions', async () => {
+  // 21. BUG-101 & BUG-32: Hide premature CREDIT_PENDING / ORDER_PAYMENT / ORDER_ITEM rows & normalize Vietnamese descriptions
+  it('21. hides premature CREDIT_PENDING rows and only shows settled rows with Vietnamese descriptions', async () => {
     const wallet = createMockWallet();
     prisma.wallet.findUnique.mockResolvedValueOnce(wallet);
     prisma.walletTransaction = {
@@ -546,7 +545,6 @@ describe('WalletService (Task 70 / POL-15 WAL-001)', () => {
           createdAt: new Date('2026-11-26T08:28:00Z'),
         },
       ]),
-      count: jest.fn().mockResolvedValueOnce(3),
     };
 
     const result = await service.getTransactions(mockStoreId, {
@@ -555,12 +553,55 @@ describe('WalletService (Task 70 / POL-15 WAL-001)', () => {
     } as any);
 
     expect(prisma.walletTransaction.create).not.toHaveBeenCalled();
-    expect(result.items.map((x: any) => x.id)).toEqual(['wtx-canon', 'wtx-release']);
+    expect(result.items.map((x: any) => x.id)).toEqual(['wtx-release']);
+    expect(result.total).toBe(1);
     expect(result.items[0].description).toBe(
-      'Tạm giữ doanh thu đơn #ORD-MWXEYP1K-63E05600-S1 vào ký quỹ Escrow (Chờ hạn đổi trả 3 phút)',
-    );
-    expect(result.items[1].description).toBe(
       'Giải ngân doanh thu thực nhận đơn #ORD-MWXAFD9G-7FAF7FB5-S1 vào ví khả dụng',
     );
+  });
+
+  // 22. BUG-101: Multi-shop order holds ledger display until ALL sibling sellerOrders are done
+  it('22. hides SETTLEMENT row for multi-shop order while a sibling sellerOrder is still pending/shipping', async () => {
+    const wallet = createMockWallet();
+    prisma.wallet.findUnique.mockResolvedValueOnce(wallet);
+    prisma.walletTransaction = {
+      findMany: jest.fn().mockResolvedValueOnce([
+        {
+          id: 'wtx-multishop-settled',
+          walletId: wallet.id,
+          type: WalletTransactionType.MOVE_PENDING_TO_AVAILABLE,
+          amount: new Decimal(151942),
+          availableBefore: new Decimal(0),
+          availableAfter: new Decimal(151942),
+          pendingBefore: new Decimal(151942),
+          pendingAfter: new Decimal(0),
+          frozenBefore: new Decimal(0),
+          frozenAfter: new Decimal(0),
+          referenceType: 'SETTLEMENT',
+          referenceId: 'so-shop-a',
+          description: 'Escrow released net proceeds for sub-order ORD-MULTI-S1',
+          metadata: { orderId: 'order-multi-1' },
+          createdAt: new Date('2026-12-07T07:00:00Z'),
+        },
+      ]),
+    };
+    prisma.sellerOrder = {
+      findMany: jest
+        .fn()
+        .mockResolvedValueOnce([{ id: 'so-shop-a', orderId: 'order-multi-1' }])
+        .mockResolvedValueOnce([
+          { id: 'so-shop-a', orderId: 'order-multi-1', status: 'COMPLETED', items: [], order: { status: 'PROCESSING', paymentStatus: 'PAID', refunds: [] } },
+          { id: 'so-shop-b', orderId: 'order-multi-1', status: 'SHIPPED', items: [{ id: 'it-b', cancelledAt: null }], order: { status: 'PROCESSING', paymentStatus: 'PAID', refunds: [] } },
+        ]),
+    };
+    prisma.returnRequest = { findMany: jest.fn().mockResolvedValueOnce([]) };
+
+    const result = await service.getTransactions(mockStoreId, {
+      sub: mockOwnerId,
+      role: 'BUSINESS',
+    } as any);
+
+    expect(result.items).toEqual([]);
+    expect(result.total).toBe(0);
   });
 });

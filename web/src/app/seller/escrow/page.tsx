@@ -127,22 +127,33 @@ export default function SellerEscrowPage() {
     }));
   };
 
+  const storeIdRef = React.useRef<string | undefined>(storeId);
+  const businessFetchedRef = React.useRef(false);
+
+  useEffect(() => {
+    storeIdRef.current = storeId;
+  }, [storeId]);
+
   const fetchEscrowItems = useCallback(async (isSilent?: boolean) => {
     if (!isSilent) setIsLoading(true);
     try {
       const escrowPromise = walletApi.getSellerEscrowItems().catch(() => ({ success: false, data: [] }));
-      const bizPromise = !businessDetail ? businessApi.getMyBusiness().catch(() => null) : Promise.resolve(null);
+      const bizPromise = !businessFetchedRef.current
+        ? businessApi.getMyBusiness().catch(() => null)
+        : Promise.resolve(null);
 
       const [escrowRes, bizRes] = await Promise.all([escrowPromise, bizPromise]);
       if (escrowRes?.success && Array.isArray(escrowRes.data)) {
         setEscrowItems(escrowRes.data);
       }
 
-      let currentStoreId = storeId;
+      let currentStoreId = storeIdRef.current;
       if (bizRes?.success && bizRes.data) {
+        businessFetchedRef.current = true;
         const b = (bizRes.data as any)?.data || bizRes.data;
         setBusinessDetail(b);
         currentStoreId = b?.stores?.[0]?.id || currentStoreId;
+        if (currentStoreId) storeIdRef.current = currentStoreId;
       }
 
       if (currentStoreId) {
@@ -162,14 +173,22 @@ export default function SellerEscrowPage() {
     } finally {
       if (!isSilent) setIsLoading(false);
     }
-  }, [businessDetail, storeId]);
+  }, []);
 
   useEffect(() => {
     fetchEscrowItems();
   }, [fetchEscrowItems]);
 
-  // Gentle Fallback Polling (30s heartbeat with visibility guard) & RealtimeSyncBus
+  // Gentle Fallback Polling (30s heartbeat with visibility guard) & Debounced RealtimeSyncBus
   useEffect(() => {
+    let refreshDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleSilentRefresh = () => {
+      if (refreshDebounceTimer) clearTimeout(refreshDebounceTimer);
+      refreshDebounceTimer = setTimeout(() => {
+        fetchEscrowItems(true);
+      }, 400);
+    };
+
     const pollTimer = setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
       fetchEscrowItems(true);
@@ -177,7 +196,7 @@ export default function SellerEscrowPage() {
 
     const handleVisibilityChange = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
-        fetchEscrowItems(true);
+        scheduleSilentRefresh();
       }
     };
     if (typeof document !== 'undefined') {
@@ -186,35 +205,37 @@ export default function SellerEscrowPage() {
 
     const unsubscribe = realtimeSyncBus.subscribe((msg) => {
       const payload = msg.payload as any;
-      const isCurrentStore = !payload?.storeId || payload.storeId === storeId;
+      const activeStoreId = storeIdRef.current;
+      const isCurrentStore = !payload?.storeId || !activeStoreId || payload.storeId === activeStoreId;
 
       if ((msg.type === 'ORDER_CANCELLED' || msg.type === 'ORDER_ITEM_CANCELLED') && isCurrentStore) {
-        fetchEscrowItems(true);
+        scheduleSilentRefresh();
       } else if (msg.type === 'ORDER_PAYMENT_SUCCEEDED' && isCurrentStore) {
-        fetchEscrowItems(true);
+        scheduleSilentRefresh();
         showToast?.('Khách đã thanh toán đơn hàng mới! Tiền đã nổ vào mục Tiền Ký Quỹ Đang Giữ.', 'success');
       } else if (msg.type === 'ORDER_CREATED' && isCurrentStore && payload?.paymentMethod === 'COD') {
-        fetchEscrowItems(true);
+        scheduleSilentRefresh();
         showToast?.('Đơn hàng COD mới đã được tạo và chờ giao hàng!', 'info');
       } else if ((msg.type === 'ESCROW_RELEASED' || msg.type === 'WALLET_BALANCE_UPDATED') && isCurrentStore) {
-        fetchEscrowItems(true);
+        scheduleSilentRefresh();
         showToast?.('Tiền hàng đã hoàn tất đổi trả và giải ngân thành công!', 'info');
       } else if (
         (msg.type === 'ESCROW_UPDATED' || msg.type === 'ORDER_STATUS_CHANGED') &&
         isCurrentStore
       ) {
-        fetchEscrowItems(true);
+        scheduleSilentRefresh();
       }
     });
 
     return () => {
+      if (refreshDebounceTimer) clearTimeout(refreshDebounceTimer);
       clearInterval(pollTimer);
       if (typeof document !== 'undefined') {
         document.removeEventListener('visibilitychange', handleVisibilityChange);
       }
       unsubscribe();
     };
-  }, [storeId, fetchEscrowItems, showToast]);
+  }, [fetchEscrowItems, showToast]);
 
   const handleAutoReleaseItem = useCallback((_item: SellerEscrowItem) => {
     fetchEscrowItems(true);

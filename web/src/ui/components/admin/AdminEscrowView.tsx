@@ -375,6 +375,14 @@ export function AdminEscrowView() {
       document.addEventListener('visibilitychange', handleVisibilityChange);
     }
 
+    let refreshDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleSilentRefresh = () => {
+      if (refreshDebounceTimer) clearTimeout(refreshDebounceTimer);
+      refreshDebounceTimer = setTimeout(() => {
+        fetchEscrowItems(true);
+      }, 400);
+    };
+
     // Cross-tab cancellation events plus polling for changes from other devices.
     const unsubscribe = realtimeSyncBus.subscribe((msg: SyncMessage<any>) => {
       const type = msg.type as string;
@@ -383,6 +391,7 @@ export function AdminEscrowView() {
       if (
         type === 'RETURN_REQUESTED' ||
         type === 'RETURN_CREATED' ||
+        type === 'RETURN_FORWARDED' ||
         type === 'DISPUTE_RAISED'
       ) {
         playAdminAlertSound();
@@ -393,7 +402,7 @@ export function AdminEscrowView() {
             : 'Đã nhận yêu cầu đổi trả mới. Dòng tiền tương ứng đã bị đóng băng!',
           type: 'warning',
         });
-        fetchEscrowItems(true);
+        scheduleSilentRefresh();
       } else if (type === 'ESCROW_FROZEN') {
         playAdminAlertSound();
         showToast?.({
@@ -401,7 +410,7 @@ export function AdminEscrowView() {
           message: data.message || 'Một giao dịch ký quỹ đã chuyển sang trạng thái ĐÓNG BĂNG để chờ đối soát.',
           type: 'warning',
         });
-        fetchEscrowItems(true);
+        scheduleSilentRefresh();
       } else if (type === 'RETURN_SELLER_ACCEPTED') {
         playAdminAlertSound();
         showToast?.({
@@ -411,18 +420,27 @@ export function AdminEscrowView() {
             : 'Chờ Shipper giao hàng về và Shop xác nhận nhận sách trước khi Admin hoàn tiền.',
           type: 'info',
         });
-        fetchEscrowItems(true);
+        scheduleSilentRefresh();
       } else if (type === 'RETURN_SELLER_DISPUTED' || type === 'DISPUTE_ARBITRATED') {
-        fetchEscrowItems(true);
-      } else if (type === 'RETURN_COMPLETED') {
+        scheduleSilentRefresh();
+      } else if (
+        type === 'RETURN_COMPLETED' ||
+        type === 'RETURN_STORE_RECEIVED' ||
+        type === 'RETURN_DELIVERED_TO_STORE'
+      ) {
         playAdminAlertSound();
         showToast?.({
-          title: 'Bưu tá đã hoàn hàng về Shop',
-          message: `Đơn vận hoàn #${data.reverseTrackingCode || ''} đã bàn giao về Shop! Sàn đã có thể hoàn tiền cho khách.`,
+          title: type === 'RETURN_STORE_RECEIVED' ? 'Shop đã xác nhận nhận hàng hoàn' : 'Bưu tá đã hoàn hàng về Shop',
+          message: data.orderCode
+            ? `Đơn #${data.orderCode} đã cập nhật trạng thái nhận hàng hoàn! Sàn có thể kiểm tra hoàn tiền cho khách.`
+            : `Đơn vận hoàn #${data.reverseTrackingCode || ''} đã cập nhật! Sàn có thể kiểm tra hoàn tiền cho khách.`,
           type: 'info',
         });
-        fetchEscrowItems(true);
+        scheduleSilentRefresh();
       } else if (
+        type === 'RETURN_PICKED_UP' ||
+        type === 'RETURN_RESOLVED' ||
+        type === 'ESCROW_REFUNDED' ||
         type === 'ORDER_CREATED' ||
         type === 'ORDER_CANCELLED' ||
         type === 'ORDER_ITEM_CANCELLED' ||
@@ -442,11 +460,12 @@ export function AdminEscrowView() {
         type === 'PAYOUT_APPROVED' ||
         type === 'PAYOUT_DISBURSED'
       ) {
-        fetchEscrowItems(true);
+        scheduleSilentRefresh();
       }
     }, { role: 'ADMIN' });
 
     return () => {
+      if (refreshDebounceTimer) clearTimeout(refreshDebounceTimer);
       clearInterval(pollTimer);
       if (typeof document !== 'undefined') {
         document.removeEventListener('visibilitychange', handleVisibilityChange);

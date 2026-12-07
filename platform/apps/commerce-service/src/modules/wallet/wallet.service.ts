@@ -487,101 +487,150 @@ export class WalletService {
     const limit = Math.min(100, Math.max(1, Number(query.limit) || 20));
     const skip = (page - 1) * limit;
 
-    const [rawItems, total] = await Promise.all([
-      this.prisma.walletTransaction.findMany({
-        where: { walletId: { in: walletIds } },
-        orderBy: { createdAt: 'desc' },
-        skip,
-        take: limit,
-      }),
-      this.prisma.walletTransaction.count({
-        where: { walletId: { in: walletIds } },
-      }),
+    const rawItems = await this.prisma.walletTransaction.findMany({
+      where: { walletId: { in: walletIds } },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    // BUG-101: Sổ cái biến động ví (/seller/finance) chỉ hiển thị biến động thực tế
+    // sau khi toàn bộ các kiện hàng của đơn hàng (kể cả đa shop) đã done bên /seller/escrow.
+    // Các dòng tạm giữ ký quỹ sớm (CREDIT_PENDING / ORDER_PAYMENT / ORDER_ITEM) được theo dõi bên /seller/escrow.
+    const ORDER_BOUND_REF_TYPES = new Set([
+      'SETTLEMENT',
+      'ORDER_ESCROW_RELEASE',
+      'RETURN_SHIPPING_FEE',
+      'RETURN_SHIPPING_DEBT',
+      'ESCROW_SETTLEMENT',
     ]);
 
-    // Deduplicate legacy auto-backfilled ORDER_ITEM rows when canonical ORDER_PAYMENT/SETTLEMENT rows exist
-    // Note: canonical sub-order descriptions often end with '-S1' while ORDER_ITEM metadata carries parent orderCode without '-S1'.
-    const stripSubSuffix = (code: string) => code.toUpperCase().replace(/-S\d+$/i, '');
-    const extractOrderCodes = (tx: { description?: string | null; metadata?: any }): string[] => {
-      const codes: string[] = [];
-      const metaCode = (tx.metadata as any)?.orderCode;
-      if (metaCode) {
-        const upper = String(metaCode).trim().toUpperCase();
-        codes.push(upper, stripSubSuffix(upper));
-      }
-      const descMatches = String(tx.description || '').match(/ORD-[A-Z0-9-]+/gi) || [];
-      for (const m of descMatches) {
-        const upper = m.toUpperCase();
-        codes.push(upper, stripSubSuffix(upper));
-      }
-      return codes;
-    };
+    const candidateSellerOrderIds = Array.from(
+      new Set(
+        rawItems
+          .filter((tx) => tx.referenceId && ORDER_BOUND_REF_TYPES.has(String(tx.referenceType || '')))
+          .map((tx) => String(tx.referenceId)),
+      ),
+    );
+    const candidateOrderIds = Array.from(
+      new Set(
+        rawItems
+          .filter((tx) => ORDER_BOUND_REF_TYPES.has(String(tx.referenceType || '')))
+          .map((tx) => String((tx.metadata as any)?.orderId || ''))
+          .filter(Boolean),
+      ),
+    );
 
-    const canonicalOrderCodes = new Set<string>();
-    for (const tx of rawItems) {
-      if (tx.referenceType === 'ORDER_PAYMENT' || tx.referenceType === 'SETTLEMENT') {
-        for (const c of extractOrderCodes(tx)) {
-          canonicalOrderCodes.add(c);
+    const incompleteOrderIds = new Set<string>();
+    const sellerOrderToOrderId = new Map<string, string>();
+    if ((candidateSellerOrderIds.length > 0 || candidateOrderIds.length > 0) && this.prisma.sellerOrder?.findMany) {
+      const refSellerOrders = candidateSellerOrderIds.length > 0
+        ? await this.prisma.sellerOrder.findMany({
+            where: { id: { in: candidateSellerOrderIds } },
+            select: { id: true, orderId: true },
+          })
+        : [];
+      for (const so of refSellerOrders) {
+        sellerOrderToOrderId.set(so.id, so.orderId);
+        if (so.orderId && !candidateOrderIds.includes(so.orderId)) {
+          candidateOrderIds.push(so.orderId);
         }
       }
-    }
 
-    const settledRefIds = new Set(
-      rawItems
-        .filter((tx) => tx.referenceType === 'SETTLEMENT' && tx.referenceId)
-        .map((tx) => String(tx.referenceId)),
-    );
-    const pendingOrderPaymentIds = rawItems
-      .filter((tx) => tx.referenceType === 'ORDER_PAYMENT' && tx.referenceId && !settledRefIds.has(String(tx.referenceId)))
-      .map((tx) => String(tx.referenceId));
-
-    const voidedSellerOrderIds = new Set<string>();
-    if (pendingOrderPaymentIds.length > 0 && this.prisma.sellerOrder?.findMany) {
-      const relatedSellerOrders = await this.prisma.sellerOrder.findMany({
-        where: { id: { in: pendingOrderPaymentIds } },
-        select: {
-          id: true,
-          status: true,
-          items: { select: { id: true, cancelledAt: true } },
-          order: {
-            select: {
-              status: true,
-              paymentStatus: true,
-              refunds: { select: { orderItemId: true, status: true } },
+      if (candidateOrderIds.length > 0) {
+        const allSiblings = await this.prisma.sellerOrder.findMany({
+          where: { orderId: { in: candidateOrderIds } },
+          select: {
+            id: true,
+            orderId: true,
+            status: true,
+            items: { select: { id: true, cancelledAt: true } },
+            order: {
+              select: {
+                status: true,
+                paymentStatus: true,
+                refunds: { select: { orderItemId: true, status: true } },
+              },
             },
           },
-        },
-      });
-      for (const so of relatedSellerOrders) {
-        const order = so.order;
-        const isTerminal =
-          so.status === 'CANCELLED' ||
-          order?.status === 'CANCELLED' ||
-          order?.status === 'REFUNDED' ||
-          order?.paymentStatus === 'REFUNDED';
-        const allItemsCancelledOrRefunded =
-          so.items.length > 0 &&
-          so.items.every(
-            (it) =>
-              Boolean(it.cancelledAt) ||
-              (order?.refunds || []).some(
-                (rf) => rf.orderItemId === it.id && rf.status === 'SUCCEEDED',
-              ),
-          );
-        if (isTerminal || allItemsCancelledOrRefunded) {
-          voidedSellerOrderIds.add(so.id);
+        });
+
+        const openReturnRequests = this.prisma.returnRequest?.findMany
+          ? await this.prisma.returnRequest.findMany({
+              where: {
+                orderId: { in: candidateOrderIds },
+                status: {
+                  in: ['REQUESTED', 'PENDING', 'SELLER_ACCEPTED', 'SELLER_DISPUTED', 'DISPUTE_OPENED', 'ARBITRATED_BUYER_WINS'] as any,
+                },
+              },
+              select: { orderId: true },
+            })
+          : [];
+        const ordersWithOpenReturn = new Set(openReturnRequests.map((r: any) => String(r.orderId)));
+
+        const settledSellerOrderIds = new Set(
+          rawItems
+            .filter(
+              (tx) =>
+                (tx.referenceType === 'SETTLEMENT' || tx.referenceType === 'ORDER_ESCROW_RELEASE') &&
+                tx.referenceId,
+            )
+            .map((tx) => String(tx.referenceId)),
+        );
+
+        for (const so of allSiblings) {
+          if (ordersWithOpenReturn.has(so.orderId)) {
+            incompleteOrderIds.add(so.orderId);
+            continue;
+          }
+          const order = so.order;
+          const allItemsCancelledOrRefunded =
+            so.items.length > 0 &&
+            so.items.every(
+              (it) =>
+                Boolean(it.cancelledAt) ||
+                (order?.refunds || []).some(
+                  (rf) => rf.orderItemId === it.id && rf.status === 'SUCCEEDED',
+                ),
+            );
+          const isPackageCancelledOrRefunded =
+            so.status === 'CANCELLED' ||
+            order?.status === 'CANCELLED' ||
+            order?.status === 'REFUNDED' ||
+            order?.paymentStatus === 'REFUNDED' ||
+            allItemsCancelledOrRefunded;
+
+          if (isPackageCancelledOrRefunded) continue;
+
+          const isSettledOrCompleted =
+            so.status === 'COMPLETED' || settledSellerOrderIds.has(so.id);
+          if (!isSettledOrCompleted) {
+            incompleteOrderIds.add(so.orderId);
+          }
         }
       }
     }
 
-    const items = rawItems.filter((tx) => {
-      if (tx.referenceType === 'ORDER_PAYMENT' && tx.referenceId && voidedSellerOrderIds.has(String(tx.referenceId))) {
+    const filteredItems = rawItems.filter((tx) => {
+      const refType = String(tx.referenceType || '');
+      if (
+        tx.type === WalletTransactionType.CREDIT_PENDING ||
+        refType === 'ORDER_PAYMENT' ||
+        refType === 'ORDER_ITEM'
+      ) {
         return false;
       }
-      if (tx.referenceType !== 'ORDER_ITEM') return true;
-      const itemCodes = extractOrderCodes(tx);
-      return !itemCodes.some((c) => canonicalOrderCodes.has(c));
+      if (ORDER_BOUND_REF_TYPES.has(refType)) {
+        const orderId =
+          String((tx.metadata as any)?.orderId || '') ||
+          (tx.referenceId ? sellerOrderToOrderId.get(String(tx.referenceId)) || '' : '');
+        if (orderId && incompleteOrderIds.has(orderId)) {
+          return false;
+        }
+      }
+      return true;
     });
+
+    const total = filteredItems.length;
+    const items = filteredItems.slice(skip, skip + limit);
 
     return {
       items: items.map((tx) => ({

@@ -68,6 +68,7 @@ export class NotificationEventConsumer implements OnApplicationBootstrap {
     "RETURN_SELLER_DISPUTED",
     "RETURN_PICKED_UP",
     "RETURN_DELIVERED_TO_STORE",
+    "RETURN_STORE_RECEIVED",
     "RETURN_COMPLETED",
     "DISPUTE_ARBITRATED",
     "ESCROW_STATUS_UPDATED",
@@ -996,6 +997,119 @@ export class NotificationEventConsumer implements OnApplicationBootstrap {
           priority: "LOW",
           title: "Cập nhật đối soát Ký quỹ",
           message: `Đơn #${code} (${bookLabel}) đã chuyển sang ${status}.`,
+          actionUrl: "/admin/escrow",
+        });
+        break;
+      }
+      case "RETURN_REQUESTED": {
+        const retId = String(payload.returnRequestId || "");
+        const bookLabel = payload.bookTitle ? `"${payload.bookTitle}"` : "sản phẩm";
+        const sellerTarget = payload.ownerUserId || payload.storeId;
+        if (sellerTarget) {
+          targets.push({
+            recipientId: String(sellerTarget),
+            recipientType: "BUSINESS",
+            type: "ORDER_STATUS",
+            priority: "HIGH",
+            title: "Yêu cầu hoàn hàng / hoàn tiền mới",
+            message: `Khách hàng gửi yêu cầu đổi trả cho ${bookLabel} (Đơn #${code}).`,
+            actionUrl: retId ? `/seller/returns/${retId}` : "/seller/returns",
+          });
+        }
+        targets.push({
+          recipientId: "admin_channel",
+          recipientType: "ADMIN",
+          type: "ORDER_STATUS",
+          priority: "NORMAL",
+          title: "Yêu cầu đổi trả mới",
+          message: `Đơn #${code} (${bookLabel}) vừa phát sinh yêu cầu đổi trả.`,
+          actionUrl: "/admin/escrow",
+        });
+        break;
+      }
+      case "RETURN_PICKED_UP": {
+        const bookLabel = payload.bookTitle ? `"${payload.bookTitle}"` : "sản phẩm";
+        const sellerTarget = payload.ownerUserId || payload.storeId;
+        if (sellerTarget) {
+          targets.push({
+            recipientId: String(sellerTarget),
+            recipientType: "BUSINESS",
+            type: "ORDER_STATUS",
+            priority: "NORMAL",
+            title: "Bưu tá đã lấy hàng hoàn",
+            message: `Bưu tá đã lấy ${bookLabel} (Đơn #${code}) từ khách để hoàn về Shop.`,
+            actionUrl: "/seller/returns",
+          });
+        }
+        targets.push({
+          recipientId: "admin_channel",
+          recipientType: "ADMIN",
+          type: "ORDER_STATUS",
+          priority: "LOW",
+          title: "Cập nhật hoàn trả: Đã lấy hàng hoàn",
+          message: `Bưu tá đã lấy ${bookLabel} (Đơn #${code}) từ khách hàng.`,
+          actionUrl: "/admin/escrow",
+        });
+        break;
+      }
+      case "RETURN_DELIVERED_TO_STORE": {
+        const bookLabel = payload.bookTitle ? `"${payload.bookTitle}"` : "sản phẩm";
+        const sellerTarget = payload.ownerUserId || payload.storeId;
+        if (sellerTarget) {
+          targets.push({
+            recipientId: String(sellerTarget),
+            recipientType: "BUSINESS",
+            type: "ORDER_STATUS",
+            priority: "HIGH",
+            title: "Hàng hoàn đã giao về Shop",
+            message: `Bưu tá đã giao ${bookLabel} (Đơn #${code}) về Shop. Vui lòng kiểm tra và xác nhận đã nhận hàng.`,
+            actionUrl: "/seller/returns",
+          });
+        }
+        targets.push({
+          recipientId: "admin_channel",
+          recipientType: "ADMIN",
+          type: "ORDER_STATUS",
+          priority: "NORMAL",
+          title: "Hàng hoàn đã về kho Shop",
+          message: `Bưu tá đã giao ${bookLabel} (Đơn #${code}) về kho Shop, chờ Shop xác nhận nhận hàng.`,
+          actionUrl: "/admin/escrow",
+        });
+        break;
+      }
+      case "RETURN_STORE_RECEIVED": {
+        const bookLabel = payload.bookTitle ? `"${payload.bookTitle}"` : "sản phẩm";
+        if (payload.userId) {
+          targets.push({
+            recipientId: String(payload.userId),
+            recipientType: "USER",
+            type: "ORDER_STATUS",
+            priority: "NORMAL",
+            title: "Shop đã nhận lại hàng hoàn",
+            message: `Shop đã xác nhận nhận lại ${bookLabel} (Đơn #${code}). Sàn đang xử lý hoàn tiền cho bạn.`,
+            actionUrl: `/orders/${payload.orderId || ""}`,
+          });
+        }
+        targets.push({
+          recipientId: "admin_channel",
+          recipientType: "ADMIN",
+          type: "ORDER_STATUS",
+          priority: "HIGH",
+          title: "Shop đã nhận hàng hoàn — Chờ hoàn tiền",
+          message: `Shop đã xác nhận nhận lại ${bookLabel} (Đơn #${code}). Admin có thể thực hiện hoàn tiền ngay tại Ký quỹ.`,
+          actionUrl: "/admin/escrow",
+        });
+        break;
+      }
+      case "RETURN_COMPLETED": {
+        const bookLabel = payload.bookTitle ? `"${payload.bookTitle}"` : "sản phẩm";
+        targets.push({
+          recipientId: "admin_channel",
+          recipientType: "ADMIN",
+          type: "ORDER_STATUS",
+          priority: "NORMAL",
+          title: "Hoàn tất luồng đổi trả",
+          message: `Yêu cầu đổi trả ${bookLabel} (Đơn #${code}) đã hoàn tất.`,
           actionUrl: "/admin/escrow",
         });
         break;

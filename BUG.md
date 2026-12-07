@@ -4391,3 +4391,29 @@ Nhằm ngăn ngừa xung đột lợi ích, tự trục lợi hoa hồng và cá
    - `commerce-service` (`orders.service.ts`): Đảm bảo nhánh `PARTIAL_SETTLEMENT` cũng phát Outbox Event `DISPUTE_ARBITRATED` kèm `notes` nếu chưa có; và đảm bảo API chi tiết đơn hoàn trả của Seller trả về đầy đủ `arbitrationRuling`, `arbitrationNotes`, `arbitratedAt`, `arbitratedBy`.
    - `web` (`/seller/returns/[id]/page.tsx`): Hiển thị rõ ràng box **"Phán quyết & Ghi chú của Trọng tài Sàn"** (bên thắng cuộc + nguyên văn tin nhắn/ghi chú Admin nhập + thời gian phân xử).
    - **AC (BDD):** *Given* Admin phân xử chọn bên thắng cuộc và nhập ghi chú `"Shop đóng gói thiếu lớp chống sốc..."`, *When* bấm xác nhận, *Then* Notification của Seller nhận được thông báo có kèm nguyên văn ghi chú đó và trang `/seller/returns/[id]` hiển thị đầy đủ box phán quyết kèm ghi chú Admin.
+
+
+---
+
+### Bước 4 — Giai đoạn 1: Khắc Phục Mã Nguồn & Kiểm Chứng (`BUG-100`, `BUG-101`, `BUG-102`)
+
+1. **`BUG-100` (Realtime `/admin/escrow` mọi bước đổi trả):**
+   - `platform/apps/commerce-service/src/modules/orders/orders.service.ts` (`confirmReturnReceived`): Bổ sung phát Outbox Event `RETURN_STORE_RECEIVED` khi Shop xác nhận đã nhận sách hoàn về kho.
+   - `platform/apps/community-service/src/modules/notifications/notification-event.consumer.ts`: Thêm `"RETURN_STORE_RECEIVED"` vào `SUPPORTED_EVENTS` và bổ sung đủ 5 `case` (`RETURN_REQUESTED`, `RETURN_PICKED_UP`, `RETURN_DELIVERED_TO_STORE`, `RETURN_STORE_RECEIVED`, `RETURN_COMPLETED`) để đẩy Socket.IO realtime tới `admin_channel` (và Buyer/Seller liên quan).
+   - `web/src/ui/components/admin/AdminEscrowView.tsx`: Bổ sung subscribe đầy đủ các event `RETURN_FORWARDED`, `RETURN_PICKED_UP`, `RETURN_DELIVERED_TO_STORE`, `RETURN_STORE_RECEIVED`, `ESCROW_REFUNDED`, `RETURN_RESOLVED` kèm debounce `400ms` (`scheduleSilentRefresh`).
+
+2. **`BUG-101` (`/seller/finance` chờ toàn bộ kiện hàng của đơn `done` bên `/seller/escrow`):**
+   - `platform/apps/commerce-service/src/modules/wallet/wallet.service.ts` (`getTransactions`):
+     - Ẩn toàn bộ dòng tạm giữ sớm (`CREDIT_PENDING`, `ORDER_PAYMENT`, `ORDER_ITEM`) khỏi Sổ Cái Biến Động Ví `/seller/finance` (theo dõi ký quỹ tạm giữ nằm ở `/seller/escrow`).
+     - Với giao dịch gắn đơn hàng (`SETTLEMENT`, `ORDER_ESCROW_RELEASE`, `RETURN_SHIPPING_FEE`...), kiểm tra toàn bộ các `sellerOrders` cùng `orderId` cha (kể cả đơn đa shop) và các `returnRequests` đang mở: chỉ hiển thị lên Sổ Cái `/seller/finance` khi **tất cả** kiện hàng của đơn đều đã `done` (không còn kiện nào đang chờ giao/xử lý/mở đổi trả).
+     - Tính lại `total` và phân trang (`slice`) **sau** khi lọc để số đếm tab `(N)` khớp 100% danh sách thực tế.
+   - `platform/apps/commerce-service/src/modules/wallet/wallet.service.spec.ts`: Cập nhật test 18 & 21 theo contract mới và bổ sung test 22 cho kịch bản đơn đa shop chưa `done` hết.
+
+3. **`BUG-102` (`/seller/escrow` Grouped Data Table hết load lại liên tục):**
+   - `web/src/app/seller/escrow/page.tsx`: Tách `businessApi.getMyBusiness()` ra khỏi dependency của `fetchEscrowItems` bằng `storeIdRef` + `businessFetchedRef` để không tự kích hoạt lại `useEffect` (không bật `isLoading=true` làm unmount/remount bảng), và thêm debounce `400ms` cho `realtimeSyncBus`.
+   - `web/src/ui/components/seller/EscrowTableBadge.tsx`: Chặn gọi `onAutoRelease` với item đang đóng băng (`isFrozen`), đang có `returnRequestStatus` mở, hoặc COD chưa remit (`!isCodRemitted`), và thu gọn dependency của `useEffect`.
+
+4. **Kiểm chứng GĐ1:**
+   - `npx jest src/modules/wallet/wallet.service.spec.ts src/modules/orders/orders.service.spec.ts` → **82/82 passed** (`2/2` suites).
+   - `npm --prefix platform run build:community` & `build:commerce` → **Exit code 0**.
+   - `npm --prefix web run typecheck` → **Exit code 0**.

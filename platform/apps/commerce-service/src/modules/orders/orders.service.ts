@@ -5505,6 +5505,36 @@ export class OrdersService {
       console.warn('Could not record OrderStatusHistory for return receipt:', histErr);
     }
 
+    try {
+      const parentOrder = await this.prisma.order.findUnique({
+        where: { id: req.orderId },
+        select: { code: true },
+      });
+      await this.prisma.outboxEvent.create({
+        data: {
+          eventId: randomBytes(16).toString('hex'),
+          type: 'RETURN_STORE_RECEIVED',
+          aggregateId: req.orderId,
+          payload: {
+            returnRequestId: req.id,
+            orderId: req.orderId,
+            orderCode: parentOrder?.code || req.orderId,
+            sellerOrderId: req.sellerOrderId,
+            orderItemId: req.orderItemId,
+            storeId: req.storeId,
+            ownerUserId: actor?.sub || null,
+            userId: req.userId,
+            bookTitle: req.bookTitle,
+            returnShipmentStatus: 'STORE_RECEIVED',
+            sellerReceivedAt: receivedAt.toISOString(),
+          },
+          status: 'PENDING',
+        },
+      });
+    } catch {
+      // non-blocking outbox
+    }
+
     return this.formatReturnRequest(updated);
   }
 
