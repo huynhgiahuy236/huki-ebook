@@ -558,7 +558,13 @@ export class WalletService {
               where: {
                 orderId: { in: candidateOrderIds },
                 status: {
-                  in: ['REQUESTED', 'PENDING', 'SELLER_ACCEPTED', 'SELLER_DISPUTED', 'DISPUTE_OPENED', 'ARBITRATED_BUYER_WINS'] as any,
+                  in: [
+                    'PENDING_REVIEW',
+                    'FORWARDED_TO_SELLER',
+                    'SELLER_ACCEPTED',
+                    'SELLER_DISPUTED',
+                    'ARBITRATED_BUYER_WINS',
+                  ] as any,
                 },
               },
               select: { orderId: true },
