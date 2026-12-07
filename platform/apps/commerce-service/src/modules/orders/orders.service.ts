@@ -6348,6 +6348,7 @@ export class OrdersService {
           OR: [
             { returnShipmentStatus: null },
             { returnShipmentStatus: { notIn: ['STORE_RECEIVED', 'NO_SHIPPING_REQUIRED'] } },
+            { AND: [{ returnType: ReturnType.REPLACE }, { replacementStatus: 'SHIPPED' }] },
           ],
         },
         orderBy: { createdAt: 'desc' },
@@ -6384,16 +6385,20 @@ export class OrdersService {
         const ward = address.ward || 'Phường Bến Nghé';
         const district = address.district || 'Quận 1';
         const province = address.province || address.city || 'TP. Hồ Chí Minh';
-        const returnTrackingCode = ret.returnTrackingCode || ret.replacementTrackingCode || `HUKI-RET-${ret.id.replace(/-/g, '').slice(0, 8).toUpperCase()}`;
+        const isReplacementShipment = ret.returnType === ReturnType.REPLACE && ret.replacementStatus === 'SHIPPED';
+        const returnTrackingCode = isReplacementShipment
+          ? (ret.replacementTrackingCode || `HUKI-RPL-${ret.id.replace(/-/g, '').slice(0, 8).toUpperCase()}`)
+          : (ret.returnTrackingCode || ret.replacementTrackingCode || `HUKI-RET-${ret.id.replace(/-/g, '').slice(0, 8).toUpperCase()}`);
 
         const returnShipmentStatus = ret.returnShipmentStatus || ret.replacementStatus;
         const isPickedUp = returnShipmentStatus === 'RETURNING';
-        const isReturned = returnShipmentStatus === 'RETURNED_TO_STORE' || returnShipmentStatus === 'STORE_RECEIVED';
+        const isReturned = !isReplacementShipment && (returnShipmentStatus === 'RETURNED_TO_STORE' || returnShipmentStatus === 'STORE_RECEIVED');
 
         return {
           id: ret.id,
           code: returnTrackingCode,
           orderType: 'RETURN',
+          isReplacementShipment,
           returnTrackingCode,
           customerName: receiverName,
           customerPhone: receiverPhone,
@@ -6408,21 +6413,21 @@ export class OrdersService {
           shopAddress: 'Kho trả hàng: Số 88 Đường Lý Thường Kiệt, TP. Cao Lãnh, Đồng Tháp', // Điểm TRẢ sách là kho Shop
           items: [
             {
-              title: `[THU HỒI SÁCH IN] ${ret.bookTitle}`,
+              title: isReplacementShipment ? `[ĐỔI HÀNG 0Đ] ${ret.bookTitle}` : `[THU HỒI SÁCH IN] ${ret.bookTitle}`,
               quantity: ret.quantity || 1,
               format: custEv.returnScope || itemFmtMap.get(ret.orderItemId) || 'PHYSICAL',
               coverUrl: ret.bookCoverUrl || '/images/default-book.png',
             },
           ],
           totalWeight: 500,
-          shippingFee: 30000, // Phí thu hồi 30.000đ (Shop chịu, cộng cho Shipper khi bàn giao kho)
+          shippingFee: isReplacementShipment ? 0 : 30000, // Đơn đổi hàng 0đ
           codAmount: 0,
           paymentMethod: order?.paymentMethod || 'ONLINE_PAYMENT',
           isCodRemitted: true,
           orderId: ret.orderId,
           orderCode: order?.code || 'N/A',
           distanceKm: 2.8,
-          status: isReturned ? 'DELIVERED' : isPickedUp ? 'IN_TRANSIT' : 'PICKING_UP',
+          status: isReplacementShipment ? 'IN_TRANSIT' : (isReturned ? 'DELIVERED' : isPickedUp ? 'IN_TRANSIT' : 'PICKING_UP'),
           sellerOrderStatus: isReturned ? 'DELIVERED' : isPickedUp ? 'SHIPPED' : 'CONFIRMED',
           returnReason: ret.reasonDetail || ret.reason,
           pickupEvidenceImages: Array.isArray(custEv.shipperPickupImages) ? custEv.shipperPickupImages : [],

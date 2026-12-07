@@ -1,8 +1,9 @@
 "use client";
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import Link from 'next/link';
 import { useShipper, ShipperOrder } from '@/ui/context/ShipperContext';
+import { realtimeSyncBus } from '@/ui/services/realtimeSyncBus';
 import {
   DataTableFilterBar,
   DataTableBulkActionBar,
@@ -18,7 +19,31 @@ import { compressImageToDataUrl } from '@/ui/utils/imageUtils';
 const isUuid = (val?: string) => Boolean(val && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val));
 
 export default function ShipperReturnsView() {
-  const { activeDeliveries, confirmPickup, completeDelivery } = useShipper();
+  const { activeDeliveries, confirmPickup, completeDelivery, refreshOrders } = useShipper();
+
+  useEffect(() => {
+    const triggerRefresh = () => {
+      void (refreshOrders as any)(true);
+    };
+    const unsub = realtimeSyncBus.subscribe((msg) => {
+      if (
+        msg.type === 'RETURN_SELLER_ACCEPTED' ||
+        msg.type === 'RETURN_REPLACEMENT_SHIPPED' ||
+        msg.type === 'RETURN_PICKED_UP' ||
+        msg.type === 'RETURN_COMPLETED' ||
+        msg.type === 'NOTIFICATIONS_UPDATED'
+      ) {
+        triggerRefresh();
+      }
+    });
+    const pollTimer = setInterval(triggerRefresh, 8000);
+    window.addEventListener('focus', triggerRefresh);
+    return () => {
+      unsub();
+      clearInterval(pollTimer);
+      window.removeEventListener('focus', triggerRefresh);
+    };
+  }, [refreshOrders]);
 
   // Chỉ lấy các đơn hoàn hàng (RETURN)
   const returnOrders = useMemo(() => {
@@ -282,13 +307,16 @@ export default function ShipperReturnsView() {
       title: 'Cước Thu Hồi & COD',
       width: '14%',
       render: (_, row) => {
+        const isReplacement = Boolean(
+          (row as any).isReplacementShipment || row.items?.[0]?.title?.startsWith('[ĐỔI HÀNG 0Đ]')
+        );
         return (
           <div className="text-xs space-y-0.5 py-1">
-            <div className="text-[#00875A] font-bold">
-              +{row.shippingFee?.toLocaleString('vi-VN')}đ
+            <div className={isReplacement ? 'text-blue-700 font-bold' : 'text-[#00875A] font-bold'}>
+              {isReplacement ? '0đ' : `+${row.shippingFee?.toLocaleString('vi-VN')}đ`}
             </div>
             <div className="text-[11px] text-slate-400 font-medium">
-              0đ COD (Hàng hoàn)
+              {isReplacement ? 'Đơn đổi hàng 0đ' : '0đ COD (Hàng hoàn)'}
             </div>
           </div>
         );
@@ -302,6 +330,9 @@ export default function ShipperReturnsView() {
       render: (_, row) => {
         const isStep1 = row.status === 'PICKING_UP';
         const isStep2 = row.status === 'IN_TRANSIT';
+        const isReplacement = Boolean(
+          (row as any).isReplacementShipment || row.items?.[0]?.title?.startsWith('[ĐỔI HÀNG 0Đ]')
+        );
 
         return (
           <div className="flex flex-col items-end gap-1.5 py-1">
@@ -319,11 +350,13 @@ export default function ShipperReturnsView() {
               <button
                 type="button"
                 onClick={() => handleOpenHandoverModal(row)}
-                className="px-2.5 py-1 rounded-lg bg-[#003B2B] hover:bg-emerald-950 text-white text-xs font-bold shadow-2xs transition-colors flex items-center gap-1 cursor-pointer"
-                title="Bàn giao xong kiện hàng về kho của Shop"
+                className={`px-2.5 py-1 rounded-lg text-white text-xs font-bold shadow-2xs transition-colors flex items-center gap-1 cursor-pointer ${
+                  isReplacement ? 'bg-blue-700 hover:bg-blue-800' : 'bg-[#003B2B] hover:bg-emerald-950'
+                }`}
+                title={isReplacement ? 'Xác nhận đã giao kiện hàng đổi 0đ cho khách' : 'Bàn giao xong kiện hàng về kho của Shop'}
               >
                 <span className="material-symbols-outlined text-[13px]">task_alt</span>
-                <span>Bàn giao kho</span>
+                <span>{isReplacement ? 'Giao khách (0đ)' : 'Bàn giao kho'}</span>
               </button>
             ) : null}
 

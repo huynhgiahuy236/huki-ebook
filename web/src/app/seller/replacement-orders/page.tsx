@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { orderApi, ReturnRequestData } from '@/ui/api/orderApi';
 import { useToast } from '@/ui/context/ToastContext';
 import { matchesNormalizedSearch } from '@/ui/utils/searchNormalize';
+import { realtimeSyncBus } from '@/ui/services/realtimeSyncBus';
 import GroupedDataTable, { Column } from '@/ui/components/common/GroupedDataTable';
 import {
   SellerTableContainer,
@@ -33,14 +34,10 @@ export default function SellerReplacementOrdersPage() {
   const pageSize = 10;
 
 
-  // In-Page Shipping Form State (NO POPUP)
-  const [shippingTarget, setShippingTarget] = useState<ReturnRequestData | null>(null);
-  const [carrier, setCarrier] = useState('Viettel Post');
-  const [trackingCode, setTrackingCode] = useState('');
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [shippingId, setShippingId] = useState<string | null>(null);
 
-  const fetchReplacements = useCallback(async () => {
-    setLoading(true);
+  const fetchReplacements = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const res = await orderApi.getSellerReplacements();
       if (res.success && Array.isArray(res.data)) {
@@ -49,56 +46,74 @@ export default function SellerReplacementOrdersPage() {
         setReplacements([]);
       }
     } catch {
-      setReplacements([]);
+      if (!silent) setReplacements([]);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    fetchReplacements();
+    fetchReplacements(false);
+
+    const unsub = realtimeSyncBus.subscribe((msg) => {
+      if (
+        msg.type === 'RETURN_SELLER_ACCEPTED' ||
+        msg.type === 'RETURN_COMPLETED' ||
+        msg.type === 'RETURN_REPLACEMENT_SHIPPED' ||
+        msg.type === 'DISPUTE_ARBITRATED' ||
+        msg.type === 'NOTIFICATIONS_UPDATED'
+      ) {
+        void fetchReplacements(true);
+      }
+    });
+
+    const handleFocus = () => void fetchReplacements(true);
+    const pollTimer = setInterval(() => void fetchReplacements(true), 8000);
+    window.addEventListener('focus', handleFocus);
+
+    return () => {
+      unsub();
+      clearInterval(pollTimer);
+      window.removeEventListener('focus', handleFocus);
+    };
   }, [fetchReplacements]);
 
-  const handleOpenShipForm = (item: ReturnRequestData) => {
-    const autoTracking = `HUKI-RPL-${item.id.slice(0, 6).toUpperCase()}-${Date.now().toString(36).slice(-4).toUpperCase()}`;
-    setCarrier(item.replacementCarrier || 'HuKi Express');
-    setTrackingCode(item.replacementTrackingCode || autoTracking);
-    setShippingTarget(item);
-  };
-
-  const handleShipSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!shippingTarget) return;
-    const finalTracking =
-      trackingCode.trim() ||
-      `HUKI-RPL-${shippingTarget.id.slice(0, 6).toUpperCase()}-${Date.now().toString(36).slice(-4).toUpperCase()}`;
-
-    try {
-      setIsSubmitting(true);
-      const res = await orderApi.sellerShipReplacement(shippingTarget.id, {
-        carrier: carrier.trim() || 'HuKi Express',
-        trackingCode: finalTracking,
-      });
-
-      if (res.success) {
-        showToast(
-          {
-            title: 'Cập nhật thành công',
-            message: `Đã cập nhật mã vận đơn ${trackingCode} cho kiện hàng đổi.`,
-          },
-          'success'
-        );
-        fetchReplacements();
-        setShippingTarget(null);
-      } else {
-        showToast({ title: 'Lỗi', message: res.error?.message || 'Không thể cập nhật mã vận đơn' }, 'error');
+  const handleDirectShip = useCallback(
+    async (item: ReturnRequestData) => {
+      if (shippingId) return;
+      const autoTracking = `HUKI-RPL-${item.id.slice(0, 6).toUpperCase()}-${Date.now().toString(36).slice(-4).toUpperCase()}`;
+      setShippingId(item.id);
+      try {
+        const res = await orderApi.sellerShipReplacement(item.id, {
+          carrier: 'HuKi Express',
+          trackingCode: autoTracking,
+        });
+        if (res.success) {
+          const finalTracking = (res.data as any)?.replacementTrackingCode || autoTracking;
+          showToast(
+            {
+              title: 'Đã lên đơn đổi hàng 0đ',
+              message: `Mã vận đơn ${finalTracking} (HuKi Express) đã được chuyển sang Shipper giao cho khách.`,
+            },
+            'success'
+          );
+          realtimeSyncBus.publish('RETURN_REPLACEMENT_SHIPPED', {
+            returnRequestId: item.id,
+            orderId: item.orderId,
+            trackingCode: finalTracking,
+          });
+          await fetchReplacements(true);
+        } else {
+          showToast({ title: 'Lỗi', message: res.error?.message || 'Không thể lên đơn đổi hàng' }, 'error');
+        }
+      } catch (err: any) {
+        showToast({ title: 'Lỗi', message: err.message || 'Lỗi kết nối máy chủ' }, 'error');
+      } finally {
+        setShippingId(null);
       }
-    } catch (err: any) {
-      showToast({ title: 'Lỗi', message: err.message || 'Lỗi kết nối máy chủ' }, 'error');
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
+    },
+    [shippingId, fetchReplacements, showToast]
+  );
 
   const filteredItems = useMemo(() => {
     return replacements.filter((it) => {
@@ -315,9 +330,10 @@ export default function SellerReplacementOrdersPage() {
                 variant="secondary"
                 size="sm"
                 icon="local_shipping"
-                onClick={() => handleOpenShipForm(item)}
+                onClick={() => handleDirectShip(item)}
+                disabled={shippingId === item.id}
               >
-                {item.replacementTrackingCode ? 'Sửa Vận Đơn' : 'Giao Hàng'}
+                {shippingId === item.id ? 'Đang lên đơn...' : 'Lên Đơn Đổi 0đ'}
               </SellerActionButton>
             )}
 
@@ -422,11 +438,12 @@ export default function SellerReplacementOrdersPage() {
             <div className="pt-2">
               <button
                 type="button"
-                onClick={() => handleOpenShipForm(item)}
-                className="w-full py-2 px-3 bg-[#00875A] hover:bg-[#00704A] text-white rounded-xl font-semibold text-xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer shadow-2xs"
+                onClick={() => handleDirectShip(item)}
+                disabled={shippingId === item.id}
+                className="w-full py-2 px-3 bg-[#00875A] hover:bg-[#00704A] text-white rounded-xl font-semibold text-xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer shadow-2xs disabled:opacity-50"
               >
                 <span className="material-symbols-outlined text-[15px]">local_shipping</span>
-                <span>{item.replacementTrackingCode ? 'Chỉnh Sửa Vận Đơn' : 'Gửi Mã Vận Đơn Ngay'}</span>
+                <span>{shippingId === item.id ? 'Đang lên đơn...' : 'Lên Đơn Đổi 0đ (HuKi Express)'}</span>
               </button>
             </div>
             )}
@@ -452,7 +469,7 @@ export default function SellerReplacementOrdersPage() {
 
         <button
           type="button"
-          onClick={fetchReplacements}
+          onClick={() => fetchReplacements(false)}
           disabled={loading}
           className="px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-medium text-xs transition-all shadow-2xs flex items-center gap-1.5 cursor-pointer self-start sm:self-auto active:scale-[0.98]"
         >
@@ -462,98 +479,6 @@ export default function SellerReplacementOrdersPage() {
           <span>Làm mới dữ liệu</span>
         </button>
       </div>
-
-      {/* In-Page Action Box for Shipping (NO POPUP) */}
-      {shippingTarget && (
-        <div className="p-5 rounded-2xl bg-white border-2 border-emerald-300 shadow-sm space-y-4 animate-in fade-in slide-in-from-top-3 duration-200">
-          <div className="flex items-center justify-between border-b border-emerald-100 pb-3">
-            <div className="flex items-center gap-2 text-emerald-800">
-              <span className="material-symbols-outlined text-lg">local_shipping</span>
-              <h3 className="font-bold text-sm text-slate-900">
-                Giao Hàng Đổi Mới · Đơn gốc #{shippingTarget.order?.code || shippingTarget.orderId}
-              </h3>
-            </div>
-            <button
-              type="button"
-              onClick={() => setShippingTarget(null)}
-              className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
-            >
-              <span className="material-symbols-outlined text-base">close</span>
-            </button>
-          </div>
-
-          <form onSubmit={handleShipSubmit} className="space-y-4 text-xs">
-            <div className="p-3 bg-slate-50 rounded-xl border border-slate-100 flex items-center gap-3">
-              <div className="w-10 h-14 rounded-lg bg-slate-200 overflow-hidden shrink-0">
-                {shippingTarget.orderItem?.coverUrl ? (
-                  <img
-                    src={shippingTarget.orderItem.coverUrl}
-                    alt={shippingTarget.orderItem.title}
-                    className="w-full h-full object-cover"
-                  />
-                ) : (
-                  <div className="w-full h-full flex items-center justify-center text-slate-400">
-                    <span className="material-symbols-outlined text-base">menu_book</span>
-                  </div>
-                )}
-              </div>
-              <div className="min-w-0 flex-1">
-                <p className="font-bold text-slate-800 truncate">{shippingTarget.orderItem?.title || 'Sách đổi'}</p>
-                <p className="text-slate-500 text-[11px]">Người nhận: {shippingTarget.user?.fullName || shippingTarget.user?.name || 'Khách hàng'}</p>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-slate-700 font-bold mb-1">
-                  Đơn vị vận chuyển <span className="text-rose-500">*</span>
-                </label>
-                <input
-                  type="text"
-                  value={carrier}
-                  onChange={(e) => setCarrier(e.target.value)}
-                  placeholder="VD: Viettel Post, GHTK, GHN..."
-                  className="w-full text-xs p-2.5 rounded-xl border border-slate-200 bg-white text-slate-900 focus:outline-none focus:border-[#00875A]"
-                  required
-                />
-              </div>
-
-              <div>
-                <label className="block text-slate-700 font-bold mb-1">
-                  Mã vận đơn giao kiện đổi <span className="text-rose-500">*</span>
-                </label>
-                <input
-                  type="text"
-                  value={trackingCode}
-                  onChange={(e) => setTrackingCode(e.target.value)}
-                  placeholder="VD: VT123456789..."
-                  className="w-full text-xs p-2.5 rounded-xl border border-slate-200 bg-white text-slate-900 font-mono focus:outline-none focus:border-[#00875A]"
-                  required
-                />
-              </div>
-            </div>
-
-            <div className="pt-2 border-t border-slate-100 flex items-center justify-end gap-2.5">
-              <SellerActionButton
-                type="button"
-                variant="neutral"
-                size="sm"
-                onClick={() => setShippingTarget(null)}
-              >
-                Hủy
-              </SellerActionButton>
-              <button
-                type="submit"
-                disabled={isSubmitting || !trackingCode.trim()}
-                className="px-4 py-2 bg-[#00875A] hover:bg-[#003B2B] text-white rounded-xl font-bold text-xs transition-colors flex items-center gap-1.5 cursor-pointer shadow-xs disabled:opacity-50"
-              >
-                <span className="material-symbols-outlined text-[16px]">local_shipping</span>
-                <span>{isSubmitting ? 'Đang gửi...' : 'Lưu & Gửi Khách Hàng'}</span>
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
 
       {/* Filter Bar with Status Tabs & Multi-tier Date Filter & Bulk Actions */}
       <DataTableFilterBar
