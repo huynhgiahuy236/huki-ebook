@@ -596,10 +596,107 @@ export class SettlementService implements OnApplicationBootstrap, OnModuleDestro
       );
     }
 
-    // 3. Payment Ingestion Ledger Precondition (Ensure opening escrow position exists)
-    await this.ensureOpeningEscrowIngested(sellerOrder);
+    if (eligibility.isAlreadySettled) {
+      this.logger.log(`Idempotent return for already-settled sellerOrder ${sellerOrder.code}`);
+      return {
+        success: true,
+        sellerOrderId,
+        storeId: sellerOrder.storeId,
+        calculation,
+        settledAt: new Date(),
+        isIdempotentReplay: true,
+      };
+    }
 
     const merchandisePendingAmount = Math.max(0, calculation.grandTotal - calculation.shippingFee);
+
+    // 2.5. Fast-path for 0đ replacement / zero-value orders:
+    // Record ESCROW_RELEASED & outbox events without posting 0-amount ledger/wallet transactions.
+    if (
+      calculation.grandTotal <= 0 &&
+      calculation.sellerNet <= 0 &&
+      calculation.platformCommission <= 0 &&
+      merchandisePendingAmount <= 0
+    ) {
+      const now = new Date();
+      const firstItem = sellerOrder.items?.[0];
+      await this.prisma.$transaction(async (tx) => {
+        await tx.orderStatusHistory.create({
+          data: {
+            orderId: sellerOrder.orderId,
+            sellerOrderId: sellerOrder.id,
+            fromStatus: sellerOrder.status,
+            toStatus: 'ESCROW_RELEASED',
+            title: 'Escrow settled and released',
+            description: 'Settlement completed: 0 VND replacement order released (no wallet/ledger movement)',
+            actorType: 'SYSTEM',
+            metadata: {
+              sellerOrderId: sellerOrder.id,
+              storeId: sellerOrder.storeId,
+              grandTotal: calculation.grandTotal,
+              platformCommission: calculation.platformCommission,
+              sellerNet: calculation.sellerNet,
+              isZeroAmountSettlement: true,
+            },
+          },
+        });
+
+        await tx.outboxEvent.create({
+          data: {
+            eventId: `SETTLE-${sellerOrderId}-${now.getTime()}`,
+            type: 'SETTLEMENT_COMPLETED',
+            aggregateId: sellerOrderId,
+            payload: {
+              sellerOrderId,
+              orderId: sellerOrder.orderId,
+              storeId: sellerOrder.storeId,
+              ownerUserId: sellerOrder.ownerUserId,
+              grandTotal: calculation.grandTotal.toString(),
+              platformCommission: calculation.platformCommission.toString(),
+              platformSubsidy: calculation.platformSubsidy.toString(),
+              sellerNet: calculation.sellerNet.toString(),
+              commissionBasis: calculation.commissionBasis,
+              commissionPercent: calculation.commissionPercent.toString(),
+              settledAt: now.toISOString(),
+              isZeroAmountSettlement: true,
+            } as Prisma.InputJsonValue,
+          },
+        });
+
+        await tx.outboxEvent.create({
+          data: {
+            eventId: `ESCROW-REL-${sellerOrderId}-${now.getTime()}`,
+            type: 'ESCROW_STATUS_UPDATED',
+            aggregateId: sellerOrder.orderId,
+            payload: {
+              orderItemId: firstItem?.id,
+              orderId: sellerOrder.orderId,
+              orderCode: sellerOrder.order?.code || sellerOrder.code,
+              sellerOrderId: sellerOrder.id,
+              userId: sellerOrder.order?.userId,
+              storeId: sellerOrder.storeId,
+              ownerUserId: sellerOrder.ownerUserId,
+              bookId: firstItem?.bookId,
+              bookTitle: firstItem?.bookTitle,
+              status: 'RELEASED',
+              amount: 0,
+            } as Prisma.InputJsonValue,
+          },
+        });
+      });
+
+      this.logger.log(`Successfully settled zero-amount sellerOrder ${sellerOrder.code} (0 VND)`);
+      return {
+        success: true,
+        sellerOrderId,
+        storeId: sellerOrder.storeId,
+        calculation,
+        settledAt: now,
+      };
+    }
+
+    // 3. Payment Ingestion Ledger Precondition (Ensure opening escrow position exists)
+    await this.ensureOpeningEscrowIngested(sellerOrder);
 
     // 4. Post Double-Entry Ledger Transaction
     // Entries: Dr SELLER_PENDING, Dr PLATFORM_MARKETING_EXPENSE (if subsidy > 0), Cr SELLER_AVAILABLE, Cr PLATFORM_REVENUE
@@ -738,6 +835,28 @@ export class SettlementService implements OnApplicationBootstrap, OnModuleDestro
             commissionBasis: calculation.commissionBasis,
             commissionPercent: calculation.commissionPercent.toString(),
             settledAt: now.toISOString(),
+          } as Prisma.InputJsonValue,
+        },
+      });
+
+      const firstItem = sellerOrder.items?.[0];
+      await tx.outboxEvent.create({
+        data: {
+          eventId: `ESCROW-REL-${sellerOrderId}-${now.getTime()}`,
+          type: 'ESCROW_STATUS_UPDATED',
+          aggregateId: sellerOrder.orderId,
+          payload: {
+            orderItemId: firstItem?.id,
+            orderId: sellerOrder.orderId,
+            orderCode: sellerOrder.order?.code || sellerOrder.code,
+            sellerOrderId: sellerOrder.id,
+            userId: sellerOrder.order?.userId,
+            storeId: sellerOrder.storeId,
+            ownerUserId: sellerOrder.ownerUserId,
+            bookId: firstItem?.bookId,
+            bookTitle: firstItem?.bookTitle,
+            status: 'RELEASED',
+            amount: calculation.sellerNet,
           } as Prisma.InputJsonValue,
         },
       });
