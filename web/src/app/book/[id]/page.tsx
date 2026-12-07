@@ -484,7 +484,26 @@ export default function BookDetailPage() {
         })
         .catch(() => {});
     });
-    return unsubscribe;
+    const refreshBookSilently = () => {
+      const fetchTarget = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(realBook.id)
+        ? catalogApi.getBookById(realBook.id)
+        : catalogApi.getBookBySlug(realBook.slug || realBook.id);
+      fetchTarget
+        .then((res) => {
+          const fresh = (res?.data as any)?.data || res?.data;
+          if (fresh && (fresh.id || fresh.title)) setRealBook(fresh);
+        })
+        .catch(() => {});
+    };
+
+    const pollTimer = setInterval(refreshBookSilently, 8000);
+    window.addEventListener('focus', refreshBookSilently);
+
+    return () => {
+      unsubscribe();
+      clearInterval(pollTimer);
+      window.removeEventListener('focus', refreshBookSilently);
+    };
   }, [realBook?.id, realBook?.slug]);
 
   useEffect(() => {

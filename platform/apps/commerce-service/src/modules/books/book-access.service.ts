@@ -292,6 +292,7 @@ export class BookAccessService {
             publisher: true,
             category: true,
             digitalDetails: true,
+            drmLicense: { select: { securityStatus: true, statusLabel: true } },
           },
         },
       },
@@ -328,6 +329,11 @@ export class BookAccessService {
           epubKey: acc.book.digitalDetails?.epubKey,
           accessType: acc.accessType,
           status: acc.status,
+          drmLocked: (acc.book as any).drmLicense?.securityStatus === 'REVOKED',
+          drmLockReason:
+            (acc.book as any).drmLicense?.securityStatus === 'REVOKED'
+              ? (acc.book as any).drmLicense?.statusLabel || 'Ebook đang bị tạm khóa bản quyền'
+              : null,
         };
       }),
     );

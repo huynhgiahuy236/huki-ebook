@@ -126,22 +126,23 @@ function ReaderContent() {
           deviceName: typeof navigator !== 'undefined' && navigator.userAgent.includes('Mac') ? 'MacBook Pro Reader' : 'Windows PC Reader',
         });
 
-        if (res.data?.isRevoked) {
+        const payload = (res.data as any)?.data ?? res.data;
+        if (payload?.isRevoked) {
           isTerminated = true;
           setAccessStatus('REVOKED');
-          setAccessMessage(res.data.message || 'Quyền đọc tác phẩm đã bị thu hồi bởi Ban Quản Trị.');
+          setAccessMessage(payload.message || 'Quyền đọc tác phẩm đã bị thu hồi bởi Ban Quản Trị.');
           return;
         }
 
-        if (!res.data?.success && res.data?.code === 'DRM_DEVICE_LIMIT_EXCEEDED') {
+        if (payload && !payload.success && payload.code === 'DRM_DEVICE_LIMIT_EXCEEDED') {
           isTerminated = true;
           setAccessStatus('UNAUTHORIZED');
-          setAccessMessage(res.data.message || 'Tài khoản đã đạt giới hạn tối đa 5 thiết bị đọc sách DRM. Vui lòng thu hồi bớt thiết bị cũ trong Cài đặt tài khoản > Thiết bị.');
+          setAccessMessage(payload.message || 'Tài khoản đã đạt giới hạn tối đa 5 thiết bị đọc sách DRM. Vui lòng thu hồi bớt thiết bị cũ trong Cài đặt tài khoản > Thiết bị.');
           return;
         }
 
-        if (res.data?.keyFingerprint) {
-          setDrmFingerprint(res.data.keyFingerprint);
+        if (payload?.keyFingerprint) {
+          setDrmFingerprint(payload.keyFingerprint);
         }
 
         // Báo cho Admin DRM Vault qua bus realtime
@@ -157,8 +158,8 @@ function ReaderContent() {
 
     sendJoinSession();
 
-    // Heartbeat định kỳ mỗi 10 giây để phát hiện lệnh khóa tức thì trên mọi trình duyệt
-    const heartbeatTimer = setInterval(async () => {
+    // Heartbeat định kỳ mỗi 3 giây + khi focus tab để đá người đọc tức thì trên mọi trình duyệt
+    const checkHeartbeat = async () => {
       if (isTerminated) return;
       try {
         const effectiveUserId = user?.id || 'guest_reader';
@@ -166,26 +167,30 @@ function ReaderContent() {
           userId: effectiveUserId,
           deviceId: deviceId || 'web_browser_01',
         });
+        const payload = (res.data as any)?.data ?? res.data;
 
-        if (res.data?.isRevoked) {
+        if (payload?.isRevoked) {
           isTerminated = true;
           clearInterval(heartbeatTimer);
           setAccessStatus('REVOKED');
-          setAccessMessage(res.data.message || 'Quyền đọc tác phẩm đã bị thu hồi do phát hiện vi phạm bản quyền.');
+          setAccessMessage(payload.message || 'Ebook này đã bị khóa quyền đọc bởi Quản trị viên.');
           return;
         }
 
-        if (!res.data?.success && res.data?.code === 'DRM_DEVICE_LIMIT_EXCEEDED') {
+        if (payload && !payload.success && payload.code === 'DRM_DEVICE_LIMIT_EXCEEDED') {
           isTerminated = true;
           clearInterval(heartbeatTimer);
           setAccessStatus('UNAUTHORIZED');
-          setAccessMessage(res.data.message || 'Tài khoản đã đạt giới hạn tối đa 5 thiết bị đọc sách DRM. Vui lòng thu hồi bớt thiết bị cũ trong Cài đặt tài khoản > Thiết bị.');
+          setAccessMessage(payload.message || 'Tài khoản đã đạt giới hạn tối đa 5 thiết bị đọc sách DRM. Vui lòng thu hồi bớt thiết bị cũ trong Cài đặt tài khoản > Thiết bị.');
           return;
         }
       } catch (e) {
         console.warn('DRM heartbeat error:', e);
       }
-    }, 10000);
+    };
+
+    const heartbeatTimer = setInterval(checkHeartbeat, 3000);
+    window.addEventListener('focus', checkHeartbeat);
 
     // Lắng nghe lệnh Thu Hồi Bản Quyền từ xa (Instant Kill-Switch) từ Admin DRM Vault
     const unsubscribeBus = realtimeSyncBus.subscribe((msg) => {
@@ -252,6 +257,7 @@ function ReaderContent() {
     return () => {
       clearInterval(heartbeatTimer);
       unsubscribeBus();
+      window.removeEventListener('focus', checkHeartbeat);
       window.removeEventListener('beforeunload', handleLeave);
       window.removeEventListener('pagehide', handleLeave);
       handleLeave();

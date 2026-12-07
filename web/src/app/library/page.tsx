@@ -167,23 +167,33 @@ export default function LibraryPage() {
       return;
     }
 
-    setIsLoading(true);
+    const refreshLibrary = (initial = false) => {
+      if (initial) setIsLoading(true);
+      libraryApi.getMyLibrary(user.id)
+        .then((data) => {
+          if (!isMounted) return;
+          setBooks(data);
+          if (initial) setIsLoading(false);
+        })
+        .catch((err) => {
+          if (!isMounted) return;
+          if (initial) {
+            console.error('Lỗi tải tủ sách cá nhân từ DB:', err);
+            setBooks([]);
+            setIsLoading(false);
+          }
+        });
+    };
 
-    libraryApi.getMyLibrary(user.id)
-      .then((data) => {
-        if (!isMounted) return;
-        setBooks(data);
-        setIsLoading(false);
-      })
-      .catch((err) => {
-        if (!isMounted) return;
-        console.error('Lỗi tải tủ sách cá nhân từ DB:', err);
-        setBooks([]);
-        setIsLoading(false);
-      });
+    refreshLibrary(true);
+    const pollTimer = setInterval(() => refreshLibrary(false), 5000);
+    const handleFocus = () => refreshLibrary(false);
+    window.addEventListener('focus', handleFocus);
 
     return () => {
       isMounted = false;
+      clearInterval(pollTimer);
+      window.removeEventListener('focus', handleFocus);
     };
   }, [user?.id, isAuthLoading]);
 

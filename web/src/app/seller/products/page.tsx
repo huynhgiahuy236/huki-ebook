@@ -311,11 +311,15 @@ function SellerProductsContent() {
     const handleCustomMod = () => {
       void loadBooks(true);
     };
+    const pollTimer = setInterval(() => void loadBooks(true), 8000);
     window.addEventListener('huki_book_moderated', handleCustomMod);
+    window.addEventListener('focus', handleCustomMod);
 
     return () => {
       unsub();
+      clearInterval(pollTimer);
       window.removeEventListener('huki_book_moderated', handleCustomMod);
+      window.removeEventListener('focus', handleCustomMod);
     };
   }, [loadBooks]);
 
