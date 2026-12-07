@@ -313,7 +313,14 @@ export default function ShipperActiveDeliveriesView() {
           <div className="flex items-center gap-2 py-0.5">
             <div className="w-7 h-9 rounded bg-slate-100 shrink-0 overflow-hidden border border-slate-200 shadow-2xs">
               {itemCover ? (
-                <img src={itemCover} alt={itemTitle} className="w-full h-full object-cover" />
+                <img
+                  src={itemCover}
+                  alt={itemTitle}
+                  className="w-full h-full object-cover"
+                  onError={(e) => {
+                    (e.currentTarget as HTMLImageElement).style.display = 'none';
+                  }}
+                />
               ) : (
                 <div className="w-full h-full flex items-center justify-center text-slate-400">
                   <span className="material-symbols-outlined text-[13px]">menu_book</span>
@@ -345,40 +352,17 @@ export default function ShipperActiveDeliveriesView() {
     {
       key: 'shop',
       title: 'Điểm Lấy Hàng (Shop)',
-      width: '23%',
+      width: '21%',
       render: (_, row) => {
         if (row.isGroupHeader) return null;
-        const mapUrl = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(row.shopAddress)}`;
         return (
-          <div className="text-xs py-0.5">
-            <div className="flex items-center justify-between gap-1">
-              <span className="font-bold text-slate-800 break-words line-clamp-1 text-xs" title={row.shopName}>
-                {row.shopName}
-              </span>
-              <div className="flex items-center gap-1.5 shrink-0">
-                <a href={`tel:${row.shopPhone}`} className="text-[#00875A] hover:underline" title="Gọi Shop">
-                  <span className="material-symbols-outlined text-[13px] align-middle">call</span>
-                </a>
-                <a
-                  href={mapUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-emerald-50 hover:bg-[#00875A] text-[#00875A] hover:text-white transition-colors text-[10px] font-bold"
-                  title="Mở chỉ đường Google Maps tới Shop"
-                >
-                  <span className="material-symbols-outlined text-[12px] align-middle">directions</span>
-                  <span className="hidden sm:inline">Chỉ đường</span>
-                </a>
-              </div>
+          <div className="text-xs py-0.5 space-y-0.5">
+            <div className="font-bold text-slate-800 break-words line-clamp-1 text-xs" title={row.shopName}>
+              {row.shopName}
             </div>
-            <a
-              href={mapUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-slate-500 hover:text-[#00875A] hover:underline text-[10.5px] break-words line-clamp-1 leading-tight mt-0.5 block"
-              title={`Bấm để mở Google Maps chỉ đường: ${row.shopAddress}`}
-            >
-              {row.shopAddress}
+            <a href={`tel:${row.shopPhone}`} className="text-[#00875A] font-semibold text-[11px] hover:underline inline-flex items-center gap-0.5" title="Gọi Shop">
+              <span className="material-symbols-outlined text-[13px]">call</span>
+              <span>{row.shopPhone}</span>
             </a>
           </div>
         );
@@ -387,41 +371,17 @@ export default function ShipperActiveDeliveriesView() {
     {
       key: 'customer',
       title: 'Điểm Giao Hàng (Khách)',
-      width: '23%',
+      width: '21%',
       render: (_, row) => {
         if (row.isGroupHeader) return null;
-        const fullAddr = `${row.deliveryAddress}, ${row.deliveryWard || ''}, ${row.deliveryDistrict || ''}, ${row.deliveryProvince || ''}`;
-        const customerMapUrl = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(fullAddr)}`;
         return (
-          <div className="text-xs py-0.5">
-            <div className="flex items-center justify-between gap-1">
-              <span className="font-bold text-slate-800 break-words line-clamp-1 text-xs" title={row.customerName}>
-                {row.customerName}
-              </span>
-              <div className="flex items-center gap-1.5 shrink-0">
-                <a href={`tel:${row.customerPhone}`} className="text-[#00875A] hover:underline" title="Gọi Khách">
-                  <span className="material-symbols-outlined text-[13px] align-middle">call</span>
-                </a>
-                <a
-                  href={customerMapUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-emerald-50 hover:bg-[#00875A] text-[#00875A] hover:text-white transition-colors text-[10px] font-bold"
-                  title="Mở chỉ đường Google Maps tới Khách"
-                >
-                  <span className="material-symbols-outlined text-[12px] align-middle">directions</span>
-                  <span className="hidden sm:inline">Chỉ đường</span>
-                </a>
-              </div>
+          <div className="text-xs py-0.5 space-y-0.5">
+            <div className="font-bold text-slate-800 break-words line-clamp-1 text-xs" title={row.customerName}>
+              {row.customerName}
             </div>
-            <a
-              href={customerMapUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-slate-500 hover:text-[#00875A] hover:underline text-[10.5px] break-words line-clamp-1 leading-tight mt-0.5 block"
-              title={`Bấm để mở Google Maps chỉ đường: ${fullAddr}`}
-            >
-              {row.deliveryAddress}, {row.deliveryWard}
+            <a href={`tel:${row.customerPhone}`} className="text-[#00875A] font-semibold text-[11px] hover:underline inline-flex items-center gap-0.5" title="Gọi Khách">
+              <span className="material-symbols-outlined text-[13px]">call</span>
+              <span>{row.customerPhone}</span>
             </a>
           </div>
         );
@@ -434,12 +394,12 @@ export default function ShipperActiveDeliveriesView() {
       render: (_, row) => {
         if (row.isGroupHeader) {
           return (
-            <div className="text-xs text-right py-0.5">
+            <div className="text-xs text-right py-0.5 whitespace-nowrap">
               <div className="text-[#00875A] font-bold">
-                +${row.groupEarning?.toLocaleString('vi-VN')}đ
+                +{row.groupEarning?.toLocaleString('vi-VN')}đ
               </div>
               <div className="text-[10.5px] text-amber-700 font-medium">
-                COD: ${row.groupCod?.toLocaleString('vi-VN')}đ
+                COD: {row.groupCod?.toLocaleString('vi-VN')}đ
               </div>
             </div>
           );
@@ -447,14 +407,14 @@ export default function ShipperActiveDeliveriesView() {
 
         const isCod = row.paymentMethod === 'COD';
         return (
-          <div className="text-xs py-0.5">
+          <div className="text-xs py-0.5 whitespace-nowrap">
             <div className="text-[#00875A] font-bold text-xs">
-              +${row.shippingFee?.toLocaleString('vi-VN')}đ
+              +{row.shippingFee?.toLocaleString('vi-VN')}đ
             </div>
             {isCod ? (
               <div className="mt-0.5">
                 <span className="font-mono text-xs font-black text-rose-700 bg-rose-50 px-1.5 py-0.5 rounded-lg border border-rose-200 inline-block shadow-2xs">
-                  COD: ${row.codAmount?.toLocaleString('vi-VN')}đ
+                  COD: {row.codAmount?.toLocaleString('vi-VN')}đ
                 </span>
               </div>
             ) : (
@@ -496,7 +456,7 @@ export default function ShipperActiveDeliveriesView() {
                     setActiveTab('IN_TRANSIT');
                   }
                 }}
-                className="px-2.5 py-1 rounded-lg bg-[#00875A] hover:bg-[#003B2B] text-white text-xs font-bold shadow-2xs transition-colors flex items-center gap-1 cursor-pointer"
+                className="px-2.5 py-1 rounded-lg bg-[#00875A] hover:bg-[#003B2B] text-white text-xs font-bold whitespace-nowrap shadow-2xs transition-colors flex items-center gap-1 cursor-pointer"
                 title="Bấm sau khi đã nhận kiện hàng từ Shop"
               >
                 <span className="material-symbols-outlined text-[13px]">done</span>
@@ -507,7 +467,7 @@ export default function ShipperActiveDeliveriesView() {
                 <button
                   type="button"
                   onClick={() => handleOpenPod(row)}
-                  className="px-2.5 py-1 rounded-lg bg-[#003B2B] hover:bg-emerald-900 text-white text-xs font-bold shadow-2xs transition-colors flex items-center gap-1 cursor-pointer"
+                  className="px-2.5 py-1 rounded-lg bg-[#003B2B] hover:bg-emerald-900 text-white text-xs font-bold whitespace-nowrap shadow-2xs transition-colors flex items-center gap-1 cursor-pointer"
                   title="Chụp ảnh POD và xác nhận giao thành công"
                 >
                   <span className="material-symbols-outlined text-[13px]">photo_camera</span>
