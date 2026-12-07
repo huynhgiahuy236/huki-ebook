@@ -4503,3 +4503,12 @@ Nhằm ngăn ngừa xung đột lợi ích, tự trục lợi hoa hồng và cá
 4. **Kiểm chứng (Gate 1 & Gate 4):**
    - `git diff --check` → **Exit code 0**.
    - `npm --prefix web run typecheck` & `npm --prefix web run build` (`144/144` pages) → **Exit code 0**.
+
+
+---
+
+### `BUG-107`: Responsive nút ở Thông tin Gian hàng & Đánh giá (`/book/[id]`)
+- **Đã sửa:**
+  - [web/src/app/book/[id]/page.tsx](file:///e:/HuKi/web/src/app/book/%5Bid%5D/page.tsx): Ẩn icon trên màn hình nhỏ (`hidden sm:inline-flex`), thêm `flex-wrap`, `whitespace-nowrap`, `px-2.5 sm:px-3.5` cho 3 nút (`Theo dõi` / `Đang theo dõi`, `Chat Với Shop`, `Xem Gian Hàng`) để không vỡ hàng ở mobile.
+  - [web/src/ui/components/review/ReviewCard.tsx](file:///e:/HuKi/web/src/ui/components/review/ReviewCard.tsx): Giữ icon `thumb_up` + số lượng `(N)` và icon `flag`, ẩn bớt chữ `"Hữu ích"` / `"Báo cáo"` / `"Đánh giá chính thức trên HUKI"` trên màn hình nhỏ (`hidden sm:inline`).
+- **Kiểm chứng:** `git diff --check`, `web run typecheck` và `web run build` (`144/144` pages) → **Exit code 0**.

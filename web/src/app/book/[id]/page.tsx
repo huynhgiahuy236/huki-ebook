@@ -2220,23 +2220,23 @@ export default function BookDetailPage() {
                     </div>
                   </div>
 
-                  {/* Actions: Nút Xem Gian Hàng viền trắng thanh lịch, không dùng nền xanh đậm để tránh nhầm với nút Mua Ngay */}
-                  <div className="flex items-center gap-2.5 shrink-0 self-end md:self-center w-full md:w-auto">
+                  {/* Actions: Nút Xem Gian Hàng viền trắng thanh lịch, ẩn icon khi màn hình nhỏ để không vỡ hàng */}
+                  <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 shrink-0 self-end md:self-center w-full md:w-auto">
                     {!isFollowingStore ? (
                       <button
                         onClick={handleFollowStore}
-                        className="flex-1 md:flex-initial px-3.5 py-2 rounded-xl border border-gray-300 hover:border-[#006953] bg-white text-gray-700 hover:text-[#006953] text-xs font-semibold transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-2xs"
+                        className="flex-1 md:flex-initial px-2.5 sm:px-3.5 py-2 rounded-xl border border-gray-300 hover:border-[#006953] bg-white text-gray-700 hover:text-[#006953] text-xs font-semibold whitespace-nowrap transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-2xs"
                       >
-                        <span className="material-symbols-outlined text-sm">person_add</span>
+                        <span className="material-symbols-outlined text-sm hidden sm:inline-flex">person_add</span>
                         <span>Theo dõi</span>
                       </button>
                     ) : (
                       <div className="relative flex-1 md:flex-initial" ref={followDropdownRef}>
                         <button
                           onClick={() => setIsFollowDropdownOpen(!isFollowDropdownOpen)}
-                          className="w-full px-3.5 py-2 rounded-xl bg-gray-200/80 hover:bg-gray-200 text-gray-700 text-xs font-semibold transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+                          className="w-full px-2.5 sm:px-3.5 py-2 rounded-xl bg-gray-200/80 hover:bg-gray-200 text-gray-700 text-xs font-semibold whitespace-nowrap transition-all flex items-center justify-center gap-1.5 cursor-pointer"
                         >
-                          <span className="material-symbols-outlined text-sm">check</span>
+                          <span className="material-symbols-outlined text-sm hidden sm:inline-flex">check</span>
                           <span>Đang theo dõi</span>
                           <span className="material-symbols-outlined text-xs">expand_more</span>
                         </button>
@@ -2276,17 +2276,17 @@ export default function BookDetailPage() {
 
                     <Link
                       href={`/account/messages?shop=${encodeURIComponent(publisherProfile.id)}&storeName=${encodeURIComponent(publisherProfile.name)}&bookTitle=${encodeURIComponent(book.title)}`}
-                      className="flex-1 md:flex-initial px-3.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-[#006953] text-xs font-bold transition-colors flex items-center justify-center gap-1.5 shadow-2xs"
+                      className="flex-1 md:flex-initial px-2.5 sm:px-3.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-[#006953] text-xs font-bold whitespace-nowrap transition-colors flex items-center justify-center gap-1.5 shadow-2xs"
                       title="Trò chuyện trực tiếp với nhà phát hành sách"
                     >
-                      <span className="material-symbols-outlined text-sm">chat</span>
+                      <span className="material-symbols-outlined text-sm hidden sm:inline-flex">chat</span>
                       <span>Chat Với Shop</span>
                     </Link>
                     <Link
                       href={`/shop/${publisherProfile.slug || publisherProfile.id}`}
-                      className="flex-1 md:flex-initial px-3.5 py-2 rounded-xl border border-[#006953] bg-white hover:bg-[#006953]/5 text-[#006953] text-xs font-bold transition-colors flex items-center justify-center gap-1.5 shadow-2xs"
+                      className="flex-1 md:flex-initial px-2.5 sm:px-3.5 py-2 rounded-xl border border-[#006953] bg-white hover:bg-[#006953]/5 text-[#006953] text-xs font-bold whitespace-nowrap transition-colors flex items-center justify-center gap-1.5 shadow-2xs"
                     >
-                      <span className="material-symbols-outlined text-sm">storefront</span>
+                      <span className="material-symbols-outlined text-sm hidden sm:inline-flex">storefront</span>
                       <span>Xem Gian Hàng</span>
                     </Link>
                   </div>

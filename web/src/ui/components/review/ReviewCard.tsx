@@ -447,12 +447,13 @@ export default function ReviewCard({
       )}
 
       {/* Footer / Reactions */}
-      <div className="flex items-center justify-between pt-3 border-t border-slate-100 dark:border-zinc-800/80 text-xs">
-        <div className="flex items-center gap-2">
+      <div className="flex items-center justify-between gap-2 pt-3 border-t border-slate-100 dark:border-zinc-800/80 text-xs">
+        <div className="flex items-center gap-1.5 sm:gap-2">
           <button
             type="button"
             onClick={handleToggleHelpful}
-            className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer active:scale-95 ${isHelpful
+            title="Hữu ích"
+            className={`flex items-center gap-1.5 px-2.5 sm:px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-all cursor-pointer active:scale-95 ${isHelpful
               ? 'bg-emerald-500/10 text-[#006953] dark:text-emerald-400 border border-emerald-500/30 font-bold shadow-2xs'
               : 'bg-slate-50 dark:bg-zinc-800/60 text-slate-500 dark:text-zinc-400 border border-slate-200/60 dark:border-zinc-700/50 hover:bg-slate-100 hover:text-slate-700'
               }`}
@@ -464,23 +465,24 @@ export default function ReviewCard({
             >
               thumb_up
             </span>
-            <span>{helpfulCount > 0 ? `Hữu ích (${helpfulCount})` : 'Hữu ích'}</span>
+            <span className="hidden sm:inline">Hữu ích</span>
+            {helpfulCount > 0 && <span>({helpfulCount})</span>}
           </button>
 
           {!isOwner && (
             <button
               type="button"
               onClick={() => setIsReporting(true)}
-              className="flex items-center gap-1 px-3 py-1.5 rounded-full border border-transparent text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 text-xs font-medium transition-colors cursor-pointer"
+              className="flex items-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-full border border-transparent text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer"
               title="Báo cáo vi phạm tiêu chuẩn cộng đồng"
             >
               <span className="material-symbols-outlined text-sm">flag</span>
-              <span>Báo cáo</span>
+              <span className="hidden sm:inline">Báo cáo</span>
             </button>
           )}
         </div>
 
-        <span className="text-[11px] text-[#6b7280]">
+        <span className="text-[11px] text-[#6b7280] hidden sm:inline">
           Đánh giá chính thức trên HUKI
         </span>
       </div>
