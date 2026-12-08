@@ -125,3 +125,47 @@
   - **Cột `Gian hàng` hiện UUID thô trên `/admin/finance`** ([`AdminFinanceView.tsx`](file:///e:/HuKi/web/src/ui/components/admin/AdminFinanceView.tsx#L560-L565)):
     - Cột `{ key: 'storeId', title: 'Gian hàng' }` không có hàm `render` để map `storeName`, nên hiển thị nguyên UUID (`594d946a-...`, `88888888-...`).
 - **Ma trận Domino:** Thuần túy tầng hiển thị Admin (và có thể bổ sung `storeName` vào DTO trả về từ `payout.service.ts` nếu cần), **0 rủi ro** lên tính toán ví, giải ngân hay đổi trả.
+
+---
+
+## 📌 BƯỚC 2 — GIAI ĐOẠN 2: PHÂN TÍCH NGUYÊN NHÂN GỐC RỄ 4 TẦNG & MA TRẬN DOMINO (`BUG-FIN-04`, `BUG-FIN-05`, `BUG-FIN-06`)
+
+> **Trạng thái:** Đã khảo sát code thực tế (KHÔNG sửa code).
+
+### 4. `BUG-FIN-04`: Lệch công thức `affiliateCommission` (`+35.437đ` vs `+37.406đ`) và `getStoreWallet` ghi đè tăng ảo `availableBalance` (`6.035.549đ`)
+- **Tầng 1 (Database):**
+  - Bảng `AffiliateCommission` lưu hoa hồng CTV theo đơn/món (`status`: `PENDING`, `HOLDING`, `AVAILABLE`, `PAID`...).
+  - Bảng `Wallet` lưu `availableBalance` hiện tại; `WalletTransaction` lưu từng bút toán phát sinh.
+- **Tầng 2 (Backend Services):**
+  - [`settlement.service.ts`](file:///e:/HuKi/platform/apps/commerce-service/src/modules/orders/settlement.service.ts#L155-L158) (dòng 535–545 & 155–158): khi giải ngân thật, tính $\text{sellerNet} = \text{merchandiseNet} - \text{platformCommission} - \text{affiliateCommission} + \text{platformSubsidy}$ (`39.375 - 1.969 - 1.969 = 35.437đ`) và ghi vào `WalletTransaction`.
+  - [`orders.service.ts` (`sellerListEscrowItems`)](file:///e:/HuKi/platform/apps/commerce-service/src/modules/orders/orders.service.ts#L3604-L3608): chỉ query `affiliateCommission` với `status: { in: ['PENDING', 'HOLDING', 'AVAILABLE'] }`. Nếu hoa hồng đã chuyển sang `PAID`/`SETTLED` (hoặc trạng thái khác), `commissionMap` trả về `0`, làm `sellerNet` trả cho UI thành `37.406đ` (thiếu trừ `1.969đ`).
+  - [`wallet.service.ts` (`getStoreWallet`)](file:///e:/HuKi/platform/apps/commerce-service/src/modules/wallet/wallet.service.ts#L275-L276): **không hề query `affiliateCommission`**, chỉ tính `net = merchandiseNet - Math.round(merchandiseNet * 0.05)` (`37.406đ`), rồi tại dòng 444–457 **ghi đè thẳng** `wallet.availableBalance` trong DB! Kết quả là mỗi lần mở trang ví, `getStoreWallet` tự cộng ngược lại toàn bộ tiền hoa hồng Affiliate (và các đơn cũ chưa có bút toán) vào `availableBalance` (`6.035.549đ`).
+- **Tầng 3 (Gateway & Proxy):** Forward trực tiếp payload từ `commerce-service`.
+- **Tầng 4 (Frontend Client):**
+  - [`web/src/app/seller/escrow/page.tsx`](file:///e:/HuKi/web/src/app/seller/escrow/page.tsx#L571-L580): thẻ "Dòng Tiền Quyết Toán" chỉ render `Doanh thu tạm tính` (`it.subtotal`) và `Phí sàn dịch vụ (5%)` (`it.platformFee`), **không render dòng `Hoa hồng Affiliate`** ngay cả khi có phát sinh.
+- **Ma trận Domino:**
+  - **Rút tiền (`payout.service.ts`):** Đọc `wallet.availableBalance` — nếu đang bị `getStoreWallet` ghi đè cao hơn tiền thực, Seller có thể rút lố phần tiền hoa hồng CTV.
+  - **Đổi trả / Trọng tài (`orders.service.ts`):**
+    1. Thắng kiện trọng tài (`ORDER_ESCROW_RELEASE`, dòng 5877–5879) đang tính `sellerNet = subtotal - 5%` (chưa trừ `affiliateCommission`).
+    2. Trừ phí ship thu hồi (`RETURN_SHIPPING_FEE`, dòng 6912–6938) đọc `wallet.availableBalance` — bị ảnh hưởng trực tiếp nếu `availableBalance` sai.
+  - **Affiliate (`affiliate-wallet.service.ts`):** Tuyệt đối không được bỏ trừ `affiliateCommission` ở `settlement.service.ts`.
+
+---
+
+### 5. `BUG-FIN-05`: Sổ cái `/seller/finance` trộn 2 ví (`storeId` + `businessId`) & đứt quãng do ẩn dòng (`BUG-101`)
+- **Tầng 1 (Database):** Tồn tại nhiều hơn 1 bản ghi `Wallet` liên quan tới cùng một Shop (1 ví gắn `storeId`, 1 ví cũ gắn `businessId`).
+- **Tầng 2 (Backend Services):**
+  - [`wallet.service.ts` (`getTransactions`)](file:///e:/HuKi/platform/apps/commerce-service/src/modules/wallet/wallet.service.ts#L501-L528): gom `walletIds` từ toàn bộ `candidateStoreIds` (`storeId` + `businessId`) rồi query `walletTransaction.findMany({ where: { walletId: { in: walletIds } }, orderBy: { createdAt: 'desc' } })`. Khi 2 ví cùng có giao dịch ở `02/12/2026 22:46`, 2 chuỗi `availableBefore → availableAfter` độc lập (`365.550đ → 841.050đ` và `2.089.275đ → 2.465.819đ`) bị trộn đan xen vào 1 bảng.
+  - Ngoài ra, logic lọc `BUG-101` (dòng 530–671) ẩn các dòng của đơn đa shop chưa hoàn tất hết kiện hoặc đang có `returnRequest` mở, làm cột `Khả dụng sau` bị nhảy cóc (`3.411.050đ` ➔ `3.551.608đ`).
+- **Tầng 4 (Frontend Client):** [`web/src/app/seller/finance/page.tsx`](file:///e:/HuKi/web/src/app/seller/finance/page.tsx#L739-L780) render nguyên mảng `items` từ API.
+- **Ma trận Domino:**
+  - Nếu bỏ gộp `businessId` mà không migrate/đối soát ví cũ trước, các giao dịch hoặc số dư cũ nằm ở ví `businessId` sẽ bị mất khỏi màn hình Seller.
+  - Quy tắc ẩn đơn đang đổi trả (`BUG-101`) cần giữ cẩn thận để không làm rối số liệu khi đơn đang khiếu nại.
+
+---
+
+### 6. `BUG-FIN-06`: Bất nhất dữ liệu quá khứ trong DB (`Wallet`, `WalletTransaction`, `SellerOrder`, `PayoutRequest`)
+- **Tầng 1 (Database):**
+  - `wallet.availableBalance` (`6.035.549đ`) không khớp tổng `WalletTransaction` (`3.587.045đ`) và cũng không khớp `Đã giải ngân - Đã rút` (`3.420.089đ`), do `getStoreWallet` đã nhiều lần ghi đè `availableBalance` (cộng thiếu trừ Affiliate, cộng gộp từ nhiều ví) mà không sinh bút toán `WalletTransaction`.
+- **Ma trận Domino:**
+  - Chỉ sửa code mới ở `BUG-FIN-04/05` sẽ không tự làm sạch số dư `6.035.549đ` đang nằm sẵn trong DB. Cần có kịch bản kiểm tra DB thật + bút toán điều chỉnh/đối soát minh bạch (hoặc gộp ví chuẩn) để `Wallet.availableBalance` khớp 100% với Sổ cái và Payout.
