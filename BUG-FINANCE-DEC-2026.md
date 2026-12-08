@@ -264,3 +264,22 @@
   - `npm --prefix platform run build:commerce`: PASS (0 lỗi).
   - `npm --prefix platform test -- --testPathPattern=payout.service.spec --runInBand`: 29/29 PASS.
   - [`scripts/test_e2e_bugFIN01_02_03_stage1.js`](file:///e:/HuKi/scripts/test_e2e_bugFIN01_02_03_stage1.js): PASS (4 route Web trả HTTP 200; các API live cần `E2E_ADMIN_EMAIL`/`E2E_SELLER_EMAIL` đang `SKIP` do chưa truyền biến môi trường).
+
+---
+
+## 📌 BƯỚC 4 — GIAI ĐOẠN 2: ĐÃ SỬA CODE & KIỂM THỬ (`BUG-FIN-04`, `BUG-FIN-05`, `BUG-FIN-06`)
+
+- **BUG-FIN-04 (SSOT Ví & Affiliate):**
+  - [`wallet.service.ts`](file:///e:/HuKi/platform/apps/commerce-service/src/modules/wallet/wallet.service.ts): `getWallet` đọc trực tiếp SSOT từ bảng `Wallet`, ngừng tự tính lại từ `sellerOrders` và ngừng ghi đè ngược `availableBalance` khi GET.
+  - [`orders.service.ts`](file:///e:/HuKi/platform/apps/commerce-service/src/modules/orders/orders.service.ts#L5876-L5890): Đồng bộ trừ `affiliateCommission` trong nhánh giải ngân trọng tài Shop thắng kiện (`ORDER_ESCROW_RELEASE`).
+  - [`web/src/app/seller/escrow/page.tsx`](file:///e:/HuKi/web/src/app/seller/escrow/page.tsx#L574-L585): Bổ sung dòng hiển thị `Hoa hồng CTV Affiliate` trong thẻ `Dòng Tiền Quyết Toán`.
+- **BUG-FIN-05 (Sổ cái 1 ví chuẩn):**
+  - [`wallet.service.ts`](file:///e:/HuKi/platform/apps/commerce-service/src/modules/wallet/wallet.service.ts): `getTransactions` truy vấn nghiêm ngặt theo `walletId: wallet.id` của ví `storeId` chuẩn, không trộn ví `businessId` cũ vào cùng 1 chuỗi `Khả dụng trước → sau`.
+  - [`wallet.service.spec.ts`](file:///e:/HuKi/platform/apps/commerce-service/src/modules/wallet/wallet.service.spec.ts): Bổ sung 2 unit test (test #23 & #24) bảo vệ SSOT `getWallet` và cô lập `walletId` trong `getTransactions`.
+- **BUG-FIN-06 (Đối soát DB quá khứ):**
+  - Đã tạo script đối soát an toàn [`scripts/reconcile_store_wallets.js`](file:///e:/HuKi/scripts/reconcile_store_wallets.js) (hỗ trợ `--dry-run` mặc định và `--apply` để đồng bộ `Wallet.availableBalance` theo Sổ cái gốc kèm bút toán `ADJUSTMENT`).
+- **Kiểm chứng:**
+  - `npm --prefix platform run build:commerce`: PASS (0 lỗi).
+  - `npm --prefix platform test -- --testPathPattern="wallet.service.spec|settlement.service.spec" --runInBand`: **46/46 PASS**.
+  - `npm --prefix web run typecheck`: PASS (0 lỗi).
+  - [`scripts/test_e2e_bugFIN04_05_06_stage2.js`](file:///e:/HuKi/scripts/test_e2e_bugFIN04_05_06_stage2.js): PASS.

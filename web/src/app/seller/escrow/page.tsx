@@ -575,6 +575,14 @@ export default function SellerEscrowPage() {
                 <span className="text-slate-500">Phí sàn dịch vụ (5%):</span>
                 <span className="font-mono text-rose-600 font-medium">-{formatVND(it.platformFee)}</span>
               </div>
+              {Number((it as any).affiliateCommission || 0) > 0 && (
+                <div className="flex justify-between">
+                  <span className="text-purple-700">Hoa hồng CTV Affiliate:</span>
+                  <span className="font-mono text-purple-700 font-medium">
+                    -{formatVND(Number((it as any).affiliateCommission || 0))}
+                  </span>
+                </div>
+              )}
               <div className="flex justify-between pt-1 border-t border-slate-200/60">
                 <span className="text-emerald-800 font-bold">Số dư thực nhận shop:</span>
                 <span className="font-mono text-[#00875A] font-bold text-sm">+{formatVND(it.sellerNet)}</span>

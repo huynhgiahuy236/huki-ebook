@@ -604,4 +604,44 @@ describe('WalletService (Task 70 / POL-15 WAL-001)', () => {
     expect(result.items).toEqual([]);
     expect(result.total).toBe(0);
   });
+
+  // 23. BUG-FIN-04: getWallet reads SSOT from Wallet table without overwriting availableBalance on GET
+  it('23. returns Wallet SSOT balances on getWallet without mutating DB from sellerOrders', async () => {
+    const wallet = createMockWallet({
+      availableBalance: new Decimal(3587045),
+      pendingBalance: new Decimal(388026),
+      frozenBalance: new Decimal(0),
+    });
+    prisma.wallet.findUnique.mockResolvedValueOnce(wallet);
+    prisma.sellerOrder = { findMany: jest.fn() };
+
+    const result = await service.getWallet(mockStoreId, {
+      sub: mockOwnerId,
+      role: 'BUSINESS',
+    } as any);
+
+    expect(result.availableBalance).toBe(3587045);
+    expect(prisma.wallet.update).not.toHaveBeenCalled();
+    expect(prisma.sellerOrder.findMany).not.toHaveBeenCalled();
+  });
+
+  // 24. BUG-FIN-05: getTransactions queries strictly the canonical store wallet.id
+  it('24. queries walletTransaction strictly by canonical wallet.id without mixing businessId wallets', async () => {
+    const wallet = createMockWallet({ id: 'canonical-store-wallet-id' });
+    prisma.wallet.findUnique.mockResolvedValueOnce(wallet);
+    prisma.wallet.findMany.mockResolvedValueOnce([
+      wallet,
+      createMockWallet({ id: 'legacy-business-wallet-id', storeId: 'biz-id-1' }),
+    ]);
+
+    await service.getTransactions(mockStoreId, {
+      sub: mockOwnerId,
+      role: 'BUSINESS',
+    } as any);
+
+    expect(prisma.walletTransaction.findMany).toHaveBeenCalledWith({
+      where: { walletId: 'canonical-store-wallet-id' },
+      orderBy: { createdAt: 'desc' },
+    });
+  });
 });

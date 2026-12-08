@@ -5876,7 +5876,17 @@ export class OrdersService {
           if (hasEscrowFunds && !existingWalletRelease) {
             const subtotal = Number(req.amount || linkedItem.subtotal || 0);
             const platformFee = Math.round(subtotal * 0.05);
-            const sellerNet = Math.max(0, subtotal - platformFee);
+            const affComm = await (this.prisma as any).affiliateCommission?.aggregate?.({
+              where: {
+                orderId: req.orderId,
+                storeId: linkedItem.sellerOrder.storeId,
+                status: { in: ['PENDING', 'HOLDING', 'AVAILABLE'] },
+                OR: [{ orderItemId: linkedItem.id }, { bookId: linkedItem.bookId }],
+              },
+              _sum: { commissionAmount: true },
+            });
+            const affiliateFee = Number(affComm?._sum?.commissionAmount || 0);
+            const sellerNet = Math.max(0, subtotal - platformFee - affiliateFee);
             const targetStoreId = linkedItem.sellerOrder.storeId;
             const targetOwnerId = linkedItem.sellerOrder.ownerUserId;
 
