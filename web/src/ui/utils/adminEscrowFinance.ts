@@ -27,6 +27,7 @@ export interface AdminEscrowFinanceStats {
   frozenCount: number;
   totalRefunded: number;
   refundedCount: number;
+  cancelledOrUnpaidCount: number;
   totalCount: number;
 }
 
@@ -44,6 +45,7 @@ export function calculateAdminEscrowFinanceStats(
     frozenCount: 0,
     totalRefunded: 0,
     refundedCount: 0,
+    cancelledOrUnpaidCount: 0,
     totalCount: items.length,
   };
 
@@ -81,6 +83,7 @@ export function calculateAdminEscrowFinanceStats(
       Boolean(item.cancelledAt) ||
       item.orderStatus === 'CANCELLED'
     ) {
+      stats.cancelledOrUnpaidCount += 1;
       return;
     } else if (item.escrowStatus === 'FROZEN') {
       stats.totalFrozen += itemAmount;
@@ -89,6 +92,7 @@ export function calculateAdminEscrowFinanceStats(
       stats.codPendingRemittance += itemAmount;
       stats.codPendingCount += 1;
     } else if (isUnpaidOnlineOrder) {
+      stats.cancelledOrUnpaidCount += 1;
       return;
     } else {
       stats.actualEscrowHolding += itemAmount;

@@ -750,6 +750,9 @@ export function AdminEscrowView() {
           if (it.escrowStatus !== 'REFUNDED') return false;
         } else if (activeTab === 'RELEASED') {
           if (it.escrowStatus !== 'RELEASED') return false;
+        } else if (activeTab === 'CANCELLED_OR_UNPAID') {
+          if (it.escrowStatus === 'RELEASED' || it.escrowStatus === 'REFUNDED' || it.escrowStatus === 'FROZEN') return false;
+          if (!isCancelled && !isUnpaidOnlineOrder) return false;
         }
       }
       if (!matchesDateFilter(it.orderCreatedAt, dateFilter)) {
@@ -861,6 +864,7 @@ export function AdminEscrowView() {
     frozenCount: 0,
     totalRefunded: 0,
     refundedCount: 0,
+    cancelledOrUnpaidCount: 0,
     totalCount: 0,
   };
   const recentStats = useMemo(() => calculateAdminEscrowFinanceStats(items), [items]);
@@ -1003,6 +1007,10 @@ export function AdminEscrowView() {
           const anyFrozen = row.items.some((i) => i.escrowStatus === 'FROZEN');
           const anyPending = row.items.some((i) => i.escrowStatus === 'PENDING_PAYMENT');
           const anyRefunded = row.items.some((i) => i.escrowStatus === 'REFUNDED');
+          const anyHolding = row.items.some(
+            (i) => i.escrowStatus === 'HOLDING' || String(i.escrowStatus) === 'PENDING_CONFIRMATION',
+          );
+          const isMixedRefundedOrder = anyRefunded && (anyHolding || anyPending || anyFrozen);
 
           return (
             <div className="flex justify-center">
@@ -1015,6 +1023,11 @@ export function AdminEscrowView() {
                 <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-600 border border-slate-200/80">
                   <span className="w-1.5 h-1.5 rounded-full bg-slate-400"></span>
                   <span>Đã hủy (Không thu)</span>
+                </span>
+              ) : isMixedRefundedOrder ? (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200/80">
+                  <span className="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
+                  <span>Đa trạng thái (Đang xử lý)</span>
                 </span>
               ) : anyFrozen ? (
                 <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-rose-50 text-rose-800 border border-rose-200/80">
@@ -1661,6 +1674,7 @@ export function AdminEscrowView() {
           { key: 'FROZEN', label: 'Đóng Băng', count: recentStats.frozenCount },
           { key: 'REFUNDED', label: 'Đã Hoàn Trả', count: recentStats.refundedCount },
           { key: 'RELEASED', label: 'Đã Bàn Giao', count: recentStats.releasedCount },
+          { key: 'CANCELLED_OR_UNPAID', label: 'Đã Hủy / Chờ TT', count: recentStats.cancelledOrUnpaidCount },
         ]}
         activeTab={activeTab}
         onTabChange={handleTabChange}

@@ -310,7 +310,8 @@ export default function SellerEscrowPage() {
     ).length;
 
     return [
-      { key: 'ALL', label: 'Tất Cả', count: stats.totalCount },
+      { key: 'ALL', label: 'Tất Cả', count: stats.totalCount + cancelledCount },
+      { key: 'PENDING_CONFIRMATION', label: 'Chờ Đóng Gói / Xác Nhận', count: stats.pendingConfirmationCount },
       { key: 'IN_TRANSIT', label: 'Đang Vận Chuyển', count: stats.inTransitCount },
       { key: 'HOLDING', label: `Bảo Chứng Đổi Trả (${ESCROW_CONFIG.DURATION_LABEL})`, count: stats.holdingCount },
       { key: 'RELEASED', label: 'Đã Giải Ngân Vào Ví', count: stats.releasedCount },
@@ -696,6 +697,11 @@ export default function SellerEscrowPage() {
             <div className="text-2xl font-black text-amber-700">{formatVND(stats.totalEscrowHolding)}</div>
             <div className="text-xs text-amber-900 mt-1">
               Gồm {stats.inTransitCount + stats.holdingCount + stats.frozenCount} đơn hàng đang chờ giải ngân
+              {stats.frozenCount > 0 && (
+                <span className="block text-[11px] text-rose-700 font-medium mt-0.5">
+                  (Trong đó {stats.frozenCount} đơn đóng băng tranh chấp: {formatVND(stats.frozenAmount)})
+                </span>
+              )}
             </div>
           </div>
           <div className="mt-3 pt-3 border-t border-amber-100 flex items-center justify-between text-[11px] text-amber-800">

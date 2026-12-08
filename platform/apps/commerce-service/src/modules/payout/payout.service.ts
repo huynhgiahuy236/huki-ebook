@@ -13,6 +13,7 @@ import { WalletService } from '../wallet/wallet.service';
 import { LedgerService } from '../ledger/ledger.service';
 import { WalletSecurityService } from '../wallet/wallet-security.service';
 import { SanctionsService } from '../sanctions/sanctions.service';
+import { CartService } from '../cart/cart.service';
 import { Decimal } from '@prisma/client/runtime/library';
 import {
   LedgerAccountType,
@@ -49,6 +50,7 @@ export class PayoutService {
     private readonly ledgerService: LedgerService,
     private readonly walletSecurityService: WalletSecurityService,
     @Optional() private readonly sanctionsService?: SanctionsService,
+    @Optional() private readonly cartService?: CartService,
   ) {}
 
   /**
@@ -564,8 +566,26 @@ export class PayoutService {
       this.prisma.payoutRequest.count({ where }),
     ]);
 
+    const uniqueStoreIds = Array.from(new Set(items.map((r) => r.storeId).filter(Boolean)));
+    const storeNameMap = new Map<string, string>();
+    if (this.cartService && typeof this.cartService.resolveStoreName === 'function') {
+      await Promise.all(
+        uniqueStoreIds.map(async (sid) => {
+          try {
+            const name = await this.cartService!.resolveStoreName(sid);
+            if (name) storeNameMap.set(sid, name);
+          } catch {
+            // fallback to accountHolder/storeId on client
+          }
+        }),
+      );
+    }
+
     return {
-      items: items.map((r) => this.formatPayoutView(r)),
+      items: items.map((r) => ({
+        ...this.formatPayoutView(r),
+        storeName: storeNameMap.get(r.storeId) || (r.bankSnapshot as any)?.accountHolder || undefined,
+      })),
       total,
       page,
       limit,
@@ -600,8 +620,26 @@ export class PayoutService {
       this.prisma.payoutRequest.count({ where }),
     ]);
 
+    const uniqueStoreIds = Array.from(new Set(items.map((r) => r.storeId).filter(Boolean)));
+    const storeNameMap = new Map<string, string>();
+    if (this.cartService && typeof this.cartService.resolveStoreName === 'function') {
+      await Promise.all(
+        uniqueStoreIds.map(async (sid) => {
+          try {
+            const name = await this.cartService!.resolveStoreName(sid);
+            if (name) storeNameMap.set(sid, name);
+          } catch {
+            // fallback to accountHolder/storeId on client
+          }
+        }),
+      );
+    }
+
     return {
-      items: items.map((r) => this.formatPayoutView(r)),
+      items: items.map((r) => ({
+        ...this.formatPayoutView(r),
+        storeName: storeNameMap.get(r.storeId) || (r.bankSnapshot as any)?.accountHolder || undefined,
+      })),
       total,
       page,
       limit,

@@ -335,6 +335,7 @@ export interface SellerEscrowItem {
 export interface PayoutRequestItem {
   id: string;
   storeId: string;
+  storeName?: string;
   walletId: string;
   amount: number | string;
   currency: string;

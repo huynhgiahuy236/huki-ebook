@@ -245,3 +245,22 @@
 - **BUG-FIN-04 (Lõi ví & Affiliate):** `[Chuẩn Shopee]` Ngừng ghi đè `wallet.availableBalance` khi GET `getStoreWallet` (đọc SSOT từ bảng `Wallet`), sửa query `affiliateCommission` lấy đủ cả `PAID`/`SETTLED`, và hiển thị dòng Hoa hồng CTV trên Escrow/Reports để khớp `+35.437đ`.
 - **BUG-FIN-05 (Sổ cái 2 ví):** `[Chuẩn Shopee]` Chuẩn hóa mỗi Shop dùng 1 ví duy nhất theo `storeId` (gộp ví `businessId` cũ về ví `storeId` bằng migration/script an toàn) và `getTransactions` chỉ query đúng `walletId` của `storeId` đó.
 - **BUG-FIN-06 (Dữ liệu quá khứ DB):** `[Chuẩn Shopee]` Viết script đối soát DB chạy 1 lần: tính lại số dư thực (đã trừ phí sàn + Affiliate + phí ship hoàn - Đã rút), cập nhật `Wallet.availableBalance` và ghi 1 bút toán `ADJUSTMENT` minh bạch vào Sổ cái.
+
+---
+
+## 📌 BƯỚC 4 — GIAI ĐOẠN 1: ĐÃ SỬA CODE & KIỂM THỬ (`BUG-FIN-01`, `BUG-FIN-02`, `BUG-FIN-03`)
+
+- **BUG-FIN-01 (`/seller/reports`):** Đã cập nhật [`web/src/app/seller/reports/page.tsx`](file:///e:/HuKi/web/src/app/seller/reports/page.tsx) gọi `businessApi.getMyBusiness()` và ưu tiên lấy `stores[0].id` (giống `/seller/finance`) thay cho `business.id` và bỏ fallback UUID cứng.
+- **BUG-FIN-02 (Đếm tab & tổng đơn/món):**
+  - [`web/src/ui/utils/sellerFinanceEngine.ts`](file:///e:/HuKi/web/src/ui/utils/sellerFinanceEngine.ts) & [`web/src/app/seller/escrow/page.tsx`](file:///e:/HuKi/web/src/app/seller/escrow/page.tsx): Bổ sung `pendingConfirmationCount` / tab `Chờ Đóng Gói / Xác Nhận`, cập nhật `Tất Cả` = `stats.totalCount + cancelledCount`, và hiển thị dòng phụ `Đóng băng tranh chấp` ngay trên Thẻ 1.
+  - [`web/src/app/seller/reports/page.tsx`](file:///e:/HuKi/web/src/app/seller/reports/page.tsx): Hiển thị rõ `{stats.totalCount} hợp lệ · {X} hủy/hoàn` trên tiêu đề bảng kê.
+  - [`web/src/ui/utils/adminEscrowFinance.ts`](file:///e:/HuKi/web/src/ui/utils/adminEscrowFinance.ts) & [`web/src/ui/components/admin/AdminEscrowView.tsx`](file:///e:/HuKi/web/src/ui/components/admin/AdminEscrowView.tsx): Bổ sung `cancelledOrUnpaidCount` và tab `Đã Hủy / Chờ TT` để tổng các tab con khớp 100% tab `Tất Cả`.
+- **BUG-FIN-03 (Admin Escrow đa shop & Admin Finance tên Shop):**
+  - [`web/src/ui/components/admin/AdminEscrowView.tsx`](file:///e:/HuKi/web/src/ui/components/admin/AdminEscrowView.tsx): Bổ sung `isMixedRefundedOrder` hiển thị badge `Đa trạng thái (Đang xử lý)` khi đơn đa shop vừa có món hoàn tiền vừa có món `HOLDING`/`PENDING_PAYMENT`/`FROZEN`.
+  - [`payout.dto.ts`](file:///e:/HuKi/platform/apps/commerce-service/src/modules/payout/dto/payout.dto.ts), [`payout.module.ts`](file:///e:/HuKi/platform/apps/commerce-service/src/modules/payout/payout.module.ts), [`payout.service.ts`](file:///e:/HuKi/platform/apps/commerce-service/src/modules/payout/payout.service.ts), [`walletApi.ts`](file:///e:/HuKi/web/src/ui/api/walletApi.ts), [`AdminFinanceView.tsx`](file:///e:/HuKi/web/src/ui/components/admin/AdminFinanceView.tsx): Trả thêm `storeName` từ `CartService.resolveStoreName` (fallback `bankSnapshot.accountHolder`) và render tên shop thay cho UUID thô.
+- **Kiểm chứng:**
+  - `npm --prefix web run typecheck`: PASS (0 lỗi).
+  - `npx vitest run src/ui/utils/__tests__/adminEscrowFinance.test.ts` (trong `web/`): 1/1 PASS.
+  - `npm --prefix platform run build:commerce`: PASS (0 lỗi).
+  - `npm --prefix platform test -- --testPathPattern=payout.service.spec --runInBand`: 29/29 PASS.
+  - [`scripts/test_e2e_bugFIN01_02_03_stage1.js`](file:///e:/HuKi/scripts/test_e2e_bugFIN01_02_03_stage1.js): PASS (4 route Web trả HTTP 200; các API live cần `E2E_ADMIN_EMAIL`/`E2E_SELLER_EMAIL` đang `SKIP` do chưa truyền biến môi trường).

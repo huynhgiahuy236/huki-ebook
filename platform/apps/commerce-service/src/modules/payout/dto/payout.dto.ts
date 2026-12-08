@@ -117,6 +117,7 @@ export interface BankSnapshotView {
 export interface PayoutRequestView {
   id: string;
   storeId: string;
+  storeName?: string;
   walletId: string;
   amount: string; // Exact Decimal string
   currency: string;

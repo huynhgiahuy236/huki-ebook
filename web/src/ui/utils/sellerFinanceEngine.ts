@@ -12,6 +12,10 @@ export interface SellerFinancialMetrics {
   totalNetRevenue: number;        // Thực nhận về Shop (sau trừ phí sàn và trích hoa hồng CTV)
 
   // 2. 4 Giai đoạn chu trình dòng tiền chuẩn Shopee (Cash Flow Pipeline)
+  // Giai đoạn 0: Chờ đóng gói / xác nhận (chưa giao shipper)
+  pendingConfirmationAmount: number;
+  pendingConfirmationCount: number;
+
   // Giai đoạn 1: Đang vận chuyển (In-Transit)
   inTransitAmount: number;        // Tiền các đơn Shipper đang vận chuyển trên đường (95% net)
   inTransitNet: number;           // Alias cho inTransitAmount
@@ -121,6 +125,9 @@ export function calculateSellerFinancials(options: CalculateFinanceOptions): Sel
   let totalAffiliateFee = 0;
   let totalNetRevenue = 0;
 
+  let pendingConfirmationAmount = 0;
+  let pendingConfirmationCount = 0;
+
   let inTransitGross = 0;
   let inTransitAmount = 0;
   let inTransitCount = 0;
@@ -170,7 +177,10 @@ export function calculateSellerFinancials(options: CalculateFinanceOptions): Sel
     // Phân loại giai đoạn dòng tiền (SSOT từ Backend, không tự suy diễn RELEASED theo đồng hồ client)
     const effectiveStatus = it.escrowStatus;
 
-    if (effectiveStatus === 'PENDING_PAYMENT') {
+    if (effectiveStatus === 'PENDING_CONFIRMATION') {
+      pendingConfirmationAmount += net;
+      pendingConfirmationCount += 1;
+    } else if (effectiveStatus === 'PENDING_PAYMENT') {
       // Đang giao hàng / Chờ shipper thu COD / Vận chuyển
       inTransitGross += subtotal;
       inTransitAmount += net;
@@ -229,6 +239,9 @@ export function calculateSellerFinancials(options: CalculateFinanceOptions): Sel
     inTransitNet: inTransitAmount,
     inTransitGross,
     inTransitCount,
+
+    pendingConfirmationAmount,
+    pendingConfirmationCount,
 
     holdingEscrowAmount,
     holdingNet: holdingEscrowAmount,

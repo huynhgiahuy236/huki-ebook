@@ -561,7 +561,17 @@ export function AdminFinanceView() {
         key: 'storeId',
         title: 'Gian hàng',
         sortable: true,
-        className: 'font-mono text-xs font-semibold text-gray-700 whitespace-nowrap',
+        className: 'text-xs font-semibold text-gray-800 whitespace-nowrap',
+        render: (_val, item) => (
+          <div className="flex flex-col">
+            <span className="font-semibold text-gray-900">
+              {item.storeName || item.bankSnapshot?.accountHolder || 'Gian hàng HuKi'}
+            </span>
+            <span className="font-mono text-[10px] text-gray-400">
+              {item.storeId?.slice(0, 8)}...
+            </span>
+          </div>
+        ),
       },
       {
         key: 'bankName',

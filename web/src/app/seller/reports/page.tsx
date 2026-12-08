@@ -10,6 +10,7 @@ import {
   type WalletData,
   type PayoutRequestItem,
 } from '@/ui/api/walletApi';
+import { businessApi } from '@/ui/api/businessApi';
 import { SellerGroupedOrderTable } from '@/ui/components/seller/SellerGroupedOrderTable';
 import { realtimeSyncBus } from '@/ui/services/realtimeSyncBus';
 import { useToast } from '@/ui/context/ToastContext';
@@ -40,7 +41,33 @@ function formatVietnamDateTime(dateStr?: string | null): string {
 export default function SellerFinancialReportsPage() {
   const { user, activeBusinessId } = useAuth();
   const { showToast } = useToast();
-  const storeId = user?.business?.id || activeBusinessId || (user as any)?.storeId || '501ece69-23b9-4126-9b5e-e3dc206d0c20';
+  const [businessDetail, setBusinessDetail] = useState<any>(null);
+  const storeId =
+    businessDetail?.stores?.[0]?.id ||
+    (user?.business as any)?.stores?.[0]?.id ||
+    (user as any)?.storeId ||
+    user?.business?.id ||
+    activeBusinessId ||
+    null;
+
+  useEffect(() => {
+    let active = true;
+    businessApi
+      .getMyBusiness()
+      .then((res) => {
+        if (!active) return;
+        if (res.success && res.data) {
+          const b = (res.data as any)?.data || res.data;
+          setBusinessDetail(b);
+        }
+      })
+      .catch(() => {
+        // ignore
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const [wallet, setWallet] = useState<WalletData | null>(null);
   const [escrowItems, setEscrowItems] = useState<SellerEscrowItem[]>([]);
@@ -54,6 +81,7 @@ export default function SellerFinancialReportsPage() {
   const [showFormulaModal, setShowFormulaModal] = useState(false);
 
   const fetchData = useCallback(async (isSilent?: boolean) => {
+    if (!storeId) return;
     if (!isSilent) setIsLoading(true);
     try {
       const [wRes, escRes, pRes] = await Promise.all([
@@ -555,7 +583,12 @@ export default function SellerFinancialReportsPage() {
           <div className="flex items-center gap-2">
             <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold bg-[#00875A] text-white shadow-xs">
               <span className="material-symbols-outlined text-[16px]">receipt_long</span>
-              <span>Chi Tiết Từng Món Hàng &amp; Dòng Tiền ({filteredItems.length})</span>
+              <span>
+                Chi Tiết Từng Món Hàng &amp; Dòng Tiền ({stats.totalCount} hợp lệ
+                {filteredItems.length > stats.totalCount
+                  ? ` · ${filteredItems.length - stats.totalCount} hủy/hoàn`
+                  : ''})
+              </span>
             </span>
           </div>
 
