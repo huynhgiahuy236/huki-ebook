@@ -1210,7 +1210,7 @@ export default function HomePage() {
         <div className="grid grid-cols-12 gap-3.5 items-stretch">
 
           {/* 1.1 CỘT TRÁI: MENU DANH MỤC DỌC (Hiện trên Desktop lg+) */}
-          <div className="hidden lg:flex lg:col-span-3 flex-col bg-white rounded-2xl border border-[#E8E5DF] p-3 shadow-2xs justify-between h-[320px] overflow-hidden">
+          <div className="hidden lg:flex lg:col-span-3 flex-col bg-white rounded-2xl border border-[#E8E5DF] p-3 shadow-2xs justify-between h-full min-h-[320px] overflow-hidden">
             <div className="space-y-0.5 overflow-hidden">
               <div className="px-3 py-2 text-[11px] font-bold text-gray-500 uppercase tracking-wider border-b border-gray-100 mb-1">
                 Danh Mục Sách
