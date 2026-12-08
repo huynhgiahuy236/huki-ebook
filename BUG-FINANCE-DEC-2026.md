@@ -169,3 +169,74 @@
   - `wallet.availableBalance` (`6.035.549đ`) không khớp tổng `WalletTransaction` (`3.587.045đ`) và cũng không khớp `Đã giải ngân - Đã rút` (`3.420.089đ`), do `getStoreWallet` đã nhiều lần ghi đè `availableBalance` (cộng thiếu trừ Affiliate, cộng gộp từ nhiều ví) mà không sinh bút toán `WalletTransaction`.
 - **Ma trận Domino:**
   - Chỉ sửa code mới ở `BUG-FIN-04/05` sẽ không tự làm sạch số dư `6.035.549đ` đang nằm sẵn trong DB. Cần có kịch bản kiểm tra DB thật + bút toán điều chỉnh/đối soát minh bạch (hoặc gộp ví chuẩn) để `Wallet.availableBalance` khớp 100% với Sổ cái và Payout.
+
+---
+
+## 📌 BƯỚC 3 — GIAI ĐOẠN 1: PHƯƠNG ÁN GIẢI PHÁP CHUẨN SHOPEE & TIÊU CHUẨN NGHIỆM THU (`BUG-FIN-01`, `BUG-FIN-02`, `BUG-FIN-03`)
+
+> **Trạng thái:** Chờ Người dùng phê duyệt phương án qua bộ câu hỏi tương tác (KHÔNG sửa code).
+
+### 1. Phương án cho `BUG-FIN-01` (`/seller/reports` hiện `Đã rút về STK: 0đ`)
+- **Giải pháp:** Đồng bộ cách lấy `storeId` trong [`web/src/app/seller/reports/page.tsx`](file:///e:/HuKi/web/src/app/seller/reports/page.tsx#L43) theo đúng chuẩn của `/seller/finance`: gọi `businessApi.getMyBusiness()` (hoặc ưu tiên `stores[0].id` trước `user.business.id`) trước khi gọi `payoutApi.getStorePayoutRequests(storeId)`.
+- **Acceptance Criteria (AC):**
+  - `Given` Seller đã có 2 lệnh rút tiền thành công tổng `2.170.560đ` ở `storeId`.
+  - `When` mở `/seller/reports` với kỳ `Toàn Bộ Thời Gian`.
+  - `Then` Thẻ 3 hiển thị `Đã rút về STK: 2.170.560đ`, khớp 100% với `/seller/finance` và `/admin/finance`, HTTP 200, 0 console error.
+
+### 2. Phương án cho `BUG-FIN-02` (Lệch đếm tab & tổng đơn/món)
+- **Giải pháp:**
+  - `/seller/escrow`: Bổ sung tab `Chờ đóng gói / Xác nhận` cho trạng thái `PENDING_CONFIRMATION` (hoặc hiển thị rõ thành phần `Đóng băng (X món)` trong Thẻ 1) để tổng số lượng các tab con = 100% tab `Tất Cả`, và Thẻ 1 khớp tổng các thành phần.
+  - `/seller/reports`: Đồng bộ hiển thị bộ đếm giữa 2 thẻ thanh toán (`75 đơn hợp lệ`) và tiêu đề bảng kê (`75 hợp lệ` / `3 hủy-hoàn` hoặc lọc đồng nhất).
+  - `/admin/escrow`: Trong [`adminEscrowFinance.ts`](file:///e:/HuKi/web/src/ui/utils/adminEscrowFinance.ts), bổ sung bộ đếm cho nhóm `Đã Hủy / Chưa TT` (hoặc tách rõ khỏi `totalCount`) để tổng các tab con khớp 100% tab `Tất Cả`.
+- **Acceptance Criteria (AC):**
+  - `Given` Seller có 75 món hợp lệ và 3 món hủy/hoàn; Admin có 106 món.
+  - `When` mở `/seller/escrow`, `/seller/reports`, `/admin/escrow`.
+  - `Then` Tổng số lượng các tab trạng thái con bằng đúng số trên tab `Tất Cả` (sai lệch = `0`), toàn bộ unit test `adminEscrowFinance.test.ts` PASS.
+
+### 3. Phương án cho `BUG-FIN-03` (Admin Escrow đa shop, `3 phút` & Admin Finance tên shop)
+- **Giải pháp:**
+  - `/admin/escrow`: Sửa logic render badge cột `TRẠNG THÁI DÒNG TIỀN` trong [`AdminEscrowView.tsx`](file:///e:/HuKi/web/src/ui/components/admin/AdminEscrowView.tsx#L995-L1044) để không dùng `anyRefunded` gán cho toàn bộ đơn đa shop khi vẫn còn món đang `HOLDING`/`PENDING_PAYMENT`; xác minh `ESCROW_CONFIG.DURATION_LABEL = '3 phút'` đồng bộ khi deploy.
+  - `/admin/finance`: Map tên gian hàng (`storeName`) từ Backend `payout.service.ts` (kèm fallback `bankSnapshot?.accountHolder`) vào cột `Gian hàng` trong [`AdminFinanceView.tsx`](file:///e:/HuKi/web/src/ui/components/admin/AdminFinanceView.tsx#L561-L565) thay cho UUID thô.
+- **Acceptance Criteria (AC):**
+  - `Given` đơn đa shop `#ORD-MXCYBSYK-E4EA9564` có 1 món `REFUNDED` và 1 món `HOLDING`.
+  - `When` Admin xem `/admin/escrow` và `/admin/finance`.
+  - `Then` đơn đa shop không bị gắn nhãn `Đã hoàn tiền` sai lệch; cột `Gian hàng` ở `/admin/finance` hiển thị tên Shop dễ đọc thay cho UUID.
+
+#### ✅ Quyết định đã duyệt cho Bước 3 — Giai đoạn 1:
+- **BUG-FIN-02 (`/seller/escrow`):** `[Chuẩn Shopee]` Thêm tab `Chờ đóng gói / Xác nhận` (`PENDING_CONFIRMATION`) và hiện rõ dòng phụ `Đóng băng tranh chấp` trên Thẻ 1 để tổng các tab = `Tất Cả` (`75`) và Thẻ 1 khớp tổng thành phần.
+- **BUG-FIN-02 (`/seller/reports` & `/admin/escrow`):** `[Chuẩn Shopee]` Giữ bảng kê đủ `78` món (kể cả 3 đơn hủy/hoàn để đối soát) nhưng ghi rõ `75 hợp lệ · 3 hủy/hoàn`, và thêm tab `Đã hủy / Chờ TT` trên Admin Escrow để tổng các tab = `106`.
+- **BUG-FIN-03 (Admin):** `[Chuẩn Shopee]` Admin Escrow hiện badge `Đa trạng thái / Đang xử lý` cho đơn đa shop có món hỗn hợp; Admin Finance trả thêm `storeName` từ Backend để hiện tên Shop thay UUID.
+
+---
+
+## 📌 BƯỚC 3 — GIAI ĐOẠN 2: PHƯƠNG ÁN GIẢI PHÁP CHUẨN SHOPEE & TIÊU CHUẨN NGHIỆM THU (`BUG-FIN-04`, `BUG-FIN-05`, `BUG-FIN-06`)
+
+> **Trạng thái:** Chờ Người dùng phê duyệt phương án qua bộ câu hỏi tương tác (KHÔNG sửa code).
+
+### 4. Phương án cho `BUG-FIN-04` (Đồng bộ công thức `affiliateCommission` & `getStoreWallet`)
+- **Giải pháp:**
+  1. **Backend `sellerListEscrowItems` & `adminListEscrowItems` (`orders.service.ts`):** Bỏ giới hạn `status: { in: ['PENDING', 'HOLDING', 'AVAILABLE'] }` khi query `affiliateCommission` (chỉ loại trừ `CANCELLED` / `REJECTED`), để luôn lấy đủ hoa hồng kể cả khi đã `PAID`/`SETTLED`.
+  2. **Backend `orders.service.ts` (Thắng kiện trọng tài `ORDER_ESCROW_RELEASE`):** Đồng bộ trừ `affiliateCommission` (nếu có) khi giải ngân đơn thắng kiện.
+  3. **Backend `wallet.service.ts` (`getStoreWallet`):** Ngừng tự ý tính lại từ `sellerOrders` (vốn thiếu `affiliateCommission`) và **ngừng ghi đè ngược `wallet.availableBalance`** khi gọi GET. Mọi biến động số dư phải đi qua `settlement.service.ts`, `payout.service.ts`, `orders.service.ts` kèm bút toán `WalletTransaction` chuẩn.
+  4. **Frontend (`/seller/escrow`, `/seller/reports`):** Hiển thị rõ dòng `Hoa hồng CTV (Affiliate)` trong chi tiết dòng tiền quyết toán khi `affiliateCommission > 0`, đảm bảo số `Thực nhận` khớp 100% với Sổ cái (`+35.437đ`).
+- **Acceptance Criteria (AC):**
+  - `Given` đơn `#ORD-MXD2AOBM-F1A0000E` có giá `39.375đ`, phí sàn `1.969đ`, hoa hồng CTV `1.969đ`.
+  - `When` mở `/seller/escrow`, `/seller/reports` và `/seller/finance`.
+  - `Then` cả 3 màn hình đều hiển thị thực nhận `+35.437đ` và ghi nhận rõ `-1.969đ` phí sàn + `-1.969đ` hoa hồng CTV.
+
+### 5. Phương án cho `BUG-FIN-05` (Tách/chuẩn hóa 1 ví `storeId` duy nhất & Sổ cái liên tục)
+- **Giải pháp:**
+  - Chuẩn hóa mỗi Shop chỉ dùng **1 ví duy nhất theo `storeId`** (không trộn ví `businessId` cũ vào cùng 1 truy vấn `getTransactions`).
+  - Giữ nguyên logic bảo vệ đơn đang đổi trả (`BUG-101`) nhưng đảm bảo chuỗi `Khả dụng trước → Khả dụng sau` của ví `storeId` không bị đan xen từ ví khác.
+- **Acceptance Criteria (AC):**
+  - `Given` gian hàng có nhiều giao dịch giải ngân và rút tiền.
+  - `When` mở Sổ cái biến động ví trên `/seller/finance`.
+  - `Then` không còn hiện tượng 2 chuỗi số dư đan xen nhau; `Khả dụng sau` của giao dịch mới nhất khớp `wallet.availableBalance`.
+
+### 6. Phương án cho `BUG-FIN-06` (Đối soát & chuẩn hóa dữ liệu quá khứ trong DB)
+- **Giải pháp:**
+  - Viết script đối soát chạy 1 lần trong `scripts/` (kiểm tra trên DB thật Local/UAT): tính tổng thực nhận hợp lệ (`released - platformFee - affiliateCommission - returnShippingFee`) trừ tổng `PayoutRequest` đã chi/đang xử lý, gộp số dư ví `businessId` cũ (nếu có) về ví `storeId` chính thức, cập nhật `Wallet.availableBalance` về đúng giá trị thực và ghi 1 bút toán `ADJUSTMENT` minh bạch vào `WalletTransaction` (nếu có chênh lệch).
+- **Acceptance Criteria (AC):**
+  - `Given` dữ liệu DB sau khi chạy script đối soát.
+  - `When` đối chiếu trên `/seller/finance`, `/seller/reports`, `/seller/escrow` và `/admin/finance`.
+  - `Then` `Số dư khả dụng` = `Tổng đã giải ngân thực nhận - Đã rút về STK` = `Khả dụng sau` mới nhất trên Sổ cái (sai lệch = `0đ`).
