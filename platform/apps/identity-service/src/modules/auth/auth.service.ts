@@ -905,11 +905,17 @@ export class AuthService {
   }
 
   signAccessToken(user: User, sessionId?: string): string {
+    const safeAvatar =
+      typeof user.avatar === 'string' &&
+      !user.avatar.startsWith('data:') &&
+      user.avatar.length <= 512
+        ? user.avatar
+        : undefined;
     const payload: any = {
       sub: user.id,
       email: user.email,
       fullName: user.fullName,
-      avatar: user.avatar,
+      ...(safeAvatar ? { avatar: safeAvatar } : {}),
       role: user.role,
     };
     if (sessionId) {
