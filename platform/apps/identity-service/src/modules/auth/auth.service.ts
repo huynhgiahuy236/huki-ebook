@@ -355,6 +355,7 @@ export class AuthService {
         `Tài khoản đang bị tạm khóa do nhập sai mật khẩu nhiều lần. Vui lòng thử lại sau ${waitMinutes} phút.`,
       );
     }
+    const lockExpired = Boolean(user.lockedUntil && user.lockedUntil <= new Date());
 
     // Check user status - PENDING means not verified
     if (user.status === UserStatus.PENDING) {
@@ -374,7 +375,8 @@ export class AuthService {
 
     // Verify password
     if (!(await bcrypt.compare(dto.password, user.passwordHash))) {
-      const failedLoginAttempts = (user.failedLoginAttempts || 0) + 1;
+      const baseAttempts = lockExpired ? 0 : user.failedLoginAttempts || 0;
+      const failedLoginAttempts = baseAttempts + 1;
       const willLock = failedLoginAttempts >= 5;
       await this.prisma.user.update({
         where: { id: user.id },

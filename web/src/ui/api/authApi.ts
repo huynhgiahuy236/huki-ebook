@@ -229,6 +229,10 @@ export function formatAuthError(error: unknown): string {
     return 'Tài khoản chưa được kích hoạt. Vui lòng xác thực mã OTP qua email.';
   }
   if (raw.includes('locked') || raw.includes('blocked') || raw.includes('tạm khóa')) {
+    if (typeof error === 'string' && error.trim().length > 0) return error;
+    if (typeof errorObject?.message === 'string' && errorObject.message.trim().length > 0) {
+      return errorObject.message;
+    }
     return 'Tài khoản tạm thời bị khóa do nhập sai nhiều lần. Vui lòng thử lại sau.';
   }
   if (raw.includes('expired') || raw.includes('invalid token') || raw.includes('mã không hợp lệ')) {
