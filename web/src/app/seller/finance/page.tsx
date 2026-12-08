@@ -585,18 +585,18 @@ export default function SellerFinancePage() {
                   Chính chủ
                 </span>
               </div>
-              <div className="text-xs font-bold text-emerald-700 dark:text-emerald-400 uppercase tracking-wide">
+              <div className="text-xs font-bold text-emerald-700 dark:text-emerald-400 uppercase tracking-wide leading-snug">
                 {bankInfo.accountHolder}
               </div>
-              {businessDetail?.bankBranch && (
-                <div className="text-[11px] text-slate-400 truncate">
-                  Chi nhánh: {businessDetail.bankBranch}
-                </div>
-              )}
+              <div className="text-[11px] text-slate-400 truncate">
+                {businessDetail?.bankBranch
+                  ? `Chi nhánh: ${businessDetail.bankBranch}`
+                  : 'Tài khoản nhận tiền giải ngân đã xác thực KYC'}
+              </div>
             </div>
           </div>
 
-          <div className="pt-3 border-t border-slate-100 dark:border-slate-700/60 flex items-center justify-between text-[11px]">
+          <div className="pt-3 border-t border-slate-100 dark:border-slate-700/60 flex flex-wrap items-center justify-between gap-2 text-[11px]">
             <div className="space-y-0.5">
               <div className="flex items-center gap-1.5">
                 <span className="text-slate-500 font-medium">Mã PIN:</span>
@@ -614,7 +614,7 @@ export default function SellerFinancePage() {
               <p className="text-[10px] text-slate-400">
                 {securityStatus?.pinUpdatedAt
                   ? `Đổi ngày: ${new Date(securityStatus.pinUpdatedAt).toLocaleDateString('vi-VN')}`
-                  : 'Mặc định: 123456 (Đổi 3 tháng/lần)'}
+                  : 'Bảo mật 2 lớp · Đổi định kỳ 3 tháng/lần'}
               </p>
             </div>
 
