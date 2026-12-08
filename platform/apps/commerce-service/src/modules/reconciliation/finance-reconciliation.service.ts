@@ -772,8 +772,8 @@ export class FinanceReconciliationService {
               new Decimal((ingestHistory.metadata as any).sellerNet),
             );
           } else {
-            // Default 85/15 calculation formula as defined in Task 72
-            const commission = grandTotal.mul(new Decimal(0.15)).toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
+            // Default 95/5 calculation formula as defined in Task 72
+            const commission = grandTotal.mul(new Decimal(0.05)).toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
             const net = grandTotal.sub(commission);
             expectedNetPendingSum = expectedNetPendingSum.add(net);
           }

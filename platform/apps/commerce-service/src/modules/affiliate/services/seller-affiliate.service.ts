@@ -625,7 +625,7 @@ export class SellerAffiliateService {
 
   /**
    * Decision 3: Seller Net Revenue Preview Calculation
-   * Formula: Gross Price - Platform Fee (10%) - Affiliate Commission = Seller Net
+   * Formula: Gross Price - Platform Fee (5%) - Affiliate Commission = Seller Net
    */
   calculateSellerNetPreview(
     grossPrice: number,
@@ -633,7 +633,7 @@ export class SellerAffiliateService {
     affiliateRatePercent: number = 0,
   ): SellerNetBreakdown {
     const validPrice = Math.max(0, Math.floor(grossPrice));
-    const platformFeePercent = 10.0; // 10% platform fee
+    const platformFeePercent = 5.0; // 5% platform fee
     const platformFeeAmount = Math.floor(
       (validPrice * platformFeePercent) / 100,
     );

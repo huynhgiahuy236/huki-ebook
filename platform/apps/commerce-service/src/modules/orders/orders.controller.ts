@@ -575,7 +575,7 @@ export class OrdersController {
   @ApiOperation({
     summary: 'Get order Escrow holding and freeze status (Task 65 / POL-14)',
     description:
-      'Returns runtime escrow holding status, 85/15 revenue split, and frozen dispute status.',
+      'Returns runtime escrow holding status, 95/5 revenue split, and frozen dispute status.',
   })
   @ApiParam({ name: 'id', description: 'Order ID' })
   @ApiSuccessResponse(undefined, { description: 'Escrow holding status' })

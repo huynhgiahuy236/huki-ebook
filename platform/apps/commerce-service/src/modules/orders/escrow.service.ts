@@ -10,8 +10,8 @@ import { OrderStatus, PaymentStatus } from "../../../prisma/generated/client";
 
 export interface EscrowFinancials {
   totalAmount: number;
-  platformFee: number; // 15% commission (POL-14)
-  sellerNet: number; // 85% net payout (POL-14)
+  platformFee: number; // 5% commission (POL-14)
+  sellerNet: number; // 95% net payout (POL-14)
   frozenAmount?: number;
   sellerPortion?: number;
 }
@@ -48,9 +48,9 @@ export class EscrowService {
   constructor(private readonly prisma: PrismaService) {}
 
   /**
-   * Calculate 85/15 Escrow Revenue Split according to POL-14 (SPLIT-001)
+   * Calculate 95/5 Escrow Revenue Split according to POL-14 (SPLIT-001)
    */
-  calculateEscrowSplit(amount: number, platformFeePercent: number = 15): EscrowFinancials {
+  calculateEscrowSplit(amount: number, platformFeePercent: number = 5): EscrowFinancials {
     const totalAmount = Math.max(0, amount);
     const platformFee = Math.round((totalAmount * platformFeePercent) / 100);
     const sellerNet = totalAmount - platformFee;

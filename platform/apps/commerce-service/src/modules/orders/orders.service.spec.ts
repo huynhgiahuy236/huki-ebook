@@ -1476,11 +1476,11 @@ describe("OrdersService (Prisma)", () => {
   });
 
   describe("Task 65: Escrow Fund Freezing (POL-14 / POL-12)", () => {
-    it("calculates 85/15 revenue split correctly according to POL-14 (SPLIT-001)", () => {
+    it("calculates 95/5 revenue split correctly according to POL-14 (SPLIT-001)", () => {
       const split = escrow.calculateEscrowSplit(200000);
       expect(split.totalAmount).toBe(200000);
-      expect(split.platformFee).toBe(30000); // 15%
-      expect(split.sellerNet).toBe(170000); // 85%
+      expect(split.platformFee).toBe(10000); // 5%
+      expect(split.sellerNet).toBe(190000); // 95%
     });
 
     it("freezes escrow on dispute creation and records ESCROW_FROZEN audit entry", async () => {
@@ -1514,8 +1514,8 @@ describe("OrdersService (Prisma)", () => {
 
       expect(disputeResult.escrowStatus).toBe("ESCROW_FROZEN");
       expect(disputeResult.frozenAmount).toBe(200000);
-      expect(disputeResult.sellerPortion).toBe(170000);
-      expect(disputeResult.platformFee).toBe(30000);
+      expect(disputeResult.sellerPortion).toBe(190000);
+      expect(disputeResult.platformFee).toBe(10000);
 
       // Verify ESCROW_FROZEN history creation
       expect(prisma.orderStatusHistory.create).toHaveBeenCalledWith({
@@ -1525,8 +1525,8 @@ describe("OrdersService (Prisma)", () => {
           title: expect.stringContaining("Đóng băng ký quỹ Escrow"),
           metadata: expect.objectContaining({
             frozenAmount: 200000,
-            sellerPortion: 170000,
-            platformFee: 30000,
+            sellerPortion: 190000,
+            platformFee: 10000,
           }),
         }),
       });
@@ -1538,8 +1538,8 @@ describe("OrdersService (Prisma)", () => {
           aggregateId: "order-1",
           payload: expect.objectContaining({
             frozenAmount: 200000,
-            sellerPortion: 170000,
-            platformFee: 30000,
+            sellerPortion: 190000,
+            platformFee: 10000,
           }),
         }),
       });
@@ -1662,7 +1662,7 @@ describe("OrdersService (Prisma)", () => {
       expect((rulingResult as any)?.escrowStatus).toBe("ESCROW_UNFROZEN");
       expect((rulingResult as any)?.routing).toBe("SETTLE_SELLER");
       expect((rulingResult as any)?.refundAmount).toBe(0);
-      expect((rulingResult as any)?.sellerSettlement).toBe(170000); // 85% of 200,000
+      expect((rulingResult as any)?.sellerSettlement).toBe(190000); // 95% of 200,000
     });
 
     it("PLATFORM_ADMIN can list all frozen escrows", async () => {
@@ -1690,7 +1690,7 @@ describe("OrdersService (Prisma)", () => {
 
       expect(list.totalCount).toBe(1);
       expect(list.totalFrozenAmount).toBe(300000);
-      expect(list.totalFrozenSellerPortion).toBe(255000); // 85% of 300,000
+      expect(list.totalFrozenSellerPortion).toBe(285000); // 95% of 300,000
     });
   });
 

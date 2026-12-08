@@ -122,7 +122,7 @@ export class SettlementService implements OnApplicationBootstrap, OnModuleDestro
     },
     affiliateCommissionAmount: number = 0,
   ): SettlementCalculationResult {
-    const commissionPercent = this.policyConfig.platformCommissionPercent; // Default 15%
+    const commissionPercent = this.policyConfig.platformCommissionPercent; // Default 5%
     const basis = this.policyConfig.commissionCalculationBasis; // 'NET_PAID' or 'SUBTOTAL' (DEC-002)
     const subsidyRate = this.policyConfig.platformVoucherSubsidyRate; // Default 0 (DEC-004)
 
@@ -487,7 +487,7 @@ export class SettlementService implements OnApplicationBootstrap, OnModuleDestro
    * Settle a single SellerOrder unit:
    * 1. Validates eligibility and dispute guards
    * 2. Idempotently ensures opening escrow position
-   * 3. Calculates 85/15 split (or configured basis)
+   * 3. Calculates 95/5 split (or configured basis)
    * 4. Posts Double-Entry Ledger Transaction (Dr SELLER_PENDING, Dr PLATFORM_MARKETING_EXPENSE [if subsidy > 0], Cr SELLER_AVAILABLE, Cr PLATFORM_REVENUE)
    * 5. Moves Seller Wallet: Pending -> Available
    * 6. Records OrderStatusHistory & Outbox Event
