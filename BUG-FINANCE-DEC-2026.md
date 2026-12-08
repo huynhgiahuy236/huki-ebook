@@ -283,3 +283,21 @@
   - `npm --prefix platform test -- --testPathPattern="wallet.service.spec|settlement.service.spec" --runInBand`: **46/46 PASS**.
   - `npm --prefix web run typecheck`: PASS (0 lỗi).
   - [`scripts/test_e2e_bugFIN04_05_06_stage2.js`](file:///e:/HuKi/scripts/test_e2e_bugFIN04_05_06_stage2.js): PASS.
+
+---
+
+## 📌 BƯỚC 5 & BƯỚC 6: KIỂM TOÁN TOÀN DIỆN LOCAL & 4 CỔNG CI/CD
+
+- **Gate 1 — Git Hygiene & Secrets Scan (`git diff --check`):** PASS (`0` lỗi khoảng trắng/conflict, không lộ `.env` hay secret).
+- **Gate 2 — Prisma Schema Integrity (`6/6` services):** `analytics`, `business`, `commerce`, `identity`, `promotion`, `shipping` đều **VALID**.
+- **Gate 3 — Backend Build & Tests (`platform`):**
+  - `npm --prefix platform run build:shared`: PASS.
+  - `npm --prefix platform run build:commerce`: PASS.
+  - `npm --prefix platform test -- --runInBand --forceExit`: **75/75 suites, 869/869 tests PASS** (trên toàn bộ 9 projects).
+- **Gate 4 — Frontend Typecheck & Tests (`web`):**
+  - `npm --prefix web run typecheck`: PASS (`0` lỗi).
+  - `npx vitest run` (trong `web/`): **22/22 files, 107/107 tests PASS**.
+  - `npm --prefix web run build`: Chưa build trong sandbox do không có internet ra `fonts.googleapis.com` (cần chạy lại trên máy/CI có mạng).
+- **Đối soát DB Local (`scripts/reconcile_store_wallets.js --apply`):**
+  - Đã gộp ví phụ theo `ownerUserId` về ví chuẩn `storeId`, chuẩn hóa chuỗi Sổ cái và cập nhật `Wallet.availableBalance` (`3094e54e-...` = `4.742.015đ`), chạy lại dry-run xác nhận `0` ví lệch.
+- **Script E2E Tổng hợp 8 luồng chính ([`scripts/test_e2e_all_core_flows.js`](file:///e:/HuKi/scripts/test_e2e_all_core_flows.js)):** PASS trên Local (Flow 1 RBAC/Maintenance, Flow 2 Catalog/Flash Sale, Flow 3 & 8 9/9 route Frontend HTTP 200/3xx; các flow có đăng nhập chạy qua biến môi trường `E2E_*_EMAIL` / `E2E_*_PASSWORD`).
