@@ -240,3 +240,8 @@
   - `Given` dữ liệu DB sau khi chạy script đối soát.
   - `When` đối chiếu trên `/seller/finance`, `/seller/reports`, `/seller/escrow` và `/admin/finance`.
   - `Then` `Số dư khả dụng` = `Tổng đã giải ngân thực nhận - Đã rút về STK` = `Khả dụng sau` mới nhất trên Sổ cái (sai lệch = `0đ`).
+
+#### ✅ Quyết định đã duyệt cho Bước 3 — Giai đoạn 2:
+- **BUG-FIN-04 (Lõi ví & Affiliate):** `[Chuẩn Shopee]` Ngừng ghi đè `wallet.availableBalance` khi GET `getStoreWallet` (đọc SSOT từ bảng `Wallet`), sửa query `affiliateCommission` lấy đủ cả `PAID`/`SETTLED`, và hiển thị dòng Hoa hồng CTV trên Escrow/Reports để khớp `+35.437đ`.
+- **BUG-FIN-05 (Sổ cái 2 ví):** `[Chuẩn Shopee]` Chuẩn hóa mỗi Shop dùng 1 ví duy nhất theo `storeId` (gộp ví `businessId` cũ về ví `storeId` bằng migration/script an toàn) và `getTransactions` chỉ query đúng `walletId` của `storeId` đó.
+- **BUG-FIN-06 (Dữ liệu quá khứ DB):** `[Chuẩn Shopee]` Viết script đối soát DB chạy 1 lần: tính lại số dư thực (đã trừ phí sàn + Affiliate + phí ship hoàn - Đã rút), cập nhật `Wallet.availableBalance` và ghi 1 bút toán `ADJUSTMENT` minh bạch vào Sổ cái.
