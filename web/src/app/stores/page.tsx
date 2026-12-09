@@ -9,6 +9,7 @@ import { useToast } from '@/ui/context/ToastContext';
 import { useAuth } from '@/ui/context/AuthContext';
 import { StoreLogoImg } from '@/ui/components/common/StoreLogoImg';
 import { sanitizeImageUrl } from '@/ui/utils/imageUtils';
+import { realtimeSyncBus } from '@/ui/services/realtimeSyncBus';
 
 // Số lượng phần tử mỗi trang
 const PUBLISHERS_PER_PAGE = 6;
@@ -33,6 +34,7 @@ interface AuthorItem {
 
 interface PublisherItem {
   id: string;
+  businessId?: string;
   name: string;
   slug: string;
   category: string;
@@ -202,13 +204,13 @@ function StoresContent() {
       try {
         const res = await businessApi.getMyFollowedBusinessIds();
         if (res && res.success && Array.isArray(res.data)) {
-          const merged = { ...localMap };
-          res.data.forEach(id => {
-            merged[id] = true;
+          const nextMap: Record<string, boolean> = {};
+          res.data.forEach((id) => {
+            if (id) nextMap[id] = true;
           });
-          setFollowedIds(merged);
+          setFollowedIds(nextMap);
           try {
-            localStorage.setItem('huki_followed_stores', JSON.stringify(merged));
+            localStorage.setItem('huki_followed_stores', JSON.stringify(nextMap));
           } catch { }
           return;
         }
@@ -218,6 +220,95 @@ function StoresContent() {
     }
     setFollowedIds(localMap);
   }, [isLoggedIn]);
+
+  useEffect(() => {
+    const reloadFavoriteAuthors = () => {
+      try {
+        const raw = localStorage.getItem('huki_favorite_authors');
+        setFavoriteAuthors(raw ? JSON.parse(raw) : {});
+      } catch {
+        setFavoriteAuthors({});
+      }
+    };
+
+    const reloadLocalFollowed = () => {
+      try {
+        const raw = localStorage.getItem('huki_followed_stores');
+        setFollowedIds(raw ? JSON.parse(raw) : {});
+      } catch {
+        setFollowedIds({});
+      }
+      if (isLoggedIn) {
+        void loadFollowed();
+      }
+    };
+
+    const unsubscribe = realtimeSyncBus.subscribe((event) => {
+      if (event.type !== 'BUSINESS_FOLLOWER_UPDATED') return;
+      const payload = (event.payload || {}) as { businessId?: string; followed?: boolean };
+      const targetBizId = payload.businessId;
+      if (targetBizId && typeof payload.followed === 'boolean') {
+        setFollowedIds((prev) => {
+          const next = { ...prev };
+          const matchingBiz = realBusinesses.find(
+            (b) => b.id === targetBizId || b.stores?.some((s) => s.id === targetBizId || s.slug === targetBizId)
+          );
+          const keysToUpdate = new Set<string>([targetBizId]);
+          if (matchingBiz) {
+            keysToUpdate.add(matchingBiz.id);
+            if (matchingBiz.slug) keysToUpdate.add(matchingBiz.slug);
+            matchingBiz.stores?.forEach((s) => {
+              keysToUpdate.add(s.id);
+              if (s.slug) keysToUpdate.add(s.slug);
+            });
+          }
+
+          keysToUpdate.forEach((k) => {
+            if (payload.followed) {
+              next[k] = true;
+            } else {
+              delete next[k];
+            }
+          });
+          try {
+            localStorage.setItem('huki_followed_stores', JSON.stringify(next));
+          } catch { }
+          return next;
+        });
+      }
+      void loadFollowed();
+    });
+
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key === 'huki_followed_stores') {
+        reloadLocalFollowed();
+      } else if (e.key === 'huki_favorite_authors') {
+        reloadFavoriteAuthors();
+      }
+    };
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        void loadFollowed();
+        reloadFavoriteAuthors();
+      }
+    };
+
+    window.addEventListener('huki_followed_stores_updated', reloadLocalFollowed);
+    window.addEventListener('huki_favorite_authors_updated', reloadFavoriteAuthors);
+    window.addEventListener('storage', handleStorage);
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+
+    return () => {
+      unsubscribe();
+      window.removeEventListener('huki_followed_stores_updated', reloadLocalFollowed);
+      window.removeEventListener('huki_favorite_authors_updated', reloadFavoriteAuthors);
+      window.removeEventListener('storage', handleStorage);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+    };
+  }, [isLoggedIn, loadFollowed, realBusinesses]);
 
   useEffect(() => {
     loadBooks().then((books) => {
@@ -257,6 +348,7 @@ function StoresContent() {
 
           combined.push({
             id: st.id,
+            businessId: biz.id,
             name: st.name,
             slug: st.slug || st.id,
             category: 'Gian hàng sách',
@@ -264,7 +356,7 @@ function StoresContent() {
             banner: sanitizeImageUrl(st.banner) || sanitizeImageUrl(biz.banner) || 'https://images.unsplash.com/photo-1524995997946-a1c2e315a42f?auto=format&fit=crop&w=800&q=80',
             rating: 5.0,
             reviewsCount: 'Mới',
-            followersCount: followedIds[st.id] ? 'Đang theo dõi' : 'Gian hàng đã xác thực',
+            followersCount: (followedIds[st.id] || followedIds[biz.id] || (st.slug && followedIds[st.slug])) ? 'Đang theo dõi' : 'Gian hàng đã xác thực',
             totalBooks: totalBooks,
             description: biz.description || 'Gian hàng bán sách chính hãng hoạt động trên hệ thống HUKI.',
             address: biz.address || 'Việt Nam',
@@ -288,6 +380,7 @@ function StoresContent() {
 
         combined.push({
           id: biz.id,
+          businessId: biz.id,
           name: biz.name,
           slug: biz.slug || biz.id,
           category: 'Gian hàng sách',
@@ -314,7 +407,7 @@ function StoresContent() {
     let list = combinedAllPublishers;
 
     if (filterFollowing) {
-      list = list.filter(pub => Boolean(followedIds[pub.id] || (pub.slug && followedIds[pub.slug])));
+      list = list.filter(pub => Boolean(followedIds[pub.id] || (pub.businessId && followedIds[pub.businessId]) || (pub.slug && followedIds[pub.slug])));
     }
 
     return list.filter(pub => {
@@ -327,7 +420,7 @@ function StoresContent() {
   }, [combinedAllPublishers, filterFollowing, followedIds, searchQuery, selectedCategory]);
 
   const followedPublishersCount = useMemo(() => {
-    return combinedAllPublishers.filter(p => Boolean(followedIds[p.id] || (p.slug && followedIds[p.slug]))).length;
+    return combinedAllPublishers.filter(p => Boolean(followedIds[p.id] || (p.businessId && followedIds[p.businessId]) || (p.slug && followedIds[p.slug]))).length;
   }, [combinedAllPublishers, followedIds]);
 
   // Danh sách tác giả lọc từ CSDL thực tế (BUG-018)
