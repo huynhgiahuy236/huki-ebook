@@ -12,7 +12,7 @@ import { EmailService } from '@huki/shared';
 import * as bcrypt from 'bcrypt';
 import { createHash, randomBytes, randomUUID } from 'crypto';
 import { BookActor } from '../../common/book-auth.guard';
-import { getSellerScope } from '../../common/seller-scope.util';
+import { getSellerScope, resolveStoreAndBusinessIds } from '../../common/seller-scope.util';
 import {
   ChangePinDto,
   PinVerificationResultDto,
@@ -785,6 +785,12 @@ export class WalletSecurityService {
     }
 
     const { wallet, security } = await this.getOrCreateWalletSecurity(storeId);
+    const resolvedIds = await resolveStoreAndBusinessIds(storeId, actor).catch(() => [storeId]);
+    const candidateIds = Array.from(new Set([storeId, ...resolvedIds]));
+    const candidateWallets = await this.prisma.wallet.findMany({
+      where: { storeId: { in: candidateIds } },
+    });
+    const sourceWallets = candidateWallets.length > 0 ? candidateWallets : [wallet];
 
     const now = new Date();
     if (security.lockedUntil && security.lockedUntil > now) {
@@ -797,7 +803,7 @@ export class WalletSecurityService {
       });
     }
 
-    const available = Number(wallet.availableBalance);
+    const available = sourceWallets.reduce((sum, w) => sum + Number(w.availableBalance || 0), 0);
     if (available <= 0) {
       throw new BadRequestException('Số dư khả dụng hiện tại là 0 ₫. Không thể thực hiện lệnh rút tiền.');
     }
@@ -882,29 +888,55 @@ export class WalletSecurityService {
         },
       });
 
-      // 2. Reserve balance: availableBalance -> -available, frozenBalance -> +available
-      const currentWallet = await tx.wallet.findUnique({
-        where: { storeId },
+      // 2. Reserve & debit balance across all candidate wallets of this shop
+      const currentWallets = await tx.wallet.findMany({
+        where: { storeId: { in: candidateIds } },
       });
-      if (!currentWallet || new Decimal(currentWallet.availableBalance).lessThan(decAvailable)) {
+      const activeSourceWallets = (currentWallets.length > 0 ? currentWallets : [wallet]).filter(
+        (w: any) => new Decimal(w.availableBalance || 0).greaterThan(0),
+      );
+      const totalCurrentAvailable = activeSourceWallets.reduce(
+        (sum: Decimal, w: any) => sum.add(new Decimal(w.availableBalance || 0)),
+        new Decimal(0),
+      );
+      if (totalCurrentAvailable.lessThan(decAvailable)) {
         throw new BadRequestException('Số dư khả dụng không đủ để thực hiện yêu cầu rút tiền.');
       }
 
-      // 2. Direct withdrawal: decrement availableBalance directly, no admin approval needed
-      await tx.wallet.update({
-        where: { storeId },
-        data: {
-          availableBalance: { decrement: decAvailable },
-          version: { increment: 1 },
-        },
-      });
+      // 2. Direct withdrawal: decrement availableBalance on each non-zero wallet
+      for (const cw of activeSourceWallets) {
+        const cwAvail = new Decimal(cw.availableBalance);
+        await tx.wallet.update({
+          where: { id: cw.id },
+          data: {
+            availableBalance: { decrement: cwAvail },
+            version: { increment: 1 },
+          },
+        });
+        await tx.walletTransaction.create({
+          data: {
+            walletId: cw.id,
+            type: 'DEBIT_AVAILABLE',
+            amount: cwAvail,
+            availableBefore: cw.availableBalance,
+            availableAfter: new Decimal(0),
+            pendingBefore: cw.pendingBalance,
+            pendingAfter: cw.pendingBalance,
+            frozenBefore: cw.frozenBalance,
+            frozenAfter: cw.frozenBalance,
+            description: `Rút ${available.toLocaleString('vi-VN')} ₫ về tài khoản ngân hàng ${bankSnapshot.bankName} - ${bankSnapshot.accountNumber} (Xác thực PIN thành công - Đã giải ngân)`,
+            referenceType: 'PAYOUT_REQUEST',
+            referenceId: payoutId,
+          },
+        });
+      }
 
       // 3. Create PayoutRequest in COMPLETED status (Disbursed immediately upon PIN verification)
       await tx.payoutRequest.create({
         data: {
           id: payoutId,
           storeId,
-          walletId: wallet.id,
+          walletId: activeSourceWallets[0]?.id || wallet.id,
           amount: decAvailable,
           currency: 'VND',
           status: 'COMPLETED',
@@ -915,24 +947,6 @@ export class WalletSecurityService {
           reviewedAt: now,
           disbursedAt: now,
           idempotencyKey: `withdraw_all_${storeId}_${now.getTime()}`,
-        },
-      });
-
-      // 4. Create audit transaction for Seller Ledger & Traceability
-      await tx.walletTransaction.create({
-        data: {
-          walletId: wallet.id,
-          type: 'DEBIT_AVAILABLE',
-          amount: decAvailable,
-          availableBefore: currentWallet.availableBalance,
-          availableAfter: new Decimal(currentWallet.availableBalance).minus(decAvailable),
-          pendingBefore: currentWallet.pendingBalance,
-          pendingAfter: currentWallet.pendingBalance,
-          frozenBefore: currentWallet.frozenBalance,
-          frozenAfter: currentWallet.frozenBalance,
-          description: `Rút ${available.toLocaleString('vi-VN')} ₫ về tài khoản ngân hàng ${bankSnapshot.bankName} - ${bankSnapshot.accountNumber} (Xác thực PIN thành công - Đã giải ngân)`,
-          referenceType: 'PAYOUT_REQUEST',
-          referenceId: payoutId,
         },
       });
 

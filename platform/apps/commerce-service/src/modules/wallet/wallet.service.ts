@@ -157,8 +157,35 @@ export class WalletService {
     }
 
     // BUG-FIN-04: Read Single Source of Truth directly from Wallet table.
-    // Do NOT recalculate from sellerOrders or overwrite wallet.availableBalance on GET
-    // (recalculation previously omitted affiliateCommission and caused silent balance drift without ledger entries).
+    // Aggregate across all canonical candidate wallets for this business/store so
+    // sellers with split businessId/storeId wallets see their full balance.
+    const primaryWalletId = wallet!.id;
+    const walletsToAggregate =
+      Array.isArray(candidateWallets) && candidateWallets.length > 0
+        ? candidateWallets.some((w) => w.id === primaryWalletId)
+          ? candidateWallets
+          : [wallet!, ...candidateWallets]
+        : [wallet!];
+    if (walletsToAggregate.length > 1) {
+      const totalAvailable = walletsToAggregate.reduce(
+        (sum, w) => sum.add(new Decimal(w.availableBalance ?? 0)),
+        new Decimal(0),
+      );
+      const totalPending = walletsToAggregate.reduce(
+        (sum, w) => sum.add(new Decimal(w.pendingBalance ?? 0)),
+        new Decimal(0),
+      );
+      const totalFrozen = walletsToAggregate.reduce(
+        (sum, w) => sum.add(new Decimal(w.frozenBalance ?? 0)),
+        new Decimal(0),
+      );
+      return this.formatWalletView({
+        ...wallet,
+        availableBalance: totalAvailable,
+        pendingBalance: totalPending,
+        frozenBalance: totalFrozen,
+      } as any);
+    }
     return this.formatWalletView(wallet);
   }
 
@@ -224,10 +251,13 @@ export class WalletService {
     const limit = Math.min(100, Math.max(1, Number(query.limit) || 20));
     const skip = (page - 1) * limit;
 
-    // BUG-FIN-05: Query strictly the canonical store wallet so running balances
-    // (availableBefore -> availableAfter) never interleave across multiple wallets.
+    const targetWalletIds =
+      Array.isArray(walletIds) && walletIds.length > 1 ? walletIds : [wallet.id];
     const rawItems = await this.prisma.walletTransaction.findMany({
-      where: { walletId: wallet.id },
+      where:
+        targetWalletIds.length > 1
+          ? { walletId: { in: targetWalletIds } }
+          : { walletId: wallet.id },
       orderBy: { createdAt: 'desc' },
     });
 

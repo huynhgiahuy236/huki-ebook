@@ -625,8 +625,8 @@ describe('WalletService (Task 70 / POL-15 WAL-001)', () => {
     expect(prisma.sellerOrder.findMany).not.toHaveBeenCalled();
   });
 
-  // 24. BUG-FIN-05: getTransactions queries strictly the canonical store wallet.id
-  it('24. queries walletTransaction strictly by canonical wallet.id without mixing businessId wallets', async () => {
+  // 24. Aggregated multi-ID wallet transactions across canonical store & business wallets
+  it('24. queries walletTransaction across all candidate wallets belonging to the shop', async () => {
     const wallet = createMockWallet({ id: 'canonical-store-wallet-id' });
     prisma.wallet.findUnique.mockResolvedValueOnce(wallet);
     prisma.wallet.findMany.mockResolvedValueOnce([
@@ -640,7 +640,7 @@ describe('WalletService (Task 70 / POL-15 WAL-001)', () => {
     } as any);
 
     expect(prisma.walletTransaction.findMany).toHaveBeenCalledWith({
-      where: { walletId: 'canonical-store-wallet-id' },
+      where: { walletId: { in: ['canonical-store-wallet-id', 'legacy-business-wallet-id'] } },
       orderBy: { createdAt: 'desc' },
     });
   });
