@@ -14,9 +14,19 @@ interface SearchableSelectOption {
   name: string;
   isPopular?: boolean;
   region?: string;
+  zone?: string;
   type?: string;
   slug?: string;
   legacyAliases?: string[];
+}
+
+function normalizeSearchText(value: string): string {
+  return (value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/gi, 'd')
+    .toLowerCase()
+    .trim();
 }
 
 interface SearchableSelectProps {
@@ -50,12 +60,21 @@ function SearchableSelect({
 
   const filteredOptions = useMemo(() => {
     if (!search.trim()) return options;
-    const q = search.toLowerCase().trim();
+    const qRaw = search.toLowerCase().trim();
+    const qNorm = normalizeSearchText(search);
     return options.filter((opt: SearchableSelectOption) => {
-      const matchName = opt.name?.toLowerCase().includes(q);
-      const matchCode = opt.code?.toLowerCase().includes(q);
-      const matchSlug = opt.slug?.toLowerCase().includes(q);
-      const matchAliases = opt.legacyAliases && opt.legacyAliases.some((alias) => alias.toLowerCase().includes(q));
+      const matchName =
+        opt.name?.toLowerCase().includes(qRaw) ||
+        (qNorm ? normalizeSearchText(opt.name || '').includes(qNorm) : false);
+      const matchCode = opt.code?.toLowerCase().includes(qRaw);
+      const matchSlug = opt.slug?.toLowerCase().includes(qRaw);
+      const matchAliases =
+        opt.legacyAliases &&
+        opt.legacyAliases.some(
+          (alias) =>
+            alias.toLowerCase().includes(qRaw) ||
+            (qNorm ? normalizeSearchText(alias).includes(qNorm) : false),
+        );
       return matchName || matchCode || matchSlug || matchAliases;
     });
   }, [options, search]);
@@ -162,7 +181,20 @@ function SearchableSelect({
               </div>
             ) : (
               filteredOptions.map((opt: any) => {
-                const isSelected = value === opt.name || value === opt.code;
+                const isSelected =
+                  (value && opt.name && value.normalize('NFC') === opt.name.normalize('NFC')) ||
+                  value === opt.code;
+                const zoneOrRegion = opt.zone || opt.region;
+                const typeLabel =
+                  opt.type === 'PHUONG' || opt.type === 'ward'
+                    ? 'Phường'
+                    : opt.type === 'XA'
+                    ? 'Xã'
+                    : opt.type === 'DAC_KHU' || opt.type === 'special_zone'
+                    ? 'Đặc khu'
+                    : opt.type === 'town'
+                    ? 'Thị trấn'
+                    : opt.type;
                 return (
                   <div
                     key={opt.code || opt.name}
@@ -181,14 +213,14 @@ function SearchableSelect({
                             Phổ biến
                           </span>
                         )}
-                        {opt.type && opt.type !== 'ward' && (
+                        {typeLabel && (
                           <span className="text-[9px] text-gray-500 bg-gray-100 px-1.5 py-0.2 rounded shrink-0">
-                            {opt.type === 'special_zone' ? 'Đặc khu' : opt.type === 'town' ? 'Thị trấn' : opt.type}
+                            {typeLabel}
                           </span>
                         )}
-                        {opt.region && (
+                        {zoneOrRegion && (
                           <span className="text-[9px] text-[var(--theme-text-muted,#49454f)]/80 bg-neutral-100 dark:bg-neutral-800 px-1.5 py-0.2 rounded shrink-0">
-                            {opt.region === 'NORTH' ? 'Miền Bắc' : opt.region === 'CENTRAL' ? 'Miền Trung' : 'Miền Nam'}
+                            {zoneOrRegion === 'NORTH' ? 'Miền Bắc' : zoneOrRegion === 'CENTRAL' ? 'Miền Trung' : 'Miền Nam'}
                           </span>
                         )}
                       </div>

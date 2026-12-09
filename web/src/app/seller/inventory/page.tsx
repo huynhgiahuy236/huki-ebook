@@ -1000,13 +1000,19 @@ export default function SellerInventoryPage() {
                       <span className="material-symbols-outlined text-base">remove</span>
                     </button>
                     <input
-                      type="number"
-                      min="1"
+                      type="text"
+                      inputMode="numeric"
                       required
-                      value={adjustState.quantity}
-                      onChange={(e) =>
+                      value={adjustState.quantity === 0 ? '' : String(adjustState.quantity)}
+                      onChange={(e) => {
+                        const digits = e.target.value.replace(/\D/g, '');
                         setAdjustState((p) =>
-                          p ? { ...p, quantity: Math.max(0, parseInt(e.target.value) || 0) } : null
+                          p ? { ...p, quantity: digits ? parseInt(digits, 10) : 0 } : null
+                        );
+                      }}
+                      onBlur={() =>
+                        setAdjustState((p) =>
+                          p && p.quantity < 1 ? { ...p, quantity: 1 } : p
                         )
                       }
                       className="w-20 sm:w-28 h-10 text-center text-sm font-extrabold text-indigo-900 bg-white focus:outline-none"

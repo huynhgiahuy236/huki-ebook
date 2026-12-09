@@ -776,14 +776,24 @@ export function AdminMarketingDetailView({ bannerId }: AdminMarketingDetailViewP
                 Thứ Tự {bannerForm.slot === "HERO_SLIDER" ? "(Slider #)" : "(Cố định)"}
               </label>
               <input
-                type="number"
-                min={1}
-                max={bannerForm.slot === "HERO_SLIDER" ? 99 : 102}
+                type="text"
+                inputMode="numeric"
                 disabled={bannerForm.slot !== "HERO_SLIDER"}
-                value={bannerForm.order}
-                onChange={(e) =>
-                  setBannerForm({ ...bannerForm, order: Math.max(1, Number(e.target.value) || 1) })
-                }
+                value={bannerForm.order === 0 ? "" : String(bannerForm.order)}
+                onChange={(e) => {
+                  const digits = e.target.value.replace(/\D/g, "");
+                  if (!digits) {
+                    setBannerForm({ ...bannerForm, order: 0 });
+                    return;
+                  }
+                  const maxOrder = bannerForm.slot === "HERO_SLIDER" ? 99 : 102;
+                  setBannerForm({ ...bannerForm, order: Math.min(maxOrder, Number(digits)) });
+                }}
+                onBlur={() => {
+                  if (!bannerForm.order || bannerForm.order < 1) {
+                    setBannerForm({ ...bannerForm, order: 1 });
+                  }
+                }}
                 className="w-full px-3 py-2 rounded-xl border border-slate-200 focus:border-[#003B2B] focus:outline-none disabled:bg-slate-50 disabled:text-slate-400"
               />
             </div>

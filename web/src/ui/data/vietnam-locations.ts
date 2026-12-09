@@ -222,7 +222,7 @@ for (const ward of WARDS) {
 
     items.push({
         code: ward.ward_code,
-        name: ward.name,
+        name: ward.name.normalize('NFC'),
         type: getCommuneType(ward.name),
         provinceCode: ward.province_code,
     });
@@ -245,7 +245,7 @@ export const VIETNAM_LOCATIONS: ProvinceItem[] = Object.entries(
 
     return {
         code,
-        name: province?.name ?? fallbackName,
+        name: (province?.name ?? fallbackName).normalize('NFC'),
         zone: getZone(code),
         isCity: province?.place_type?.toLowerCase().includes('trung ương') ?? fallbackName.startsWith('Thành phố'),
         isPopular: POPULAR_PROVINCES.has(code),
