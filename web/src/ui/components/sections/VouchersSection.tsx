@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useAuth } from '@/ui/context/AuthContext';
 import { useToast } from '@/ui/context/ToastContext';
 import { voucherApi, Voucher, StoreInfo } from '@/ui/api/voucherApi';
+import { useVoucherRealtimeSync } from '@/ui/hooks/useFlashSaleRealtimeSync';
 
 export default function VouchersSection() {
   const { isLoggedIn } = (useAuth() || {}) as any;
@@ -32,6 +33,10 @@ export default function VouchersSection() {
   useEffect(() => {
     loadFeed();
   }, [loadFeed, isLoggedIn]);
+
+  useVoucherRealtimeSync(() => {
+    void loadFeed();
+  });
 
   const handleSaveVoucher = async (v: Voucher) => {
     if (!isLoggedIn) {

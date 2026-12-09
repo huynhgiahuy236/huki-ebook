@@ -10,6 +10,7 @@ import EmptyState from '@/ui/components/common/EmptyState';
 import { businessApi, type BusinessData } from '@/ui/api/businessApi';
 import { catalogApi, toCatalogBook, type BookData } from '@/ui/api/catalogApi';
 import { voucherApi } from '@/ui/api/voucherApi';
+import { useVoucherRealtimeSync } from '@/ui/hooks/useFlashSaleRealtimeSync';
 import { formatFollowerRequirement } from '@/ui/api/sellerVoucherApi';
 import { reviewSummaryService } from '@/ui/services/reviewSummaryService';
 import { StoreLogoImg } from '@/ui/components/common/StoreLogoImg';
@@ -24,6 +25,10 @@ export default function ShopPage() {
   const [business, setBusiness] = useState<BusinessData | null>(null);
   const [realBooks, setRealBooks] = useState<BookData[]>([]);
   const [shopVouchers, setShopVouchers] = useState<any[]>([]);
+  const [voucherReloadTick, setVoucherReloadTick] = useState(0);
+  useVoucherRealtimeSync(() => {
+    setVoucherReloadTick((t) => t + 1);
+  });
   const [savedVouchers, setSavedVouchers] = useState<string[]>([]);
   const [isLoadingStore, setIsLoadingStore] = useState(true);
   const [activeTab, setActiveTab] = useState('all'); // 'all' | 'new' | 'bestseller' | 'ebook' | 'physical' | 'hybrid'
@@ -462,7 +467,7 @@ export default function ShopPage() {
           }).catch(() => { });
         }
       }
-    }, [business, user]);
+    }, [business, user, voucherReloadTick]);
 
     const handleSaveShopVoucher = async (voucher: any) => {
       if (!user) {

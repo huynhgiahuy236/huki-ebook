@@ -97,10 +97,17 @@ export class SellerVouchersController {
     @CurrentBusiness() business: any,
     @Body() dto: CreateVoucherDto,
   ) {
-    // Auto-resolve storeId if not provided or empty string
+    // Auto-resolve storeId if not provided or not a valid UUID (e.g. slug or empty string)
     const isUuid = (id?: string) => typeof id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id);
     if (!dto.storeId || !isUuid(dto.storeId)) {
-      const fallbackStoreId = business?.stores?.[0]?.id || (isUuid(business?.id) ? business.id : '3094e54e-2549-42cc-92fb-14a8f8589277');
+      const storeList = Array.isArray(business?.stores) ? business.stores : [];
+      const matchedStore = dto.storeId
+        ? storeList.find((s: any) => s.id === dto.storeId || s.slug === dto.storeId)
+        : null;
+      const fallbackStoreId =
+        matchedStore?.id ||
+        storeList[0]?.id ||
+        (isUuid(business?.id) ? business.id : undefined);
       dto.storeId = fallbackStoreId;
     }
 

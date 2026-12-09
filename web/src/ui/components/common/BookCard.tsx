@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCart } from '../../context/CartContext';
 import { flashSaleApi, getCachedFlashSale, preloadActiveFlashSales } from '../../api/flashSaleApi';
+import { realtimeSyncBus } from '../../services/realtimeSyncBus';
 import { personalizationService } from '../../services/personalizationService';
 import { useReviewSummary } from '../../services/reviewSummaryService';
 import { userApi } from '../../api/userApi';
@@ -89,19 +90,18 @@ export default function BookCard({
     }
     if (!book?.id || isMock || String(book.id).startsWith('mock-')) return;
 
+    let isMounted = true;
     const hit = getCachedFlashSale(book.id);
     if (hit) {
       setFlashSale(hit);
-      return;
+    } else {
+      preloadActiveFlashSales().then((map) => {
+        if (isMounted) {
+          const found = map.get(book.id);
+          setFlashSale(found || null);
+        }
+      });
     }
-
-    let isMounted = true;
-    preloadActiveFlashSales().then((map) => {
-      if (isMounted) {
-        const found = map.get(book.id);
-        setFlashSale(found || null);
-      }
-    });
 
     const handleFlashSaleUpdate = () => {
       if (book?.id) {
@@ -114,10 +114,16 @@ export default function BookCard({
       }
     };
     window.addEventListener('huki_flash_sale_updated', handleFlashSaleUpdate);
+    const unsubscribeBus = realtimeSyncBus.subscribe((msg) => {
+      if (msg.type === 'FLASH_SALE_UPDATED') {
+        handleFlashSaleUpdate();
+      }
+    });
 
     return () => {
       isMounted = false;
       window.removeEventListener('huki_flash_sale_updated', handleFlashSaleUpdate);
+      unsubscribeBus();
     };
   }, [book?.id, book?.flashSaleInfo, isMock]);
 

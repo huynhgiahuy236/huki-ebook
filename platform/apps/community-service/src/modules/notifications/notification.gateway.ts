@@ -255,6 +255,11 @@ export class NotificationGateway implements OnGatewayConnection {
     this.server.to("broadcast_channel").emit("flash_sale:updated", data);
   }
 
+  emitVoucherUpdate(data: Record<string, unknown>) {
+    if (!this.server) return;
+    this.server.to("broadcast_channel").emit("voucher:updated", data);
+  }
+
   emitEscrowUpdate(data: Record<string, unknown>, sellerRecipientIds: string[] = []) {
     if (!this.server) return;
     this.server.to("admin_channel").emit("escrow:updated", data);

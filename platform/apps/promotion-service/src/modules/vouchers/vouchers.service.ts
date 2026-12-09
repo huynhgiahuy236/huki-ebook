@@ -1,4 +1,6 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
+import { randomUUID } from 'crypto';
+import { RabbitMqEventBus } from '@huki/shared';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
   CreateVoucherDto,
@@ -28,10 +30,40 @@ export interface VoucherValidationResult {
 
 @Injectable()
 export class VouchersService {
+  private readonly logger = new Logger(VouchersService.name);
   private readonly pgPools = new Map<string, any>();
   private readonly relatedIdsCache = new Map<string, { ids: string[]; expiresAt: number }>();
 
-  constructor(private readonly prisma: PrismaService) { }
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly eventBus?: RabbitMqEventBus,
+  ) { }
+
+  private publishVoucherEvent(
+    eventType: 'voucher.created' | 'voucher.updated' | 'voucher.status_changed' | 'voucher.deleted',
+    voucher: { id: string; code?: string; scope?: string; storeId?: string | null; status?: string },
+  ) {
+    if (!this.eventBus) return;
+    void this.eventBus
+      .publish({
+        eventId: randomUUID(),
+        eventType,
+        occurredAt: new Date().toISOString(),
+        producer: 'promotion-service',
+        version: 1,
+        aggregateId: voucher.id,
+        payload: {
+          voucherId: voucher.id,
+          code: voucher.code,
+          scope: voucher.scope,
+          storeId: voucher.storeId || null,
+          status: voucher.status,
+        },
+      })
+      .catch((err: any) => {
+        this.logger.warn(`Failed to publish ${eventType} for voucher ${voucher.id}: ${err?.message || err}`);
+      });
+  }
 
   private resolveCrossServiceDbUrl(service: 'business' | 'commerce'): string {
     const envVar = service === 'business' ? process.env.BUSINESS_DATABASE_URL : process.env.COMMERCE_DATABASE_URL;
@@ -173,7 +205,7 @@ export class VouchersService {
       throwBadRequest(ErrorCode.VOUCHER_EXPIRED);
     }
 
-    return this.prisma.voucher.create({
+    const created = await this.prisma.voucher.create({
       data: {
         code: dto.code.toUpperCase(),
         name: dto.name,
@@ -194,6 +226,8 @@ export class VouchersService {
         status: 'ACTIVE',
       },
     });
+    this.publishVoucherEvent('voucher.created', created);
+    return created;
   }
 
   async findAll(query: VoucherQueryDto & { activeOnly?: boolean | string }) {
@@ -259,7 +293,7 @@ export class VouchersService {
     const voucher = await this.prisma.voucher.findUnique({ where: { id } });
     if (!voucher) throwNotFound(ErrorCode.VOUCHER_NOT_FOUND);
 
-    return this.prisma.voucher.update({
+    const updated = await this.prisma.voucher.update({
       where: { id },
       data: {
         ...(dto.name !== undefined && { name: dto.name }),
@@ -274,6 +308,8 @@ export class VouchersService {
         ...(dto.status !== undefined && { status: dto.status as any }),
       },
     });
+    this.publishVoucherEvent('voucher.updated', updated);
+    return updated;
   }
 
   async validate(
@@ -1099,6 +1135,7 @@ export class VouchersService {
     }
 
     await this.prisma.voucher.delete({ where: { id } });
+    this.publishVoucherEvent('voucher.deleted', voucher);
     return { success: true };
   }
 
@@ -1273,12 +1310,16 @@ export class VouchersService {
     };
 
     try {
-      return await this.prisma.voucher.create({ data: createData });
+      const created = await this.prisma.voucher.create({ data: createData });
+      this.publishVoucherEvent('voucher.created', created);
+      return created;
     } catch (e: any) {
       if (e?.message?.includes('target_audience') || e?.message?.includes('min_follow_days')) {
         delete createData.targetAudience;
         delete createData.minFollowDays;
-        return await this.prisma.voucher.create({ data: createData });
+        const created = await this.prisma.voucher.create({ data: createData });
+        this.publishVoucherEvent('voucher.created', created);
+        return created;
       }
       throw e;
     }
@@ -1311,10 +1352,12 @@ export class VouchersService {
       data.startsAt = new Date(dto.startsAt);
     }
 
-    return this.prisma.voucher.update({
+    const updated = await this.prisma.voucher.update({
       where: { id },
       data,
     });
+    this.publishVoucherEvent('voucher.updated', updated);
+    return updated;
   }
 
   private async getRelatedStoreAndBusinessIds(id?: string | null): Promise<string[]> {
@@ -1398,10 +1441,12 @@ export class VouchersService {
     const voucher = await this.prisma.voucher.findUnique({ where: { id } });
     if (!voucher) throwNotFound(ErrorCode.VOUCHER_NOT_FOUND);
 
-    return this.prisma.voucher.update({
+    const updated = await this.prisma.voucher.update({
       where: { id },
       data: { status },
     });
+    this.publishVoucherEvent('voucher.status_changed', updated);
+    return updated;
   }
 
   /**
@@ -1419,6 +1464,7 @@ export class VouchersService {
     }
 
     await this.prisma.voucher.delete({ where: { id } });
+    this.publishVoucherEvent('voucher.deleted', voucher);
     return { success: true };
   }
 

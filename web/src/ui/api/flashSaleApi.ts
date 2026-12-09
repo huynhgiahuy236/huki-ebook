@@ -145,12 +145,24 @@ export async function preloadActiveFlashSales(): Promise<Map<string, FlashSaleIt
     try {
       const res = await flashSaleApi.getActiveFlashSales();
       if (res.success && Array.isArray(res.data)) {
+        const nowTs = Date.now();
         const map = new Map<string, FlashSaleItem>();
         res.data.forEach((slot) => {
+          const slotStatus = String(slot.status || '').toUpperCase();
+          const startsAtTs = slot.startsAt ? new Date(slot.startsAt).getTime() : 0;
+          const endsAtTs = slot.endsAt ? new Date(slot.endsAt).getTime() : Infinity;
+          const isSlotLive =
+            slotStatus === 'ACTIVE' &&
+            (!startsAtTs || startsAtTs <= nowTs) &&
+            endsAtTs >= nowTs;
+          if (!isSlotLive) return;
           if (Array.isArray(slot.items)) {
             slot.items.forEach((it) => {
-              if (it.bookId && it.salePrice) {
-                map.set(it.bookId, it);
+              if (it.bookId && it.salePrice && (it.stock === undefined || Number(it.stock) > 0)) {
+                const prev = map.get(it.bookId);
+                if (!prev || Number(it.salePrice) < Number(prev.salePrice)) {
+                  map.set(it.bookId, it);
+                }
               }
             });
           }

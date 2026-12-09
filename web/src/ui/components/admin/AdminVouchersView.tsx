@@ -7,6 +7,7 @@ import { AdminStatusBadge, AdminPagination } from './AdminUI';
 import DataTableFilterBar, { DateFilterValue, matchesDateFilter, BulkActionGroup } from '../common/DataTableFilterBar';
 import { matchesNormalizedSearch } from '@/ui/utils/searchNormalize';
 import CountdownConfirmModal from '../common/CountdownConfirmModal';
+import { useVoucherRealtimeSync } from '@/ui/hooks/useFlashSaleRealtimeSync';
 
 export function AdminVouchersView() {
   const { showToast } = useToast();
@@ -92,6 +93,10 @@ export function AdminVouchersView() {
   useEffect(() => {
     fetchVouchers();
   }, []);
+
+  useVoucherRealtimeSync(() => {
+    void fetchVouchers();
+  });
 
   // Top KPI Metrics
   const stats = useMemo(() => {

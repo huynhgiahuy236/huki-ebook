@@ -72,6 +72,12 @@ function ensureFallbackSocket() {
     socket.on('flash_sale:updated', (payload: any) => {
       invalidateFlashSaleCache();
       realtimeSyncBus.publish('FLASH_SALE_UPDATED', payload);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('huki_flash_sale_updated', { detail: payload }));
+      }
+    });
+    socket.on('voucher:updated', (payload: any) => {
+      realtimeSyncBus.publish('VOUCHER_UPDATED', payload);
     });
     socket.on('book:moderated', (payload: any) => {
       realtimeSyncBus.publish('BOOK_MODERATED', payload);
@@ -188,6 +194,34 @@ export function useFlashSaleRealtimeSync({
       unsubscribe();
       window.removeEventListener('huki_flash_sale_updated', handleDomUpdate);
       document.removeEventListener('visibilitychange', handleVisibility);
+      guestSocketRefCount = Math.max(0, guestSocketRefCount - 1);
+      if (guestSocketRefCount === 0) {
+        teardownFallbackSocket();
+      }
+    };
+  }, [enabled]);
+}
+
+export function useVoucherRealtimeSync(
+  onUpdate: (payload?: Record<string, any>) => void,
+  enabled = true,
+) {
+  const onUpdateRef = useRef(onUpdate);
+  onUpdateRef.current = onUpdate;
+
+  useEffect(() => {
+    if (!enabled) return undefined;
+    guestSocketRefCount += 1;
+    ensureFallbackSocket();
+
+    const unsubscribe = realtimeSyncBus.subscribe((msg) => {
+      if (msg.type === 'VOUCHER_UPDATED' || msg.type === 'VOUCHER_CLAIMED' || msg.type === 'VOUCHER_USAGE_UPDATED') {
+        onUpdateRef.current((msg.payload as Record<string, any>) || undefined);
+      }
+    });
+
+    return () => {
+      unsubscribe();
       guestSocketRefCount = Math.max(0, guestSocketRefCount - 1);
       if (guestSocketRefCount === 0) {
         teardownFallbackSocket();

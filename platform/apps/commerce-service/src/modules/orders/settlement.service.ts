@@ -991,7 +991,7 @@ export class SettlementService implements OnApplicationBootstrap, OnModuleDestro
         SELECT so.id
         FROM seller_orders so
         JOIN orders o ON o.id = so.order_id
-        WHERE so.status::text IN ('COMPLETED', 'CONFIRMED', 'DELIVERED', 'SHIPPED')
+        WHERE so.status::text IN ('COMPLETED', 'CONFIRMED', 'DELIVERED', 'SHIPPED', 'PROCESSING')
           AND (
             o.payment_status::text = 'SUCCEEDED'
             OR (o.payment_method::text = 'COD' AND o.status::text = 'COMPLETED')

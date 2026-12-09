@@ -53,6 +53,10 @@ export class NotificationEventConsumer implements OnApplicationBootstrap {
     "flash_sale.grace_started",
     "flash_sale.resumed",
     "flash_sale.status_changed",
+    "voucher.created",
+    "voucher.updated",
+    "voucher.status_changed",
+    "voucher.deleted",
     "BOOK_UPDATED",
     "business.update_requested",
     "business.update_approved",
@@ -203,6 +207,12 @@ export class NotificationEventConsumer implements OnApplicationBootstrap {
     }
     if (event.eventType.startsWith("flash_sale.")) {
       this.gateway?.emitFlashSaleUpdate({
+        eventType: event.eventType,
+        ...(event.payload || {}),
+      });
+    }
+    if (event.eventType.startsWith("voucher.")) {
+      this.gateway?.emitVoucherUpdate({
         eventType: event.eventType,
         ...(event.payload || {}),
       });

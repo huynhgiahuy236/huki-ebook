@@ -78,7 +78,7 @@ export class CreateVoucherDto {
   scope: VoucherScope;
 
   @ApiPropertyOptional({ description: 'Store ID if scope is STORE' })
-  @IsUUID()
+  @IsString()
   @IsOptional()
   storeId?: string;
 

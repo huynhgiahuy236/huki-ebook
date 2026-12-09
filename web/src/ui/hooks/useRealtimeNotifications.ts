@@ -520,6 +520,10 @@ export function useRealtimeNotifications(options: UseRealtimeNotificationsOption
       realtimeSyncBus.publish('FLASH_SALE_UPDATED', evt);
     });
 
+    socket.on('voucher:updated', (evt: any) => {
+      realtimeSyncBus.publish('VOUCHER_UPDATED', evt);
+    });
+
     socket.on('moderation:created', (evt: any) => {
       realtimeSyncBus.publish('MODERATION_UPDATED' as any, evt);
       realtimeSyncBus.publish('BOOK_REPORTED' as any, evt);

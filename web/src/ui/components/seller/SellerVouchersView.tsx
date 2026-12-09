@@ -290,6 +290,7 @@ export function SellerVouchersView() {
 
     const unsubscribe = realtimeSyncBus.subscribe((msg) => {
       if (
+        msg.type === 'VOUCHER_UPDATED' ||
         msg.type === 'VOUCHER_USAGE_UPDATED' ||
         msg.type === 'ORDER_CREATED' ||
         msg.type === 'ORDER_PAYMENT_SUCCEEDED'
@@ -523,7 +524,14 @@ export function SellerVouchersView() {
       return;
     }
 
-    const storeIdToUse = formStoreId || selectedStoreId || stores[0]?.id;
+    const rawStoreId = formStoreId || selectedStoreId || stores[0]?.id;
+    const matchedStore = rawStoreId
+      ? stores.find((s) => s.id === rawStoreId || s.slug === rawStoreId)
+      : stores[0];
+    const resolvedStoreId = matchedStore?.id || rawStoreId;
+    const isUuid = (id?: string) =>
+      typeof id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id);
+    const storeIdToUse = isUuid(resolvedStoreId) ? resolvedStoreId : undefined;
 
     setSubmitting(true);
     try {

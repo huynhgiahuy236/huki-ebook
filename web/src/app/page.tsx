@@ -9,6 +9,7 @@ import { useAuth } from "@/ui/context/AuthContext";
 import { catalogApi, type BookData, type CatalogEntity, type CategoryData } from "@/ui/api/catalogApi";
 import { flashSaleApi, type FlashSaleSlot, type FlashSaleItem } from "@/ui/api/flashSaleApi";
 import { voucherApi } from "@/ui/api/voucherApi";
+import { useVoucherRealtimeSync } from "@/ui/hooks/useFlashSaleRealtimeSync";
 import { bannerApi } from "@/ui/api/bannerApi";
 import { realtimeSyncBus } from "@/ui/services/realtimeSyncBus";
 import { sanitizeImageUrl } from "@/ui/utils/imageUtils";
@@ -122,6 +123,10 @@ export default function HomePage() {
   const [realPublishers, setRealPublishers] = useState<CatalogEntity[]>([]);
   const [realAuthors, setRealAuthors] = useState<CatalogEntity[]>([]);
   const [realVouchers, setRealVouchers] = useState<any[]>([]);
+  const [voucherReloadTick, setVoucherReloadTick] = useState(0);
+  useVoucherRealtimeSync(() => {
+    setVoucherReloadTick((t) => t + 1);
+  });
   const [realReviews, setRealReviews] = useState<any[]>([]);
   const [activeFlashSale, setActiveFlashSale] = useState<FlashSaleSlot | null>(null);
   const [platformSalePhase, setPlatformSalePhase] = useState<'LIVE' | 'TEASER' | 'NONE'>('NONE');
@@ -261,29 +266,40 @@ export default function HomePage() {
 
   }, []);
 
-  // Fetch Real Vouchers & User Wallet Vouchers (auto-sync when auth state changes)
+  // Fetch Real Vouchers & User Wallet Vouchers (auto-sync when auth state or realtime voucher changes)
   useEffect(() => {
     const hasToken = typeof window !== "undefined" && Boolean(tokenStorage.getAccessToken());
 
-    if (hasToken) {
-      voucherApi.getEligibleFeed().then((res) => {
-        if (res.success && res.data?.platformVouchers && res.data.platformVouchers.length > 0) {
-          setRealVouchers(res.data.platformVouchers);
-        } else {
-          voucherApi.getPlatformVouchers().then((pRes) => {
-            if (pRes.success && Array.isArray(pRes.data)) {
-              setRealVouchers(pRes.data);
-            }
-          }).catch(() => { });
+    voucherApi.getEligibleFeed().then((res) => {
+      if (res.success && res.data) {
+        const plat = Array.isArray(res.data.platformVouchers) ? res.data.platformVouchers : [];
+        const shopGroups = Array.isArray(res.data.shopVouchersGrouped) ? res.data.shopVouchersGrouped : [];
+        const shopFlat = shopGroups.flatMap((g: any) =>
+          (g.vouchers || []).map((v: any) => ({
+            ...v,
+            storeName: g.store?.name || v.storeName,
+          }))
+        );
+        const combined = [...plat, ...shopFlat];
+        if (combined.length > 0) {
+          setRealVouchers(combined);
+          return;
         }
-      }).catch(() => {
-        voucherApi.getPlatformVouchers().then((pRes) => {
-          if (pRes.success && Array.isArray(pRes.data)) {
-            setRealVouchers(pRes.data);
-          }
-        }).catch(() => { });
-      });
+      }
+      voucherApi.getPlatformVouchers().then((pRes) => {
+        if (pRes.success && Array.isArray(pRes.data)) {
+          setRealVouchers(pRes.data);
+        }
+      }).catch(() => { });
+    }).catch(() => {
+      voucherApi.getPlatformVouchers().then((pRes) => {
+        if (pRes.success && Array.isArray(pRes.data)) {
+          setRealVouchers(pRes.data);
+        }
+      }).catch(() => { });
+    });
 
+    if (hasToken) {
       voucherApi.getWalletVouchers().then((wRes) => {
         if (wRes.success && wRes.data) {
           const savedIdentifiers: string[] = [];
@@ -319,17 +335,12 @@ export default function HomePage() {
         }
       }).catch(() => { });
     } else {
-      voucherApi.getPlatformVouchers().then((res) => {
-        if (res.success && Array.isArray(res.data)) {
-          setRealVouchers(res.data);
-        }
-      }).catch(() => { });
       setSavedVouchers([]);
       try {
         localStorage.removeItem("huki_saved_voucher_codes");
       } catch { }
     }
-  }, [user?.id, isLoggedIn]);
+  }, [user?.id, isLoggedIn, voucherReloadTick]);
 
   // Fetch Real Flash Sale
   useEffect(() => {
@@ -726,7 +737,7 @@ export default function HomePage() {
         code: v.code,
         targetAudience: v.targetAudience,
         badge,
-        title: v.name || `Voucher ${v.code}`,
+        title: v.storeName ? `[${v.storeName}] ${v.name || `Voucher ${v.code}`}` : (v.name || `Voucher ${v.code}`),
         condition,
         exp: v.expiresAt
           ? `HSD: ${new Date(v.expiresAt).toLocaleDateString('vi-VN')}`

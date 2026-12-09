@@ -143,7 +143,8 @@ export default function SellerBusinessProfilePage() {
           setCooldownSeconds((reqRes.data as any).cooldownRemaining);
         }
 
-        if (list.length > 0 && list[0]?.requestedData) {
+        // Chỉ dùng dữ liệu đã được duyệt (không đè requestedData khi PENDING hoặc REJECTED)
+        if (list.length > 0 && list[0]?.status === 'APPROVED' && list[0]?.requestedData) {
           const { _previousSnapshot: _ignoredSnap, ...cleanLatest } = list[0].requestedData;
           latestReqData = cleanLatest;
         }

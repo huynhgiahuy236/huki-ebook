@@ -1,18 +1,20 @@
 "use client";
 
-import React, { useState, useEffect, useCallback, useMemo } from "react";
+import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import Link from "next/link";
 import { useAuth } from "@/ui/context/AuthContext";
 import { useToast } from "@/ui/context/ToastContext";
 import { voucherApi, Voucher, StoreInfo } from "@/ui/api/voucherApi";
 import { formatFollowerRequirement } from "@/ui/api/sellerVoucherApi";
 import { StandardPaginationBar } from "@/ui/components/common/GroupedDataTable";
+import { useVoucherRealtimeSync } from "@/ui/hooks/useFlashSaleRealtimeSync";
 
 export default function VouchersPage() {
   const { isLoggedIn } = (useAuth() || {}) as any;
   const { showToast } = useToast();
 
   const [activeTab, setActiveTab] = useState<"HUKI" | "SHOP" | "WALLET">("HUKI");
+  const hasAutoSelectedTabRef = useRef(false);
   const [walletSubTab, setWalletSubTab] = useState<"ALL" | "FREESHIP" | "DISCOUNT" | "SHOP">("ALL");
   const [loading, setLoading] = useState<boolean>(true);
   const [searchQuery, setSearchQuery] = useState<string>("");
@@ -46,8 +48,16 @@ export default function VouchersPage() {
       ]);
 
       if (feedRes.success && feedRes.data) {
-        setPlatformVouchers(feedRes.data.platformVouchers || []);
-        setShopVouchersGrouped(feedRes.data.shopVouchersGrouped || []);
+        const plat = feedRes.data.platformVouchers || [];
+        const shops = feedRes.data.shopVouchersGrouped || [];
+        setPlatformVouchers(plat);
+        setShopVouchersGrouped(shops);
+        if (!hasAutoSelectedTabRef.current) {
+          hasAutoSelectedTabRef.current = true;
+          if (plat.length === 0 && shops.length > 0) {
+            setActiveTab("SHOP");
+          }
+        }
       }
 
       if (walletRes.success && walletRes.data) {
@@ -69,6 +79,10 @@ export default function VouchersPage() {
   useEffect(() => {
     fetchData();
   }, [fetchData]);
+
+  useVoucherRealtimeSync(() => {
+    void fetchData();
+  });
 
   // Handle Save Voucher
   const handleSaveVoucher = async (voucher: Voucher) => {
