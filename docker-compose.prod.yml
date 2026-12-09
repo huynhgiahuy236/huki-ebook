@@ -350,7 +350,11 @@ services:
       PORT: 3005
       COMMUNITY_SERVICE_PORT: 3005
       MONGODB_URI: mongodb://mongo:27017/community_db
+      IDENTITY_SERVICE_URL: http://identity-service:3001
+      BUSINESS_SERVICE_URL: http://business-service:3002
       COMMERCE_SERVICE_URL: http://commerce-service:3003
+      SHIPPING_SERVICE_URL: http://shipping-service:3004
+      PROMOTION_SERVICE_URL: http://promotion-service:3007
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       JWT_SECRET: ${JWT_SECRET:-change-this-in-production-min-32-chars-key}
       JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-change-this-in-production-refresh-token-key}
