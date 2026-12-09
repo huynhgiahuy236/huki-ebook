@@ -59,6 +59,7 @@ function publishEscrowRealtimeEvent(eventType: string, payload: Record<string, u
       realtimeSyncBus.publish('ORDER_DELIVERED', payload);
       break;
     case 'SHIPPER_COD_REMITTED':
+    case 'shipper.cod_remitted':
       realtimeSyncBus.publish('SHIPPER_COD_REMITTED', payload);
       break;
     case 'RETURN_REQUESTED':
@@ -443,6 +444,11 @@ export function useRealtimeNotifications(options: UseRealtimeNotificationsOption
         realtimeSyncBus.publish('WALLET_BALANCE_UPDATED', newNoti.payload as any);
       } else if (evtType === 'AFFILIATE_COMMISSION_CREATED') {
         realtimeSyncBus.publish('AFFILIATE_COMMISSION_CREATED', newNoti.payload as any);
+      } else if (
+        evtType === 'shipper.cod_remitted' ||
+        evtType === 'SHIPPER_COD_REMITTED'
+      ) {
+        realtimeSyncBus.publish('SHIPPER_COD_REMITTED', newNoti.payload as any);
       } else if (
         evtType === 'AFFILIATE_APPLICATION_SUBMITTED' ||
         newNoti.actionUrl === '/admin/affiliates'

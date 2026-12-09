@@ -79,6 +79,7 @@ export class NotificationEventConsumer implements OnApplicationBootstrap {
     "ESCROW_STATUS_UPDATED",
     "ORDER_ITEMS_CANCELLED",
     "SHIPPER_COD_REMITTED",
+    "shipper.cod_remitted",
   ];
 
   private redisClient?: Redis | null;
@@ -779,6 +780,7 @@ export class NotificationEventConsumer implements OnApplicationBootstrap {
         });
         break;
       }
+      case "SHIPPER_COD_REMITTED":
       case "shipper.cod_remitted": {
         const shipperName = payload.shipperName || "Bưu tá HuKi";
         const amountStr = Number(payload.amount || 0).toLocaleString("vi-VN");
