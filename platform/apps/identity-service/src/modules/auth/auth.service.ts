@@ -782,12 +782,15 @@ export class AuthService {
       );
     }
     this.changedPasswordUserIds.add(userId);
+    const cleanPersonalPin = dto.personalPin?.trim();
+    const personalPinHash = cleanPersonalPin ? await bcrypt.hash(cleanPersonalPin, 12) : undefined;
     await this.prisma.$transaction([
       this.prisma.user.update({
         where: { id: userId },
         data: {
           passwordHash: await bcrypt.hash(dto.newPassword, 12),
           mustChangePassword: false,
+          ...(personalPinHash ? { personalPinHash } : {}),
         },
       }),
       this.prisma.authSession.updateMany({
@@ -796,6 +799,33 @@ export class AuthService {
       }),
     ]);
     return { message: "Password changed successfully" };
+  }
+
+  async verifyPersonalPin(userId: string, pin: string): Promise<{ verified: boolean }> {
+    const cleanPin = String(pin || '').trim();
+    if (!/^\d{6}$/.test(cleanPin)) {
+      throwBadRequest(ErrorCode.AUTH_RESET_TOKEN_EXPIRED, 'Mã PIN phải gồm đúng 6 chữ số');
+    }
+
+    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+    if (!user) throwNotFound(ErrorCode.USER_NOT_FOUND);
+
+    if (!user!.personalPinHash) {
+      throwBadRequest(
+        ErrorCode.AUTH_RESET_TOKEN_EXPIRED,
+        'Tài khoản nhân viên chưa thiết lập mã PIN cá nhân.',
+      );
+    }
+
+    const isMatch = await bcrypt.compare(cleanPin, user!.personalPinHash!);
+    if (!isMatch) {
+      throwBadRequest(
+        ErrorCode.AUTH_RESET_TOKEN_EXPIRED,
+        'Mã PIN cá nhân không chính xác.',
+      );
+    }
+
+    return { verified: true };
   }
 
   async sendFirstLoginOtp(userId: string): Promise<{ message: string; maskedEmail?: string; usesOwnerPin?: boolean }> {

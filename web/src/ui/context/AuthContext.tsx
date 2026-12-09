@@ -19,7 +19,7 @@ export interface AuthContextType {
   loginWithGoogle: (googleData?: { idToken?: string; accessToken?: string; email?: string; fullName?: string; avatar?: string }) => Promise<{ success: boolean; user?: UserSession; error?: string }>;
   logout: () => Promise<void>;
   register: (formData: { email: string; password?: string; name?: string; fullName?: string; phone?: string }) => Promise<{ success: boolean; user?: UserSession; error?: string }>;
-  changePassword: (currentPassword?: string, newPassword?: string) => Promise<ApiResponse<{ message: string }>>;
+  changePassword: (currentPassword?: string, newPassword?: string, personalPin?: string) => Promise<ApiResponse<{ message: string }>>;
   verifyEmail: (token: string, email?: string) => Promise<ApiResponse<{ message: string; user?: UserSession }>>;
   resendVerification: (email: string) => Promise<ApiResponse<{ message: string }>>;
   refreshBusiness: () => Promise<BusinessData | null>;
@@ -384,8 +384,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   // Đổi mật khẩu
-  const changePassword = async (currentPassword?: string, newPassword?: string) => {
-    const res = await authApi.changePassword({ currentPassword, newPassword });
+  const changePassword = async (currentPassword?: string, newPassword?: string, personalPin?: string) => {
+    const res = await authApi.changePassword({ currentPassword, newPassword, ...(personalPin ? { personalPin } : {}) });
     if (res.success) {
       setUser((prev) => (prev ? { ...prev, mustChangePassword: false } : null));
     }

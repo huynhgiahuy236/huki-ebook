@@ -2,6 +2,8 @@
 
 import React, { useState, useRef, useEffect } from 'react';
 import { walletApi } from '../../api/walletApi';
+import { authApi } from '../../api/authApi';
+import { useAuth } from '../../context/AuthContext';
 
 export interface SecurityPinModalProps {
   isOpen: boolean;
@@ -22,6 +24,7 @@ export default function SecurityPinModal({
   actionName = "Thực hiện thao tác",
   storeId = "store-default",
 }: SecurityPinModalProps) {
+  const { user } = useAuth();
   const [pinDigits, setPinDigits] = useState(['', '', '', '', '', '']);
   const [errorMsg, setErrorMsg] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -97,17 +100,30 @@ export default function SecurityPinModal({
     setErrorMsg('');
 
     try {
-      // First attempt verification against walletApi if storeId exists
-      let isValid = true;
+      const isOwner =
+        !user?.business?.ownerId ||
+        user.business.ownerId === user.id ||
+        (user.business as any)?.currentMember?.role === 'OWNER';
+      const hasStaffMembership =
+        Boolean((user?.business as any)?.currentMember && (user?.business as any)?.currentMember?.role !== 'OWNER') ||
+        (Array.isArray(user?.memberships) && user.memberships.some((m) => m.role !== 'OWNER'));
+      const isStaffMember = Boolean(user && !isOwner && hasStaffMembership);
+
+      let isValid = false;
       try {
-        const verifyRes = await walletApi.verifyPin(storeId, pin, 'STAFF_ACTION');
-        if (verifyRes && verifyRes.success === false) {
+        const verifyRes = isStaffMember
+          ? await authApi.verifyPersonalPin(pin)
+          : await walletApi.verifyPin(storeId, pin, 'STAFF_ACTION');
+
+        if (verifyRes && verifyRes.success) {
+          isValid = true;
+        } else {
           isValid = false;
-          setErrorMsg(verifyRes.error?.message || 'Mã PIN không chính xác.');
+          setErrorMsg(verifyRes?.error?.message || 'Mã PIN không chính xác.');
         }
-      } catch {
-        // Fallback: validate format
-        isValid = pin.length === 6;
+      } catch (err: any) {
+        isValid = false;
+        setErrorMsg(err?.message || 'Không thể xác thực mã PIN. Vui lòng thử lại.');
       }
 
       if (!isValid) {

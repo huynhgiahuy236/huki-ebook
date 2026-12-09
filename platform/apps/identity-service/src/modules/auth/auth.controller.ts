@@ -398,6 +398,18 @@ export class AuthController {
     return this.authService.verifyFirstLoginOtp(userId, body?.otp || '');
   }
 
+  @Post('personal-pin/verify')
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth('JWT-auth')
+  @ApiOperation({ summary: 'Verify logged-in user personal 6-digit security PIN' })
+  async verifyPersonalPin(
+    @CurrentUser('id') userId: string,
+    @Body() body: { pin?: string },
+  ) {
+    return this.authService.verifyPersonalPin(userId, body?.pin || '');
+  }
+
   @Patch('change-password')
   @HttpCode(HttpStatus.OK)
   @UseGuards(JwtAuthGuard)

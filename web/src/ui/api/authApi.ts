@@ -18,6 +18,7 @@ export interface RegisterPayload {
 export interface ChangePasswordPayload {
   currentPassword?: string;
   newPassword?: string;
+  personalPin?: string;
 }
 
 export interface GoogleLoginPayload {
@@ -133,6 +134,16 @@ export const authApi = {
     return apiClient<{ verified: boolean }>('/auth/first-login-otp/verify', {
       method: 'POST',
       body: JSON.stringify({ otp }),
+    });
+  },
+
+  /**
+   * Xác thực mã PIN cá nhân 6 số của tài khoản đang đăng nhập
+   */
+  async verifyPersonalPin(pin: string): Promise<ApiResponse<{ verified: boolean }>> {
+    return apiClient<{ verified: boolean }>('/auth/personal-pin/verify', {
+      method: 'POST',
+      body: JSON.stringify({ pin }),
     });
   },
 

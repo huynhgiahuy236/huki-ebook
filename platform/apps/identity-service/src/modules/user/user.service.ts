@@ -37,12 +37,13 @@ export class UserService {
     const password = dto.password?.trim();
     if (!password) throw new BadRequestException('Password is required');
     const cleanPin = this.normalizeInitialPin(dto.initialPin);
+    const pinHash = cleanPin ? await bcrypt.hash(cleanPin, 12) : undefined;
     const user = await this.prisma.user.create({
       data: {
         id: randomUUID(), email, passwordHash: await bcrypt.hash(password, 12),
         fullName: dto.fullName.trim(), phone: dto.phone?.trim() || null,
         role: UserRole.BUSINESS, status: UserStatus.ACTIVE, emailVerifiedAt: new Date(), mustChangePassword: true,
-        ...(cleanPin ? { passwordResetToken: cleanPin, passwordResetExpiresAt: new Date(Date.now() + 7 * 24 * 60 * 60_000) } : {}),
+        ...(cleanPin ? { passwordResetToken: cleanPin, passwordResetExpiresAt: new Date(Date.now() + 7 * 24 * 60 * 60_000), personalPinHash: pinHash } : {}),
       },
     });
     await this.auditService.log({ actorId: 'BUSINESS_SERVICE', actorRole: 'SERVICE', service: 'identity-service', module: 'ACCOUNTS', action: AuditAction.CREATE, resource: 'User', resourceId: user.id, afterState: user, changedFields: ['id', 'email', 'fullName', 'phone', 'role', 'status'] });
@@ -53,12 +54,13 @@ export class UserService {
     const user = await this.findById(id);
     if (user.role === UserRole.PLATFORM_ADMIN) throw new ForbiddenException('Cannot grant member access to platform admin');
     const cleanPin = this.normalizeInitialPin(initialPin);
+    const pinHash = cleanPin ? await bcrypt.hash(cleanPin, 12) : undefined;
     const updated = await this.prisma.user.update({
       where: { id },
       data: {
         ...(user.role === UserRole.USER ? { role: UserRole.BUSINESS } : {}),
         mustChangePassword: true,
-        ...(cleanPin ? { passwordResetToken: cleanPin, passwordResetExpiresAt: new Date(Date.now() + 7 * 24 * 60 * 60_000) } : {}),
+        ...(cleanPin ? { passwordResetToken: cleanPin, passwordResetExpiresAt: new Date(Date.now() + 7 * 24 * 60 * 60_000), personalPinHash: pinHash } : {}),
       },
     });
     await this.auditService.log({ actorId: 'BUSINESS_SERVICE', actorRole: 'SERVICE', module: 'ACCOUNTS', action: AuditAction.UPDATE, resource: 'User', resourceId: id, beforeState: user, afterState: updated, changedFields: ['role', 'mustChangePassword'] });

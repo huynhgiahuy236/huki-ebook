@@ -1,5 +1,5 @@
-import { IsEmail, IsString, MinLength, MaxLength, Matches } from 'class-validator';
-import { ApiProperty } from '@nestjs/swagger';
+import { IsEmail, IsOptional, IsString, MinLength, MaxLength, Matches } from 'class-validator';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 const PASSWORD_REGEX = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&])[A-Za-z\d@$!%*?&]{8,}$/;
 const PASSWORD_MESSAGE = 'Password must contain: 1 uppercase, 1 number, 1 special char (@$!%*?&)';
@@ -21,6 +21,12 @@ export class ResetPasswordDto {
   @MaxLength(100)
   @Matches(PASSWORD_REGEX, { message: PASSWORD_MESSAGE })
   newPassword: string;
+
+  @ApiPropertyOptional({ example: '123456', description: '6-digit personal security PIN' })
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d{6}$/, { message: 'Personal PIN must be 6 digits' })
+  personalPin?: string;
 }
 
 export class ChangePasswordDto {
@@ -34,4 +40,10 @@ export class ChangePasswordDto {
   @MaxLength(100)
   @Matches(PASSWORD_REGEX, { message: PASSWORD_MESSAGE })
   newPassword: string;
+
+  @ApiPropertyOptional({ example: '123456', description: '6-digit personal security PIN' })
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d{6}$/, { message: 'Personal PIN must be 6 digits' })
+  personalPin?: string;
 }

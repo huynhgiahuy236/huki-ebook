@@ -56,6 +56,7 @@ model User {
   deletionOtpExpiresAt    DateTime?  @map("deletion_otp_expires_at")
   deletionCount           Int        @default(0) @map("deletion_count")
   originalEmail           String?    @map("original_email")
+  personalPinHash         String?    @map("personal_pin_hash")
 
   @@index([email])
   @@index([role])

@@ -209,7 +209,11 @@ export default function ChangePasswordPage() {
     }
 
     setIsLoading(true);
-    const res = await changePassword(currentPassword.trim(), newPassword.trim());
+    const res = await changePassword(
+      currentPassword.trim(),
+      newPassword.trim(),
+      isFirstTime && personalPin.trim() ? personalPin.trim() : undefined,
+    );
     setIsLoading(false);
 
     if (res.success) {
