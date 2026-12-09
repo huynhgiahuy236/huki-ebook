@@ -78,6 +78,8 @@ export class NotificationEventConsumer implements OnApplicationBootstrap {
     "DISPUTE_ARBITRATED",
     "ESCROW_STATUS_UPDATED",
     "ORDER_ITEMS_CANCELLED",
+    "SELLER_ORDER_PREPARING",
+    "banner.updated",
     "SHIPPER_COD_REMITTED",
     "shipper.cod_remitted",
   ];
