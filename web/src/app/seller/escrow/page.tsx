@@ -218,7 +218,9 @@ export default function SellerEscrowPage() {
         showToast?.('Đơn hàng COD mới đã được tạo và chờ giao hàng!', 'info');
       } else if ((msg.type === 'ESCROW_RELEASED' || msg.type === 'WALLET_BALANCE_UPDATED') && isCurrentStore) {
         scheduleSilentRefresh();
-        showToast?.('Tiền hàng đã hoàn tất đổi trả và giải ngân thành công!', 'info');
+        if (msg.type === 'ESCROW_RELEASED') {
+          showToast?.('Tiền hàng đã hoàn tất đổi trả và giải ngân thành công!', 'info');
+        }
       } else if (
         (msg.type === 'ESCROW_UPDATED' || msg.type === 'ORDER_STATUS_CHANGED') &&
         isCurrentStore

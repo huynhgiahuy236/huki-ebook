@@ -339,12 +339,19 @@ export class SettlementService implements OnApplicationBootstrap, OnModuleDestro
       };
     }
 
-    // 4. Idempotency Check: Already Settled (SSOT: Ledger SETTLEMENT transaction)
+    // 4. Idempotency Check: Already Settled (SSOT: Ledger SETTLEMENT transaction, or 0-VND replacement release)
     const existingTx = await this.prisma.ledgerTransaction.findUnique({
       where: { idempotencyKey: `SETTLEMENT:${sellerOrderId}` },
     });
+    const isZeroAmountAlreadyReleased =
+      Number(sellerOrder.grandTotal) <= 0 &&
+      histories.some(
+        (h) =>
+          h.toStatus === 'ESCROW_RELEASED' &&
+          (h.sellerOrderId === sellerOrderId || (!h.sellerOrderId && order.sellerOrders?.length === 1)),
+      );
 
-    if (existingTx) {
+    if (existingTx || isZeroAmountAlreadyReleased) {
       return {
         sellerOrderId,
         isEligible: true,
@@ -994,6 +1001,15 @@ export class SettlementService implements OnApplicationBootstrap, OnModuleDestro
             SELECT 1
             FROM ledger_transactions lt
             WHERE lt.idempotency_key = 'SETTLEMENT:' || so.id
+          )
+          AND NOT (
+            so.grand_total <= 0
+            AND EXISTS (
+              SELECT 1
+              FROM order_status_history osh
+              WHERE osh.seller_order_id = so.id
+                AND osh.to_status = 'ESCROW_RELEASED'
+            )
           )
         ORDER BY so.created_at ASC
         LIMIT 100
