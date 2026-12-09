@@ -118,6 +118,25 @@ export const authApi = {
   },
 
   /**
+   * Gửi mã OTP xác thực email cho lần đăng nhập đầu tiên
+   */
+  async sendFirstLoginOtp(): Promise<ApiResponse<{ message: string; maskedEmail?: string }>> {
+    return apiClient<{ message: string; maskedEmail?: string }>('/auth/first-login-otp/send', {
+      method: 'POST',
+    });
+  },
+
+  /**
+   * Xác thực mã OTP cho lần đăng nhập đầu tiên
+   */
+  async verifyFirstLoginOtp(otp: string): Promise<ApiResponse<{ verified: boolean }>> {
+    return apiClient<{ verified: boolean }>('/auth/first-login-otp/verify', {
+      method: 'POST',
+      body: JSON.stringify({ otp }),
+    });
+  },
+
+  /**
    * Đổi mật khẩu tài khoản
    */
   async changePassword(payload: ChangePasswordPayload): Promise<ApiResponse<{ message: string }>> {

@@ -798,6 +798,63 @@ export class AuthService {
     return { message: "Password changed successfully" };
   }
 
+  async sendFirstLoginOtp(userId: string): Promise<{ message: string; maskedEmail?: string }> {
+    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+    if (!user) throwNotFound(ErrorCode.USER_NOT_FOUND);
+
+    const otp = Math.floor(100000 + Math.random() * 900000).toString();
+    await this.prisma.user.update({
+      where: { id: userId },
+      data: {
+        passwordResetToken: otp,
+        passwordResetExpiresAt: new Date(Date.now() + 10 * 60_000),
+      },
+    });
+    await this.emailService.sendVerificationEmail(user!.email, otp);
+
+    const parts = user!.email.split('@');
+    const maskedEmail =
+      parts.length === 2
+        ? `${parts[0].slice(0, 2)}***@${parts[1]}`
+        : user!.email;
+    return {
+      message: `Mã OTP xác thực đã được gửi tới email ${maskedEmail}`,
+      maskedEmail,
+    };
+  }
+
+  async verifyFirstLoginOtp(userId: string, otp: string): Promise<{ verified: boolean }> {
+    const cleanOtp = String(otp || '').trim();
+    if (!/^\d{6}$/.test(cleanOtp)) {
+      throwBadRequest(ErrorCode.AUTH_RESET_TOKEN_EXPIRED, 'Mã OTP phải gồm đúng 6 chữ số');
+    }
+
+    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+    if (!user) throwNotFound(ErrorCode.USER_NOT_FOUND);
+
+    const isMatch =
+      Boolean(user!.passwordResetToken) &&
+      user!.passwordResetToken === cleanOtp &&
+      Boolean(user!.passwordResetExpiresAt) &&
+      new Date(user!.passwordResetExpiresAt!).getTime() > Date.now();
+
+    if (!isMatch) {
+      throwBadRequest(
+        ErrorCode.AUTH_RESET_TOKEN_EXPIRED,
+        'Mã OTP không chính xác hoặc đã hết hạn',
+      );
+    }
+
+    await this.prisma.user.update({
+      where: { id: userId },
+      data: {
+        passwordResetToken: null,
+        passwordResetExpiresAt: null,
+      },
+    });
+    return { verified: true };
+  }
+
   getGoogleClientId(): string {
     return (
       this.configService.get<string>('GOOGLE_CLIENT_ID') ||

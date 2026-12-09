@@ -377,6 +377,27 @@ export class AuthController {
     return { message: 'Đặt lại mật khẩu thành công' };
   }
 
+  @Post('first-login-otp/send')
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth('JWT-auth')
+  @ApiOperation({ summary: 'Send OTP to email for first-time login verification' })
+  async sendFirstLoginOtp(@CurrentUser('id') userId: string) {
+    return this.authService.sendFirstLoginOtp(userId);
+  }
+
+  @Post('first-login-otp/verify')
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth('JWT-auth')
+  @ApiOperation({ summary: 'Verify OTP for first-time login' })
+  async verifyFirstLoginOtp(
+    @CurrentUser('id') userId: string,
+    @Body() body: { otp?: string },
+  ) {
+    return this.authService.verifyFirstLoginOtp(userId, body?.otp || '');
+  }
+
   @Patch('change-password')
   @HttpCode(HttpStatus.OK)
   @UseGuards(JwtAuthGuard)

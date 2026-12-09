@@ -1,9 +1,10 @@
 "use client";
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/ui/context/AuthContext';
 import { useToast } from '@/ui/context/ToastContext';
+import { authApi } from '@/ui/api/authApi';
 
 export default function ChangePasswordPage() {
   const router = useRouter();
@@ -20,6 +21,9 @@ export default function ChangePasswordPage() {
   const [otpTimer, setOtpTimer] = useState(60);
   const [canResendOtp, setCanResendOtp] = useState(false);
   const [otpError, setOtpError] = useState('');
+  const [isVerifyingOtp, setIsVerifyingOtp] = useState(false);
+  const [isSendingOtp, setIsSendingOtp] = useState(false);
+  const hasAutoSentOtpRef = useRef(false);
 
   // Step 2 / Standard Form State
   const [currentPassword, setCurrentPassword] = useState('');
@@ -43,6 +47,24 @@ export default function ChangePasswordPage() {
     confirmPin: false,
   });
 
+  // Auto-send real OTP to email on first-time login mount
+  useEffect(() => {
+    if (!isFirstTime || step !== 1 || hasAutoSentOtpRef.current) return;
+    hasAutoSentOtpRef.current = true;
+    setIsSendingOtp(true);
+    authApi
+      .sendFirstLoginOtp()
+      .then((res) => {
+        if (!res.success) {
+          setOtpError(res.error?.message || 'Không thể gửi mã OTP tới email.');
+        }
+      })
+      .catch(() => {
+        setOtpError('Lỗi kết nối khi gửi mã OTP.');
+      })
+      .finally(() => setIsSendingOtp(false));
+  }, [isFirstTime, step]);
+
   // Countdown timer for OTP
   useEffect(() => {
     if (!isFirstTime || step !== 1) return;
@@ -55,17 +77,30 @@ export default function ChangePasswordPage() {
     return () => clearTimeout(timer);
   }, [otpTimer, isFirstTime, step]);
 
-  const handleResendOtp = () => {
-    setOtpTimer(60);
-    setCanResendOtp(false);
+  const handleResendOtp = async () => {
+    if (isSendingOtp) return;
+    setIsSendingOtp(true);
     setOtpError('');
-    showToast({
-      title: 'Đã gửi lại mã OTP',
-      message: `Mã OTP xác thực 6 số mới đã được gửi tới email ${user?.email || 'của bạn'}.`,
-    }, 'info');
+    try {
+      const res = await authApi.sendFirstLoginOtp();
+      if (res.success) {
+        setOtpTimer(60);
+        setCanResendOtp(false);
+        showToast({
+          title: 'Đã gửi lại mã OTP',
+          message: res.data?.message || `Mã OTP xác thực 6 số mới đã được gửi tới email ${user?.email || 'của bạn'}.`,
+        }, 'info');
+      } else {
+        setOtpError(res.error?.message || 'Không thể gửi lại mã OTP.');
+      }
+    } catch {
+      setOtpError('Lỗi kết nối khi gửi lại mã OTP.');
+    } finally {
+      setIsSendingOtp(false);
+    }
   };
 
-  const handleVerifyOtp = (e: React.FormEvent) => {
+  const handleVerifyOtp = async (e: React.FormEvent) => {
     e.preventDefault();
     setOtpError('');
 
@@ -75,17 +110,28 @@ export default function ChangePasswordPage() {
       return;
     }
 
-    // Accept standard 6-digit OTP or demo code
     if (!/^\d{6}$/.test(cleanOtp)) {
       setOtpError('Mã OTP chỉ bao gồm 6 chữ số.');
       return;
     }
 
-    showToast({
-      title: 'Xác thực OTP thành công',
-      message: 'Danh tính admin con đã được xác minh. Vui lòng thiết lập mật khẩu và mã PIN riêng.',
-    }, 'success');
-    setStep(2);
+    setIsVerifyingOtp(true);
+    try {
+      const res = await authApi.verifyFirstLoginOtp(cleanOtp);
+      if (res.success && res.data?.verified) {
+        showToast({
+          title: 'Xác thực OTP thành công',
+          message: 'Danh tính nhân viên đã được xác minh. Vui lòng thiết lập mật khẩu và mã PIN riêng.',
+        }, 'success');
+        setStep(2);
+      } else {
+        setOtpError(res.error?.message || 'Mã OTP không chính xác hoặc đã hết hạn.');
+      }
+    } catch (err: any) {
+      setOtpError(err?.message || 'Không thể xác thực mã OTP. Vui lòng thử lại.');
+    } finally {
+      setIsVerifyingOtp(false);
+    }
   };
 
   const validateCurrent = (val: string) => {
@@ -274,24 +320,16 @@ export default function ChangePasswordPage() {
                   />
                 </div>
 
-                {/* Quick test chip for demo */}
-                <div className="flex items-center justify-between mt-2.5 px-1">
-                  <button
-                    type="button"
-                    onClick={() => setOtpCode('123456')}
-                    className="text-[11px] text-emerald-700 hover:underline font-bold cursor-pointer"
-                  >
-                    Nhập mã thử nghiệm nhanh (123456)
-                  </button>
-
+                <div className="flex items-center justify-end mt-2.5 px-1">
                   <div className="text-[11px] text-slate-500">
                     {canResendOtp ? (
                       <button
                         type="button"
+                        disabled={isSendingOtp}
                         onClick={handleResendOtp}
-                        className="text-emerald-700 hover:underline font-bold cursor-pointer"
+                        className="text-emerald-700 hover:underline font-bold cursor-pointer disabled:opacity-50"
                       >
-                        Gửi lại mã OTP
+                        {isSendingOtp ? 'Đang gửi...' : 'Gửi lại mã OTP'}
                       </button>
                     ) : (
                       <span>Gửi lại sau <strong>{otpTimer}s</strong></span>
@@ -303,10 +341,10 @@ export default function ChangePasswordPage() {
               <div className="pt-2">
                 <button
                   type="submit"
-                  disabled={otpCode.length < 6}
+                  disabled={otpCode.length < 6 || isVerifyingOtp}
                   className="w-full h-12 bg-[#00875A] hover:bg-[#00704A] disabled:bg-slate-200 disabled:text-slate-400 text-white rounded-xl text-sm font-bold transition-all shadow-sm flex items-center justify-center gap-2 cursor-pointer disabled:cursor-not-allowed"
                 >
-                  <span>Xác Nhận OTP &amp; Tiếp Tục (Bước 2)</span>
+                  <span>{isVerifyingOtp ? 'Đang xác thực OTP...' : 'Xác Nhận OTP & Tiếp Tục (Bước 2)'}</span>
                   <span className="material-symbols-outlined text-base">arrow_forward</span>
                 </button>
               </div>
