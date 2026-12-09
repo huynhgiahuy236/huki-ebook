@@ -35,6 +35,7 @@ import {
 import { ErrorCode } from "@huki/shared/errors";
 import { FlashSaleClientService } from "./flash-sale-client.service";
 import { EscrowService } from "./escrow.service";
+import { SettlementService } from "./settlement.service";
 import { VoucherClientService } from "../voucher/voucher-client.service";
 import { PayOSService } from "../payments/payos.service";
 
@@ -62,6 +63,7 @@ export class OrdersService {
     private readonly voucherClient: VoucherClientService,
     @Optional() private readonly affiliateLifecycle?: AffiliateLifecycleService,
     @Optional() private readonly payos?: PayOSService,
+    @Optional() private readonly settlementService?: SettlementService,
   ) { }
 
   private getItemNetAmounts(
@@ -6297,29 +6299,52 @@ export class OrdersService {
               completedAt: new Date(),
             },
           });
-        }
-
-        // Record ESCROW_RELEASED specifically for Ebook items
-        await this.prisma.orderStatusHistory.create({
-          data: {
-            orderId: order.id,
-            sellerOrderId: so.id,
-            fromStatus: 'ESCROW_HOLDING',
-            toStatus: 'ESCROW_RELEASED',
-            title: 'Giải ngân ký quỹ Ebook (Hết hạn đổi trả 3 phút)',
-            description: `Dòng tiền phần Ebook ${ebookSubtotal.toLocaleString('vi-VN')}₫ đã được giải ngân vào Ví của Gian hàng #${so.code}. Phần sách giấy vẫn duy trì tiến độ vận chuyển.`,
-            actorType: 'USER',
-            actorId: userId,
-            metadata: {
+          if (this.settlementService) {
+            await this.settlementService.settleSellerOrder(so.id);
+          } else {
+            await this.prisma.orderStatusHistory.create({
+              data: {
+                orderId: order.id,
+                sellerOrderId: so.id,
+                fromStatus: 'ESCROW_HOLDING',
+                toStatus: 'ESCROW_RELEASED',
+                title: 'Giải ngân ký quỹ Ebook (Hết hạn đổi trả 3 phút)',
+                description: `Dòng tiền phần Ebook ${ebookSubtotal.toLocaleString('vi-VN')}₫ đã được giải ngân vào Ví của Gian hàng #${so.code}.`,
+                actorType: 'USER',
+                actorId: userId,
+                metadata: {
+                  orderId: order.id,
+                  sellerOrderId: so.id,
+                  format: 'DIGITAL',
+                  targetStatus: 'RELEASED',
+                  releasedAmount: ebookSubtotal,
+                  releasedAt: new Date().toISOString(),
+                },
+              },
+            });
+          }
+        } else {
+          // Mixed order: record digital-portion confirmation without blocking physical settlement
+          await this.prisma.orderStatusHistory.create({
+            data: {
               orderId: order.id,
               sellerOrderId: so.id,
-              format: 'DIGITAL',
-              targetStatus: 'RELEASED',
-              releasedAmount: ebookSubtotal,
-              releasedAt: new Date().toISOString(),
+              fromStatus: 'ESCROW_HOLDING',
+              toStatus: 'EBOOK_RECEIPT_CONFIRMED',
+              title: 'Đã xác nhận phần Ebook',
+              description: `Phần Ebook ${ebookSubtotal.toLocaleString('vi-VN')}₫ đã xác nhận. Phần sách giấy vẫn duy trì tiến độ vận chuyển.`,
+              actorType: 'USER',
+              actorId: userId,
+              metadata: {
+                orderId: order.id,
+                sellerOrderId: so.id,
+                format: 'DIGITAL',
+                releasedAmount: ebookSubtotal,
+                releasedAt: new Date().toISOString(),
+              },
             },
-          },
-        });
+          });
+        }
       } else {
         // Physical delivery or full order confirmation
         await this.prisma.sellerOrder.update({
@@ -6335,20 +6360,22 @@ export class OrdersService {
             orderId: order.id,
             sellerOrderId: so.id,
             fromStatus: 'ESCROW_HOLDING',
-            toStatus: 'ESCROW_RELEASED',
-            title: 'Khách hàng xác nhận đã nhận đủ hàng - Giải ngân ký quỹ',
-            description: `Người mua đã xác nhận nhận hàng. Dòng tiền ${Number(so.grandTotal).toLocaleString('vi-VN')}₫ đã được giải ngân vào Ví của Gian hàng #${so.code}.`,
+            toStatus: 'BUYER_CONFIRMED',
+            title: 'Khách hàng xác nhận đã nhận đủ hàng',
+            description: `Người mua đã xác nhận nhận hàng cho đơn #${so.code}.`,
             actorType: 'USER',
             actorId: userId,
             metadata: {
               orderId: order.id,
               sellerOrderId: so.id,
-              targetStatus: 'RELEASED',
-              releasedAmount: Number(so.grandTotal),
-              releasedAt: new Date().toISOString(),
+              confirmedAt: new Date().toISOString(),
             },
           },
         });
+
+        if (this.settlementService) {
+          await this.settlementService.settleSellerOrder(so.id);
+        }
       }
     }
 
@@ -7299,22 +7326,10 @@ export class OrdersService {
         const isReturnWindowPassed = deliveredTime > 0 ? (now.getTime() - deliveredTime) >= 3 * 60 * 1000 : false;
 
         if (isReturnWindowPassed) {
-          escrowReleased = true;
-          await this.prisma.orderStatusHistory.create({
-            data: {
-              orderId: order.id,
-              sellerOrderId: so.id,
-              toStatus: 'ESCROW_RELEASED',
-              title: 'Hết hạn đổi trả 3 phút - Tiền chuyển về số dư khả dụng của Người Bán',
-              actorType: 'PLATFORM_ESCROW',
-              actorId: 'HUKI_ESCROW_ENGINE',
-              metadata: {
-                reason: 'Hết thời hạn đổi trả 3 phút sau khi bưu tá đã nộp tiền COD cho Sàn',
-                autoReleased: true,
-                timestamp: now.toISOString(),
-              },
-            },
-          });
+          if (this.settlementService) {
+            await this.settlementService.settleSellerOrder(so.id);
+            escrowReleased = true;
+          }
         }
       }
 
