@@ -34,8 +34,8 @@ export default function EscrowTableBadge({ item, onAutoRelease }: EscrowTableBad
     if (!isDelivered) return ESCROW_CONFIG.HOLD_DURATION_SECONDS;
 
     const rawStart = isDigital
-      ? item.paidAt || item.deliveredAt || item.orderCreatedAt
-      : item.deliveredAt || item.orderCreatedAt;
+      ? item.paidAt || item.orderCreatedAt
+      : item.deliveredAt || (item as any).completedAt || item.paidAt || item.orderCreatedAt;
     const startTimestamp = new Date(rawStart).getTime();
     if (isNaN(startTimestamp) || startTimestamp <= 0) return ESCROW_CONFIG.HOLD_DURATION_SECONDS;
 

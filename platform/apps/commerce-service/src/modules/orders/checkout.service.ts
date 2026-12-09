@@ -177,6 +177,27 @@ export class CheckoutService {
         }
       }
       if (needsDigital) {
+        const existingDigitalOrder = await (this.prisma as any).orderItem?.findFirst?.({
+          where: {
+            bookId: book.id,
+            cancelledAt: null,
+            format: { in: ['DIGITAL', 'BOTH'] },
+            sellerOrder: {
+              status: { notIn: ['CANCELLED'] },
+              order: {
+                userId,
+                status: { notIn: ['CANCELLED', 'REFUNDED'] },
+              },
+            },
+          },
+          select: { id: true },
+        });
+        if (existingDigitalOrder) {
+          throwConflict(
+            ErrorCode.CART_DIGITAL_ALREADY_OWNED,
+            `Bạn đã sở hữu hoặc đang có đơn hàng chứa phiên bản Ebook của "${book.title}".`,
+          );
+        }
         const drm = await (this.prisma as any).drmLicense?.findUnique?.({
           where: { bookId: book.id },
           select: { securityStatus: true },
@@ -306,6 +327,27 @@ export class CheckoutService {
             }
           }
           if (needsDigital) {
+            const existingDigitalOrder = await (this.prisma as any).orderItem?.findFirst?.({
+              where: {
+                bookId: book.id,
+                cancelledAt: null,
+                format: { in: ['DIGITAL', 'BOTH'] },
+                sellerOrder: {
+                  status: { notIn: ['CANCELLED'] },
+                  order: {
+                    userId,
+                    status: { notIn: ['CANCELLED', 'REFUNDED'] },
+                  },
+                },
+              },
+              select: { id: true },
+            });
+            if (existingDigitalOrder) {
+              throwConflict(
+                ErrorCode.CART_DIGITAL_ALREADY_OWNED,
+                `Bạn đã sở hữu hoặc đang có đơn hàng chứa phiên bản Ebook của "${book.title}".`,
+              );
+            }
             const drm = await (this.prisma as any).drmLicense?.findUnique?.({
               where: { bookId: book.id },
               select: { securityStatus: true },

@@ -227,6 +227,30 @@ export class CartService implements OnModuleInit {
         throwConflict(ErrorCode.CART_DIGITAL_ALREADY_OWNED);
       }
 
+      if (isSingleUnitFormat) {
+        const existingDigitalOrder = await (tx as any).orderItem?.findFirst?.({
+          where: {
+            bookId: dto.bookId,
+            cancelledAt: null,
+            format: { in: ['DIGITAL', 'BOTH'] },
+            sellerOrder: {
+              status: { notIn: ['CANCELLED'] },
+              order: {
+                userId,
+                status: { notIn: ['CANCELLED', 'REFUNDED'] },
+              },
+            },
+          },
+          select: { id: true },
+        });
+        if (existingDigitalOrder) {
+          throwConflict(
+            ErrorCode.CART_DIGITAL_ALREADY_OWNED,
+            'Bạn đã sở hữu hoặc đang có đơn hàng chứa phiên bản Ebook của tác phẩm này.',
+          );
+        }
+      }
+
       const quantity = isSingleUnitFormat
         ? 1
         : existing?.format === dto.format
