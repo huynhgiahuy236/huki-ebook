@@ -29,6 +29,7 @@ export interface AuditStaffOption {
   userId?: string;
   fullName?: string;
   email?: string;
+  role?: string;
 }
 
 export interface AuditHistoryTimelineProps {
@@ -47,16 +48,17 @@ export interface AuditHistoryTimelineProps {
 /**
  * Action badge configuration for consistent governance styling
  */
-function getActionBadgeStyle(action: string): { label: string; className: string; icon: string } {
+function getActionBadgeStyle(action: string, resource?: string): { label: string; className: string; dotColor: string } {
   const upperAction = (action || '').toUpperCase();
+  const upperResource = (resource || '').toUpperCase();
 
   switch (upperAction) {
     case 'PREPARE':
     case 'ORDER_PREPARE':
       return {
-        label: 'Chuẩn Bị Đóng Gói',
-        className: 'bg-blue-100 text-blue-800 border-blue-200/80',
-        icon: 'inventory_2',
+        label: 'Chuẩn bị đóng gói',
+        className: 'bg-sky-50 text-sky-700',
+        dotColor: 'bg-sky-500',
       };
     case 'CONFIRM':
     case 'ORDER_CONFIRM':
@@ -64,76 +66,96 @@ function getActionBadgeStyle(action: string): { label: string; className: string
     case 'ACTIVATE':
     case 'UNBLOCK':
       return {
-        label: action.includes('CONFIRM') ? 'Xác Nhận Đơn' : action === 'APPROVE' ? 'Phê Duyệt' : 'Kích Hoạt',
-        className: 'bg-emerald-100 text-emerald-800 border-emerald-200/80',
-        icon: 'check_circle',
+        label: upperAction.includes('CONFIRM') ? 'Xác nhận đơn' : upperAction === 'APPROVE' ? 'Phê duyệt' : 'Kích hoạt',
+        className: 'bg-emerald-50 text-emerald-700',
+        dotColor: 'bg-emerald-500',
       };
     case 'INVITE':
     case 'PROVISION':
       return {
-        label: 'Cấp Tài Khoản Mới',
-        className: 'bg-emerald-100 text-emerald-800 border-emerald-300',
-        icon: 'person_add',
+        label: 'Cấp tài khoản mới',
+        className: 'bg-emerald-50 text-emerald-700',
+        dotColor: 'bg-emerald-500',
       };
     case 'REJECT':
     case 'BLOCK':
     case 'CANCEL':
     case 'DELETE':
       return {
-        label: action === 'REJECT' ? 'Từ Chối' : action === 'BLOCK' ? 'Khóa' : action === 'CANCEL' ? 'Hủy Bỏ' : 'Xóa',
-        className: 'bg-rose-100 text-rose-800 border-rose-200/80',
-        icon: 'cancel',
+        label: upperAction === 'REJECT' ? 'Từ chối' : upperAction === 'BLOCK' ? 'Khóa tài khoản' : upperAction === 'CANCEL' ? 'Hủy bỏ' : 'Xóa',
+        className: 'bg-rose-50 text-rose-700',
+        dotColor: 'bg-rose-500',
       };
     case 'SUSPEND':
     case 'FREEZE':
       return {
-        label: action === 'SUSPEND' ? 'Tạm Ngưng' : 'Đóng Băng',
-        className: 'bg-amber-100 text-amber-800 border-amber-200/80',
-        icon: 'gavel',
+        label: upperAction === 'SUSPEND' ? 'Tạm ngưng' : 'Đóng băng',
+        className: 'bg-amber-50 text-amber-700',
+        dotColor: 'bg-amber-500',
       };
     case 'PAYOUT_REVIEW':
     case 'PAYOUT_REQUEST':
     case 'REFUND':
     case 'ESCROW_RELEASE':
       return {
-        label: action === 'PAYOUT_REVIEW' ? 'Duyệt Rút Tiền' : action === 'PAYOUT_REQUEST' ? 'Yêu Cầu Rút' : action === 'REFUND' ? 'Hoàn Tiền' : 'Giải Phóng Escrow',
-        className: 'bg-sky-100 text-sky-800 border-sky-200/80',
-        icon: 'payments',
+        label: upperAction === 'PAYOUT_REVIEW' ? 'Duyệt rút tiền' : upperAction === 'PAYOUT_REQUEST' ? 'Yêu cầu rút' : upperAction === 'REFUND' ? 'Hoàn tiền' : 'Giải ngân ví',
+        className: 'bg-sky-50 text-sky-700',
+        dotColor: 'bg-sky-500',
       };
     case 'SHIP':
     case 'DELIVERY':
       return {
-        label: 'Giao Cho ĐVVC',
-        className: 'bg-indigo-100 text-indigo-800 border-indigo-200/80',
-        icon: 'local_shipping',
+        label: 'Giao cho ĐVVC',
+        className: 'bg-indigo-50 text-indigo-700',
+        dotColor: 'bg-indigo-500',
       };
     case 'ROLE_CHANGE':
     case 'PERMISSION_CHANGE':
     case 'PIN_CHANGE':
     case 'PASSWORD_RESET':
       return {
-        label: action === 'ROLE_CHANGE' ? 'Đổi Vai Trò' : action === 'PERMISSION_CHANGE' ? 'Đổi Quyền Hạn' : 'Đổi Mật Khẩu / PIN',
-        className: 'bg-purple-100 text-purple-800 border-purple-200/80',
-        icon: 'manage_accounts',
+        label: upperAction === 'ROLE_CHANGE' ? 'Đổi vai trò' : upperAction === 'PERMISSION_CHANGE' ? 'Đổi quyền hạn' : 'Đổi mật khẩu / PIN',
+        className: 'bg-purple-50 text-purple-700',
+        dotColor: 'bg-purple-500',
       };
     case 'ADJUST_INVENTORY':
       return {
-        label: 'Điều Chỉnh Kho',
-        className: 'bg-teal-100 text-teal-800 border-teal-200/80',
-        icon: 'inventory',
+        label: 'Điều chỉnh kho',
+        className: 'bg-teal-50 text-teal-700',
+        dotColor: 'bg-teal-500',
       };
     case 'CREATE':
       return {
-        label: 'Tạo Mới',
-        className: 'bg-blue-100 text-blue-800 border-blue-200/80',
-        icon: 'add_circle',
+        label:
+          upperResource === 'PRODUCT' || upperResource === 'BOOK'
+            ? 'Đăng sách mới'
+            : upperResource === 'ORDER'
+            ? 'Tạo đơn hàng'
+            : 'Tạo mới',
+        className: 'bg-emerald-50 text-emerald-700',
+        dotColor: 'bg-emerald-500',
       };
     case 'UPDATE':
+    case 'STATUS_CHANGE':
+      return {
+        label:
+          upperResource === 'PRODUCT' || upperResource === 'BOOK'
+            ? 'Cập nhật sách'
+            : upperResource === 'ORDER' || upperResource === 'SELLERORDER'
+            ? 'Cập nhật đơn'
+            : upperResource === 'MEMBER' || upperResource === 'STAFF'
+            ? 'Cập nhật nhân sự'
+            : upperResource === 'STORE' || upperResource === 'BUSINESS'
+            ? 'Cập nhật gian hàng'
+            : 'Cập nhật',
+        className: 'bg-sky-50 text-sky-700',
+        dotColor: 'bg-sky-500',
+      };
     default:
       return {
-        label: action || 'Cập Nhật',
-        className: 'bg-gray-100 text-gray-800 border-gray-200/80',
-        icon: 'history',
+        label: 'Cập nhật',
+        className: 'bg-slate-100 text-slate-700',
+        dotColor: 'bg-slate-400',
       };
   }
 }
@@ -193,6 +215,57 @@ export const FIELD_LABEL_MAP: Record<string, string> = {
   initialPin: 'Mã PIN bảo mật',
   passwordReset: 'Đặt lại mật khẩu',
   deletedAt: 'Thời điểm xóa tài khoản',
+  title: 'Tên sách',
+  description: 'Mô tả',
+  format: 'Định dạng',
+  price: 'Giá bán',
+  pricePaper: 'Giá sách giấy',
+  pricePhysical: 'Giá sách giấy',
+  priceEbook: 'Giá Ebook',
+  priceDigital: 'Giá Ebook',
+  priceCombo: 'Giá Combo',
+  discountPrice: 'Giá khuyến mãi',
+  stock: 'Tồn kho',
+  coverUrl: 'Ảnh bìa',
+  categoryId: 'Danh mục',
+  authorId: 'Tác giả',
+  publisherId: 'Nhà xuất bản',
+  isbn: 'Mã ISBN',
+  pages: 'Số trang',
+  language: 'Ngôn ngữ',
+  publicationYear: 'Năm xuất bản',
+  weight: 'Trọng lượng',
+  dimensions: 'Kích thước & giá định dạng',
+  isFeatured: 'Nổi bật',
+  trackingCode: 'Mã vận đơn',
+  shippingFee: 'Phí vận chuyển',
+  note: 'Ghi chú',
+  bankName: 'Ngân hàng',
+  bankAccountNumber: 'Số tài khoản',
+  bankAccountHolderName: 'Chủ tài khoản',
+  name: 'Tên hiển thị',
+  logo: 'Logo',
+  banner: 'Ảnh bìa',
+  address: 'Địa chỉ',
+};
+
+export const RESOURCE_LABEL_MAP: Record<string, string> = {
+  PRODUCT: 'Sản phẩm',
+  BOOK: 'Sản phẩm',
+  ORDER: 'Đơn hàng',
+  SELLERORDER: 'Đơn hàng',
+  MEMBER: 'Nhân sự',
+  STAFF: 'Nhân sự',
+  INVITATION: 'Lời mời nhân sự',
+  STORE: 'Gian hàng',
+  BUSINESS: 'Gian hàng',
+  VOUCHER: 'Mã giảm giá',
+  FLASHSALE: 'Flash Sale',
+  FLASH_SALE: 'Flash Sale',
+  DISCOUNT: 'Giảm giá tự do',
+  BOOKDISCOUNT: 'Giảm giá tự do',
+  WALLET: 'Ví & Giao dịch',
+  WITHDRAWAL: 'Rút tiền',
 };
 
 export const TECHNICAL_KEYS = new Set([
@@ -342,23 +415,34 @@ function resolveActorInfo(item: AuditLogItem, currentUser: any, staffList?: Audi
 
   let displayName = item.actorName || item.metadata?.actorName || '';
   let displayEmail = item.actorEmail || item.metadata?.actorEmail || '';
+  let matchedStaffRole: string | undefined;
 
-  if (!displayName && staffList && staffList.length > 0) {
+  if (staffList && staffList.length > 0 && item.actorId) {
     const matched = staffList.find((s) => s.userId === item.actorId || s.id === item.actorId);
     if (matched) {
-      displayName = matched.fullName || matched.email || '';
+      if (!displayName) {
+        displayName = matched.fullName || matched.email || '';
+      }
       displayEmail = displayEmail || matched.email || '';
+      if (matched.role && matched.role !== 'OWNER') {
+        matchedStaffRole = matched.role;
+      }
     }
   }
 
   if (!displayName) {
-    if (item.actorRole === 'OWNER' || item.actorRole === 'BUSINESS') displayName = 'Chủ sở hữu gian hàng';
+    if (item.actorRole === 'OWNER' || (item.actorRole === 'BUSINESS' && !matchedStaffRole)) displayName = 'Chủ sở hữu gian hàng';
     else if (item.actorRole === 'ADMIN') displayName = 'Quản trị viên';
-    else displayName = item.actorRole ? `Nhân sự (${ROLE_LABEL_MAP[item.actorRole] || item.actorRole})` : 'Nhân sự hệ thống';
+    else displayName = matchedStaffRole ? (ROLE_LABEL_MAP[matchedStaffRole] || 'Nhân viên gian hàng') : 'Nhân sự hệ thống';
   }
 
-  const roleRaw = item.actorRole || 'STAFF';
-  const displayRole = ROLE_LABEL_MAP[roleRaw] || (roleRaw === 'OWNER' ? 'Chủ sở hữu' : roleRaw);
+  const roleRaw = matchedStaffRole && (!item.actorRole || item.actorRole === 'BUSINESS')
+    ? matchedStaffRole
+    : item.actorRole || matchedStaffRole || 'STAFF';
+  const displayRole =
+    roleRaw === 'BUSINESS' && matchedStaffRole
+      ? (ROLE_LABEL_MAP[matchedStaffRole] || 'Nhân viên gian hàng')
+      : ROLE_LABEL_MAP[roleRaw] || (roleRaw === 'OWNER' ? 'Chủ sở hữu' : roleRaw);
 
   return {
     displayName,
@@ -398,20 +482,20 @@ function resolveTargetInfo(item: AuditLogItem): { targetLabel: string; targetSub
   }
 
   return {
-    targetLabel: item.resource || 'Tài nguyên',
+    targetLabel: RESOURCE_LABEL_MAP[resource] || item.resource || 'Tài nguyên',
     targetSub: item.resourceId ? `#${item.resourceId.slice(0, 8)}` : undefined,
   };
 }
 
 function renderActionSummary(item: AuditLogItem, actor: any): { badge: React.ReactNode; sentence: React.ReactNode } {
-  const badgeConfig = getActionBadgeStyle(item.action);
+  const badgeConfig = getActionBadgeStyle(item.action, item.resource);
   const action = (item.action || '').toUpperCase();
   const resource = (item.resource || '').toUpperCase();
   const isMember = resource === 'MEMBER' || resource === 'STAFF' || resource === 'INVITATION';
 
   const badge = (
-    <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${badgeConfig.className}`}>
-      <span className="material-symbols-outlined text-[13px]">{badgeConfig.icon}</span>
+    <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap ${badgeConfig.className}`}>
+      <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${badgeConfig.dotColor}`} />
       <span>{badgeConfig.label}</span>
     </span>
   );
@@ -508,10 +592,31 @@ function renderActionSummary(item: AuditLogItem, actor: any): { badge: React.Rea
         </span>
       );
     }
-  } else {
+  } else if (resource === 'PRODUCT' || resource === 'BOOK') {
+    const bookTitle = item.metadata?.bookTitle || item.stateAfter?.title || item.stateBefore?.title;
+    const actionText =
+      action === 'CREATE'
+        ? 'Đã đăng sách mới'
+        : action === 'DELETE'
+        ? 'Đã xóa sách'
+        : 'Đã cập nhật thông tin sách';
     sentence = (
       <span>
-        Đã thực hiện thao tác trên {item.resource}{' '}
+        {actionText}{' '}
+        {bookTitle ? (
+          <strong className="font-semibold text-slate-900">{bookTitle}</strong>
+        ) : item.resourceId ? (
+          <span className="font-mono text-slate-500 text-xs">#{item.resourceId.slice(0, 8)}</span>
+        ) : null}
+      </span>
+    );
+  } else {
+    const resourceLabel = RESOURCE_LABEL_MAP[resource] || item.resource || 'dữ liệu';
+    const actionText =
+      action === 'CREATE' ? 'Đã tạo mới' : action === 'DELETE' ? 'Đã xóa' : 'Đã cập nhật';
+    sentence = (
+      <span>
+        {actionText} <strong className="font-semibold text-slate-800">{resourceLabel}</strong>{' '}
         {item.resourceId && <span className="font-mono text-slate-500 text-xs">#{item.resourceId.slice(0, 8)}</span>}
       </span>
     );
@@ -778,7 +883,7 @@ export default function AuditHistoryTimeline({
       render: (_, item) => {
         const actor = resolveActorInfo(item, currentUser, staffList);
         const { sentence } = renderActionSummary(item, actor);
-        const changed = (item.changedFields || []).filter((f) => f && f !== 'status');
+        const changed = (item.changedFields || []).filter((f) => f && f !== 'status' && !TECHNICAL_KEYS.has(f));
         return (
           <div className="space-y-1">
             <div className="text-xs text-slate-700 leading-relaxed">
@@ -804,7 +909,7 @@ export default function AuditHistoryTimeline({
         const { targetLabel, targetSub } = resolveTargetInfo(item);
         return (
           <div className="min-w-0">
-            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded text-[11px] font-semibold bg-slate-100 text-slate-700 border border-slate-200/80 whitespace-nowrap">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-700 whitespace-nowrap">
               {targetLabel}
             </span>
             {targetSub && (

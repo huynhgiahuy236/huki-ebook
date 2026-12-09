@@ -215,7 +215,7 @@ export function SellerStaffView() {
   }, []);
 
   // Load Governance Audit Logs (Authoritative Server Source)
-  const loadAuditLogs = useCallback(async () => {
+  const loadAuditLogs = useCallback(async (options?: { silent?: boolean }) => {
     let currentBizId = businessId;
     if (!currentBizId) {
       try {
@@ -231,7 +231,9 @@ export function SellerStaffView() {
 
     if (!currentBizId) return;
 
-    setLoadingAuditLogs(true);
+    if (!options?.silent) {
+      setLoadingAuditLogs(true);
+    }
     setAuditError(null);
     try {
       let serverLogs: AuditLogItem[] = [];
@@ -330,7 +332,9 @@ export function SellerStaffView() {
           if (actorMember) {
             actorName = actorName || actorMember.user?.fullName || actorMember.user?.name;
             actorEmail = actorEmail || actorMember.user?.email;
-            actorRole = actorRole || actorMember.role;
+            if (actorMember.role && (!actorRole || actorRole === 'BUSINESS')) {
+              actorRole = actorMember.role;
+            }
           }
 
           if (!actorName && (log.actorId === user?.id || log.actorRole === 'OWNER')) {
@@ -368,6 +372,46 @@ export function SellerStaffView() {
     if (activeStaffTab === 'audit_logs') {
       loadAuditLogs();
     }
+  }, [activeStaffTab, loadAuditLogs]);
+
+  // Realtime sync for audit logs & staff list when viewing audit history
+  useEffect(() => {
+    if (activeStaffTab !== 'audit_logs') return;
+
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleSilentRefresh = () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        void loadAuditLogs({ silent: true });
+      }, 350);
+    };
+
+    const unsubscribe = realtimeSyncBus.subscribe(() => {
+      scheduleSilentRefresh();
+    });
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        void loadAuditLogs({ silent: true });
+      }
+    };
+
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+
+    const intervalId = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void loadAuditLogs({ silent: true });
+      }
+    }, 8000);
+
+    return () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      unsubscribe();
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+      clearInterval(intervalId);
+    };
   }, [activeStaffTab, loadAuditLogs]);
 
   // Handle Select Role Preset
@@ -1173,7 +1217,7 @@ export function SellerStaffView() {
               variant="neutral"
               size="sm"
               icon="refresh"
-              onClick={loadAuditLogs}
+              onClick={() => loadAuditLogs()}
               loading={loadingAuditLogs}
             >
               Làm Mới Nhật Ký
@@ -1227,6 +1271,7 @@ export function SellerStaffView() {
             userId: m.userId,
             fullName: m.user?.fullName,
             email: m.user?.email,
+            role: m.role,
           }))}
           loading={loadingAuditLogs}
           error={auditError}
