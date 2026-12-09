@@ -381,13 +381,13 @@ describe('FinanceReconciliationService (Task 74 Financial Reconciliation & Audit
   // =========================================================================
   // 5. PENDING BALANCE GROSS VS NET INVARIANT
   // =========================================================================
-  it('11. reconciles Wallet pendingBalance against expected net proceeds (85% net of unsettled orders)', async () => {
+  it('11. reconciles Wallet pendingBalance against expected net proceeds (95% net of unsettled orders)', async () => {
     prisma.wallet.findMany.mockResolvedValue([
       {
         id: 'w-1',
         storeId: 'store-1',
         availableBalance: new Decimal(0),
-        pendingBalance: new Decimal(85000),
+        pendingBalance: new Decimal(95000),
         frozenBalance: new Decimal(0),
       },
     ]);
@@ -396,7 +396,7 @@ describe('FinanceReconciliationService (Task 74 Financial Reconciliation & Audit
       id: 'w-1',
       storeId: 'store-1',
       availableBalance: new Decimal(0),
-      pendingBalance: new Decimal(85000), // Correct net expected pending
+      pendingBalance: new Decimal(95000), // Correct net expected pending
       frozenBalance: new Decimal(0),
     });
 
@@ -404,7 +404,7 @@ describe('FinanceReconciliationService (Task 74 Financial Reconciliation & Audit
       {
         id: 'so-1',
         storeId: 'store-1',
-        grandTotal: new Decimal(100000), // Net = 85,000 VND
+        grandTotal: new Decimal(100000), // Net = 95,000 VND
         status: SellerOrderStatus.PREPARING,
         order: {
           status: OrderStatus.PROCESSING,
@@ -695,16 +695,16 @@ describe('FinanceReconciliationService (Task 74 Financial Reconciliation & Audit
 
   it('25. reconciles multi-vendor master order with isolated sub-orders across Store A and Store B', async () => {
     prisma.wallet.findMany.mockResolvedValue([
-      { id: 'w-A', storeId: 'store-A', availableBalance: new Decimal(0), pendingBalance: new Decimal(85000), frozenBalance: new Decimal(0) },
-      { id: 'w-B', storeId: 'store-B', availableBalance: new Decimal(0), pendingBalance: new Decimal(170000), frozenBalance: new Decimal(0) },
+      { id: 'w-A', storeId: 'store-A', availableBalance: new Decimal(0), pendingBalance: new Decimal(95000), frozenBalance: new Decimal(0) },
+      { id: 'w-B', storeId: 'store-B', availableBalance: new Decimal(0), pendingBalance: new Decimal(190000), frozenBalance: new Decimal(0) },
     ]);
 
     prisma.wallet.findUnique.mockImplementation(({ where }: any) => {
       if (where.storeId === 'store-A') {
-        return Promise.resolve({ id: 'w-A', storeId: 'store-A', availableBalance: new Decimal(0), pendingBalance: new Decimal(85000), frozenBalance: new Decimal(0) });
+        return Promise.resolve({ id: 'w-A', storeId: 'store-A', availableBalance: new Decimal(0), pendingBalance: new Decimal(95000), frozenBalance: new Decimal(0) });
       }
       if (where.storeId === 'store-B') {
-        return Promise.resolve({ id: 'w-B', storeId: 'store-B', availableBalance: new Decimal(0), pendingBalance: new Decimal(170000), frozenBalance: new Decimal(0) });
+        return Promise.resolve({ id: 'w-B', storeId: 'store-B', availableBalance: new Decimal(0), pendingBalance: new Decimal(190000), frozenBalance: new Decimal(0) });
       }
       return Promise.resolve(null);
     });
@@ -712,12 +712,12 @@ describe('FinanceReconciliationService (Task 74 Financial Reconciliation & Audit
     prisma.walletTransaction.findMany.mockImplementation(({ where }: any) => {
       if (where.walletId === 'w-A') {
         return Promise.resolve([
-          { id: 'tx-A', walletId: 'w-A', availableAfter: new Decimal(0), pendingAfter: new Decimal(85000), frozenAfter: new Decimal(0), createdAt: new Date() },
+          { id: 'tx-A', walletId: 'w-A', availableAfter: new Decimal(0), pendingAfter: new Decimal(95000), frozenAfter: new Decimal(0), createdAt: new Date() },
         ]);
       }
       if (where.walletId === 'w-B') {
         return Promise.resolve([
-          { id: 'tx-B', walletId: 'w-B', availableAfter: new Decimal(0), pendingAfter: new Decimal(170000), frozenAfter: new Decimal(0), createdAt: new Date() },
+          { id: 'tx-B', walletId: 'w-B', availableAfter: new Decimal(0), pendingAfter: new Decimal(190000), frozenAfter: new Decimal(0), createdAt: new Date() },
         ]);
       }
       return Promise.resolve([]);
@@ -729,7 +729,7 @@ describe('FinanceReconciliationService (Task 74 Financial Reconciliation & Audit
           {
             id: 'so-A1',
             storeId: 'store-A',
-            grandTotal: new Decimal(100000), // Net = 85,000 VND
+            grandTotal: new Decimal(100000), // Net = 95,000 VND
             status: SellerOrderStatus.PREPARING,
             order: { status: OrderStatus.PROCESSING, paymentStatus: PaymentStatus.SUCCEEDED, statusHistory: [] },
           },
@@ -740,7 +740,7 @@ describe('FinanceReconciliationService (Task 74 Financial Reconciliation & Audit
           {
             id: 'so-B1',
             storeId: 'store-B',
-            grandTotal: new Decimal(200000), // Net = 170,000 VND
+            grandTotal: new Decimal(200000), // Net = 190,000 VND
             status: SellerOrderStatus.PREPARING,
             order: { status: OrderStatus.PROCESSING, paymentStatus: PaymentStatus.SUCCEEDED, statusHistory: [] },
           },

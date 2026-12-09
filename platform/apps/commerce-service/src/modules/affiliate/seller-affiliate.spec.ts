@@ -305,7 +305,7 @@ describe('SellerAffiliateService - Phase 4 Policy & Eligibility (Unit Tests)', (
   });
 
   describe('5. Seller Net Revenue Preview Calculation (Decision 3)', () => {
-    it('should correctly calculate Price - Platform Fee (10%) - Affiliate Commission = Seller Net', () => {
+    it('should correctly calculate Price - Platform Fee (5%) - Affiliate Commission = Seller Net', () => {
       const grossPrice = 200000;
       const affiliateRate = 8.0; // 8%
 
@@ -315,14 +315,14 @@ describe('SellerAffiliateService - Phase 4 Policy & Eligibility (Unit Tests)', (
         affiliateRate,
       );
 
-      // Platform fee = 10% of 200,000 = 20,000
-      expect(result.platformFeeAmount).toBe(20000);
+      // Platform fee = 5% of 200,000 = 10,000
+      expect(result.platformFeeAmount).toBe(10000);
       // Affiliate commission = 8% of 200,000 = 16,000
       expect(result.affiliateCommissionAmount).toBe(16000);
-      // Seller Net = 200,000 - 20,000 - 16,000 = 164,000
-      expect(result.sellerNetRevenue).toBe(164000);
-      // Margin = 164,000 / 200,000 = 82%
-      expect(result.sellerNetMarginPercent).toBe(82.0);
+      // Seller Net = 200,000 - 10,000 - 16,000 = 174,000
+      expect(result.sellerNetRevenue).toBe(174000);
+      // Margin = 174,000 / 200,000 = 87%
+      expect(result.sellerNetMarginPercent).toBe(87.0);
     });
 
     it('should prevent negative seller net on zero price', () => {
