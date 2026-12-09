@@ -751,7 +751,7 @@ export default function SellerAffiliatePage() {
           </div>
         </div>
         <div className="text-[11px] font-semibold text-amber-800 bg-amber-100/70 px-2.5 py-1 rounded-lg self-end sm:self-auto">
-          Phí nền tảng cố định: 10%
+          Phí nền tảng cố định: 5%
         </div>
       </div>
 
@@ -1540,7 +1540,7 @@ export default function SellerAffiliatePage() {
             <div>
               <p className="text-xs font-bold text-slate-900">{previewModalBook.title}</p>
               <p className="text-[11px] text-slate-500 mt-0.5">
-                Công thức: Giá bán - Phí sàn (10%) - Hoa hồng Affiliate = Doanh thu thực nhận
+                Công thức: Giá bán - Phí sàn (5%) - Hoa hồng Affiliate = Doanh thu thực nhận
               </p>
             </div>
 
