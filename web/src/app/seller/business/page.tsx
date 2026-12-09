@@ -625,7 +625,7 @@ export default function SellerBusinessProfilePage() {
 
   if (loading) {
     return (
-      <div className="mx-auto w-full max-w-6xl px-4 py-20 flex flex-col items-center justify-center gap-3">
+      <div className="mx-auto w-full max-w-[1600px] px-4 py-20 flex flex-col items-center justify-center gap-3">
         <span className="w-10 h-10 border-3 border-theme-primary/20 border-t-theme-primary rounded-full animate-spin"></span>
         <p className="text-sm text-on-surface-variant font-medium">Đang tải hồ sơ đối tác...</p>
       </div>
@@ -635,7 +635,7 @@ export default function SellerBusinessProfilePage() {
   const isApproved = business?.status === 'APPROVED' || user?.role === 'BUSINESS';
 
   return (
-    <div className="flex flex-col gap-6 w-full max-w-[1600px] mx-auto font-sans animate-in fade-in duration-200">
+    <div className="flex flex-col gap-6 w-full max-w-[1600px] mx-auto min-w-0 font-sans animate-in fade-in duration-200">
       {/* 1. Header & Quick Actions */}
       <header className="flex flex-col gap-4 border-b border-slate-200 pb-4 sm:flex-row sm:items-end sm:justify-between">
         <div className="space-y-1">
