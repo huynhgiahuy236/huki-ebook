@@ -16,8 +16,24 @@ test.describe('Onboarding Flow', () => {
       localStorage.setItem('huki_access_token', 'mock_e2e_user_token');
     });
 
-    // Mock /api/v1/user/profile to return active un-onboarded user
-    await page.route('**/api/v1/user/profile', async (route) => {
+    // Mock /api/v1/auth/me and /api/v1/users/profile to return active un-onboarded user
+    await page.route('**/api/v1/auth/me', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          success: true,
+          data: {
+            id: 'usr-e2e-1',
+            email: 'e2e@huki.vn',
+            fullName: 'Độc Giả E2E',
+            hasCompletedOnboarding: false,
+          },
+        }),
+      });
+    });
+
+    await page.route('**/api/v1/users/profile', async (route) => {
       await route.fulfill({
         status: 200,
         contentType: 'application/json',

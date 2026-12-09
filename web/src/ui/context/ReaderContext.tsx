@@ -144,7 +144,14 @@ export const ReaderProvider = ({ children }: { children: ReactNode }) => {
         }
       }
       const savedTheme = localStorage.getItem('huki_reader_theme');
-      if (savedTheme) setTheme(savedTheme);
+      if (savedTheme) {
+        setTheme(savedTheme);
+      } else if (!savedSettings || !JSON.parse(savedSettings)?.theme) {
+        const onboardTheme = tokenStorage.getUserSession()?.profile?.preferredTheme?.toLowerCase();
+        if (onboardTheme === 'light' || onboardTheme === 'dark' || onboardTheme === 'sepia') {
+          setTheme(onboardTheme);
+        }
+      }
       const savedFont = localStorage.getItem('huki_reader_font_size');
       if (savedFont) setFontSize(parseInt(savedFont, 10));
       const savedFamily = localStorage.getItem('huki_reader_font_family');

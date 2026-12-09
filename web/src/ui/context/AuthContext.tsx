@@ -454,10 +454,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       });
 
       if (res.success && res.data) {
-        // Cập nhật user state với hasCompletedOnboarding = true
+        // Cập nhật user state & localStorage với hasCompletedOnboarding = true
         setUser((prev) => {
           if (!prev) return null;
-          return {
+          const updatedUser: UserSession = {
             ...prev,
             hasCompletedOnboarding: true,
             profile: {
@@ -465,11 +465,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               ...preferences,
             },
           };
+          tokenStorage.setUserSession(updatedUser);
+          return updatedUser;
         });
 
-        // Xóa local storage onboarding preferences cache
         if (typeof window !== 'undefined') {
           localStorage.removeItem('huki_onboarding_preferences');
+          if (preferences.preferredTheme && !localStorage.getItem('huki_reader_theme')) {
+            localStorage.setItem('huki_reader_theme', preferences.preferredTheme.toLowerCase());
+          }
+          window.dispatchEvent(
+            new CustomEvent('huki:personalization_updated', {
+              detail: { type: 'onboarding', timestamp: Date.now() },
+            }),
+          );
         }
         return res;
       }

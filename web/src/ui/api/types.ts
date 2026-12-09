@@ -49,11 +49,19 @@ export interface UserSession {
   profile?: {
     fullName?: string;
     avatar?: string;
+    primaryGoals?: string[];
+    favoriteGenres?: string[];
     preferredCategories?: string[];
     preferredFormats?: string[];
+    preferredTheme?: string;
     dailyMinutesGoal?: number;
     yearlyBooksTarget?: number;
     preferredReadingTime?: string;
+    readingHabits?: {
+      dailyMinutes?: number;
+      yearlyBooksTarget?: number;
+      preferredTime?: string;
+    };
   };
   business?: {
     id: string;

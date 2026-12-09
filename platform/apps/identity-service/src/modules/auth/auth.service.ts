@@ -567,7 +567,6 @@ export class AuthService {
     return {
       user: {
         ...this.sanitizeUser(user),
-        hasCompletedOnboarding: !isNewUser,
         isNewUser,
       },
       isNewUser,
@@ -952,6 +951,8 @@ export class AuthService {
       remainingDays = Math.max(0, Math.ceil(diffMs / (1000 * 60 * 60 * 24)));
     }
 
+    const prefs = ((user as any).onboardingPreferences as Record<string, any>) || {};
+
     return {
       id: user.id,
       email: user.email,
@@ -962,6 +963,19 @@ export class AuthService {
       emailVerified: Boolean(user.emailVerifiedAt),
       mustChangePassword: isMustChangePassword,
       hasCompletedOnboarding: Boolean((user as any).hasCompletedOnboarding),
+      profile: {
+        fullName: user.fullName,
+        avatar: user.avatar,
+        primaryGoals: prefs.primaryGoals,
+        favoriteGenres: prefs.favoriteGenres,
+        preferredCategories: prefs.preferredCategories,
+        preferredFormats: prefs.preferredFormats,
+        preferredTheme: prefs.preferredTheme,
+        readingHabits: prefs.readingHabits,
+        dailyMinutesGoal: prefs.dailyMinutesGoal ?? prefs.readingHabits?.dailyMinutes,
+        yearlyBooksTarget: prefs.yearlyBooksTarget ?? prefs.readingHabits?.yearlyBooksTarget,
+        preferredReadingTime: prefs.preferredReadingTime ?? prefs.readingHabits?.preferredTime,
+      },
       createdAt: user.createdAt,
       isPendingDeletion,
       deletionScheduledAt: user.deletionScheduledAt,

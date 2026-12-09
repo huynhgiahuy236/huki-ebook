@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/ui/context/AuthContext';
 import { useToast } from '@/ui/context/ToastContext';
@@ -9,11 +9,11 @@ import {
   Step1Goals,
   Step2Genres,
   Step3Formats,
-  Step4Habits,
   Step5WelcomeGift,
 } from '@/ui/components/onboarding';
 import { voucherApi } from '@/ui/api/voucherApi';
-import { ONBOARDING_GENRES } from '@/ui/components/onboarding/onboardingData';
+import { catalogApi, type CategoryData } from '@/ui/api/catalogApi';
+import { ONBOARDING_GENRES, type GenreItem } from '@/ui/components/onboarding/onboardingData';
 
 export default function OnboardingPage() {
   const router = useRouter();
@@ -44,21 +44,55 @@ export default function OnboardingPage() {
   // Step 1: Goals
   const [selectedGoals, setSelectedGoals] = useState<string[]>(['read_digital']);
 
-  // Step 2: Genres (default 3 popular categories)
+  // Step 2: Genres (load from DB categories with fallback to ONBOARDING_GENRES)
+  const [genreCatalog, setGenreCatalog] = useState<GenreItem[]>(ONBOARDING_GENRES);
   const [selectedGenres, setSelectedGenres] = useState<string[]>([
     'self_help',
     'biz_finance',
     'tech_ai',
   ]);
+  const hasCustomizedGenresRef = useRef<boolean>(false);
 
-  // Step 3: Formats & Theme
+  useEffect(() => {
+    let cancelled = false;
+    catalogApi
+      .getCategories()
+      .then((res) => {
+        if (cancelled || !res.success || !Array.isArray(res.data) || res.data.length === 0) return;
+        const mapped: GenreItem[] = [];
+        const flatten = (cats: CategoryData[], parentName?: string) => {
+          for (const cat of cats) {
+            if (cat.isActive === false) continue;
+            if (Array.isArray(cat.children) && cat.children.length > 0) {
+              flatten(cat.children, cat.name);
+            } else {
+              mapped.push({
+                id: cat.slug || cat.id,
+                name: cat.name,
+                icon: cat.icon || '',
+                category: parentName || cat.name,
+              });
+            }
+          }
+        };
+        flatten(res.data);
+        if (mapped.length >= 3) {
+          setGenreCatalog(mapped);
+          if (!hasCustomizedGenresRef.current) {
+            setSelectedGenres(mapped.slice(0, 3).map((g) => g.id));
+          }
+        }
+      })
+      .catch(() => {
+        // Fallback silently to ONBOARDING_GENRES
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Step 3: Formats
   const [selectedFormats, setSelectedFormats] = useState<string[]>(['epub']);
-  const [selectedTheme, setSelectedTheme] = useState<'LIGHT' | 'DARK' | 'SEPIA'>('LIGHT');
-
-  // Step 4: Habits
-  const [dailyMinutes, setDailyMinutes] = useState<number>(30);
-  const [yearlyBooksTarget, setYearlyBooksTarget] = useState<number>(12);
-  const [preferredTime, setPreferredTime] = useState<'MORNING' | 'NOON' | 'NIGHT' | 'FLEXIBLE'>('NIGHT');
 
   const toggleGoal = (goalId: string) => {
     setSelectedGoals((prev) =>
@@ -67,6 +101,7 @@ export default function OnboardingPage() {
   };
 
   const toggleGenre = (genreId: string) => {
+    hasCustomizedGenresRef.current = true;
     setSelectedGenres((prev) =>
       prev.includes(genreId) ? prev.filter((id) => id !== genreId) : [...prev, genreId]
     );
@@ -107,7 +142,7 @@ export default function OnboardingPage() {
       return;
     }
 
-    if (currentStep < 5) {
+    if (currentStep < 4) {
       setCurrentStep((prev) => prev + 1);
     }
   };
@@ -159,9 +194,9 @@ export default function OnboardingPage() {
     setSubmitError(null);
 
     try {
-      // Lấy category IDs từ selected genres
-      const selectedGenreItems = ONBOARDING_GENRES.filter((g) => selectedGenres.includes(g.id));
-      const categoryNames = [...new Set(selectedGenreItems.map((g) => g.category))];
+      // Lấy category names từ selected genres (hỗ trợ cả DB categories & fallback)
+      const selectedGenreItems = genreCatalog.filter((g) => selectedGenres.includes(g.id));
+      const categoryNames = [...new Set(selectedGenreItems.flatMap((g) => [g.name, g.category]))];
 
       // Gửi toàn bộ preferences lên backend và cập nhật hasCompletedOnboarding
       const res = await completeOnboarding({
@@ -169,15 +204,6 @@ export default function OnboardingPage() {
         favoriteGenres: selectedGenres,
         preferredCategories: categoryNames,
         preferredFormats: selectedFormats,
-        preferredTheme: selectedTheme,
-        dailyMinutesGoal: dailyMinutes,
-        yearlyBooksTarget: yearlyBooksTarget,
-        preferredReadingTime: preferredTime,
-        readingHabits: {
-          dailyMinutes,
-          yearlyBooksTarget,
-          preferredTime,
-        },
       });
 
       if (!res.success) {
@@ -293,7 +319,7 @@ export default function OnboardingPage() {
               </div>
               <button
                 type="button"
-                onClick={currentStep === 5 ? handleFinish : handleSkip}
+                onClick={currentStep === 4 ? handleFinish : handleSkip}
                 className="px-3 py-1 bg-red-600 hover:bg-red-700 text-white font-semibold rounded-lg text-xs transition-colors cursor-pointer"
               >
                 Thử lại
@@ -311,37 +337,24 @@ export default function OnboardingPage() {
             <Step2Genres
               selectedGenres={selectedGenres}
               onToggleGenre={toggleGenre}
+              genres={genreCatalog}
             />
           )}
 
           {currentStep === 3 && (
             <Step3Formats
               selectedFormats={selectedFormats}
-              selectedTheme={selectedTheme}
               onToggleFormat={toggleFormat}
-              onSelectTheme={setSelectedTheme}
             />
           )}
 
           {currentStep === 4 && (
-            <Step4Habits
-              dailyMinutes={dailyMinutes}
-              yearlyBooksTarget={yearlyBooksTarget}
-              preferredTime={preferredTime}
-              onSelectDailyMinutes={setDailyMinutes}
-              onSelectYearlyTarget={setYearlyBooksTarget}
-              onSelectPreferredTime={setPreferredTime}
-            />
-          )}
-
-          {currentStep === 5 && (
             <Step5WelcomeGift
               userName={userName}
               selectedGoals={selectedGoals}
               selectedGenres={selectedGenres}
               selectedFormats={selectedFormats}
-              dailyMinutes={dailyMinutes}
-              yearlyBooksTarget={yearlyBooksTarget}
+              genres={genreCatalog}
             />
           )}
         </main>
@@ -366,12 +379,12 @@ export default function OnboardingPage() {
 
             {/* Step Counter */}
             <div className="text-xs text-[#737373]">
-              Bước <strong className="text-[#17201f]">{currentStep}</strong> / 5
+              Bước <strong className="text-[#17201f]">{currentStep}</strong> / 4
             </div>
 
             {/* Next / Finish Button */}
             <div>
-              {currentStep === 5 ? (
+              {currentStep === 4 ? (
                 <button
                   type="button"
                   onClick={handleFinish}

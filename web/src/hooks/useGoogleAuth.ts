@@ -123,18 +123,13 @@ export function useGoogleAuth(redirectTarget: string = '/') {
                   type: 'success',
                 });
 
-                const isNewUser = Boolean((res.user as any)?.isNewUser);
                 const hasFinishedOnboarding = Boolean(res.user.hasCompletedOnboarding);
-                const userLocalCompleted =
-                  typeof window !== 'undefined' && res.user.id
-                    ? localStorage.getItem(`huki_onboarding_completed_${res.user.id}`) === 'true'
-                    : false;
 
                 if (res.user.role === 'PLATFORM_ADMIN') {
                   router.push('/admin');
                 } else if (res.user.role === 'BUSINESS') {
                   router.push('/seller/dashboard');
-                } else if (isNewUser && !hasFinishedOnboarding && !userLocalCompleted) {
+                } else if (!hasFinishedOnboarding) {
                   router.push('/onboarding');
                 } else {
                   router.push(redirectTarget);

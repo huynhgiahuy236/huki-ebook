@@ -1,24 +1,24 @@
 "use client";
 
 import React from 'react';
-import { ONBOARDING_GENRES } from './onboardingData';
+import { ONBOARDING_FORMATS, ONBOARDING_GENRES, type GenreItem } from './onboardingData';
 
 interface Step5WelcomeGiftProps {
   userName: string;
   selectedGoals: string[];
   selectedGenres: string[];
   selectedFormats: string[];
-  dailyMinutes: number;
-  yearlyBooksTarget: number;
+  genres?: GenreItem[];
 }
 
 export const Step5WelcomeGift: React.FC<Step5WelcomeGiftProps> = ({
   userName,
   selectedGenres,
-  dailyMinutes,
-  yearlyBooksTarget,
+  selectedFormats,
+  genres = ONBOARDING_GENRES,
 }) => {
-  const selectedGenreObjects = ONBOARDING_GENRES.filter((g) => selectedGenres.includes(g.id));
+  const selectedGenreObjects = genres.filter((g) => selectedGenres.includes(g.id));
+  const selectedFormatObjects = ONBOARDING_FORMATS.filter((f) => selectedFormats.includes(f.id));
 
   return (
     <div className="w-full max-w-4xl mx-auto flex flex-col space-y-4">
@@ -50,8 +50,12 @@ export const Step5WelcomeGift: React.FC<Step5WelcomeGiftProps> = ({
             </div>
 
             <div className="text-right text-xs">
-              <div className="text-[#737373]">Mục tiêu: <strong className="text-[#17201f]">{yearlyBooksTarget} cuốn/năm</strong></div>
-              <div className="text-[#737373]">Mỗi ngày: <strong className="text-[#17201f]">{dailyMinutes > 0 ? `${dailyMinutes} phút` : 'Linh hoạt'}</strong></div>
+              <div className="text-[#737373]">
+                Định dạng:{' '}
+                <strong className="text-[#17201f]">
+                  {selectedFormatObjects.map((f) => f.name).join(', ') || 'Chưa chọn'}
+                </strong>
+              </div>
             </div>
           </div>
 

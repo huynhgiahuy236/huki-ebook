@@ -11,9 +11,8 @@ interface StepInfo {
 const STEPS: StepInfo[] = [
   { number: 1, label: 'Mục tiêu', desc: 'Nhu cầu khi đến HuKi' },
   { number: 2, label: 'Gu sách yêu thích', desc: 'Chọn các thể loại quan tâm' },
-  { number: 3, label: 'Định dạng đọc', desc: 'EPUB, PDF & Giao diện đọc' },
-  { number: 4, label: 'Thói quen đọc', desc: 'Mục tiêu thời gian mỗi ngày' },
-  { number: 5, label: 'Hoàn tất & Quà tặng', desc: 'Nhận voucher & tủ sách' },
+  { number: 3, label: 'Định dạng đọc', desc: 'EPUB, PDF & Sách in giấy' },
+  { number: 4, label: 'Hoàn tất & Quà tặng', desc: 'Nhận voucher & tủ sách' },
 ];
 
 interface OnboardingSidebarProps {
@@ -90,7 +89,7 @@ export const OnboardingSidebar: React.FC<OnboardingSidebarProps> = ({
         <div className="font-semibold text-[#006953] flex items-center gap-1">
           <span>Quà chào mừng:</span>
         </div>
-        <div>Voucher <strong>50.000đ</strong> + <strong>100 Xu</strong> khi hoàn tất.</div>
+        <div>Nhận <strong>Voucher chào mừng</strong> &amp; gợi ý sách cá nhân hóa.</div>
       </div>
     </aside>
   );

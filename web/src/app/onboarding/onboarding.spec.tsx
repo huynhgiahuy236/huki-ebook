@@ -87,17 +87,10 @@ describe('OnboardingPage Component', () => {
     fireEvent.click(screen.getByText('Tiếp tục'));
 
     await waitFor(() => {
-      expect(screen.getByText('Định dạng & Giao diện đọc sách')).toBeInTheDocument();
+      expect(screen.getByText('Định dạng đọc sách ưa chuộng')).toBeInTheDocument();
     });
 
     // Step 3 -> Step 4
-    fireEvent.click(screen.getByText('Tiếp tục'));
-
-    await waitFor(() => {
-      expect(screen.getByText('Đặt mục tiêu đọc sách')).toBeInTheDocument();
-    });
-
-    // Step 4 -> Step 5
     fireEvent.click(screen.getByText('Tiếp tục'));
 
     await waitFor(() => {
@@ -110,8 +103,8 @@ describe('OnboardingPage Component', () => {
 
     render(<OnboardingPage />);
 
-    // Fast-forward to step 5
-    for (let i = 0; i < 4; i++) {
+    // Fast-forward to step 4
+    for (let i = 0; i < 3; i++) {
       fireEvent.click(screen.getByText('Tiếp tục'));
     }
 
@@ -127,7 +120,6 @@ describe('OnboardingPage Component', () => {
         primaryGoals: expect.any(Array),
         favoriteGenres: expect.any(Array),
         preferredFormats: expect.any(Array),
-        preferredTheme: expect.any(String),
       }));
       expect(mockPush).toHaveBeenCalledWith('/');
     });

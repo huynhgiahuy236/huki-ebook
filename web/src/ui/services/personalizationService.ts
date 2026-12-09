@@ -8,6 +8,7 @@
  */
 
 import type { BookData } from '../api/catalogApi';
+import { ONBOARDING_GENRES } from '../components/onboarding/onboardingData';
 
 export interface OnboardingPreferences {
   favoriteGenres?: string[];
@@ -64,12 +65,19 @@ export const personalizationService = {
       const authUserRaw = localStorage.getItem('huki_user');
       if (authUserRaw) {
         const u = JSON.parse(authUserRaw);
-        const prefs = u?.profile?.preferredCategories || u?.profile?.favoriteGenres;
-        if (Array.isArray(prefs) && prefs.length > 0) {
+        const rawCats: string[] = Array.isArray(u?.profile?.preferredCategories) ? u.profile.preferredCategories : [];
+        const rawGenres: string[] = Array.isArray(u?.profile?.favoriteGenres) ? u.profile.favoriteGenres : [];
+        const mappedGenres = rawGenres.flatMap((id) => {
+          const found = ONBOARDING_GENRES.find((g) => g.id === id);
+          return found ? [found.name, found.category, id] : [id];
+        });
+        const combined = Array.from(new Set([...rawCats, ...mappedGenres])).filter(Boolean);
+        if (combined.length > 0 || (Array.isArray(u?.profile?.preferredFormats) && u.profile.preferredFormats.length > 0)) {
           return {
-            favoriteGenres: prefs,
+            favoriteGenres: combined,
             preferredFormats: u?.profile?.preferredFormats || [],
-            hasCompletedOnboarding: true,
+            preferredTheme: u?.profile?.preferredTheme,
+            hasCompletedOnboarding: Boolean(u?.hasCompletedOnboarding),
           };
         }
       }
@@ -398,6 +406,19 @@ export const personalizationService = {
           if (topReason === 'Gợi ý nổi bật') {
             topReason = `Theo gu đọc: ${book.category?.name || 'Sở thích của bạn'}`;
           }
+        }
+      }
+
+      // 3b. Ưu tiên định dạng đọc đã chọn trong Onboarding
+      const onboardFormats = onboarding?.preferredFormats || [];
+      if (onboardFormats.length > 0 && book.format) {
+        const wantsDigital = onboardFormats.includes('epub') || onboardFormats.includes('pdf');
+        const wantsPhysical = onboardFormats.includes('paper');
+        const matchesFormat =
+          (wantsDigital && (book.format === 'DIGITAL' || book.format === 'BOTH')) ||
+          (wantsPhysical && (book.format === 'PHYSICAL' || book.format === 'BOTH'));
+        if (matchesFormat) {
+          score += 15;
         }
       }
 

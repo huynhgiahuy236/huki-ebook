@@ -88,7 +88,6 @@ export const ONBOARDING_GENRES: GenreItem[] = [
 export const ONBOARDING_FORMATS: BookFormatOption[] = [
   { id: 'epub', name: 'Ebook (EPUB)', desc: 'Tùy chỉnh cỡ chữ, font, đọc trên mọi màn hình', icon: 'smartphone' },
   { id: 'pdf', name: 'Tài liệu PDF', desc: 'Giữ nguyên dàn trang gốc & hình ảnh minh họa', icon: 'description' },
-  { id: 'audio', name: 'Sách nói (Audio)', desc: 'Nghe sách mọi lúc khi di chuyển hay làm việc', icon: 'headphones' },
   { id: 'paper', name: 'Sách in giấy', desc: 'Cầm nắm trang sách thật & lưu giữ trên kệ', icon: 'menu_book' },
 ];
 

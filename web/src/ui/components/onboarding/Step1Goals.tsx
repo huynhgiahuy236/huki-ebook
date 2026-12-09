@@ -64,7 +64,9 @@ export const Step1Goals: React.FC<Step1GoalsProps> = ({
                 }`}
               >
                 {isSelected && (
-                  <span className="material-symbols-outlined text-xs font-bold">check</span>
+                  <svg className="w-3 h-3" viewBox="0 0 12 10" fill="none" aria-hidden="true">
+                    <path d="M1.5 5L4.5 8L10.5 2" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
                 )}
               </div>
             </button>

@@ -1,23 +1,30 @@
 "use client";
 
 import React, { useState, useMemo } from 'react';
-import { ONBOARDING_GENRES, ONBOARDING_CATEGORIES } from './onboardingData';
+import { ONBOARDING_GENRES, type GenreItem } from './onboardingData';
 
 interface Step2GenresProps {
   selectedGenres: string[];
   onToggleGenre: (genreId: string) => void;
+  genres?: GenreItem[];
 }
 
 export const Step2Genres: React.FC<Step2GenresProps> = ({
   selectedGenres,
   onToggleGenre,
+  genres = ONBOARDING_GENRES,
 }) => {
   const [activeCategory, setActiveCategory] = useState<string>('Tất cả');
 
+  const categories = useMemo(() => {
+    const uniqueCats = Array.from(new Set(genres.map((g) => g.category).filter(Boolean)));
+    return ['Tất cả', ...uniqueCats];
+  }, [genres]);
+
   const filteredGenres = useMemo(() => {
-    if (activeCategory === 'Tất cả') return ONBOARDING_GENRES;
-    return ONBOARDING_GENRES.filter((g) => g.category === activeCategory);
-  }, [activeCategory]);
+    if (activeCategory === 'Tất cả') return genres;
+    return genres.filter((g) => g.category === activeCategory);
+  }, [activeCategory, genres]);
 
   const minRequired = 3;
   const isMinMet = selectedGenres.length >= minRequired;
@@ -57,7 +64,7 @@ export const Step2Genres: React.FC<Step2GenresProps> = ({
 
       {/* Category Filter Tabs */}
       <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar flex-shrink-0">
-        {ONBOARDING_CATEGORIES.map((cat) => (
+        {categories.map((cat) => (
           <button
             key={cat}
             type="button"
@@ -98,7 +105,9 @@ export const Step2Genres: React.FC<Step2GenresProps> = ({
                   }`}
                 >
                   {isSelected && (
-                    <span className="material-symbols-outlined text-[10px] font-bold">check</span>
+                    <svg className="w-2.5 h-2.5" viewBox="0 0 12 10" fill="none" aria-hidden="true">
+                      <path d="M1.5 5L4.5 8L10.5 2" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
                   )}
                 </div>
               </button>

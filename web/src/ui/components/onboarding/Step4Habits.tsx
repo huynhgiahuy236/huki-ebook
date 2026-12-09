@@ -10,10 +10,10 @@ import {
 interface Step4HabitsProps {
   dailyMinutes: number;
   yearlyBooksTarget: number;
-  preferredTime: 'MORNING' | 'NOON' | 'NIGHT' | 'FLEXIBLE';
+  preferredTime: 'MORNING' | 'NOON' | 'NIGHT';
   onSelectDailyMinutes: (mins: number) => void;
   onSelectYearlyTarget: (books: number) => void;
-  onSelectPreferredTime: (time: 'MORNING' | 'NOON' | 'NIGHT' | 'FLEXIBLE') => void;
+  onSelectPreferredTime: (time: 'MORNING' | 'NOON' | 'NIGHT') => void;
 }
 
 export const Step4Habits: React.FC<Step4HabitsProps> = ({
