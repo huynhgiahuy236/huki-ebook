@@ -236,12 +236,21 @@ export default function AffiliateDashboardPage() {
               </button>
             )}
 
-            {isLive && (stats?.metrics.netAvailableCommission ?? 0) >= 100000 && (
+            {isLive && (
               <button
                 type="button"
+                disabled={(stats?.metrics.netAvailableCommission ?? 0) < 100000}
                 onClick={() => setIsPayoutModalOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold shadow-xs transition-colors cursor-pointer"
-                title="Tạo lệnh rút hoa hồng về tài khoản ngân hàng"
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold shadow-xs transition-colors ${
+                  (stats?.metrics.netAvailableCommission ?? 0) >= 100000
+                    ? 'bg-emerald-700 hover:bg-emerald-800 text-white cursor-pointer'
+                    : 'bg-slate-200 text-slate-500 cursor-not-allowed'
+                }`}
+                title={
+                  (stats?.metrics.netAvailableCommission ?? 0) >= 100000
+                    ? 'Tạo lệnh rút hoa hồng về tài khoản ngân hàng'
+                    : 'Cần tối thiểu 100.000đ hoa hồng khả dụng để rút'
+                }
               >
                 <span className="material-symbols-outlined text-[16px]">account_balance_wallet</span>
                 <span>Rút Hoa Hồng</span>
@@ -407,15 +416,27 @@ export default function AffiliateDashboardPage() {
                 </div>
                 <span className="text-xs font-bold text-gray-800 block">{kpi.label}</span>
                 <p className="text-[11px] text-gray-500 leading-snug">{kpi.desc}</p>
-                {kpi.highlight && isLive && (stats?.metrics.netAvailableCommission ?? 0) >= 100000 && (
-                  <button
-                    type="button"
-                    onClick={() => setIsPayoutModalOpen(true)}
-                    className="mt-2 w-full py-1.5 px-3 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold shadow-xs flex items-center justify-center gap-1 cursor-pointer transition-colors"
-                  >
-                    <span className="material-symbols-outlined text-[14px]">account_balance_wallet</span>
-                    <span>Rút hoa hồng ngay</span>
-                  </button>
+                {kpi.highlight && isLive && (
+                  <div className="mt-2 space-y-1">
+                    <button
+                      type="button"
+                      disabled={(stats?.metrics.netAvailableCommission ?? 0) < 100000}
+                      onClick={() => setIsPayoutModalOpen(true)}
+                      className={`w-full py-1.5 px-3 rounded-lg text-[11px] font-bold shadow-xs flex items-center justify-center gap-1 transition-colors ${
+                        (stats?.metrics.netAvailableCommission ?? 0) >= 100000
+                          ? 'bg-emerald-700 hover:bg-emerald-800 text-white cursor-pointer'
+                          : 'bg-slate-200 text-slate-500 cursor-not-allowed'
+                      }`}
+                    >
+                      <span className="material-symbols-outlined text-[14px]">account_balance_wallet</span>
+                      <span>Rút hoa hồng ngay</span>
+                    </button>
+                    {(stats?.metrics.netAvailableCommission ?? 0) < 100000 && (
+                      <p className="text-[10px] text-amber-700 text-center font-medium">
+                        Tối thiểu 100.000đ để rút
+                      </p>
+                    )}
+                  </div>
                 )}
               </div>
             ))}
