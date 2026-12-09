@@ -7,6 +7,7 @@ import { useAuth } from '@/ui/context/AuthContext';
 import UserAvatar from '@/ui/components/common/UserAvatar';
 import { adminApi } from '@/ui/api/adminApi';
 import { businessApi } from '@/ui/api/businessApi';
+import { affiliateApi } from '@/lib/affiliate/affiliateApi';
 import { soundEffects } from '@/ui/utils/soundEffects';
 import UniversalNotificationBell from '@/ui/components/common/UniversalNotificationBell';
 import { useToast } from '@/ui/context/ToastContext';
@@ -77,16 +78,18 @@ export function AdminLayout({ children }: AdminLayoutProps) {
     suspendedBooks: 0,
     pendingReturns: 0,
     pendingDisputes: 0,
+    pendingAffiliates: 0,
     healthStatus: 'ok',
   });
 
   const fetchNavStats = useCallback(async () => {
     try {
-      const [res, reqRes, returnsRes, disputesRes] = await Promise.all([
+      const [res, reqRes, returnsRes, disputesRes, affiliatesRes] = await Promise.all([
         adminApi.getAdminStats().catch(() => null),
         businessApi.getAllUpdateRequests({ limit: 100 }).catch(() => null),
         adminApi.getReturnRequests({ status: 'PENDING_REVIEW' }).catch(() => null),
         adminApi.getDisputes({ status: 'OPEN' as any }).catch(() => null),
+        affiliateApi.adminListApplications({ status: 'PENDING_REVIEW' as any, limit: 1 }).catch(() => null),
       ]);
 
       let readMap: Record<string, boolean> = {};
@@ -109,6 +112,10 @@ export function AdminLayout({ children }: AdminLayoutProps) {
         disputesRes && disputesRes.success && disputesRes.data
           ? Number((disputesRes.data as any).total ?? (Array.isArray((disputesRes.data as any).data) ? (disputesRes.data as any).data.length : 0))
           : 0;
+      const pendingAffiliatesCount =
+        affiliatesRes && affiliatesRes.success && affiliatesRes.data
+          ? Number((affiliatesRes.data as any).total ?? (Array.isArray((affiliatesRes.data as any).items) ? (affiliatesRes.data as any).items.length : 0))
+          : 0;
 
       if (res && res.success && res.data) {
         setStats({
@@ -116,6 +123,7 @@ export function AdminLayout({ children }: AdminLayoutProps) {
           pendingUpdates: pendingUpdatesCount,
           pendingReturns: pendingReturnsCount,
           pendingDisputes: pendingDisputesCount,
+          pendingAffiliates: pendingAffiliatesCount,
         });
       } else {
         setStats((prev) => ({
@@ -123,6 +131,7 @@ export function AdminLayout({ children }: AdminLayoutProps) {
           pendingUpdates: pendingUpdatesCount,
           pendingReturns: pendingReturnsCount,
           pendingDisputes: pendingDisputesCount,
+          pendingAffiliates: pendingAffiliatesCount,
         }));
       }
     } catch (err) {
@@ -148,6 +157,7 @@ export function AdminLayout({ children }: AdminLayoutProps) {
         event.type.startsWith('RETURN_') ||
         event.type.startsWith('DISPUTE_') ||
         event.type.startsWith('BUSINESS_') ||
+        event.type === 'AFFILIATE_APPLICATION_UPDATED' ||
         event.type === 'BOOK_UPDATED'
       ) {
         fetchNavStats();
@@ -363,7 +373,13 @@ export function AdminLayout({ children }: AdminLayoutProps) {
         { label: 'Voucher Giảm Giá', to: '/admin/vouchers', icon: 'confirmation_number' },
         { label: 'Flash Sale Giờ Vàng', to: '/admin/flash-sales', icon: 'bolt' },
         { label: 'Tiếp Thị & Banner', to: '/admin/marketing', icon: 'auto_stories' },
-        { label: 'Duyệt Tiếp Thị (Affiliate)', to: '/admin/affiliates', icon: 'handshake' },
+        {
+          label: 'Duyệt Tiếp Thị (Affiliate)',
+          to: '/admin/affiliates',
+          icon: 'handshake',
+          count: stats.pendingAffiliates > 0 ? String(stats.pendingAffiliates) : undefined,
+          badgeColor: 'bg-amber-500 text-white font-bold',
+        },
       ],
     },
     {

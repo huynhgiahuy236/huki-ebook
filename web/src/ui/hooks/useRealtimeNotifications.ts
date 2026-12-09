@@ -443,6 +443,11 @@ export function useRealtimeNotifications(options: UseRealtimeNotificationsOption
         realtimeSyncBus.publish('WALLET_BALANCE_UPDATED', newNoti.payload as any);
       } else if (evtType === 'AFFILIATE_COMMISSION_CREATED') {
         realtimeSyncBus.publish('AFFILIATE_COMMISSION_CREATED', newNoti.payload as any);
+      } else if (
+        evtType === 'AFFILIATE_APPLICATION_SUBMITTED' ||
+        newNoti.actionUrl === '/admin/affiliates'
+      ) {
+        realtimeSyncBus.publish('AFFILIATE_APPLICATION_UPDATED', newNoti.payload as any);
       } else if (evtType === 'business.update_requested' || newNoti.actionUrl === '/admin/business-requests') {
         realtimeSyncBus.publish('BUSINESS_REVISION_SUBMITTED', newNoti.payload as any);
       } else if (

@@ -24,6 +24,7 @@ export class AffiliateSettlementWorker
   private isRunning = false;
   private isShuttingDown = false;
   private nextTimer: NodeJS.Timeout | null = null;
+  private sweepInterval: NodeJS.Timeout | null = null;
   private scheduledAtMs: number | null = null;
 
   constructor(
@@ -43,6 +44,15 @@ export class AffiliateSettlementWorker
       });
     }, 2000);
     if (typeof bootTimer.unref === 'function') bootTimer.unref();
+
+    // 30s safety-net sweep in backend (zero UI impact) so matured HOLDING commissions release promptly
+    this.sweepInterval = setInterval(() => {
+      if (this.isShuttingDown || this.isRunning) return;
+      this.sweepAndScheduleNext().catch((err) => {
+        this.logger.warn(`Periodic affiliate settlement sweep skipped: ${err?.message || err}`);
+      });
+    }, 30_000);
+    if (typeof this.sweepInterval.unref === 'function') this.sweepInterval.unref();
   }
 
   onModuleDestroy() {
@@ -60,6 +70,10 @@ export class AffiliateSettlementWorker
       clearTimeout(this.nextTimer);
       this.nextTimer = null;
       this.scheduledAtMs = null;
+    }
+    if (this.sweepInterval) {
+      clearInterval(this.sweepInterval);
+      this.sweepInterval = null;
     }
   }
 
@@ -205,23 +219,25 @@ export class AffiliateSettlementWorker
         }
       }
 
-      // Record system audit log
-      await this.prisma.affiliateAuditLog.create({
-        data: {
-          actorId: 'SYSTEM_SETTLEMENT_WORKER',
-          actorRole: 'SYSTEM',
-          action: 'SETTLEMENT_BATCH_COMPLETED',
-          resource: 'AFFILIATE_COMMISSIONS',
-          reason: 'Daily scheduled 00:00 settlement cycle',
-          metadata: {
-            processedCount: result.processedCount,
-            settledCount,
-            totalAmountReleased,
-            elapsedMs,
-            executedAt: new Date().toISOString(),
+      // Record system audit log only when commissions were actually processed
+      if (result.processedCount > 0) {
+        await this.prisma.affiliateAuditLog.create({
+          data: {
+            actorId: 'SYSTEM_SETTLEMENT_WORKER',
+            actorRole: 'SYSTEM',
+            action: 'SETTLEMENT_BATCH_COMPLETED',
+            resource: 'AFFILIATE_COMMISSIONS',
+            reason: 'Scheduled affiliate settlement cycle',
+            metadata: {
+              processedCount: result.processedCount,
+              settledCount,
+              totalAmountReleased,
+              elapsedMs,
+              executedAt: new Date().toISOString(),
+            },
           },
-        },
-      });
+        });
+      }
 
       return {
         status: 'SUCCESS' as const,

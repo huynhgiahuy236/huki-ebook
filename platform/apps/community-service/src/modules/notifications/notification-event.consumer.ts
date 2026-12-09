@@ -66,6 +66,7 @@ export class NotificationEventConsumer implements OnApplicationBootstrap {
     "business.unfollowed",
     "AFFILIATE_COMMISSION_AVAILABLE",
     "AFFILIATE_COMMISSION_CREATED",
+    "AFFILIATE_APPLICATION_SUBMITTED",
     "RETURN_FORWARDED",
     "RETURN_REQUESTED",
     "RETURN_SELLER_ACCEPTED",
@@ -913,6 +914,20 @@ export class NotificationEventConsumer implements OnApplicationBootstrap {
             actionUrl: "/account/affiliate/dashboard",
           });
         }
+        break;
+      }
+      case "AFFILIATE_APPLICATION_SUBMITTED": {
+        const applicantName = payload.displayName || "Đối tác mới";
+        const codeLabel = payload.affiliateCode ? ` (${payload.affiliateCode})` : "";
+        targets.push({
+          recipientId: "admin_channel",
+          recipientType: "ADMIN",
+          type: "SYSTEM",
+          priority: "HIGH",
+          title: "Đơn đăng ký Tiếp thị liên kết mới",
+          message: `${applicantName}${codeLabel} vừa gửi hồ sơ đăng ký Tiếp thị liên kết cần xét duyệt.`,
+          actionUrl: "/admin/affiliates",
+        });
         break;
       }
       case "RETURN_FORWARDED": {
