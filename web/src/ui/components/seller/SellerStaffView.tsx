@@ -57,6 +57,22 @@ export function SellerStaffView() {
   const { showToast } = useToast();
   const searchParams = useSearchParams();
   const businessId = user?.business?.id || activeBusinessId || undefined;
+  const [resolvedStoreId, setResolvedStoreId] = useState<string | undefined>(
+    (user?.business as any)?.stores?.[0]?.id || undefined
+  );
+
+  useEffect(() => {
+    const bizId = businessId || user?.business?.id || activeBusinessId;
+    if (!bizId) return;
+    businessApi
+      .getMyStores(bizId)
+      .then((res) => {
+        if (res.success && Array.isArray(res.data) && res.data.length > 0 && res.data[0]?.id) {
+          setResolvedStoreId(res.data[0].id);
+        }
+      })
+      .catch(() => {});
+  }, [businessId, user?.business?.id, activeBusinessId]);
 
   // Security PIN Confirmation Modal State
   const [pinModalConfig, setPinModalConfig] = useState<{
@@ -1591,7 +1607,7 @@ export function SellerStaffView() {
         onSuccess={pinModalConfig.onSuccess}
         actionName={pinModalConfig.actionName}
         description={pinModalConfig.description}
-        storeId={businessId || user?.business?.id || activeBusinessId || 'store-default'}
+        storeId={resolvedStoreId || businessId || user?.business?.id || activeBusinessId || 'store-default'}
       />
     </div>
   );
