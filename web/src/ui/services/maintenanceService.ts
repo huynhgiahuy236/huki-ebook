@@ -115,7 +115,7 @@ class MaintenanceService {
       if (typeof document !== 'undefined' && document.hidden) return;
       this.checkScheduledMaintenance();
       void this.syncFromServer();
-    }, 30_000);
+    }, 10_000);
 
     window.addEventListener('focus', () => {
       void this.syncFromServer();
@@ -318,13 +318,18 @@ class MaintenanceService {
       updatedBy?: string;
     } = {}
   ): Promise<SystemMaintenanceConfig> {
+    const requestedEndMs = params.scheduledEndTime ? new Date(params.scheduledEndTime).getTime() : NaN;
+    const safeEndTime = Number.isFinite(requestedEndMs) && requestedEndMs > Date.now()
+      ? new Date(requestedEndMs).toISOString()
+      : new Date(Date.now() + 2 * 3600 * 1000).toISOString();
+
     const updated = await this.updateConfig(
       {
         isActive: true,
         mode: 'IMMEDIATE',
         reason: params.reason || this.config.reason,
         scheduledStartTime: new Date().toISOString(),
-        scheduledEndTime: params.scheduledEndTime || new Date(Date.now() + 2 * 3600 * 1000).toISOString(),
+        scheduledEndTime: safeEndTime,
         drainStartedAt: undefined,
       },
       params.updatedBy || 'Super Admin'
@@ -359,6 +364,11 @@ class MaintenanceService {
     } = {}
   ): Promise<SystemMaintenanceConfig> {
     const minutes = params.drainDurationMinutes || this.config.drainDurationMinutes || 5;
+    const requestedEndMs = params.scheduledEndTime ? new Date(params.scheduledEndTime).getTime() : NaN;
+    const safeEndTime = Number.isFinite(requestedEndMs) && requestedEndMs > Date.now()
+      ? new Date(requestedEndMs).toISOString()
+      : new Date(Date.now() + (minutes + 120) * 60 * 1000).toISOString();
+
     const updated = await this.updateConfig(
       {
         isActive: true,
@@ -367,7 +377,7 @@ class MaintenanceService {
         drainStartedAt: new Date().toISOString(),
         reason: params.reason || this.config.reason,
         scheduledStartTime: new Date().toISOString(),
-        scheduledEndTime: params.scheduledEndTime || new Date(Date.now() + (minutes + 120) * 60 * 1000).toISOString(),
+        scheduledEndTime: safeEndTime,
       },
       params.updatedBy || 'Super Admin'
     );

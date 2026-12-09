@@ -131,10 +131,14 @@ export default function AdminMaintenanceView() {
   };
 
   const handleTriggerInstantBlackout = async () => {
+    const parsedEndMs = endTimeInput ? new Date(endTimeInput).getTime() : NaN;
+    const validFutureEnd = Number.isFinite(parsedEndMs) && parsedEndMs > Date.now()
+      ? new Date(parsedEndMs).toISOString()
+      : undefined;
     try {
       const updated = await maintenanceService.activateInstantBlackout({
         reason: reasonInput,
-        scheduledEndTime: endTimeInput ? new Date(endTimeInput).toISOString() : undefined,
+        scheduledEndTime: validFutureEnd,
         updatedBy: 'Admin Trung Tâm',
       });
       setConfig(updated);
@@ -147,11 +151,15 @@ export default function AdminMaintenanceView() {
   };
 
   const handleTriggerGracefulDrain = async () => {
+    const parsedEndMs = endTimeInput ? new Date(endTimeInput).getTime() : NaN;
+    const validFutureEnd = Number.isFinite(parsedEndMs) && parsedEndMs > Date.now()
+      ? new Date(parsedEndMs).toISOString()
+      : undefined;
     try {
       const updated = await maintenanceService.activateGracefulDrain({
         drainDurationMinutes: drainMinutes,
         reason: reasonInput,
-        scheduledEndTime: endTimeInput ? new Date(endTimeInput).toISOString() : undefined,
+        scheduledEndTime: validFutureEnd,
         updatedBy: 'Admin Trung Tâm',
       });
       setConfig(updated);
