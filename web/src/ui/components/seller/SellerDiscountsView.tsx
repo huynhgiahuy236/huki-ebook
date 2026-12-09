@@ -109,6 +109,31 @@ export function SellerDiscountsView() {
   const getBasePriceByFormat = (book: BookItem, fmt?: string): number =>
     getBookBasePriceByFormat(book, fmt);
 
+  const getSupportedDiscountFormats = useCallback((book: BookItem): DiscountTargetFormat[] => {
+    const fmt = String(book.format || 'BOTH').toUpperCase();
+    if (fmt === 'PHYSICAL') return ['PAPER'];
+    if (fmt === 'DIGITAL') return ['DIGITAL'];
+    return ['PAPER', 'DIGITAL', 'BOTH'];
+  }, []);
+
+  const selectedBulkBooks = useMemo(
+    () => books.filter((b) => selectedIds.includes(b.id)),
+    [books, selectedIds]
+  );
+
+  const supportedFormats = useMemo<DiscountTargetFormat[]>(() => {
+    if (bulkDiscountOpen) {
+      if (selectedBulkBooks.length === 0) return [];
+      return (['PAPER', 'DIGITAL', 'BOTH'] as DiscountTargetFormat[]).filter((fmt) =>
+        selectedBulkBooks.every((b) => getSupportedDiscountFormats(b).includes(fmt))
+      );
+    }
+    if (selectedBook) {
+      return getSupportedDiscountFormats(selectedBook);
+    }
+    return ['PAPER', 'DIGITAL', 'BOTH'];
+  }, [bulkDiscountOpen, selectedBulkBooks, selectedBook, getSupportedDiscountFormats]);
+
   const getAuthorName = (book: BookItem): string => {
     if (!book.author) return 'HUKI Official';
     if (typeof book.author === 'string') return book.author;
@@ -189,17 +214,20 @@ export function SellerDiscountsView() {
   }, [loadData]);
 
   const handleOpenForm = (book: BookItem) => {
+    setBulkDiscountOpen(false);
     setSelectedBook(book);
+    const allowedFormats = getSupportedDiscountFormats(book);
     const existing = discountsMap[book.id];
     if (existing) {
       setDiscountType(existing.type);
-      setTargetFormat(existing.targetFormat || 'PAPER');
+      const preferred = (existing.targetFormat || allowedFormats[0]) as DiscountTargetFormat;
+      setTargetFormat(allowedFormats.includes(preferred) ? preferred : allowedFormats[0]);
       setDiscountValue(existing.value.toString());
       setStartsAt(toLocalDatetimeString(new Date(existing.startsAt)));
       setExpiresAt(toLocalDatetimeString(new Date(existing.expiresAt)));
     } else {
       setDiscountType('PERCENTAGE');
-      setTargetFormat('PAPER');
+      setTargetFormat(allowedFormats[0]);
       setDiscountValue('10');
       const now = new Date();
       const nextWeek = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
@@ -216,9 +244,27 @@ export function SellerDiscountsView() {
   };
 
   const validation = useMemo(() => {
-    if (!selectedBook) return { isValid: false, message: '' };
+    if (!selectedBook && !bulkDiscountOpen) return { isValid: false, message: '' };
 
-    const basePrice = Number(selectedBook.price) || 0;
+    if (bulkDiscountOpen && supportedFormats.length === 0) {
+      return {
+        isValid: false,
+        message: 'Các sách đã chọn không có định dạng chung để giảm giá đồng loạt. Vui lòng chọn các sách có cùng định dạng.',
+      };
+    }
+
+    if (!supportedFormats.includes(targetFormat)) {
+      return {
+        isValid: false,
+        message: 'Ấn phẩm này không hỗ trợ loại sách áp dụng đang chọn.',
+      };
+    }
+
+    const basePrice = selectedBook
+      ? getBasePriceByFormat(selectedBook, targetFormat)
+      : selectedBulkBooks.length > 0
+      ? Math.min(...selectedBulkBooks.map((b) => getBasePriceByFormat(b, targetFormat)))
+      : 0;
     const numVal = Number(discountValue);
 
     if (!discountValue || isNaN(numVal) || numVal <= 0) {
@@ -230,10 +276,12 @@ export function SellerDiscountsView() {
         return { isValid: false, message: 'Phần trăm giảm phải từ 1% đến 100%.' };
       }
     } else if (discountType === 'FIXED_AMOUNT') {
-      if (!bulkDiscountOpen && numVal > basePrice) {
+      if (numVal > basePrice) {
         return {
           isValid: false,
-          message: `Số tiền giảm (${formatVND(numVal)}) không được lớn hơn giá gốc (${formatVND(basePrice)}).`,
+          message: bulkDiscountOpen
+            ? `Số tiền giảm (${formatVND(numVal)}) không được lớn hơn giá thấp nhất trong các sách đã chọn (${formatVND(basePrice)}).`
+            : `Số tiền giảm (${formatVND(numVal)}) không được lớn hơn giá gốc (${formatVND(basePrice)}).`,
         };
       }
     }
@@ -254,7 +302,7 @@ export function SellerDiscountsView() {
     }
 
     return { isValid: true, message: '' };
-  }, [selectedBook, discountType, discountValue, startsAt, expiresAt]);
+  }, [selectedBook, bulkDiscountOpen, supportedFormats, targetFormat, selectedBulkBooks, discountType, discountValue, startsAt, expiresAt]);
 
   const preview = useMemo(() => {
     if (!selectedBook) return { basePrice: 0, discountAmt: 0, salePrice: 0 };
@@ -372,6 +420,9 @@ export function SellerDiscountsView() {
           delete next[bookId];
           return next;
         });
+        if (selectedBook?.id === bookId) {
+          setSelectedBook(null);
+        }
         realtimeSyncBus.publish('FLASH_SALE_UPDATED', { bookId });
       } else {
         showToast({ title: 'Lỗi', message: res.error?.message || 'Không thể hủy giảm giá' }, 'error');
@@ -426,10 +477,14 @@ export function SellerDiscountsView() {
   const handleExecuteBulkAction = async (actionId: string) => {
     if (selectedIds.length === 0) return;
     if (actionId === 'APPLY_DISCOUNT') {
+      const targetBooks = books.filter((b) => selectedIds.includes(b.id));
+      const commonFormats = (['PAPER', 'DIGITAL', 'BOTH'] as DiscountTargetFormat[]).filter((fmt) =>
+        targetBooks.length > 0 && targetBooks.every((b) => getSupportedDiscountFormats(b).includes(fmt))
+      );
       setSelectedBook(null);
       setBulkDiscountOpen(true);
       setDiscountType('PERCENTAGE');
-      setTargetFormat('PAPER');
+      setTargetFormat(commonFormats[0] || 'PAPER');
       setDiscountValue('10');
       const now = new Date();
       const nextWeek = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
@@ -461,11 +516,12 @@ export function SellerDiscountsView() {
         const headers = ['Mã Sách', 'Tên Sách', 'Tác Giả', 'Giá Gốc', 'Có Giảm Giá', 'Loại Giảm', 'Giá Trị Giảm', 'Bắt Đầu', 'Kết Thúc'];
         const rows = selectedBooks.map((b) => {
           const disc = discountsMap[b.id];
+          const { basePrice } = resolveBookDisplayPrices(b, disc);
           return [
             b.id,
             `"${b.title.replace(/"/g, '""')}"`,
             `"${getAuthorName(b).replace(/"/g, '""')}"`,
-            b.price || 0,
+            basePrice,
             disc ? 'CÓ' : 'KHÔNG',
             disc ? disc.type : '',
             disc ? disc.value : '',
@@ -551,32 +607,6 @@ export function SellerDiscountsView() {
         width: 145,
         align: 'center',
         render: (_val, book) => {
-          const discount = discountsMap[book.id];
-          // If book has an active discount, show the discount's target format
-          if (discount) {
-            const discFmt = String(discount.targetFormat || 'PAPER').toUpperCase();
-            if (discFmt === 'DIGITAL') {
-              return (
-                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10.5px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap">
-                  Ebook
-                </span>
-              );
-            }
-            if (discFmt === 'BOTH') {
-              return (
-                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10.5px] font-semibold bg-purple-50 text-purple-700 border border-purple-200 whitespace-nowrap">
-                  Giấy &amp; Ebook
-                </span>
-              );
-            }
-            // PAPER or default
-            return (
-              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10.5px] font-semibold bg-slate-100 text-slate-700 border border-slate-200 whitespace-nowrap">
-                Sách giấy
-              </span>
-            );
-          }
-          // No discount: show book's own format
           const fmt = String(book.format || 'BOTH').toUpperCase();
           if (fmt === 'DIGITAL') {
             return (
@@ -882,7 +912,10 @@ export function SellerDiscountsView() {
                 <div className="min-w-0 flex-1">
                   <p className="font-bold text-xs text-slate-900 truncate">{selectedBook.title}</p>
                   <p className="text-[11px] text-slate-500 mt-0.5">Tác giả: {getAuthorName(selectedBook)}</p>
-                  <p className="text-xs font-bold text-slate-800 mt-0.5">Giá niêm yết: {formatVND(selectedBook.price)}</p>
+                  <p className="text-xs font-bold text-slate-800 mt-0.5">
+                    Giá niêm yết ({targetFormat === 'DIGITAL' ? 'Ebook' : targetFormat === 'BOTH' ? 'Combo' : 'Sách giấy'}):{' '}
+                    {formatVND(getBasePriceByFormat(selectedBook, targetFormat))}
+                  </p>
                 </div>
               </div>
             )}
@@ -897,20 +930,28 @@ export function SellerDiscountsView() {
                   { value: 'PAPER' as const, label: 'Sách giấy' },
                   { value: 'DIGITAL' as const, label: 'Ebook' },
                   { value: 'BOTH' as const, label: 'Combo Giấy + Ebook' },
-                ].map((opt) => (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    onClick={() => setTargetFormat(opt.value)}
-                    className={`py-2 px-3 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
-                      targetFormat === opt.value
-                        ? 'border-[#003B2B] bg-emerald-50 text-[#003B2B]'
-                        : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
+                ].map((opt) => {
+                  const isAllowed = supportedFormats.includes(opt.value);
+                  const isSelected = isAllowed && targetFormat === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      disabled={!isAllowed}
+                      title={!isAllowed ? 'Ấn phẩm không có định dạng này' : undefined}
+                      onClick={() => isAllowed && setTargetFormat(opt.value)}
+                      className={`py-2 px-3 rounded-xl border text-xs font-bold transition-all ${
+                        !isAllowed
+                          ? 'opacity-40 cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400'
+                          : isSelected
+                          ? 'border-[#003B2B] bg-emerald-50 text-[#003B2B] cursor-pointer'
+                          : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 cursor-pointer'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
