@@ -10,6 +10,29 @@ import { useAuth } from '@/ui/context/AuthContext';
 import { realtimeSyncBus } from '@/ui/services/realtimeSyncBus';
 import CountdownConfirmModal from '@/ui/components/common/CountdownConfirmModal';
 
+const VIETQR_BANK_NAMES: Record<string, string> = {
+  '970416': 'Ngân Hàng ACB',
+  '970422': 'Ngân Hàng MB Bank',
+  '970436': 'Ngân Hàng Vietcombank',
+  '970418': 'Ngân Hàng BIDV',
+  '970415': 'Ngân Hàng VietinBank',
+  '970407': 'Ngân Hàng Techcombank',
+  '970423': 'Ngân Hàng TPBank',
+  '970432': 'Ngân Hàng VPBank',
+  '970405': 'Ngân Hàng Agribank',
+  '970403': 'Ngân Hàng Sacombank',
+  '970441': 'Ngân Hàng VIB',
+  '970448': 'Ngân Hàng OCB',
+  '970437': 'Ngân Hàng HDBank',
+  '970426': 'Ngân Hàng MSB',
+  '970454': 'Ngân Hàng BVBank',
+};
+
+function resolvePayOSBankName(bin?: string): string {
+  if (bin && VIETQR_BANK_NAMES[bin]) return VIETQR_BANK_NAMES[bin];
+  return bin ? `Ngân Hàng (BIN ${bin})` : 'Cổng Thanh Toán PayOS (VietQR)';
+}
+
 export default function PayOSPaymentPage() {
   const params = useParams();
   const router = useRouter();
@@ -19,6 +42,7 @@ export default function PayOSPaymentPage() {
 
   const [order, setOrder] = useState<BuyerOrder | null>(null);
   const [paymentData, setPaymentData] = useState<any>(null);
+  const [paymentInitError, setPaymentInitError] = useState<string | null>(null);
   const [showCancelConfirm, setShowCancelConfirm] = useState(false);
   const [isLoadingOrder, setIsLoadingOrder] = useState(true);
   const [isSimulating, setIsSimulating] = useState(false);
@@ -30,6 +54,7 @@ export default function PayOSPaymentPage() {
   const loadOrderAndPayment = useCallback(async () => {
     if (!orderId) return;
     setIsLoadingOrder(true);
+    setPaymentInitError(null);
     try {
       const orderRes = await orderApi.getBuyerOrderDetail(orderId);
       if (orderRes.success && orderRes.data) {
@@ -77,12 +102,15 @@ export default function PayOSPaymentPage() {
             }
             // Check status directly
             const statusRes = await paymentApi.getOrderPayment(orderId);
-            if (statusRes.success && statusRes.data?.payments?.[0]) {
+            if (statusRes.success && statusRes.data?.payments?.[0]?.qrCode) {
               setPaymentData(statusRes.data.payments[0]);
+            } else {
+              setPaymentInitError(errMsg || 'Không thể khởi tạo mã QR PayOS. Vui lòng thử lại.');
             }
           }
-        } catch (err) {
+        } catch (err: any) {
           console.warn('Could not initiate PayOS payment:', err);
+          setPaymentInitError(err?.message || 'Không thể kết nối cổng thanh toán PayOS. Vui lòng thử lại.');
         }
       } else {
         showToast('Không tìm thấy thông tin đơn hàng.', 'error');
@@ -208,23 +236,23 @@ export default function PayOSPaymentPage() {
               clearInterval(pollInterval);
               showToast(
                 (refreshed.data as any).cancelReason ||
-                  'Đơn hàng đã tự động hủy do tác phẩm vừa bị tạm khóa lưu hành.',
+                'Đơn hàng đã tự động hủy do tác phẩm vừa bị tạm khóa lưu hành.',
                 'error'
               );
               return;
             }
           }
-        } catch {}
+        } catch { }
 
         if (containsBlockedBook) {
           setOrder((prev: any) =>
             prev
               ? {
-                  ...prev,
-                  status: 'CANCELLED',
-                  paymentStatus: 'CANCELLED',
-                  cancelReason: 'Tác phẩm trong đơn hàng vừa bị Ban Quản Trị tạm khóa lưu hành.',
-                }
+                ...prev,
+                status: 'CANCELLED',
+                paymentStatus: 'CANCELLED',
+                cancelReason: 'Tác phẩm trong đơn hàng vừa bị Ban Quản Trị tạm khóa lưu hành.',
+              }
               : prev
           );
           clearInterval(pollInterval);
@@ -395,10 +423,10 @@ export default function PayOSPaymentPage() {
   }
 
   const grandTotal = Number(order.grandTotal) || 0;
-  const transferContent = order.code || `HUKI-${order.id.slice(0, 8).toUpperCase()}`;
-  const bankName = paymentData?.accountName ? 'Ngân Hàng MB Bank' : 'Cổng Thanh Toán PayOS (VietQR)';
-  const accountNumber = paymentData?.accountNumber || '0372212378';
-  const accountHolder = paymentData?.accountName || 'CÔNG TY CỔ PHẦN PHÁT HÀNH SÁCH HUKI';
+  const transferContent = paymentData?.description || order.code || `HUKI-${order.id.slice(0, 8).toUpperCase()}`;
+  const bankName = resolvePayOSBankName(paymentData?.bin);
+  const accountNumber = paymentData?.accountNumber || '';
+  const accountHolder = paymentData?.accountName || '';
 
   // Build VietQR image URL (handles both direct image URL and raw EMVCo VietQR string)
   const rawQr = paymentData?.qrCode;
@@ -406,10 +434,8 @@ export default function PayOSPaymentPage() {
     rawQr && (rawQr.startsWith('http://') || rawQr.startsWith('https://') || rawQr.startsWith('data:image/'))
       ? rawQr
       : rawQr
-      ? `https://api.qrserver.com/v1/create-qr-code/?size=320x320&data=${encodeURIComponent(rawQr)}`
-      : `https://api.qrserver.com/v1/create-qr-code/?size=320x320&data=https://payos.vn/web/qr?orderCode=${encodeURIComponent(
-          order.code
-        )}&amount=${grandTotal}&desc=${encodeURIComponent(transferContent)}`;
+        ? `https://api.qrserver.com/v1/create-qr-code/?size=320x320&data=${encodeURIComponent(rawQr)}`
+        : null;
 
   return (
     <div className="min-h-screen bg-gradient-to-b from-slate-50 to-slate-100/60 pb-16">
@@ -463,13 +489,29 @@ export default function PayOSPaymentPage() {
               </p>
 
               <div className="relative inline-block p-4 rounded-2xl bg-gradient-to-b from-white to-slate-50 border-2 border-emerald-500/80 shadow-md">
-                <div className="w-64 h-64 mx-auto bg-white p-2 rounded-xl flex items-center justify-center border border-slate-200 overflow-hidden">
-                  <img
-                    src={qrCodeUrl}
-                    alt="VietQR PayOS"
-                    className="w-full h-full object-contain"
-                  />
-                </div>
+                {qrCodeUrl ? (
+                  <div className="w-64 h-64 mx-auto bg-white p-2 rounded-xl flex items-center justify-center border border-slate-200 overflow-hidden">
+                    <img
+                      src={qrCodeUrl}
+                      alt="VietQR PayOS"
+                      className="w-full h-full object-contain"
+                    />
+                  </div>
+                ) : (
+                  <div className="w-64 h-64 mx-auto bg-rose-50 p-4 rounded-xl flex flex-col items-center justify-center gap-3 border border-rose-200 text-center">
+                    <span className="material-symbols-outlined text-3xl text-rose-500">error_outline</span>
+                    <p className="text-xs font-medium text-rose-700">
+                      {paymentInitError || 'Chưa nhận được mã QR từ PayOS.'}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={loadOrderAndPayment}
+                      className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold cursor-pointer transition-colors"
+                    >
+                      Tải lại mã QR PayOS
+                    </button>
+                  </div>
+                )}
                 <div className="mt-2 text-center">
                   <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-full border border-emerald-200">
                     <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping" />
@@ -495,21 +537,25 @@ export default function PayOSPaymentPage() {
               {/* Chủ tài khoản */}
               <div className="flex items-center justify-between py-1">
                 <span className="text-slate-500">Chủ tài khoản:</span>
-                <span className="font-bold text-slate-800">{accountHolder}</span>
+                <span className="font-bold text-slate-800">{accountHolder || 'Đang chờ PayOS...'}</span>
               </div>
 
               {/* Số tài khoản */}
               <div className="flex items-center justify-between py-1">
                 <span className="text-slate-500">Số tài khoản:</span>
                 <div className="flex items-center gap-2">
-                  <span className="font-mono font-bold text-slate-900 text-sm">{accountNumber}</span>
-                  <button
-                    type="button"
-                    onClick={() => handleCopy(accountNumber, 'Số tài khoản')}
-                    className="px-2 py-0.5 rounded bg-white hover:bg-slate-100 border border-slate-300 text-[11px] font-semibold text-slate-700 transition-colors"
-                  >
-                    {copiedField === 'Số tài khoản' ? 'Đã sao chép' : 'Sao chép'}
-                  </button>
+                  <span className="font-mono font-bold text-slate-900 text-sm">
+                    {accountNumber || 'Đang chờ PayOS...'}
+                  </span>
+                  {accountNumber && (
+                    <button
+                      type="button"
+                      onClick={() => handleCopy(accountNumber, 'Số tài khoản')}
+                      className="px-2 py-0.5 rounded bg-white hover:bg-slate-100 border border-slate-300 text-[11px] font-semibold text-slate-700 transition-colors"
+                    >
+                      {copiedField === 'Số tài khoản' ? 'Đã sao chép' : 'Sao chép'}
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -643,7 +689,7 @@ export default function PayOSPaymentPage() {
                 ) : (
                   <>
                     <span className="material-symbols-outlined text-lg">check_circle</span>
-                    <span>Xác Nhận Thanh Toán Thành Công (Test Nhanh)</span>
+                    <span>Xác Nhận Thanh Toán Thành Công</span>
                   </>
                 )}
               </button>

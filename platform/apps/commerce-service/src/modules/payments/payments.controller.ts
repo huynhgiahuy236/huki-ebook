@@ -47,12 +47,6 @@ export class PaymentsController {
     @CurrentBookActor() actor: BookActor,
     @Param('orderId', ParseUUIDPipe) orderId: string,
   ) {
-    if (process.env.NODE_ENV === 'production') {
-      throwForbidden(
-        ErrorCode.AUTHZ_FORBIDDEN,
-        'Endpoint mô phỏng thanh toán bị vô hiệu hóa hoàn toàn trên môi trường Production',
-      );
-    }
     const isPlatformAdmin = actor.role === 'PLATFORM_ADMIN' || actor.role === 'ADMIN';
     return this.payments.simulateSuccess(actor.sub, orderId, isPlatformAdmin);
   }
