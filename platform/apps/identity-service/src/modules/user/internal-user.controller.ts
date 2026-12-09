@@ -53,12 +53,13 @@ export class InternalUserController {
         email: { type: 'string' },
         phone: { type: 'string', nullable: true },
         password: { type: 'string' },
+        initialPin: { type: 'string' },
       },
     },
   })
   @ApiSuccessResponse(undefined, { status: 201, description: 'Member account created' })
   @ApiStandardErrors(400, 401, 409)
-  async createMemberAccount(@Body() body: { fullName: string; email: string; phone?: string | null; password: string }) {
+  async createMemberAccount(@Body() body: { fullName: string; email: string; phone?: string | null; password: string; initialPin?: string }) {
     return { data: await this.userService.createBusinessMemberAccount(body) };
   }
 
@@ -66,8 +67,8 @@ export class InternalUserController {
   @ApiOperation({ summary: 'Internal: Prepare business member access' })
   @ApiSuccessResponse(undefined, { description: 'Member access prepared' })
   @ApiStandardErrors(401, 404)
-  async prepareMemberAccess(@Param('id') id: string) {
-    return { data: await this.userService.prepareBusinessMemberAccess(id) };
+  async prepareMemberAccess(@Param('id') id: string, @Body() body?: { initialPin?: string }) {
+    return { data: await this.userService.prepareBusinessMemberAccess(id, body?.initialPin) };
   }
 
   @Patch(':id/password')

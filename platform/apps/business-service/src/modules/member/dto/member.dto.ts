@@ -1,4 +1,4 @@
-import { IsString, IsEmail, IsEnum, IsOptional, IsArray } from 'class-validator';
+import { IsString, IsEmail, IsEnum, IsOptional, IsArray, Matches } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { MemberRole, MemberStatus } from '../../../../prisma/generated/client';
 
@@ -42,6 +42,12 @@ export class ProvisionMemberDto {
   @IsOptional()
   @IsString()
   initialPassword?: string;
+
+  @ApiPropertyOptional({ example: '123456' })
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d{6}$/, { message: 'Mã PIN/OTP khởi tạo phải gồm đúng 6 chữ số' })
+  initialPin?: string;
 
   @ApiPropertyOptional({ enum: MemberRole, example: MemberRole.ORDER_STAFF })
   @IsOptional()

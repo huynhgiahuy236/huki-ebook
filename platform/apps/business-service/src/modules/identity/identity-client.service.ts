@@ -31,11 +31,11 @@ export class IdentityClientService {
   lookupByEmail(email: string): Promise<{ id: string; role: string } | null> {
     return this.request('lookup-by-email', 'POST', { email });
   }
-  createMemberAccount(input: { fullName: string; email: string; phone?: string | null; password: string }): Promise<{ id: string; role: string }> {
+  createMemberAccount(input: { fullName: string; email: string; phone?: string | null; password: string; initialPin?: string }): Promise<{ id: string; role: string }> {
     return this.request('member-accounts', 'POST', input);
   }
-  prepareMemberAccess(id: string): Promise<{ id: string; role: string }> {
-    return this.request(`${encodeURIComponent(id)}/member-access`, 'PATCH');
+  prepareMemberAccess(id: string, initialPin?: string): Promise<{ id: string; role: string }> {
+    return this.request(`${encodeURIComponent(id)}/member-access`, 'PATCH', initialPin ? { initialPin } : undefined);
   }
   resetPassword(id: string, password: string): Promise<{ id: string }> {
     return this.request(`${encodeURIComponent(id)}/password`, 'PATCH', { password });

@@ -120,8 +120,8 @@ export const authApi = {
   /**
    * Gửi mã OTP xác thực email cho lần đăng nhập đầu tiên
    */
-  async sendFirstLoginOtp(): Promise<ApiResponse<{ message: string; maskedEmail?: string }>> {
-    return apiClient<{ message: string; maskedEmail?: string }>('/auth/first-login-otp/send', {
+  async sendFirstLoginOtp(): Promise<ApiResponse<{ message: string; maskedEmail?: string; usesOwnerPin?: boolean }>> {
+    return apiClient<{ message: string; maskedEmail?: string; usesOwnerPin?: boolean }>('/auth/first-login-otp/send', {
       method: 'POST',
     });
   },

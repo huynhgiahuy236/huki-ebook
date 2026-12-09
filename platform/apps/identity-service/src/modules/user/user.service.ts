@@ -21,27 +21,46 @@ export class UserService {
     private readonly emailService: EmailService,
   ) {}
 
-  async createBusinessMemberAccount(dto: { fullName: string; email: string; phone?: string | null; password: string }) {
+  private normalizeInitialPin(initialPin?: string): string | undefined {
+    const clean = initialPin?.trim();
+    if (!clean) return undefined;
+    if (!/^\d{6}$/.test(clean)) {
+      throw new BadRequestException('Initial PIN must be 6 digits');
+    }
+    return clean;
+  }
+
+  async createBusinessMemberAccount(dto: { fullName: string; email: string; phone?: string | null; password: string; initialPin?: string }) {
     const email = dto.email.trim().toLowerCase();
     const existing = await this.findByEmail(email);
     if (existing) throw new BadRequestException('Email already exists');
     const password = dto.password?.trim();
     if (!password) throw new BadRequestException('Password is required');
+    const cleanPin = this.normalizeInitialPin(dto.initialPin);
     const user = await this.prisma.user.create({
       data: {
         id: randomUUID(), email, passwordHash: await bcrypt.hash(password, 12),
         fullName: dto.fullName.trim(), phone: dto.phone?.trim() || null,
         role: UserRole.BUSINESS, status: UserStatus.ACTIVE, emailVerifiedAt: new Date(), mustChangePassword: true,
+        ...(cleanPin ? { passwordResetToken: cleanPin, passwordResetExpiresAt: new Date(Date.now() + 7 * 24 * 60 * 60_000) } : {}),
       },
     });
     await this.auditService.log({ actorId: 'BUSINESS_SERVICE', actorRole: 'SERVICE', service: 'identity-service', module: 'ACCOUNTS', action: AuditAction.CREATE, resource: 'User', resourceId: user.id, afterState: user, changedFields: ['id', 'email', 'fullName', 'phone', 'role', 'status'] });
     return { id: user.id, role: user.role };
   }
 
-  async prepareBusinessMemberAccess(id: string) {
+  async prepareBusinessMemberAccess(id: string, initialPin?: string) {
     const user = await this.findById(id);
     if (user.role === UserRole.PLATFORM_ADMIN) throw new ForbiddenException('Cannot grant member access to platform admin');
-    const updated = await this.prisma.user.update({ where: { id }, data: { ...(user.role === UserRole.USER ? { role: UserRole.BUSINESS } : {}), mustChangePassword: true } });
+    const cleanPin = this.normalizeInitialPin(initialPin);
+    const updated = await this.prisma.user.update({
+      where: { id },
+      data: {
+        ...(user.role === UserRole.USER ? { role: UserRole.BUSINESS } : {}),
+        mustChangePassword: true,
+        ...(cleanPin ? { passwordResetToken: cleanPin, passwordResetExpiresAt: new Date(Date.now() + 7 * 24 * 60 * 60_000) } : {}),
+      },
+    });
     await this.auditService.log({ actorId: 'BUSINESS_SERVICE', actorRole: 'SERVICE', module: 'ACCOUNTS', action: AuditAction.UPDATE, resource: 'User', resourceId: id, beforeState: user, afterState: updated, changedFields: ['role', 'mustChangePassword'] });
     return { id: updated.id, role: updated.role };
   }

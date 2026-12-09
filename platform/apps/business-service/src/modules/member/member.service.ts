@@ -46,14 +46,15 @@ export class MemberService {
     const email = dto.email.trim().toLowerCase();
     let targetUserId: string;
     const initialPass = dto.initialPassword?.trim() || randomBytes(12).toString("base64url");
+    const initialPin = dto.initialPin?.trim() || undefined;
     const identityUser = await this.identity.lookupByEmail(email);
     if (identityUser) {
       targetUserId = identityUser.id;
       const existingMember = await this.prisma.member.findFirst({ where: { businessId, userId: targetUserId, deletedAt: null } });
       if (existingMember) throwBadRequest(ErrorCode.MEMBER_ALREADY_EXISTS);
-      await this.identity.prepareMemberAccess(targetUserId);
+      await this.identity.prepareMemberAccess(targetUserId, initialPin);
     } else {
-      const created = await this.identity.createMemberAccount({ fullName: dto.fullName, email, phone: dto.phone, password: initialPass });
+      const created = await this.identity.createMemberAccount({ fullName: dto.fullName, email, phone: dto.phone, password: initialPass, initialPin });
       targetUserId = created.id;
     }
 

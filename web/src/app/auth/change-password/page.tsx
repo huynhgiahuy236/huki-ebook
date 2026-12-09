@@ -23,6 +23,7 @@ export default function ChangePasswordPage() {
   const [otpError, setOtpError] = useState('');
   const [isVerifyingOtp, setIsVerifyingOtp] = useState(false);
   const [isSendingOtp, setIsSendingOtp] = useState(false);
+  const [usesOwnerPin, setUsesOwnerPin] = useState(false);
   const hasAutoSentOtpRef = useRef(false);
 
   // Step 2 / Standard Form State
@@ -55,7 +56,9 @@ export default function ChangePasswordPage() {
     authApi
       .sendFirstLoginOtp()
       .then((res) => {
-        if (!res.success) {
+        if (res.success && res.data?.usesOwnerPin) {
+          setUsesOwnerPin(true);
+        } else if (!res.success) {
           setOtpError(res.error?.message || 'Không thể gửi mã OTP tới email.');
         }
       })
@@ -84,12 +87,20 @@ export default function ChangePasswordPage() {
     try {
       const res = await authApi.sendFirstLoginOtp();
       if (res.success) {
-        setOtpTimer(60);
-        setCanResendOtp(false);
-        showToast({
-          title: 'Đã gửi lại mã OTP',
-          message: res.data?.message || `Mã OTP xác thực 6 số mới đã được gửi tới email ${user?.email || 'của bạn'}.`,
-        }, 'info');
+        if (res.data?.usesOwnerPin) {
+          setUsesOwnerPin(true);
+          showToast({
+            title: 'Dùng mã OTP/PIN từ chủ cửa hàng',
+            message: res.data?.message || 'Vui lòng nhập mã OTP/PIN 6 số do chủ cửa hàng cung cấp.',
+          }, 'info');
+        } else {
+          setOtpTimer(60);
+          setCanResendOtp(false);
+          showToast({
+            title: 'Đã gửi lại mã OTP',
+            message: res.data?.message || `Mã OTP xác thực 6 số mới đã được gửi tới email ${user?.email || 'của bạn'}.`,
+          }, 'info');
+        }
       } else {
         setOtpError(res.error?.message || 'Không thể gửi lại mã OTP.');
       }
@@ -267,7 +278,9 @@ export default function ChangePasswordPage() {
             </div>
 
             <div className="flex justify-between text-[11px] font-bold text-slate-600 mt-2">
-              <span className={step === 1 ? 'text-emerald-700 font-extrabold' : ''}>1. Xác thực OTP Email</span>
+              <span className={step === 1 ? 'text-emerald-700 font-extrabold' : ''}>
+                {usesOwnerPin ? '1. Xác thực mã PIN/OTP' : '1. Xác thực OTP Email'}
+              </span>
               <span className={step === 2 ? 'text-emerald-700 font-extrabold' : ''}>2. Mật khẩu &amp; PIN riêng</span>
             </div>
           </div>
@@ -284,7 +297,17 @@ export default function ChangePasswordPage() {
                 Xác Thực Mã OTP Danh Tính
               </h1>
               <p className="text-xs sm:text-sm text-slate-500 mt-1.5 max-w-sm mx-auto">
-                Hệ thống đã gửi mã OTP 6 chữ số đến email đăng nhập của bạn: <strong className="text-slate-800 font-mono">{user?.email || 'admin con'}</strong>.
+                {usesOwnerPin ? (
+                  <>
+                    Vui lòng nhập mã OTP / PIN 6 chữ số do chủ cửa hàng cung cấp cho tài khoản{' '}
+                    <strong className="text-slate-800 font-mono">{user?.email || 'nhân viên'}</strong>.
+                  </>
+                ) : (
+                  <>
+                    Hệ thống đã gửi mã OTP 6 chữ số đến email đăng nhập của bạn:{' '}
+                    <strong className="text-slate-800 font-mono">{user?.email || 'admin con'}</strong>.
+                  </>
+                )}
               </p>
               <div className="mt-2.5 inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-[11px] font-semibold text-left">
                 <span className="material-symbols-outlined text-sm text-amber-600">lock</span>

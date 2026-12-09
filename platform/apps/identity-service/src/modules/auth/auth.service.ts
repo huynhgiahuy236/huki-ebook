@@ -798,9 +798,23 @@ export class AuthService {
     return { message: "Password changed successfully" };
   }
 
-  async sendFirstLoginOtp(userId: string): Promise<{ message: string; maskedEmail?: string }> {
+  async sendFirstLoginOtp(userId: string): Promise<{ message: string; maskedEmail?: string; usesOwnerPin?: boolean }> {
     const user = await this.prisma.user.findUnique({ where: { id: userId } });
     if (!user) throwNotFound(ErrorCode.USER_NOT_FOUND);
+
+    const hasValidOwnerPin =
+      Boolean(user!.mustChangePassword) &&
+      Boolean(user!.passwordResetToken) &&
+      /^\d{6}$/.test(user!.passwordResetToken!) &&
+      Boolean(user!.passwordResetExpiresAt) &&
+      new Date(user!.passwordResetExpiresAt!).getTime() > Date.now();
+
+    if (hasValidOwnerPin) {
+      return {
+        message: 'Vui lòng nhập mã OTP/PIN 6 số do chủ cửa hàng cung cấp.',
+        usesOwnerPin: true,
+      };
+    }
 
     const otp = Math.floor(100000 + Math.random() * 900000).toString();
     await this.prisma.user.update({
