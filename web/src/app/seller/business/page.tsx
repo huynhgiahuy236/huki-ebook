@@ -635,7 +635,7 @@ export default function SellerBusinessProfilePage() {
   const isApproved = business?.status === 'APPROVED' || user?.role === 'BUSINESS';
 
   return (
-    <div className="flex flex-col gap-6 w-full max-w-[1600px] mx-auto min-w-0 font-sans animate-in fade-in duration-200">
+    <div className="flex flex-col gap-6 w-full max-w-[1600px] mx-auto min-w-0 font-sans">
       {/* 1. Header & Quick Actions */}
       <header className="flex flex-col gap-4 border-b border-slate-200 pb-4 sm:flex-row sm:items-end sm:justify-between">
         <div className="space-y-1">
@@ -908,9 +908,9 @@ export default function SellerBusinessProfilePage() {
         )}
 
         {/* 2 Cột: Thông tin pháp lý & Người đại diện */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-stretch">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-stretch min-w-0">
           {/* Card 1: THÔNG TIN PHÁP LÝ & ĐĂNG KÝ */}
-          <div className="bg-white dark:bg-[#1a1622] rounded-3xl border border-theme-border p-6 sm:p-8 shadow-xs flex flex-col justify-between space-y-6">
+          <div className="min-w-0 bg-white dark:bg-[#1a1622] rounded-3xl border border-theme-border p-6 sm:p-8 shadow-xs flex flex-col justify-between space-y-6">
             <div className="flex items-center justify-between pb-4 border-b border-theme-border">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-xl bg-theme-primary/10 text-theme-primary flex items-center justify-center">
