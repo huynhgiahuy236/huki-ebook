@@ -14,7 +14,7 @@ import {
   matchesDateFilter,
   BulkActionGroup,
 } from '@/ui/components/common';
-import { SellerActionButton } from '@/ui/components/seller/SellerUI';
+import { SellerActionButton, SellerPagination } from '@/ui/components/seller/SellerUI';
 import {
   UpdateRequestNotification,
   BusinessAuditLogEntry,
@@ -756,34 +756,15 @@ export default function SellerBusinessNotificationsPage() {
             </div>
           )}
 
-          {filteredAuditLogs.length > historyPageSize && (
-            <div className="flex items-center justify-between bg-white px-4 py-3 rounded-2xl border border-slate-200/80 text-xs text-slate-600">
-              <span>
-                Hiển thị {(historyPage - 1) * historyPageSize + 1} -{' '}
-                {Math.min(historyPage * historyPageSize, filteredAuditLogs.length)} / {filteredAuditLogs.length} bản ghi
-              </span>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  disabled={historyPage <= 1}
-                  onClick={() => setHistoryPage((p) => Math.max(1, p - 1))}
-                  className="px-3 py-1.5 rounded-lg border border-slate-200 disabled:opacity-40 cursor-pointer hover:bg-slate-50"
-                >
-                  Trang trước
-                </button>
-                <span className="font-semibold">
-                  {historyPage} / {historyTotalPages}
-                </span>
-                <button
-                  type="button"
-                  disabled={historyPage >= historyTotalPages}
-                  onClick={() => setHistoryPage((p) => Math.min(historyTotalPages, p + 1))}
-                  className="px-3 py-1.5 rounded-lg border border-slate-200 disabled:opacity-40 cursor-pointer hover:bg-slate-50"
-                >
-                  Trang sau
-                </button>
-              </div>
-            </div>
+          {filteredAuditLogs.length > 0 && (
+            <SellerPagination
+              currentPage={historyPage}
+              totalPages={historyTotalPages}
+              totalItems={filteredAuditLogs.length}
+              pageSize={historyPageSize}
+              onPageChange={setHistoryPage}
+              itemLabel="bản ghi"
+            />
           )}
         </section>
       )}

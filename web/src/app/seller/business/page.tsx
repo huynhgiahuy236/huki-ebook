@@ -32,7 +32,7 @@ export default function SellerBusinessProfilePage() {
   const [stores, setStores] = useState<BusinessStoreItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  
+
   // Inline Edit Mode State
   const [isEditMode, setIsEditMode] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -706,11 +706,10 @@ export default function SellerBusinessProfilePage() {
                 type="button"
                 onClick={handleSubmitUpdateRequest}
                 disabled={submitting || cooldownSeconds > 0}
-                className={`inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold text-white shadow-md transition-all cursor-pointer ${
-                  cooldownSeconds > 0
+                className={`inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold text-white shadow-md transition-all cursor-pointer ${cooldownSeconds > 0
                     ? 'bg-gray-400 cursor-not-allowed opacity-80'
                     : 'bg-theme-primary hover:bg-theme-primary/90'
-                }`}
+                  }`}
               >
                 <span className="material-symbols-outlined text-lg">
                   {submitting ? 'sync' : 'send'}
@@ -719,8 +718,8 @@ export default function SellerBusinessProfilePage() {
                   {submitting
                     ? 'Đang gửi...'
                     : cooldownSeconds > 0
-                    ? `Đợi ${cooldownSeconds}s`
-                    : 'Gửi yêu cầu'}
+                      ? `Đợi ${cooldownSeconds}s`
+                      : 'Gửi yêu cầu'}
                 </span>
               </button>
             </div>
@@ -745,14 +744,13 @@ export default function SellerBusinessProfilePage() {
 
       {/* 2. Top Summary Hero Card */}
       <div className="bg-white dark:bg-[#1a1622] rounded-2xl border border-theme-border p-4 sm:p-5 shadow-xs relative overflow-hidden">
-        
+
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6 relative z-10">
           <div className="flex items-start gap-5">
-            <div className={`w-12 h-12 sm:w-14 sm:h-14 rounded-xl border flex items-center justify-center shrink-0 shadow-inner ${
-              isHousehold 
-                ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-700' 
+            <div className={`w-12 h-12 sm:w-14 sm:h-14 rounded-xl border flex items-center justify-center shrink-0 shadow-inner ${isHousehold
+                ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-700'
                 : 'bg-theme-primary/10 border-theme-primary/20 text-theme-primary'
-            }`}>
+              }`}>
               <span className="material-symbols-outlined text-2xl">
                 {isHousehold ? 'storefront' : 'domain'}
               </span>
@@ -764,11 +762,10 @@ export default function SellerBusinessProfilePage() {
                   {business?.name || formData.name}
                 </h2>
                 <span
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold whitespace-nowrap ${
-                    isApproved
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold whitespace-nowrap ${isApproved
                       ? 'bg-emerald-50 text-emerald-700'
                       : 'bg-amber-50 text-amber-700'
-                  }`}
+                    }`}
                 >
                   <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${isApproved ? 'bg-emerald-500' : 'bg-amber-500'}`} />
                   <span>
@@ -779,11 +776,10 @@ export default function SellerBusinessProfilePage() {
                 </span>
 
                 <span
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold whitespace-nowrap ${
-                    isHousehold
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold whitespace-nowrap ${isHousehold
                       ? 'bg-emerald-50 text-emerald-700'
                       : 'bg-sky-50 text-sky-700'
-                  }`}
+                    }`}
                 >
                   <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${isHousehold ? 'bg-emerald-500' : 'bg-sky-500'}`} />
                   <span>
@@ -855,15 +851,13 @@ export default function SellerBusinessProfilePage() {
               <button
                 type="button"
                 onClick={() => handleBusinessTypeChange('INDIVIDUAL')}
-                className={`p-4 rounded-2xl border text-left transition-all cursor-pointer flex items-start gap-3.5 ${
-                  isHousehold
+                className={`p-4 rounded-2xl border text-left transition-all cursor-pointer flex items-start gap-3.5 ${isHousehold
                     ? 'bg-emerald-50/70 border-emerald-600 ring-2 ring-emerald-600/20 shadow-sm'
                     : 'bg-white dark:bg-white/5 border-slate-200 dark:border-gray-800 hover:border-slate-300'
-                }`}
+                  }`}
               >
-                <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
-                  isHousehold ? 'bg-emerald-600 text-white' : 'bg-gray-100 dark:bg-white/10 text-gray-500'
-                }`}>
+                <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${isHousehold ? 'bg-emerald-600 text-white' : 'bg-gray-100 dark:bg-white/10 text-gray-500'
+                  }`}>
                   <span className="material-symbols-outlined text-2xl">storefront</span>
                 </div>
                 <div>
@@ -885,15 +879,13 @@ export default function SellerBusinessProfilePage() {
                 onClick={() => {
                   if (isHousehold) handleBusinessTypeChange('LLC');
                 }}
-                className={`p-4 rounded-2xl border text-left transition-all cursor-pointer flex items-start gap-3.5 ${
-                  isCompany
+                className={`p-4 rounded-2xl border text-left transition-all cursor-pointer flex items-start gap-3.5 ${isCompany
                     ? 'bg-blue-50/70 border-blue-600 ring-2 ring-blue-600/20 shadow-sm'
                     : 'bg-white dark:bg-white/5 border-slate-200 dark:border-gray-800 hover:border-slate-300'
-                }`}
+                  }`}
               >
-                <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
-                  isCompany ? 'bg-blue-600 text-white' : 'bg-gray-100 dark:bg-white/10 text-gray-500'
-                }`}>
+                <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${isCompany ? 'bg-blue-600 text-white' : 'bg-gray-100 dark:bg-white/10 text-gray-500'
+                  }`}>
                   <span className="material-symbols-outlined text-2xl">apartment</span>
                 </div>
                 <div>
@@ -933,9 +925,8 @@ export default function SellerBusinessProfilePage() {
                 </div>
               </div>
 
-              <span className={`text-xs font-bold px-3 py-1 rounded-full ${
-                isHousehold ? 'bg-emerald-100 text-emerald-800' : 'bg-blue-100 text-blue-800'
-              }`}>
+              <span className={`text-xs font-bold px-3 py-1 rounded-full ${isHousehold ? 'bg-emerald-100 text-emerald-800' : 'bg-blue-100 text-blue-800'
+                }`}>
                 {isHousehold ? 'Hộ Kinh Doanh' : 'Doanh Nghiệp'}
               </span>
             </div>
@@ -1052,10 +1043,10 @@ export default function SellerBusinessProfilePage() {
                       {isHousehold
                         ? 'Hộ Kinh Doanh Cá Thể'
                         : formData.businessType === 'CORPORATION'
-                        ? 'Công Ty Cổ Phần'
-                        : formData.businessType === 'PARTNERSHIP'
-                        ? 'Công Ty Hợp Danh'
-                        : 'Công Ty TNHH'}
+                          ? 'Công Ty Cổ Phần'
+                          : formData.businessType === 'PARTNERSHIP'
+                            ? 'Công Ty Hợp Danh'
+                            : 'Công Ty TNHH'}
                     </div>
                   )}
                 </div>
@@ -1427,20 +1418,20 @@ export default function SellerBusinessProfilePage() {
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-stretch">
-            <div className="flex flex-col min-w-0">
-              <label className="block text-[11px] font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider mb-1.5">
-                Tên Ngân Hàng <span className="text-rose-500">*</span>
-              </label>
-              {isEditMode ? (
-                <input
-                  type="text"
-                  required
-                  value={formData.bankName}
-                  onChange={(e) => setFormData({ ...formData, bankName: e.target.value })}
-                  className="w-full h-9 px-3 rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-[#1f1a29] focus:border-theme-primary focus:ring-4 focus:ring-theme-primary/10 transition-all text-xs font-semibold text-on-surface placeholder:text-gray-400 outline-none shadow-xs"
-                  placeholder="MB Bank, Vietcombank..."
-                />
-              ) : (
+                <div className="flex flex-col min-w-0">
+                  <label className="block text-[11px] font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider mb-1.5">
+                    Tên Ngân Hàng <span className="text-rose-500">*</span>
+                  </label>
+                  {isEditMode ? (
+                    <input
+                      type="text"
+                      required
+                      value={formData.bankName}
+                      onChange={(e) => setFormData({ ...formData, bankName: e.target.value })}
+                      className="w-full h-9 px-3 rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-[#1f1a29] focus:border-theme-primary focus:ring-4 focus:ring-theme-primary/10 transition-all text-xs font-semibold text-on-surface placeholder:text-gray-400 outline-none shadow-xs"
+                      placeholder="MB Bank, Vietcombank..."
+                    />
+                  ) : (
                 <div className="flex-1 min-h-9 px-3 py-2 rounded-xl bg-gray-50/80 dark:bg-white/5 border border-gray-200/80 dark:border-gray-800 flex items-center font-bold text-xs text-on-surface">
                   {formData.bankName}
                 </div>

@@ -61,6 +61,7 @@ export const REQUEST_FIELD_LABELS: Record<string, string> = {
   address: 'Địa chỉ trụ sở',
   storeName: 'Tên gian hàng hiển thị',
   storeDescription: 'Mô tả gian hàng',
+  status: 'Trạng thái',
 };
 
 export function formatBusinessTypeLabel(type?: string): string {
