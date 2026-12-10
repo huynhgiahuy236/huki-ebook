@@ -1572,13 +1572,13 @@ export default function HomePage() {
                 })}
               </div>
 
-              <div className="flex justify-center pt-0.5">
+              <div className="flex justify-center">
                 <Link
                   href="/vouchers"
-                  className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-bold text-[#003b2b] bg-white border border-emerald-900/20 hover:bg-emerald-50 hover:border-[#003b2b]/40 transition-all shadow-2xs"
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#003b2b] hover:underline transition-all"
                 >
                   <span>Xem thêm voucher</span>
-                  <span className="material-symbols-outlined text-[15px]">arrow_forward</span>
+                  <span className="material-symbols-outlined text-[13px]">arrow_forward</span>
                 </Link>
               </div>
             </div>
