@@ -758,51 +758,56 @@ export default function SellerBusinessProfilePage() {
               </span>
             </div>
 
-            <div className="space-y-2">
-              <div className="flex flex-wrap items-center gap-3">
-                <h2 className="font-editorial text-sm sm:text-base font-bold text-on-surface">
+            <div className="space-y-1.5 min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="font-editorial text-base sm:text-lg font-bold text-on-surface">
                   {business?.name || formData.name}
                 </h2>
                 <span
-                  className={`inline-flex items-center gap-1.5 text-xs px-3.5 py-1.5 rounded-full font-bold shadow-2xs ${
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold whitespace-nowrap ${
                     isApproved
-                      ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800'
-                      : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-300 dark:border-amber-800'
+                      ? 'bg-emerald-50 text-emerald-700'
+                      : 'bg-amber-50 text-amber-700'
                   }`}
                 >
-                  <span className="material-symbols-outlined text-sm">
-                    {isApproved ? 'verified' : 'pending'}
+                  <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${isApproved ? 'bg-emerald-500' : 'bg-amber-500'}`} />
+                  <span>
+                    {isApproved
+                      ? isHousehold ? 'Hộ Kinh Doanh Cá Thể (Đã Xác Thực)' : 'Đối Tác NXB / Doanh Nghiệp Cấp 1 (Chính Hãng)'
+                      : 'Đang Chờ Thẩm Định'}
                   </span>
-                  {isApproved
-                    ? isHousehold ? 'Hộ Kinh Doanh Cá Thể (Đã Xác Thực)' : 'Đối Tác NXB / Doanh Nghiệp Cấp 1 (Chính Hãng)'
-                    : 'Đang Chờ Thẩm Định'}
                 </span>
-                
-                <span className={`text-xs px-2.5 py-1 rounded-lg font-semibold border ${
-                  isHousehold 
-                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200' 
-                    : 'bg-blue-50 text-blue-800 border-blue-200'
-                }`}>
-                  {isHousehold ? 'Hộ kinh doanh cá thể' : `${formData.businessType === 'CORPORATION' ? 'Công ty Cổ phần' : formData.businessType === 'PARTNERSHIP' ? 'Công ty Hợp danh' : 'Công ty TNHH'}`}
+
+                <span
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold whitespace-nowrap ${
+                    isHousehold
+                      ? 'bg-emerald-50 text-emerald-700'
+                      : 'bg-sky-50 text-sky-700'
+                  }`}
+                >
+                  <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${isHousehold ? 'bg-emerald-500' : 'bg-sky-500'}`} />
+                  <span>
+                    {isHousehold ? 'Hộ kinh doanh cá thể' : `${formData.businessType === 'CORPORATION' ? 'Công ty Cổ phần' : formData.businessType === 'PARTNERSHIP' ? 'Công ty Hợp danh' : 'Công ty TNHH'}`}
+                  </span>
                 </span>
               </div>
 
-              <p className="text-xs sm:text-sm text-on-surface-variant font-mono">
-                Mã định danh đối tác: <span className="font-bold text-on-surface">{business?.id || activeBusinessId || '675f747f-a2a8-4ff7-8f57-d6598a0c8163'}</span>
+              <p className="text-[11px] text-on-surface-variant font-mono">
+                Mã định danh đối tác: <span className="font-semibold text-on-surface">{business?.id || activeBusinessId || '675f747f-a2a8-4ff7-8f57-d6598a0c8163'}</span>
               </p>
 
-              <div className="flex flex-wrap items-center gap-x-6 gap-y-2 pt-1 text-xs sm:text-sm text-on-surface-variant">
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 pt-0.5 text-xs text-on-surface-variant">
                 <span className="flex items-center gap-1.5">
-                  <span className="material-symbols-outlined text-base text-theme-primary">call</span>
+                  <span className="material-symbols-outlined text-[15px] text-theme-primary">call</span>
                   <span className="font-semibold text-on-surface">{business?.phone || formData.phone}</span>
                 </span>
                 <span className="flex items-center gap-1.5">
-                  <span className="material-symbols-outlined text-base text-theme-primary">mail</span>
+                  <span className="material-symbols-outlined text-[15px] text-theme-primary">mail</span>
                   <span className="font-semibold text-on-surface">{business?.email || formData.email}</span>
                 </span>
                 <span className="flex items-center gap-1.5">
-                  <span className="material-symbols-outlined text-base text-theme-primary">location_on</span>
-                  <span className="truncate max-w-[340px] font-medium text-on-surface">
+                  <span className="material-symbols-outlined text-[15px] text-theme-primary">location_on</span>
+                  <span className="truncate max-w-[360px] font-medium text-on-surface">
                     {formData.headquarters[0] || business?.address}
                   </span>
                 </span>
@@ -810,15 +815,15 @@ export default function SellerBusinessProfilePage() {
             </div>
           </div>
 
-          <div className="flex flex-row lg:flex-col items-center lg:items-end justify-between lg:justify-center border-t lg:border-t-0 lg:border-l border-theme-border/60 pt-5 lg:pt-0 lg:pl-8 gap-4 shrink-0">
+          <div className="flex flex-row lg:flex-col items-center lg:items-end justify-between lg:justify-center border-t lg:border-t-0 lg:border-l border-theme-border/60 pt-4 lg:pt-0 lg:pl-6 gap-3 shrink-0">
             <div className="text-left lg:text-right">
-              <span className="text-[11px] uppercase font-bold text-on-surface-variant tracking-wider">Tỷ lệ phân chia doanh thu</span>
-              <p className="text-xl sm:text-2xl font-bold text-theme-primary">95% Đối tác &bull; 5% Sàn</p>
+              <span className="text-[10.5px] uppercase font-bold text-on-surface-variant tracking-wider">Tỷ lệ phân chia doanh thu</span>
+              <p className="text-base sm:text-lg font-bold text-theme-primary">95% Đối tác &bull; 5% Sàn</p>
             </div>
             <div className="text-left lg:text-right">
-              <span className="text-[11px] uppercase font-bold text-on-surface-variant tracking-wider">Bảo vệ bản quyền số</span>
-              <p className="text-xs sm:text-sm font-bold text-emerald-600 dark:text-emerald-400 flex items-center gap-1.5 lg:justify-end mt-0.5">
-                <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse"></span>
+              <span className="text-[10.5px] uppercase font-bold text-on-surface-variant tracking-wider">Bảo vệ bản quyền số</span>
+              <p className="text-xs font-semibold text-emerald-700 flex items-center gap-1.5 lg:justify-end mt-0.5">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
                 Kích hoạt Core DRM v3.4
               </p>
             </div>
