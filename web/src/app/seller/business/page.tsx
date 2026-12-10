@@ -1426,8 +1426,8 @@ export default function SellerBusinessProfilePage() {
             </span>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-            <div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-stretch">
+            <div className="flex flex-col min-w-0">
               <label className="block text-[11px] font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider mb-1.5">
                 Tên Ngân Hàng <span className="text-rose-500">*</span>
               </label>
@@ -1441,13 +1441,13 @@ export default function SellerBusinessProfilePage() {
                   placeholder="MB Bank, Vietcombank..."
                 />
               ) : (
-                <div className="min-h-9 px-3 py-2 rounded-xl bg-gray-50/80 dark:bg-white/5 border border-gray-200/80 dark:border-gray-800 flex items-center font-bold text-xs text-on-surface">
+                <div className="flex-1 min-h-9 px-3 py-2 rounded-xl bg-gray-50/80 dark:bg-white/5 border border-gray-200/80 dark:border-gray-800 flex items-center font-bold text-xs text-on-surface">
                   {formData.bankName}
                 </div>
               )}
             </div>
 
-            <div>
+            <div className="flex flex-col min-w-0">
               <label className="block text-[11px] font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider mb-1.5">
                 Số Tài Khoản (STK) <span className="text-rose-500">*</span>
               </label>
@@ -1461,13 +1461,13 @@ export default function SellerBusinessProfilePage() {
                   placeholder="888899996688"
                 />
               ) : (
-                <div className="min-h-9 px-3 py-2 rounded-xl bg-gray-50/80 dark:bg-white/5 border border-gray-200/80 dark:border-gray-800 flex items-center font-mono font-bold text-xs text-theme-primary">
+                <div className="flex-1 min-h-9 px-3 py-2 rounded-xl bg-gray-50/80 dark:bg-white/5 border border-gray-200/80 dark:border-gray-800 flex items-center font-mono font-bold text-xs text-theme-primary">
                   {formData.bankAccountNumber}
                 </div>
               )}
             </div>
 
-            <div>
+            <div className="flex flex-col min-w-0">
               <label className="block text-[11px] font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider mb-1.5">
                 {isHousehold ? 'Chủ tài khoản (Trùng tên Chủ hộ)' : 'Chủ tài khoản (Tên công ty)'} <span className="text-rose-500">*</span>
               </label>
@@ -1481,13 +1481,13 @@ export default function SellerBusinessProfilePage() {
                   placeholder={isHousehold ? 'TRẦN MINH HOÀNG' : 'CÔNG TY TNHH PHÁT HÀNH SÁCH TRÍ TUỆ VIỆT'}
                 />
               ) : (
-                <div className="min-h-9 px-3 py-2 rounded-xl bg-gray-50/80 dark:bg-white/5 border border-gray-200/80 dark:border-gray-800 flex items-center font-bold text-xs text-on-surface uppercase truncate">
+                <div className="flex-1 min-h-9 px-3 py-2 rounded-xl bg-gray-50/80 dark:bg-white/5 border border-gray-200/80 dark:border-gray-800 flex items-center font-bold text-xs text-on-surface uppercase break-words">
                   {formData.bankAccountHolderName}
                 </div>
               )}
             </div>
 
-            <div>
+            <div className="flex flex-col min-w-0">
               <label className="block text-[11px] font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider mb-1.5">
                 Chi Nhánh Ngân Hàng
               </label>
@@ -1500,7 +1500,7 @@ export default function SellerBusinessProfilePage() {
                   placeholder="Chi nhánh TP. HCM"
                 />
               ) : (
-                <div className="min-h-9 px-3 py-2 rounded-xl bg-gray-50/80 dark:bg-white/5 border border-gray-200/80 dark:border-gray-800 flex items-center text-xs text-on-surface truncate">
+                <div className="flex-1 min-h-9 px-3 py-2 rounded-xl bg-gray-50/80 dark:bg-white/5 border border-gray-200/80 dark:border-gray-800 flex items-center text-xs text-on-surface">
                   {formData.bankBranch || '(Chưa cập nhật)'}
                 </div>
               )}
