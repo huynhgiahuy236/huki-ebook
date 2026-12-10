@@ -953,9 +953,9 @@ export default function BookDetailPage() {
       const categoryName = typeof realBook.category === 'object' ? realBook.category?.name : realBook.category || 'Văn học & Tri thức';
       const priceVal = typeof realBook.price === 'number' ? realBook.price : 150000;
       const originalPriceVal =
-        typeof realBook.originalPrice === 'number' && realBook.originalPrice > priceVal
+        (realBook as any)?.hasActiveDiscount && typeof realBook.originalPrice === 'number' && realBook.originalPrice > priceVal
           ? realBook.originalPrice
-          : realBook.originalPrice;
+          : undefined;
       const stockVal = typeof realBook.stock === 'number' ? realBook.stock : (realBook.physicalDetails?.stock ?? 0);
       const reservedVal = typeof realBook.reserved === 'number' ? realBook.reserved : (realBook.physicalDetails?.reserved ?? 0);
       const availableVal = typeof realBook.available === 'number' ? realBook.available : Math.max(0, stockVal - reservedVal);
@@ -1133,13 +1133,10 @@ export default function BookDetailPage() {
   const formatPricing = useMemo(() => {
     const bookFormat = realBook?.format || book.format || 'BOTH';
 
-    // Determine true original base price (e.g. 110.000)
-    const originalBasePrice =
-      book.originalPrice && Number(book.originalPrice) > 0
-        ? Number(book.originalPrice)
-        : Number(book.price) || 0;
+    // Determine true original base price (always book.price, never imported Excel originalPrice)
+    const originalBasePrice = Number(book.price) || 0;
 
-    let salePrice = Number(book.price) || 0;
+    let salePrice = originalBasePrice;
 
     let discountPercentValue = 0;
     let discountFixedValue = 0;
@@ -1167,11 +1164,6 @@ export default function BookDetailPage() {
         const discountAmt = Math.min(originalBasePrice, discountFixedValue);
         salePrice = Math.max(0, originalBasePrice - discountAmt);
       }
-    } else if (!hasActiveFlashSale && !bookDiscount && book.originalPrice && Number(book.originalPrice) > Number(book.price)) {
-      salePrice = Number(book.price);
-      discountPercentValue = Math.round(((originalBasePrice - salePrice) / originalBasePrice) * 100);
-    } else {
-      salePrice = originalBasePrice;
     }
 
     // Helper to calculate discounted price for any base price
@@ -1179,9 +1171,8 @@ export default function BookDetailPage() {
       if (discountPercentValue > 0) {
         return Math.max(0, Math.round(base * (1 - discountPercentValue / 100)));
       }
-      if (discountFixedValue > 0 && originalBasePrice > 0) {
-        const discountRatio = discountFixedValue / originalBasePrice;
-        return Math.max(0, Math.round(base * (1 - discountRatio)));
+      if (discountFixedValue > 0) {
+        return Math.max(0, base - Math.min(base, discountFixedValue));
       }
       return base;
     };
@@ -1222,13 +1213,11 @@ export default function BookDetailPage() {
 
     // 3. COMBO HYBRID (BOTH) -> Hiển thị cả 3 lựa chọn: Sách giấy, Ebook, Combo
     const discountTargetFmt = hasActiveBookDiscount && bookDiscount ? (bookDiscount.targetFormat || 'PAPER') : null;
-    const comboOriginalPrice = originalBasePrice;
+    const comboOriginalPrice = Number(realBook?.priceCombo ?? book.price) || originalBasePrice;
     const comboSalePrice =
-      discountTargetFmt === 'BOTH'
+      hasActiveBookDiscount && discountTargetFmt === 'BOTH'
         ? calcSalePrice(comboOriginalPrice)
-        : !hasActiveBookDiscount && !hasActiveFlashSale && !bookDiscount
-          ? salePrice
-          : comboOriginalPrice;
+        : comboOriginalPrice;
 
     const physicalOriginalPrice =
       Number(realBook?.pricePaper || (realBook as any)?.physicalPrice) ||
@@ -1311,7 +1300,7 @@ export default function BookDetailPage() {
       type: 'physical',
       title: 'Sách Giấy Bìa Mềm',
       price: book.price || 0,
-      originalPrice: book.originalPrice || book.price || 0,
+      originalPrice: book.price || 0,
     };
 
   const isSelectedFormatFlashSale = useMemo(

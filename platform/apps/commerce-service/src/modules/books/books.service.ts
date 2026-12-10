@@ -1549,7 +1549,7 @@ export class BooksService implements OnModuleInit {
 
     const basePrice = Number(book.price);
     let salePrice = basePrice;
-    let originalPrice: number | undefined = savedOriginalPrice;
+    let originalPrice: number | undefined = undefined;
     let discountPercent: number | undefined = undefined;
     let discountAmount: number | undefined = undefined;
     let hasActiveDiscount = false;
