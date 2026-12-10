@@ -1535,40 +1535,52 @@ export default function HomePage() {
             </Link>
           )}
 
-          {/* Real Vouchers List */}
+          {/* Real Vouchers List (Max 8 items + Xem thêm -> /vouchers) */}
           {voucherList.length > 0 && (
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
-              {voucherList.map((v, idx) => {
-                const isSaved = Boolean(v.isSaved || savedVouchers.includes(v.code) || (v.id && savedVouchers.includes(v.id)));
-                return (
-                  <div
-                    key={idx}
-                    className="bg-white rounded-lg p-2.5 border border-emerald-900/15 flex items-center justify-between gap-2 shadow-2xs hover:border-[#003b2b]/40 transition-all"
-                  >
-                    <div className="min-w-0">
-                      <span className="text-[11.5px] font-bold text-[#003b2b] block truncate">
-                        {v.badge}
-                      </span>
-                      <span className="text-[10px] text-gray-500 block truncate mt-0.5">
-                        {v.condition}
-                      </span>
-                    </div>
-
-                    <button
-                      onClick={() => handleSaveVoucher(v)}
-                      disabled={isSaved || savingVoucherCode === v.code}
-                      className={`px-2.5 py-1 rounded text-[10px] font-bold shrink-0 transition-colors cursor-pointer ${isSaved
-                        ? "bg-gray-100 text-gray-400 cursor-not-allowed"
-                        : savingVoucherCode === v.code
-                          ? "bg-emerald-700 text-white opacity-80 cursor-wait"
-                          : "bg-[#003b2b] text-white hover:bg-[#00241a]"
-                        }`}
+            <div className="space-y-2.5">
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+                {voucherList.slice(0, 8).map((v, idx) => {
+                  const isSaved = Boolean(v.isSaved || savedVouchers.includes(v.code) || (v.id && savedVouchers.includes(v.id)));
+                  return (
+                    <div
+                      key={idx}
+                      className="bg-white rounded-lg p-2.5 border border-emerald-900/15 flex items-center justify-between gap-2 shadow-2xs hover:border-[#003b2b]/40 transition-all"
                     >
-                      {isSaved ? "Đã lưu" : savingVoucherCode === v.code ? "Đang lưu..." : "Lưu mã"}
-                    </button>
-                  </div>
-                );
-              })}
+                      <div className="min-w-0">
+                        <span className="text-[11.5px] font-bold text-[#003b2b] block truncate">
+                          {v.badge}
+                        </span>
+                        <span className="text-[10px] text-gray-500 block truncate mt-0.5">
+                          {v.condition}
+                        </span>
+                      </div>
+
+                      <button
+                        onClick={() => handleSaveVoucher(v)}
+                        disabled={isSaved || savingVoucherCode === v.code}
+                        className={`px-2.5 py-1 rounded text-[10px] font-bold shrink-0 transition-colors cursor-pointer ${isSaved
+                          ? "bg-gray-100 text-gray-400 cursor-not-allowed"
+                          : savingVoucherCode === v.code
+                            ? "bg-emerald-700 text-white opacity-80 cursor-wait"
+                            : "bg-[#003b2b] text-white hover:bg-[#00241a]"
+                          }`}
+                      >
+                        {isSaved ? "Đã lưu" : savingVoucherCode === v.code ? "Đang lưu..." : "Lưu mã"}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="flex justify-center pt-0.5">
+                <Link
+                  href="/vouchers"
+                  className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-bold text-[#003b2b] bg-white border border-emerald-900/20 hover:bg-emerald-50 hover:border-[#003b2b]/40 transition-all shadow-2xs"
+                >
+                  <span>Xem thêm voucher</span>
+                  <span className="material-symbols-outlined text-[15px]">arrow_forward</span>
+                </Link>
+              </div>
             </div>
           )}
         </section>

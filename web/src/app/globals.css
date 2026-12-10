@@ -3,6 +3,7 @@
 /* Tỷ lệ thu phóng toàn cục chuẩn 85% cho màn hình máy tính (giữ chuẩn 100vh, không bị hở đáy đen) */
 html {
   font-size: 85%;
+  scrollbar-gutter: stable;
 }
 
 @media (max-width: 768px) {

@@ -715,10 +715,10 @@ export default function SellerSidebar({ isCollapsed, toggleSidebar: _toggleSideb
                         target={item.targetBlank ? '_blank' : undefined}
                         rel={item.targetBlank ? 'noopener noreferrer' : undefined}
                         onClick={isMobile ? onClose : undefined}
-                        className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs transition-all duration-150 shrink-0 select-none active:scale-[0.98] ${
+                        className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs border border-transparent transition-all duration-150 shrink-0 select-none focus:outline-none active:scale-[0.98] ${
                           isItemActive
                             ? 'bg-[#00875A] text-white font-bold shadow-xs'
-                            : 'text-slate-700 font-semibold hover:bg-[#00875A]/8 hover:text-[#00875A] border border-transparent'
+                            : 'text-slate-700 font-semibold hover:bg-[#00875A]/8 hover:text-[#00875A]'
                         }`}
                       >
                         <div className="flex items-center gap-2.5 min-w-0 flex-1">

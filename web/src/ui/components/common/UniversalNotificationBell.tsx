@@ -246,7 +246,7 @@ export default function UniversalNotificationBell({
   });
 
   const effectiveUnreadCount = useMemo(() => {
-    if (!isSeller && !isAdmin) {
+    if (!isSeller) {
       return unreadCount;
     }
     const currentBiz = user?.business?.id || 'default_seller';
@@ -254,12 +254,21 @@ export default function UniversalNotificationBell({
       (an) => !an.readByBusinessIds?.includes(currentBiz)
     ).length;
     return unreadCount + unreadAdminCount;
-  }, [unreadCount, adminNotifs, user, isSeller, isAdmin]);
+  }, [unreadCount, adminNotifs, user, isSeller]);
 
-  const handleMarkAllAsReadUnified = useCallback(() => {
-    markAllAsRead();
+  const handleMarkAllAsReadUnified = useCallback(async () => {
+    await markAllAsRead();
     if (isSeller) {
-      adminNotificationService.markAllAsRead(user?.business?.id);
+      const currentBiz = user?.business?.id || 'default_seller';
+      adminNotificationService.markAllAsRead(currentBiz);
+      setAdminNotifs((prev) =>
+        prev.map((an) => ({
+          ...an,
+          readByBusinessIds: an.readByBusinessIds?.includes(currentBiz)
+            ? an.readByBusinessIds
+            : [...(an.readByBusinessIds || []), currentBiz],
+        }))
+      );
     }
   }, [markAllAsRead, isSeller, user]);
 
@@ -1329,7 +1338,7 @@ export default function UniversalNotificationBell({
                         {counts.pending} đơn chờ duyệt
                       </span>
                     )}
-                    {isAdmin && effectiveUnreadCount > 0 && (
+                    {effectiveUnreadCount > 0 && (
                       <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-600 text-white">
                         {effectiveUnreadCount} tin mới
                       </span>
@@ -1345,6 +1354,18 @@ export default function UniversalNotificationBell({
                 </div>
 
                 <div className="flex items-center gap-1.5">
+                  {effectiveUnreadCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleMarkAllAsReadUnified}
+                      className="px-2.5 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-[#003B2B] border border-emerald-200 text-xs font-bold flex items-center gap-1 cursor-pointer transition-all"
+                      title="Đánh dấu đã đọc tất cả thông báo"
+                    >
+                      <span className="material-symbols-outlined text-sm">done_all</span>
+                      <span>Đọc tất cả</span>
+                    </button>
+                  )}
+
                   {isAdmin && (
                     <Link
                       href="/admin/notifications"
@@ -1553,12 +1574,16 @@ export default function UniversalNotificationBell({
                   <button
                     type="button"
                     onClick={handleMarkAllAsReadUnified}
-                    className="text-xs font-semibold text-slate-500 hover:text-[#003B2B] cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-[#003B2B] font-bold cursor-pointer transition-colors"
                   >
-                    Đánh dấu đã đọc tất cả
+                    <span className="material-symbols-outlined text-sm">done_all</span>
+                    <span>Đánh dấu đã đọc tất cả</span>
                   </button>
                 ) : (
-                  <span className="text-slate-400 text-xs">Đã đọc hết</span>
+                  <span className="text-slate-400 text-xs inline-flex items-center gap-1">
+                    <span className="material-symbols-outlined text-sm">check_circle</span>
+                    <span>Đã đọc hết</span>
+                  </span>
                 )}
 
                 <Link
