@@ -650,24 +650,47 @@ export function AdminBusinessesView() {
         key: 'name',
         title: 'Đối tác & Gian hàng',
         sortable: true,
-        render: (_val, biz) => (
-          <div className="flex items-center gap-2.5 py-0.5">
-            <div className="w-7 h-7 rounded-full bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-700 font-bold text-[11px] shrink-0">
-              {biz.name ? biz.name.charAt(0).toUpperCase() : 'B'}
+        render: (_val, biz) => {
+          const avatarUrl =
+            (biz as any).logo ||
+            (biz as any).logoUrl ||
+            (biz as any).avatarUrl ||
+            (Array.isArray(biz.stores) && biz.stores[0]?.logo) ||
+            '';
+          return (
+            <div className="flex items-center gap-2.5 py-0.5">
+              {avatarUrl ? (
+                <img
+                  src={avatarUrl}
+                  alt={biz.name || 'Đối tác'}
+                  className="w-7 h-7 rounded-full object-cover border border-slate-200 bg-white shrink-0"
+                  onError={(e) => {
+                    e.currentTarget.style.display = 'none';
+                    const fallback = e.currentTarget.nextElementSibling as HTMLElement | null;
+                    if (fallback) fallback.style.display = 'flex';
+                  }}
+                />
+              ) : null}
+              <div
+                className="w-7 h-7 rounded-full bg-slate-100 border border-slate-200 items-center justify-center text-slate-700 font-bold text-[11px] shrink-0"
+                style={{ display: avatarUrl ? 'none' : 'flex' }}
+              >
+                {biz.name ? biz.name.charAt(0).toUpperCase() : 'B'}
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedBiz(biz);
+                  setDetailTab('profile');
+                }}
+                className="font-semibold text-gray-900 hover:text-[#00875A] cursor-pointer text-xs truncate max-w-[320px] text-left transition-colors"
+                title={biz.name}
+              >
+                {biz.name}
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                setSelectedBiz(biz);
-                setDetailTab('profile');
-              }}
-              className="font-semibold text-gray-900 hover:text-[#00875A] cursor-pointer text-xs truncate max-w-[320px] text-left transition-colors"
-              title={biz.name}
-            >
-              {biz.name}
-            </button>
-          </div>
-        ),
+          );
+        },
       },
       {
         key: 'contact',

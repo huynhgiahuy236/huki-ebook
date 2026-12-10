@@ -523,10 +523,15 @@ export default function SellerEscrowPage() {
             </span>
             <span
               className="text-[11px] text-slate-400 font-mono block mt-0.5"
-              title={`Doanh thu gốc: ${formatVND(it.subtotal)} | Phí sàn (5%): -${formatVND(it.platformFee)}`}
+              title={`Doanh thu gốc: ${formatVND(it.subtotal)}${it.storeVoucherDiscount && it.storeVoucherDiscount > 0 ? ` | Voucher Shop: -${formatVND(it.storeVoucherDiscount)}` : ''} | Phí sàn (5%): -${formatVND(it.platformFee)}`}
             >
               Giá bán: {formatVND(it.subtotal)}
             </span>
+            {it.storeVoucherDiscount && it.storeVoucherDiscount > 0 ? (
+              <span className="text-[10px] text-rose-600 font-mono font-medium block mt-0.5">
+                Voucher Shop: -{formatVND(it.storeVoucherDiscount)}
+              </span>
+            ) : null}
           </div>
         ),
       },
@@ -573,6 +578,22 @@ export default function SellerEscrowPage() {
                 <span className="text-slate-500">Doanh thu tạm tính:</span>
                 <span className="font-mono font-bold text-slate-900">{formatVND(it.subtotal)}</span>
               </div>
+              {it.storeVoucherDiscount && it.storeVoucherDiscount > 0 ? (
+                <>
+                  <div className="flex justify-between">
+                    <span className="text-rose-600">
+                      Voucher Shop ({it.voucherInfo?.scope === 'STORE' && it.voucherInfo?.code ? it.voucherInfo.code : 'Tài trợ'}):
+                    </span>
+                    <span className="font-mono text-rose-600 font-medium">-{formatVND(it.storeVoucherDiscount)}</span>
+                  </div>
+                  <div className="flex justify-between pt-1 border-t border-dashed border-slate-200/80">
+                    <span className="text-slate-600 font-medium">Doanh thu tính phí:</span>
+                    <span className="font-mono font-bold text-slate-900">
+                      {formatVND(it.effectiveSubtotal ?? Math.max(0, it.subtotal - it.storeVoucherDiscount))}
+                    </span>
+                  </div>
+                </>
+              ) : null}
               <div className="flex justify-between">
                 <span className="text-slate-500">Phí sàn dịch vụ (5%):</span>
                 <span className="font-mono text-rose-600 font-medium">-{formatVND(it.platformFee)}</span>

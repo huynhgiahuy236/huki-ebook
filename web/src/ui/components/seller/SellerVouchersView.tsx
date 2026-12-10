@@ -834,6 +834,11 @@ export function SellerVouchersView() {
                   />
                 </div>
               )}
+              {voucher.maxUsagePerUser ? (
+                <span className="text-[10px] text-slate-400 font-mono">
+                  Mỗi khách: {voucher.maxUsagePerUser} lượt
+                </span>
+              ) : null}
               <span className="text-slate-400 font-mono text-[10.5px] mt-0.5">
                 {isExpired ? (
                   <span className="text-rose-600 font-bold">Hết hạn: {new Date(voucher.expiresAt).toLocaleDateString('vi-VN')}</span>

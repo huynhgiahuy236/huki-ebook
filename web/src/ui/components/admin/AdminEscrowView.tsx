@@ -985,6 +985,11 @@ export function AdminEscrowView() {
                     (-{totalStoreDiscount.toLocaleString('vi-VN')}đ Voucher Shop)
                   </span>
                 )}
+                {totalPlatformDiscount > 0 && (
+                  <span className="text-indigo-600 text-[9px]">
+                    (-{totalPlatformDiscount.toLocaleString('vi-VN')}đ Voucher Sàn)
+                  </span>
+                )}
               </div>
             </div>
           );
@@ -1066,16 +1071,29 @@ export function AdminEscrowView() {
   // Render phần chi tiết sản phẩm khi bấm xổ xuống
   const renderOrderItemsDetail = useCallback(
     (order: EscrowOrderGroup) => {
+      const orderPlatformDiscount = order.items.reduce(
+        (sum, it) => sum + (it.platformVoucherDiscount || 0),
+        0,
+      );
+      const platformVoucherCode = order.items.find(
+        (it) => it.voucherInfo?.scope === 'PLATFORM' && it.voucherInfo?.code,
+      )?.voucherInfo?.code;
+
       return (
         <div className="flex flex-col gap-3 p-1">
           <div className="flex items-center justify-between border-b border-theme-border/70 pb-2.5 flex-wrap gap-2">
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <span className="material-symbols-outlined text-[#00875A] text-[18px]">
                 inventory_2
               </span>
               <h4 className="text-xs font-bold text-theme-text uppercase tracking-wide">
                 Danh sách sản phẩm trong đơn #{order.orderCode} ({order.items.length} món)
               </h4>
+              {orderPlatformDiscount > 0 && (
+                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200/70">
+                  Voucher Sàn{platformVoucherCode ? ` (${platformVoucherCode})` : ''}: -{orderPlatformDiscount.toLocaleString('vi-VN')} đ
+                </span>
+              )}
             </div>
 
             <div className="flex items-center gap-3">
@@ -1125,7 +1143,25 @@ export function AdminEscrowView() {
                         <span className="material-symbols-outlined text-[16px]">storefront</span>
                         <span>{group.storeName}</span>
                       </div>
-                      <span className="text-[11px] font-medium text-theme-text-muted">{group.items.length} sản phẩm</span>
+                      {(() => {
+                        const shopStoreDiscount = group.items.reduce(
+                          (sum, it) => sum + (it.storeVoucherDiscount || 0),
+                          0,
+                        );
+                        const shopVoucherCode = group.items.find(
+                          (it) => it.voucherInfo?.scope === 'STORE' && it.voucherInfo?.code,
+                        )?.voucherInfo?.code;
+                        return (
+                          <div className="flex items-center gap-2">
+                            {shopStoreDiscount > 0 && (
+                              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-rose-50 text-rose-700 border border-rose-200/70">
+                                Voucher Shop{shopVoucherCode ? ` (${shopVoucherCode})` : ''}: -{shopStoreDiscount.toLocaleString('vi-VN')} đ
+                              </span>
+                            )}
+                            <span className="text-[11px] font-medium text-theme-text-muted">{group.items.length} sản phẩm</span>
+                          </div>
+                        );
+                      })()}
                     </div>
                     <table className="min-w-[720px] w-full text-left text-xs divide-y divide-theme-border/60">
                       <thead className="bg-theme-surface-subtle text-[10.5px] uppercase font-bold text-theme-text-muted tracking-wider">

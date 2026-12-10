@@ -143,18 +143,20 @@ export class PricingCalculatorService {
     await this.applyStoreVouchers(userId, groups, voucherSelection.storeVoucherCodes);
 
     // Step 5: Calculate platform voucher discount
-    const platformDiscount = await this.applyPlatformVoucher(
+    const platformVoucher = await this.applyPlatformVoucher(
       userId,
       groups,
       voucherSelection.platformVoucherCode,
     );
+    const platformDiscount = platformVoucher?.discount ?? 0;
 
     // Step 6: Apply shipping/freeship voucher
-    const shippingDiscount = await this.applyShippingVoucher(
+    const shippingVoucher = await this.applyShippingVoucher(
       userId,
       groups,
       voucherSelection.shippingVoucherCode,
     );
+    const shippingDiscount = shippingVoucher?.discount ?? 0;
 
     // Step 7: Calculate grand totals per group with proportional platform discount allocation
     const totalEligibleAllGroups = groups.reduce(
@@ -182,7 +184,7 @@ export class PricingCalculatorService {
     }
 
     // Step 8: Calculate totals
-    return this.buildPricingResult(groups, platformDiscount, shippingDiscount);
+    return this.buildPricingResult(groups, platformDiscount, shippingDiscount, platformVoucher, shippingVoucher);
   }
 
   /**
@@ -326,15 +328,15 @@ export class PricingCalculatorService {
     userId: string,
     groups: PricingStoreGroup[],
     platformVoucherCode?: string,
-  ): Promise<number> {
-    if (!platformVoucherCode) return 0;
+  ): Promise<{ code: string; type: VoucherType; value: number; discount: number } | undefined> {
+    if (!platformVoucherCode) return undefined;
 
     const totalAfterStoreDiscount = groups.reduce(
       (sum, g) => sum + Math.max(0, g.itemSubtotal - g.storeVoucherDiscount),
       0,
     );
 
-    if (totalAfterStoreDiscount <= 0) return 0;
+    if (totalAfterStoreDiscount <= 0) return undefined;
 
     try {
       const result = await this.voucherClient.validate(userId, {
@@ -349,7 +351,12 @@ export class PricingCalculatorService {
         }
 
         const calculatedDiscount = result.discount ?? 0;
-        return Math.min(calculatedDiscount, totalAfterStoreDiscount);
+        return {
+          code: result.voucher.code || platformVoucherCode.toUpperCase(),
+          type: result.voucher.type,
+          value: Number(result.voucher.value) || 0,
+          discount: Math.min(calculatedDiscount, totalAfterStoreDiscount),
+        };
       } else {
         throwBadRequest(ErrorCode.VOUCHER_NOT_APPLICABLE, result?.reason || 'Voucher không hợp lệ');
       }
@@ -359,7 +366,7 @@ export class PricingCalculatorService {
       }
       throw error;
     }
-    return 0;
+    return undefined;
   }
 
   /**
@@ -369,12 +376,12 @@ export class PricingCalculatorService {
     userId: string,
     groups: PricingStoreGroup[],
     shippingVoucherCode?: string,
-  ): Promise<number> {
-    if (!shippingVoucherCode) return 0;
+  ): Promise<{ code: string; type: VoucherType; value: number; discount: number } | undefined> {
+    if (!shippingVoucherCode) return undefined;
 
     // Calculate total shipping
     const totalShipping = groups.reduce((sum, g) => sum + g.shippingFee, 0);
-    if (totalShipping === 0) return 0; // No shipping to discount
+    if (totalShipping === 0) return undefined; // No shipping to discount
 
     // Total order subtotal across all groups to check minimum order amount
     const totalOrderSubtotal = groups.reduce((sum, g) => sum + g.itemSubtotal, 0);
@@ -403,7 +410,12 @@ export class PricingCalculatorService {
           }
         }
 
-        return shippingDiscount;
+        return {
+          code: result.voucher.code || shippingVoucherCode.toUpperCase(),
+          type: result.voucher.type,
+          value: voucherValue,
+          discount: shippingDiscount,
+        };
       } else {
         throwBadRequest(ErrorCode.VOUCHER_NOT_APPLICABLE, result?.reason || 'Voucher không hợp lệ');
       }
@@ -413,7 +425,7 @@ export class PricingCalculatorService {
       }
       throw error;
     }
-    return 0;
+    return undefined;
   }
 
   /**
@@ -444,6 +456,8 @@ export class PricingCalculatorService {
     groups: PricingStoreGroup[],
     platformDiscount: number,
     shippingDiscount: number,
+    platformVoucher?: { code: string; type: VoucherType; value: number; discount: number },
+    shippingVoucher?: { code: string; type: VoucherType; value: number; discount: number },
   ): PricingResult {
     const items = groups.flatMap((g) => g.items);
 
@@ -454,6 +468,8 @@ export class PricingCalculatorService {
 
     const vouchers: PricingResult['vouchers'] = {
       stores: [],
+      ...(platformVoucher ? { platform: platformVoucher } : {}),
+      ...(shippingVoucher ? { shipping: shippingVoucher } : {}),
     };
 
     // Build voucher details

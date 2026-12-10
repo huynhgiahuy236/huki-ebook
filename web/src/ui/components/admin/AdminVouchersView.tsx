@@ -8,6 +8,7 @@ import DataTableFilterBar, { DateFilterValue, matchesDateFilter, BulkActionGroup
 import { matchesNormalizedSearch } from '@/ui/utils/searchNormalize';
 import CountdownConfirmModal from '../common/CountdownConfirmModal';
 import { useVoucherRealtimeSync } from '@/ui/hooks/useFlashSaleRealtimeSync';
+import { realtimeSyncBus } from '@/ui/services/realtimeSyncBus';
 
 export function AdminVouchersView() {
   const { showToast } = useToast();
@@ -16,7 +17,7 @@ export function AdminVouchersView() {
   const [loading, setLoading] = useState(false);
   const [activeTab, setActiveTab] = useState<'ALL' | 'ACTIVE' | 'UPCOMING' | 'EXPIRED'>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
-  const [groupBy, setGroupBy] = useState<'TYPE' | 'AUDIENCE' | 'NONE'>('TYPE');
+  const [groupBy, setGroupBy] = useState<'TYPE' | 'AUDIENCE' | 'NONE'>('NONE');
   const [expandedVoucherIds, setExpandedVoucherIds] = useState<Set<string>>(new Set());
   const [currentPage, setCurrentPage] = useState(1);
   const pageSize = 10;
@@ -71,9 +72,9 @@ export function AdminVouchersView() {
   const [voucherErrors, setVoucherErrors] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
 
-  const fetchVouchers = async () => {
+  const fetchVouchers = async (silent = false) => {
     try {
-      setLoading(true);
+      if (!silent) setLoading(true);
       const res = await voucherApi.getAllVouchers({ scope: 'PLATFORM' });
       if (res.success && res.data) {
         const list = Array.isArray(res.data)
@@ -86,7 +87,7 @@ export function AdminVouchersView() {
     } catch (err) {
       console.error("Failed to load platform vouchers:", err);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
@@ -95,8 +96,32 @@ export function AdminVouchersView() {
   }, []);
 
   useVoucherRealtimeSync(() => {
-    void fetchVouchers();
+    void fetchVouchers(true);
   });
+
+  useEffect(() => {
+    const pollTimer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        void fetchVouchers(true);
+      }
+    }, 30000);
+
+    const unsubscribe = realtimeSyncBus.subscribe((msg) => {
+      if (
+        msg.type === 'VOUCHER_UPDATED' ||
+        msg.type === 'VOUCHER_USAGE_UPDATED' ||
+        msg.type === 'ORDER_CREATED' ||
+        msg.type === 'ORDER_PAYMENT_SUCCEEDED'
+      ) {
+        void fetchVouchers(true);
+      }
+    });
+
+    return () => {
+      clearInterval(pollTimer);
+      unsubscribe();
+    };
+  }, []);
 
   // Top KPI Metrics
   const stats = useMemo(() => {
@@ -240,6 +265,9 @@ export function AdminVouchersView() {
 
     if (voucherForm.totalUsage <= 0) {
       errs.totalUsage = "Tổng số lượt phát hành phải ít nhất là 1 lượt.";
+    }
+    if (!voucherForm.maxUsagePerUser || voucherForm.maxUsagePerUser < 1) {
+      errs.maxUsagePerUser = "Lượt dùng mỗi bạn đọc phải ít nhất là 1.";
     }
 
     const s = new Date(voucherForm.startsAt).getTime();
@@ -1224,10 +1252,19 @@ export function AdminVouchersView() {
 
                             {/* Mã & Chiến Dịch */}
                             <td className="py-3 px-3.5">
-                              <div className="flex flex-col gap-0.5">
-                                <span className="font-mono font-extrabold text-[#00875A] bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200 text-xs w-fit">
-                                  {v.code}
-                                </span>
+                              <div className="flex flex-col gap-1">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="font-mono font-extrabold text-[#00875A] bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200 text-xs w-fit">
+                                    {v.code}
+                                  </span>
+                                  {isFreeship ? (
+                                    <AdminStatusBadge variant="info" label="Freeship" />
+                                  ) : isPercentage ? (
+                                    <AdminStatusBadge variant="purple" label="Giảm %" />
+                                  ) : (
+                                    <AdminStatusBadge variant="success" label="Tiền mặt" />
+                                  )}
+                                </div>
                                 <span className="font-bold text-gray-900 text-xs break-words line-clamp-2 leading-snug" title={v.name}>
                                   {v.name}
                                 </span>
@@ -1278,6 +1315,11 @@ export function AdminVouchersView() {
                                     ></div>
                                   </div>
                                 )}
+                                {v.maxUsagePerUser ? (
+                                  <span className="text-[10px] text-gray-400 font-mono">
+                                    Mỗi khách: {v.maxUsagePerUser} lượt
+                                  </span>
+                                ) : null}
                               </div>
                             </td>
 
@@ -1285,9 +1327,9 @@ export function AdminVouchersView() {
                             <td className="py-3 px-3.5 text-right">
                               <div className="flex flex-col items-end gap-1.5">
                                 {v.status === 'ACTIVE' ? (
-                                  <AdminStatusBadge status="success" label="Đang Hoạt Động" icon="check_circle" />
+                                  <AdminStatusBadge status="success" label="Đang Hoạt Động" />
                                 ) : v.status === 'USED_UP' ? (
-                                  <AdminStatusBadge status="neutral" label="Đã Hết Lượt" />
+                                  <AdminStatusBadge status="warning" label="Đã Hết Lượt" />
                                 ) : (
                                   <AdminStatusBadge status="neutral" label="Tạm Dừng" />
                                 )}

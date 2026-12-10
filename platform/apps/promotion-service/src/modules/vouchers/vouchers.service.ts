@@ -612,11 +612,18 @@ export class VouchersService {
   }
 
   async confirmCheckoutReservations(checkoutSessionId: string, orderId: string) {
-    return this.prisma.$transaction(async (tx) => {
+    const { confirmed, updatedVouchers } = await this.prisma.$transaction(async (tx) => {
       const reservations = await tx.voucherReservation.findMany({
         where: { checkoutSessionId, status: 'HELD' },
         orderBy: { voucherId: 'asc' },
       });
+      const touchedVouchers: Array<{
+        id: string;
+        code?: string;
+        scope?: string;
+        storeId?: string | null;
+        status?: string;
+      }> = [];
       for (const reservation of reservations) {
         await tx.$queryRaw`SELECT id FROM vouchers WHERE id = ${reservation.voucherId} FOR UPDATE`;
 
@@ -642,16 +649,17 @@ export class VouchersService {
               discount: current.discount,
             },
           });
-          const updated = await tx.voucher.update({
+          let finalVoucher = await tx.voucher.update({
             where: { id: current.voucherId },
             data: { currentUsage: { increment: 1 } },
           });
-          if (updated.totalUsage > 0 && updated.currentUsage >= updated.totalUsage) {
-            await tx.voucher.update({
+          if (finalVoucher.totalUsage > 0 && finalVoucher.currentUsage >= finalVoucher.totalUsage) {
+            finalVoucher = await tx.voucher.update({
               where: { id: current.voucherId },
               data: { status: 'USED_UP' },
             });
           }
+          touchedVouchers.push(finalVoucher);
         }
 
         await tx.voucherReservation.update({
@@ -659,8 +667,13 @@ export class VouchersService {
           data: { status: 'CONSUMED', orderId },
         });
       }
-      return { confirmed: reservations.length };
+      return { confirmed: reservations.length, updatedVouchers: touchedVouchers };
     });
+
+    for (const v of updatedVouchers) {
+      this.publishVoucherEvent('voucher.updated', v);
+    }
+    return { confirmed };
   }
 
   async releaseCheckoutReservations(checkoutSessionId: string) {
@@ -736,16 +749,17 @@ export class VouchersService {
         discount: Math.max(0, discountAmount),
       },
     });
-    const updated = await tx.voucher.update({
+    let finalVoucher = await tx.voucher.update({
       where: { id: voucherId },
       data: { currentUsage: { increment: 1 } },
     });
-    if (updated.totalUsage > 0 && updated.currentUsage >= updated.totalUsage) {
-      await tx.voucher.update({
+    if (finalVoucher.totalUsage > 0 && finalVoucher.currentUsage >= finalVoucher.totalUsage) {
+      finalVoucher = await tx.voucher.update({
         where: { id: voucherId },
         data: { status: 'USED_UP' },
       });
     }
+    this.publishVoucherEvent('voucher.updated', finalVoucher);
     return usage;
   }
 
@@ -1143,7 +1157,7 @@ export class VouchersService {
    * Rollback voucher usages for a cancelled/refunded order
    */
   async rollbackByOrderId(orderId: string) {
-    return this.prisma.$transaction(async (tx) => {
+    const { rolledBack, updatedVouchers } = await this.prisma.$transaction(async (tx) => {
       const reservations = await tx.voucherReservation.findMany({
         where: { orderId, status: { in: ['HELD', 'CONSUMED'] } },
         orderBy: { voucherId: 'asc' },
@@ -1170,28 +1184,42 @@ export class VouchersService {
         });
       }
 
+      const touchedVouchers: Array<{
+        id: string;
+        code?: string;
+        scope?: string;
+        storeId?: string | null;
+        status?: string;
+      }> = [];
       for (const usage of currentUsages) {
         const updated = await tx.voucher.update({
           where: { id: usage.voucherId },
           data: { currentUsage: { decrement: 1 } },
         });
+        const safeUsage = Math.max(0, updated.currentUsage);
         const restoredStatus =
           updated.status === 'USED_UP' &&
-            (updated.totalUsage === 0 || updated.currentUsage < updated.totalUsage)
+            (updated.totalUsage === 0 || safeUsage < updated.totalUsage)
             ? 'ACTIVE'
             : updated.status;
-        await tx.voucher.update({
+        const finalVoucher = await tx.voucher.update({
           where: { id: usage.voucherId },
-          data: { status: restoredStatus },
+          data: { status: restoredStatus, currentUsage: safeUsage },
         });
+        touchedVouchers.push(finalVoucher);
       }
       await tx.voucherUsage.deleteMany({ where: { orderId } });
       await tx.voucherReservation.updateMany({
         where: { orderId, status: { in: ['HELD', 'CONSUMED'] } },
         data: { status: 'RELEASED' },
       });
-      return { rolledBack: currentUsages.length };
+      return { rolledBack: currentUsages.length, updatedVouchers: touchedVouchers };
     });
+
+    for (const v of updatedVouchers) {
+      this.publishVoucherEvent('voucher.updated', v);
+    }
+    return { rolledBack };
   }
 
   // ========== SELLER VOUCHER METHODS ==========
