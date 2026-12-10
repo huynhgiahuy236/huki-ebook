@@ -744,23 +744,23 @@ export default function SellerBusinessProfilePage() {
       )}
 
       {/* 2. Top Summary Hero Card */}
-      <div className="bg-white dark:bg-[#1a1622] rounded-3xl border border-theme-border p-6 sm:p-8 shadow-xs relative overflow-hidden">
+      <div className="bg-white dark:bg-[#1a1622] rounded-2xl border border-theme-border p-4 sm:p-5 shadow-xs relative overflow-hidden">
         
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6 relative z-10">
           <div className="flex items-start gap-5">
-            <div className={`w-16 h-16 sm:w-20 sm:h-20 rounded-2xl border flex items-center justify-center shrink-0 shadow-inner ${
+            <div className={`w-12 h-12 sm:w-14 sm:h-14 rounded-xl border flex items-center justify-center shrink-0 shadow-inner ${
               isHousehold 
                 ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-700' 
                 : 'bg-theme-primary/10 border-theme-primary/20 text-theme-primary'
             }`}>
-              <span className="material-symbols-outlined text-3xl sm:text-4xl">
+              <span className="material-symbols-outlined text-2xl">
                 {isHousehold ? 'storefront' : 'domain'}
               </span>
             </div>
 
             <div className="space-y-2">
               <div className="flex flex-wrap items-center gap-3">
-                <h2 className="font-editorial text-2xl sm:text-3xl font-bold text-on-surface">
+                <h2 className="font-editorial text-sm sm:text-base font-bold text-on-surface">
                   {business?.name || formData.name}
                 </h2>
                 <span
@@ -827,10 +827,10 @@ export default function SellerBusinessProfilePage() {
       </div>
 
       {/* 3. Detailed Information Form Grids */}
-      <form onSubmit={handleSubmitUpdateRequest} className="space-y-8">
+      <form onSubmit={handleSubmitUpdateRequest} className="space-y-5">
         {/* Bộ chuyển đổi Mô hình kinh doanh (Chỉ hiện khi ở chế độ chỉnh sửa) */}
         {isEditMode && (
-          <div className="bg-white dark:bg-[#1a1622] rounded-3xl border border-theme-border p-6 shadow-xs space-y-3">
+          <div className="bg-white dark:bg-[#1a1622] rounded-2xl border border-theme-border p-4 sm:p-5 shadow-xs space-y-3">
             <div className="flex items-center justify-between flex-wrap gap-2">
               <div>
                 <h3 className="font-editorial text-base sm:text-lg font-bold text-on-surface">
@@ -908,10 +908,10 @@ export default function SellerBusinessProfilePage() {
         )}
 
         {/* 2 Cột: Thông tin pháp lý & Người đại diện */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-stretch min-w-0">
+        <div className="grid grid-cols-1 gap-5 min-w-0">
           {/* Card 1: THÔNG TIN PHÁP LÝ & ĐĂNG KÝ */}
-          <div className="min-w-0 bg-white dark:bg-[#1a1622] rounded-3xl border border-theme-border p-6 sm:p-8 shadow-xs flex flex-col justify-between space-y-6">
-            <div className="flex items-center justify-between pb-4 border-b border-theme-border">
+          <div className="min-w-0 bg-white dark:bg-[#1a1622] rounded-2xl border border-theme-border p-4 sm:p-5 shadow-xs flex flex-col justify-between space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-theme-border">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-xl bg-theme-primary/10 text-theme-primary flex items-center justify-center">
                   <span className="material-symbols-outlined text-2xl">
@@ -919,7 +919,7 @@ export default function SellerBusinessProfilePage() {
                   </span>
                 </div>
                 <div>
-                  <h3 className="font-editorial text-lg sm:text-xl font-bold text-on-surface">
+                  <h3 className="font-editorial text-sm sm:text-base font-bold text-on-surface">
                     {isHousehold ? '1. Thông Tin Pháp Lý Hộ Kinh Doanh' : '1. Thông Tin Pháp Lý Doanh Nghiệp & NXB'}
                   </h3>
                   <p className="text-xs text-on-surface-variant">
@@ -938,7 +938,7 @@ export default function SellerBusinessProfilePage() {
             <div className="space-y-5 flex-1">
               {/* Tên theo ĐKKD */}
               <div>
-                <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider mb-2">
+                <label className="block text-[11px] font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider mb-1.5">
                   {isHousehold ? 'Tên Hộ kinh doanh theo Giấy ĐKKD' : 'Tên đầy đủ theo ĐKKD công ty'} <span className="text-rose-500">*</span>
                 </label>
                 {isEditMode ? (
@@ -947,11 +947,11 @@ export default function SellerBusinessProfilePage() {
                     required
                     value={formData.name}
                     onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                    className="w-full h-12 px-4 rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-[#1f1a29] focus:border-theme-primary focus:ring-4 focus:ring-theme-primary/10 transition-all text-sm font-semibold text-on-surface placeholder:text-gray-400 outline-none shadow-xs"
+                    className="w-full h-9 px-3 rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-[#1f1a29] focus:border-theme-primary focus:ring-4 focus:ring-theme-primary/10 transition-all text-xs font-semibold text-on-surface placeholder:text-gray-400 outline-none shadow-xs"
                     placeholder={isHousehold ? 'VD: HỘ KINH DOANH NHÀ SÁCH TRI THỨC TRẺ' : 'VD: CÔNG TY CỔ PHẦN PHÁT HÀNH SÁCH FAHASA'}
                   />
                 ) : (
-                  <div className="min-h-12 px-4 py-3 rounded-xl bg-gray-50/80 dark:bg-white/5 border border-gray-200/80 dark:border-gray-800 flex items-center font-bold text-sm sm:text-base text-on-surface">
+                  <div className="min-h-9 px-3 py-2 rounded-xl bg-gray-50/80 dark:bg-white/5 border border-gray-200/80 dark:border-gray-800 flex items-center font-bold text-xs sm:text-base text-on-surface">
                     {business?.name || formData.name}
                   </div>
                 )}
@@ -961,7 +961,7 @@ export default function SellerBusinessProfilePage() {
               {isCompany && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
-                    <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider mb-2">
+                    <label className="block text-[11px] font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider mb-1.5">
                       Tên giao dịch quốc tế (International Name)
                     </label>
                     {isEditMode ? (
@@ -969,18 +969,18 @@ export default function SellerBusinessProfilePage() {
                         type="text"
                         value={formData.internationalName}
                         onChange={(e) => setFormData({ ...formData, internationalName: e.target.value })}
-                        className="w-full h-12 px-4 rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-[#1f1a29] focus:border-theme-primary focus:ring-4 focus:ring-theme-primary/10 transition-all text-sm font-medium text-on-surface placeholder:text-gray-400 outline-none shadow-xs"
+                        className="w-full h-9 px-3 rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-[#1f1a29] focus:border-theme-primary focus:ring-4 focus:ring-theme-primary/10 transition-all text-xs font-medium text-on-surface placeholder:text-gray-400 outline-none shadow-xs"
                         placeholder="VD: FAHASA CORPORATION"
                       />
                     ) : (
-                      <div className="min-h-12 px-4 py-3 rounded-xl bg-gray-50/80 dark:bg-white/5 border border-gray-200/80 dark:border-gray-800 flex items-center font-medium text-sm text-on-surface">
+                      <div className="min-h-9 px-3 py-2 rounded-xl bg-gray-50/80 dark:bg-white/5 border border-gray-200/80 dark:border-gray-800 flex items-center font-medium text-xs text-on-surface">
                         {formData.internationalName || '(Chưa cập nhật tên quốc tế)'}
                       </div>
                     )}
                   </div>
 
                   <div>
-                    <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider mb-2">
+                    <label className="block text-[11px] font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider mb-1.5">
                       Tên viết tắt (Short Name)
                     </label>
                     {isEditMode ? (
@@ -988,11 +988,11 @@ export default function SellerBusinessProfilePage() {
                         type="text"
                         value={formData.shortName}
                         onChange={(e) => setFormData({ ...formData, shortName: e.target.value })}
-                        className="w-full h-12 px-4 rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-[#1f1a29] focus:border-theme-primary focus:ring-4 focus:ring-theme-primary/10 transition-all text-sm font-medium text-on-surface placeholder:text-gray-400 outline-none shadow-xs"
+                        className="w-full h-9 px-3 rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-[#1f1a29] focus:border-theme-primary focus:ring-4 focus:ring-theme-primary/10 transition-all text-xs font-medium text-on-surface placeholder:text-gray-400 outline-none shadow-xs"
                         placeholder="VD: FAHASA"
                       />
                     ) : (
-                      <div className="min-h-12 px-4 py-3 rounded-xl bg-gray-50/80 dark:bg-white/5 border border-gray-200/80 dark:border-gray-800 flex items-center font-medium text-sm text-on-surface">
+                      <div className="min-h-9 px-3 py-2 rounded-xl bg-gray-50/80 dark:bg-white/5 border border-gray-200/80 dark:border-gray-800 flex items-center font-medium text-xs text-on-surface">
                         {formData.shortName || '(Chưa có tên viết tắt)'}
                       </div>
                     )}
@@ -1003,7 +1003,7 @@ export default function SellerBusinessProfilePage() {
               {/* MST & Mô hình pháp lý */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider mb-2">
+                  <label className="block text-[11px] font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider mb-1.5">
                     {isHousehold ? 'Mã số thuế Hộ KD / MST Chủ hộ' : 'Mã số thuế / Mã số doanh nghiệp'} <span className="text-rose-500">*</span>
                   </label>
                   {isEditMode ? (
@@ -1012,30 +1012,30 @@ export default function SellerBusinessProfilePage() {
                       required
                       value={formData.taxCode}
                       onChange={(e) => setFormData({ ...formData, taxCode: e.target.value })}
-                      className="w-full h-12 px-4 rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-[#1f1a29] focus:border-theme-primary focus:ring-4 focus:ring-theme-primary/10 transition-all text-sm font-mono font-bold text-on-surface placeholder:text-gray-400 outline-none shadow-xs"
+                      className="w-full h-9 px-3 rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-[#1f1a29] focus:border-theme-primary focus:ring-4 focus:ring-theme-primary/10 transition-all text-xs font-mono font-bold text-on-surface placeholder:text-gray-400 outline-none shadow-xs"
                       placeholder="VD: 0318926410"
                     />
                   ) : (
-                    <div className="min-h-12 px-4 py-3 rounded-xl bg-gray-50/80 dark:bg-white/5 border border-gray-200/80 dark:border-gray-800 flex items-center font-mono font-bold text-sm text-on-surface">
+                    <div className="min-h-9 px-3 py-2 rounded-xl bg-gray-50/80 dark:bg-white/5 border border-gray-200/80 dark:border-gray-800 flex items-center font-mono font-bold text-xs text-on-surface">
                       {business?.taxCode || formData.taxCode}
                     </div>
                   )}
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider mb-2">
+                  <label className="block text-[11px] font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider mb-1.5">
                     Mô hình tổ chức
                   </label>
                   {isEditMode ? (
                     isHousehold ? (
-                      <div className="h-12 px-4 rounded-xl bg-gray-100 dark:bg-white/5 border border-gray-300 dark:border-gray-700 flex items-center text-sm font-semibold text-emerald-800 dark:text-emerald-300 cursor-not-allowed">
+                      <div className="h-9 px-3 rounded-xl bg-gray-100 dark:bg-white/5 border border-gray-300 dark:border-gray-700 flex items-center text-xs font-semibold text-emerald-800 dark:text-emerald-300 cursor-not-allowed">
                         Hộ Kinh Doanh Cá Thể
                       </div>
                     ) : (
                       <select
                         value={formData.businessType}
                         onChange={(e) => handleBusinessTypeChange(e.target.value as any)}
-                        className="w-full h-12 px-4 rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-[#1f1a29] focus:border-theme-primary focus:ring-4 focus:ring-theme-primary/10 transition-all text-sm font-medium text-on-surface cursor-pointer outline-none shadow-xs"
+                        className="w-full h-9 px-3 rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-[#1f1a29] focus:border-theme-primary focus:ring-4 focus:ring-theme-primary/10 transition-all text-xs font-medium text-on-surface cursor-pointer outline-none shadow-xs"
                       >
                         <option value="LLC">Công Ty TNHH (Trách nhiệm hữu hạn)</option>
                         <option value="CORPORATION">Công Ty Cổ Phần (Joint Stock)</option>
@@ -1043,7 +1043,7 @@ export default function SellerBusinessProfilePage() {
                       </select>
                     )
                   ) : (
-                    <div className="min-h-12 px-4 py-3 rounded-xl bg-gray-50/80 dark:bg-white/5 border border-gray-200/80 dark:border-gray-800 flex items-center font-medium text-sm text-on-surface">
+                    <div className="min-h-9 px-3 py-2 rounded-xl bg-gray-50/80 dark:bg-white/5 border border-gray-200/80 dark:border-gray-800 flex items-center font-medium text-xs text-on-surface">
                       {isHousehold
                         ? 'Hộ Kinh Doanh Cá Thể'
                         : formData.businessType === 'CORPORATION'
@@ -1059,7 +1059,7 @@ export default function SellerBusinessProfilePage() {
               {/* Số Giấy phép, Ngày cấp & Nơi cấp */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div>
-                  <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider mb-2">
+                  <label className="block text-[11px] font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider mb-1.5">
                     {isHousehold ? 'Số Giấy phép Hộ KD' : 'Số Giấy phép ĐKKD'}
                   </label>
                   {isEditMode ? (
@@ -1067,18 +1067,18 @@ export default function SellerBusinessProfilePage() {
                       type="text"
                       value={formData.businessLicenseNumber}
                       onChange={(e) => setFormData({ ...formData, businessLicenseNumber: e.target.value })}
-                      className="w-full h-12 px-4 rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-[#1f1a29] focus:border-theme-primary focus:ring-4 focus:ring-theme-primary/10 transition-all text-sm text-on-surface placeholder:text-gray-400 outline-none shadow-xs"
+                      className="w-full h-9 px-3 rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-[#1f1a29] focus:border-theme-primary focus:ring-4 focus:ring-theme-primary/10 transition-all text-xs text-on-surface placeholder:text-gray-400 outline-none shadow-xs"
                       placeholder={isHousehold ? '41A8012345' : '0318926410'}
                     />
                   ) : (
-                    <div className="min-h-12 px-4 py-3 rounded-xl bg-gray-50/80 dark:bg-white/5 border border-gray-200/80 dark:border-gray-800 flex items-center text-sm font-mono text-on-surface">
+                    <div className="min-h-9 px-3 py-2 rounded-xl bg-gray-50/80 dark:bg-white/5 border border-gray-200/80 dark:border-gray-800 flex items-center text-xs font-mono text-on-surface">
                       {formData.businessLicenseNumber || '(Chưa cập nhật)'}
                     </div>
                   )}
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider mb-2">
+                  <label className="block text-[11px] font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider mb-1.5">
                     Ngày cấp
                   </label>
                   {isEditMode ? (
@@ -1086,17 +1086,17 @@ export default function SellerBusinessProfilePage() {
                       type="date"
                       value={formData.issueDate}
                       onChange={(e) => setFormData({ ...formData, issueDate: e.target.value })}
-                      className="w-full h-12 px-4 rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-[#1f1a29] focus:border-theme-primary focus:ring-4 focus:ring-theme-primary/10 transition-all text-sm text-on-surface outline-none shadow-xs"
+                      className="w-full h-9 px-3 rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-[#1f1a29] focus:border-theme-primary focus:ring-4 focus:ring-theme-primary/10 transition-all text-xs text-on-surface outline-none shadow-xs"
                     />
                   ) : (
-                    <div className="min-h-12 px-4 py-3 rounded-xl bg-gray-50/80 dark:bg-white/5 border border-gray-200/80 dark:border-gray-800 flex items-center text-sm text-on-surface">
+                    <div className="min-h-9 px-3 py-2 rounded-xl bg-gray-50/80 dark:bg-white/5 border border-gray-200/80 dark:border-gray-800 flex items-center text-xs text-on-surface">
                       {formData.issueDate || '(Chưa cập nhật)'}
                     </div>
                   )}
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider mb-2">
+                  <label className="block text-[11px] font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider mb-1.5">
                     {isHousehold ? 'Cơ quan cấp (UBND)' : 'Nơi cấp (Sở KH&ĐT)'}
                   </label>
                   {isEditMode ? (
@@ -1104,11 +1104,11 @@ export default function SellerBusinessProfilePage() {
                       type="text"
                       value={formData.issuePlace}
                       onChange={(e) => setFormData({ ...formData, issuePlace: e.target.value })}
-                      className="w-full h-12 px-4 rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-[#1f1a29] focus:border-theme-primary focus:ring-4 focus:ring-theme-primary/10 transition-all text-sm text-on-surface placeholder:text-gray-400 outline-none shadow-xs"
+                      className="w-full h-9 px-3 rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-[#1f1a29] focus:border-theme-primary focus:ring-4 focus:ring-theme-primary/10 transition-all text-xs text-on-surface placeholder:text-gray-400 outline-none shadow-xs"
                       placeholder={isHousehold ? 'UBND Quận 1' : 'Sở KH&ĐT TP. HCM'}
                     />
                   ) : (
-                    <div className="min-h-12 px-4 py-3 rounded-xl bg-gray-50/80 dark:bg-white/5 border border-gray-200/80 dark:border-gray-800 flex items-center text-sm text-on-surface truncate">
+                    <div className="min-h-9 px-3 py-2 rounded-xl bg-gray-50/80 dark:bg-white/5 border border-gray-200/80 dark:border-gray-800 flex items-center text-xs text-on-surface truncate">
                       {formData.issuePlace || '(Chưa cập nhật)'}
                     </div>
                   )}
@@ -1119,7 +1119,7 @@ export default function SellerBusinessProfilePage() {
               {isCompany && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
-                    <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider mb-2">
+                    <label className="block text-[11px] font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider mb-1.5">
                       Mã ngành TMĐT (Nghị định 52 &amp; 85)
                     </label>
                     {isEditMode ? (
@@ -1127,18 +1127,18 @@ export default function SellerBusinessProfilePage() {
                         type="text"
                         value={formData.ecommerceIndustryCodes}
                         onChange={(e) => setFormData({ ...formData, ecommerceIndustryCodes: e.target.value })}
-                        className="w-full h-12 px-4 rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-[#1f1a29] focus:border-theme-primary focus:ring-4 focus:ring-theme-primary/10 transition-all text-sm text-on-surface placeholder:text-gray-400 outline-none shadow-xs"
+                        className="w-full h-9 px-3 rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-[#1f1a29] focus:border-theme-primary focus:ring-4 focus:ring-theme-primary/10 transition-all text-xs text-on-surface placeholder:text-gray-400 outline-none shadow-xs"
                         placeholder="4791 (Bán lẻ qua TMĐT), 5811"
                       />
                     ) : (
-                      <div className="min-h-12 px-4 py-3 rounded-xl bg-gray-50/80 dark:bg-white/5 border border-gray-200/80 dark:border-gray-800 flex items-center text-sm text-on-surface">
+                      <div className="min-h-9 px-3 py-2 rounded-xl bg-gray-50/80 dark:bg-white/5 border border-gray-200/80 dark:border-gray-800 flex items-center text-xs text-on-surface">
                         {formData.ecommerceIndustryCodes || '4791'}
                       </div>
                     )}
                   </div>
 
                   <div>
-                    <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider mb-2">
+                    <label className="block text-[11px] font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider mb-1.5">
                       Website chính thức công ty
                     </label>
                     {isEditMode ? (
@@ -1146,11 +1146,11 @@ export default function SellerBusinessProfilePage() {
                         type="url"
                         value={formData.website}
                         onChange={(e) => setFormData({ ...formData, website: e.target.value })}
-                        className="w-full h-12 px-4 rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-[#1f1a29] focus:border-theme-primary focus:ring-4 focus:ring-theme-primary/10 transition-all text-sm text-on-surface placeholder:text-gray-400 outline-none shadow-xs"
+                        className="w-full h-9 px-3 rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-[#1f1a29] focus:border-theme-primary focus:ring-4 focus:ring-theme-primary/10 transition-all text-xs text-on-surface placeholder:text-gray-400 outline-none shadow-xs"
                         placeholder="https://company.vn"
                       />
                     ) : (
-                      <div className="min-h-12 px-4 py-3 rounded-xl bg-gray-50/80 dark:bg-white/5 border border-gray-200/80 dark:border-gray-800 flex items-center text-sm text-theme-primary truncate">
+                      <div className="min-h-9 px-3 py-2 rounded-xl bg-gray-50/80 dark:bg-white/5 border border-gray-200/80 dark:border-gray-800 flex items-center text-xs text-theme-primary truncate">
                         {formData.website ? (
                           <a href={formData.website} target="_blank" rel="noopener noreferrer" className="hover:underline flex items-center gap-1">
                             <span>{formData.website}</span>
@@ -1168,7 +1168,7 @@ export default function SellerBusinessProfilePage() {
               {/* Hotline & Email liên hệ */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider mb-2">
+                  <label className="block text-[11px] font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider mb-1.5">
                     Hotline CSKH / Vận hành <span className="text-rose-500">*</span>
                   </label>
                   {isEditMode ? (
@@ -1177,18 +1177,18 @@ export default function SellerBusinessProfilePage() {
                       required
                       value={formData.phone}
                       onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
-                      className="w-full h-12 px-4 rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-[#1f1a29] focus:border-theme-primary focus:ring-4 focus:ring-theme-primary/10 transition-all text-sm font-semibold text-on-surface placeholder:text-gray-400 outline-none shadow-xs"
+                      className="w-full h-9 px-3 rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-[#1f1a29] focus:border-theme-primary focus:ring-4 focus:ring-theme-primary/10 transition-all text-xs font-semibold text-on-surface placeholder:text-gray-400 outline-none shadow-xs"
                       placeholder="VD: 0908123456"
                     />
                   ) : (
-                    <div className="min-h-12 px-4 py-3 rounded-xl bg-gray-50/80 dark:bg-white/5 border border-gray-200/80 dark:border-gray-800 flex items-center font-bold text-sm text-theme-primary">
+                    <div className="min-h-9 px-3 py-2 rounded-xl bg-gray-50/80 dark:bg-white/5 border border-gray-200/80 dark:border-gray-800 flex items-center font-bold text-xs text-theme-primary">
                       {business?.phone || formData.phone}
                     </div>
                   )}
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider mb-2">
+                  <label className="block text-[11px] font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider mb-1.5">
                     Email nhận thông báo <span className="text-rose-500">*</span>
                   </label>
                   {isEditMode ? (
@@ -1197,11 +1197,11 @@ export default function SellerBusinessProfilePage() {
                       required
                       value={formData.email}
                       onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-                      className="w-full h-12 px-4 rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-[#1f1a29] focus:border-theme-primary focus:ring-4 focus:ring-theme-primary/10 transition-all text-sm font-medium text-on-surface placeholder:text-gray-400 outline-none shadow-xs"
+                      className="w-full h-9 px-3 rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-[#1f1a29] focus:border-theme-primary focus:ring-4 focus:ring-theme-primary/10 transition-all text-xs font-medium text-on-surface placeholder:text-gray-400 outline-none shadow-xs"
                       placeholder={isHousehold ? 'tiemsach@gmail.com' : 'contact@company.vn'}
                     />
                   ) : (
-                    <div className="min-h-12 px-4 py-3 rounded-xl bg-gray-50/80 dark:bg-white/5 border border-gray-200/80 dark:border-gray-800 flex items-center font-medium text-sm text-on-surface truncate">
+                    <div className="min-h-9 px-3 py-2 rounded-xl bg-gray-50/80 dark:bg-white/5 border border-gray-200/80 dark:border-gray-800 flex items-center font-medium text-xs text-on-surface truncate">
                       {business?.email || formData.email}
                     </div>
                   )}
@@ -1211,14 +1211,14 @@ export default function SellerBusinessProfilePage() {
           </div>
 
           {/* Card 2: NGƯỜI ĐẠI DIỆN & VẬN HÀNH */}
-          <div className="bg-white dark:bg-[#1a1622] rounded-3xl border border-theme-border p-6 sm:p-8 shadow-xs flex flex-col justify-between space-y-6">
-            <div className="flex items-center justify-between pb-4 border-b border-theme-border">
+          <div className="bg-white dark:bg-[#1a1622] rounded-2xl border border-theme-border p-4 sm:p-5 shadow-xs flex flex-col justify-between space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-theme-border">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-xl bg-theme-primary/10 text-theme-primary flex items-center justify-center">
                   <span className="material-symbols-outlined text-2xl">badge</span>
                 </div>
                 <div>
-                  <h3 className="font-editorial text-lg sm:text-xl font-bold text-on-surface">
+                  <h3 className="font-editorial text-sm sm:text-base font-bold text-on-surface">
                     {isHousehold ? '2. Chủ Hộ Kinh Doanh & Vận Hành' : '2. Người Đại Diện Theo Pháp Luật'}
                   </h3>
                   <p className="text-xs text-on-surface-variant">
@@ -1235,7 +1235,7 @@ export default function SellerBusinessProfilePage() {
             <div className="space-y-4 flex-1">
               {/* Họ tên đại diện */}
               <div>
-                <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider mb-2">
+                <label className="block text-[11px] font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider mb-1.5">
                   {isHousehold ? 'Họ và tên Chủ Hộ Kinh Doanh' : 'Họ và tên người đại diện pháp luật'} <span className="text-rose-500">*</span>
                 </label>
                 {isEditMode ? (
@@ -1244,11 +1244,11 @@ export default function SellerBusinessProfilePage() {
                     required
                     value={formData.repName}
                     onChange={(e) => setFormData({ ...formData, repName: e.target.value })}
-                    className="w-full h-12 px-4 rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-[#1f1a29] focus:border-theme-primary focus:ring-4 focus:ring-theme-primary/10 transition-all text-sm font-bold text-on-surface placeholder:text-gray-400 outline-none shadow-xs"
+                    className="w-full h-9 px-3 rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-[#1f1a29] focus:border-theme-primary focus:ring-4 focus:ring-theme-primary/10 transition-all text-xs font-bold text-on-surface placeholder:text-gray-400 outline-none shadow-xs"
                     placeholder="TRẦN MINH HOÀNG"
                   />
                 ) : (
-                  <div className="min-h-12 px-4 py-3 rounded-xl bg-gray-50/80 dark:bg-white/5 border border-gray-200/80 dark:border-gray-800 flex items-center font-bold text-base text-on-surface gap-2">
+                  <div className="min-h-9 px-3 py-2 rounded-xl bg-gray-50/80 dark:bg-white/5 border border-gray-200/80 dark:border-gray-800 flex items-center font-bold text-base text-on-surface gap-2">
                     <span className="material-symbols-outlined text-theme-primary text-xl">person</span>
                     <span>{formData.repName}</span>
                   </div>
@@ -1258,12 +1258,12 @@ export default function SellerBusinessProfilePage() {
               {/* Chức vụ & CCCD */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider mb-2">
+                  <label className="block text-[11px] font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider mb-1.5">
                     Chức danh / Vị trí
                   </label>
                   {isEditMode ? (
                     isHousehold ? (
-                      <div className="h-12 px-4 rounded-xl bg-gray-100 dark:bg-white/5 border border-gray-300 dark:border-gray-700 flex items-center text-sm font-semibold text-emerald-800 dark:text-emerald-300 cursor-not-allowed">
+                      <div className="h-9 px-3 rounded-xl bg-gray-100 dark:bg-white/5 border border-gray-300 dark:border-gray-700 flex items-center text-xs font-semibold text-emerald-800 dark:text-emerald-300 cursor-not-allowed">
                         Chủ hộ kinh doanh (Mặc định)
                       </div>
                     ) : (
@@ -1271,19 +1271,19 @@ export default function SellerBusinessProfilePage() {
                         type="text"
                         value={formData.repPosition}
                         onChange={(e) => setFormData({ ...formData, repPosition: e.target.value })}
-                        className="w-full h-12 px-4 rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-[#1f1a29] focus:border-theme-primary focus:ring-4 focus:ring-theme-primary/10 transition-all text-sm text-on-surface placeholder:text-gray-400 outline-none shadow-xs"
+                        className="w-full h-9 px-3 rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-[#1f1a29] focus:border-theme-primary focus:ring-4 focus:ring-theme-primary/10 transition-all text-xs text-on-surface placeholder:text-gray-400 outline-none shadow-xs"
                         placeholder="Tổng Giám Đốc, Giám Đốc..."
                       />
                     )
                   ) : (
-                    <div className="min-h-12 px-4 py-3 rounded-xl bg-gray-50/80 dark:bg-white/5 border border-gray-200/80 dark:border-gray-800 flex items-center font-semibold text-sm text-on-surface">
+                    <div className="min-h-9 px-3 py-2 rounded-xl bg-gray-50/80 dark:bg-white/5 border border-gray-200/80 dark:border-gray-800 flex items-center font-semibold text-xs text-on-surface">
                       {isHousehold ? 'Chủ hộ kinh doanh' : formData.repPosition}
                     </div>
                   )}
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider mb-2">
+                  <label className="block text-[11px] font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider mb-1.5">
                     {isHousehold ? 'Số CCCD của Chủ hộ' : 'Số CCCD / Hộ chiếu đại diện'} <span className="text-rose-500">*</span>
                   </label>
                   {isEditMode ? (
@@ -1292,11 +1292,11 @@ export default function SellerBusinessProfilePage() {
                       required
                       value={formData.repIdCardNumber}
                       onChange={(e) => setFormData({ ...formData, repIdCardNumber: e.target.value })}
-                      className="w-full h-12 px-4 rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-[#1f1a29] focus:border-theme-primary focus:ring-4 focus:ring-theme-primary/10 transition-all text-sm font-mono text-on-surface placeholder:text-gray-400 outline-none shadow-xs"
+                      className="w-full h-9 px-3 rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-[#1f1a29] focus:border-theme-primary focus:ring-4 focus:ring-theme-primary/10 transition-all text-xs font-mono text-on-surface placeholder:text-gray-400 outline-none shadow-xs"
                       placeholder="079094002381"
                     />
                   ) : (
-                    <div className="min-h-12 px-4 py-3 rounded-xl bg-gray-50/80 dark:bg-white/5 border border-gray-200/80 dark:border-gray-800 flex items-center font-mono font-bold text-sm text-on-surface">
+                    <div className="min-h-9 px-3 py-2 rounded-xl bg-gray-50/80 dark:bg-white/5 border border-gray-200/80 dark:border-gray-800 flex items-center font-mono font-bold text-xs text-on-surface">
                       {formData.repIdCardNumber}
                     </div>
                   )}
@@ -1306,7 +1306,7 @@ export default function SellerBusinessProfilePage() {
               {/* Ngày cấp & Nơi cấp CCCD */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider mb-2">
+                  <label className="block text-[11px] font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider mb-1.5">
                     Ngày cấp CCCD
                   </label>
                   {isEditMode ? (
@@ -1314,17 +1314,17 @@ export default function SellerBusinessProfilePage() {
                       type="date"
                       value={formData.repIdCardIssueDate}
                       onChange={(e) => setFormData({ ...formData, repIdCardIssueDate: e.target.value })}
-                      className="w-full h-12 px-4 rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-[#1f1a29] focus:border-theme-primary focus:ring-4 focus:ring-theme-primary/10 transition-all text-sm text-on-surface outline-none shadow-xs"
+                      className="w-full h-9 px-3 rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-[#1f1a29] focus:border-theme-primary focus:ring-4 focus:ring-theme-primary/10 transition-all text-xs text-on-surface outline-none shadow-xs"
                     />
                   ) : (
-                    <div className="min-h-12 px-4 py-3 rounded-xl bg-gray-50/80 dark:bg-white/5 border border-gray-200/80 dark:border-gray-800 flex items-center text-sm text-on-surface">
+                    <div className="min-h-9 px-3 py-2 rounded-xl bg-gray-50/80 dark:bg-white/5 border border-gray-200/80 dark:border-gray-800 flex items-center text-xs text-on-surface">
                       {formData.repIdCardIssueDate}
                     </div>
                   )}
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider mb-2">
+                  <label className="block text-[11px] font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider mb-1.5">
                     Nơi cấp CCCD
                   </label>
                   {isEditMode ? (
@@ -1332,11 +1332,11 @@ export default function SellerBusinessProfilePage() {
                       type="text"
                       value={formData.repIdCardIssuePlace}
                       onChange={(e) => setFormData({ ...formData, repIdCardIssuePlace: e.target.value })}
-                      className="w-full h-12 px-4 rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-[#1f1a29] focus:border-theme-primary focus:ring-4 focus:ring-theme-primary/10 transition-all text-sm text-on-surface placeholder:text-gray-400 outline-none shadow-xs"
+                      className="w-full h-9 px-3 rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-[#1f1a29] focus:border-theme-primary focus:ring-4 focus:ring-theme-primary/10 transition-all text-xs text-on-surface placeholder:text-gray-400 outline-none shadow-xs"
                       placeholder="Cục Cảnh sát QLHC về TTXH"
                     />
                   ) : (
-                    <div className="min-h-12 px-4 py-3 rounded-xl bg-gray-50/80 dark:bg-white/5 border border-gray-200/80 dark:border-gray-800 flex items-center text-sm text-on-surface truncate">
+                    <div className="min-h-9 px-3 py-2 rounded-xl bg-gray-50/80 dark:bg-white/5 border border-gray-200/80 dark:border-gray-800 flex items-center text-xs text-on-surface truncate">
                       {formData.repIdCardIssuePlace}
                     </div>
                   )}
@@ -1398,14 +1398,14 @@ export default function SellerBusinessProfilePage() {
         </div>
 
         {/* Card 3: TÀI KHOẢN NGÂN HÀNG & ĐỐI SOÁT DOANH THU (KYC) */}
-        <div className="bg-white dark:bg-[#1a1622] rounded-3xl border border-theme-border p-6 sm:p-8 shadow-xs space-y-6">
-          <div className="flex items-center justify-between pb-4 border-b border-theme-border flex-wrap gap-2">
+        <div className="bg-white dark:bg-[#1a1622] rounded-2xl border border-theme-border p-4 sm:p-5 shadow-xs space-y-6">
+          <div className="flex items-center justify-between pb-3 border-b border-theme-border flex-wrap gap-2">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-xl bg-theme-primary/10 text-theme-primary flex items-center justify-center">
                 <span className="material-symbols-outlined text-2xl">account_balance</span>
               </div>
               <div>
-                <h3 className="font-editorial text-lg sm:text-xl font-bold text-on-surface">
+                <h3 className="font-editorial text-sm sm:text-base font-bold text-on-surface">
                   3. Tài Khoản Ngân Hàng Nhận Quyết Toán &amp; Đối Soát Doanh Thu
                 </h3>
                 <p className="text-xs text-on-surface-variant mt-0.5">
@@ -1423,7 +1423,7 @@ export default function SellerBusinessProfilePage() {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
             <div>
-              <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider mb-2">
+              <label className="block text-[11px] font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider mb-1.5">
                 Tên Ngân Hàng <span className="text-rose-500">*</span>
               </label>
               {isEditMode ? (
@@ -1432,18 +1432,18 @@ export default function SellerBusinessProfilePage() {
                   required
                   value={formData.bankName}
                   onChange={(e) => setFormData({ ...formData, bankName: e.target.value })}
-                  className="w-full h-12 px-4 rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-[#1f1a29] focus:border-theme-primary focus:ring-4 focus:ring-theme-primary/10 transition-all text-sm font-semibold text-on-surface placeholder:text-gray-400 outline-none shadow-xs"
+                  className="w-full h-9 px-3 rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-[#1f1a29] focus:border-theme-primary focus:ring-4 focus:ring-theme-primary/10 transition-all text-xs font-semibold text-on-surface placeholder:text-gray-400 outline-none shadow-xs"
                   placeholder="MB Bank, Vietcombank..."
                 />
               ) : (
-                <div className="min-h-12 px-4 py-3 rounded-xl bg-gray-50/80 dark:bg-white/5 border border-gray-200/80 dark:border-gray-800 flex items-center font-bold text-sm text-on-surface">
+                <div className="min-h-9 px-3 py-2 rounded-xl bg-gray-50/80 dark:bg-white/5 border border-gray-200/80 dark:border-gray-800 flex items-center font-bold text-xs text-on-surface">
                   {formData.bankName}
                 </div>
               )}
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider mb-2">
+              <label className="block text-[11px] font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider mb-1.5">
                 Số Tài Khoản (STK) <span className="text-rose-500">*</span>
               </label>
               {isEditMode ? (
@@ -1452,18 +1452,18 @@ export default function SellerBusinessProfilePage() {
                   required
                   value={formData.bankAccountNumber}
                   onChange={(e) => setFormData({ ...formData, bankAccountNumber: e.target.value })}
-                  className="w-full h-12 px-4 rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-[#1f1a29] focus:border-theme-primary focus:ring-4 focus:ring-theme-primary/10 transition-all text-sm font-mono font-bold text-on-surface placeholder:text-gray-400 outline-none shadow-xs"
+                  className="w-full h-9 px-3 rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-[#1f1a29] focus:border-theme-primary focus:ring-4 focus:ring-theme-primary/10 transition-all text-xs font-mono font-bold text-on-surface placeholder:text-gray-400 outline-none shadow-xs"
                   placeholder="888899996688"
                 />
               ) : (
-                <div className="min-h-12 px-4 py-3 rounded-xl bg-gray-50/80 dark:bg-white/5 border border-gray-200/80 dark:border-gray-800 flex items-center font-mono font-bold text-sm text-theme-primary">
+                <div className="min-h-9 px-3 py-2 rounded-xl bg-gray-50/80 dark:bg-white/5 border border-gray-200/80 dark:border-gray-800 flex items-center font-mono font-bold text-xs text-theme-primary">
                   {formData.bankAccountNumber}
                 </div>
               )}
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider mb-2">
+              <label className="block text-[11px] font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider mb-1.5">
                 {isHousehold ? 'Chủ tài khoản (Trùng tên Chủ hộ)' : 'Chủ tài khoản (Tên công ty)'} <span className="text-rose-500">*</span>
               </label>
               {isEditMode ? (
@@ -1472,18 +1472,18 @@ export default function SellerBusinessProfilePage() {
                   required
                   value={formData.bankAccountHolderName}
                   onChange={(e) => setFormData({ ...formData, bankAccountHolderName: e.target.value })}
-                  className="w-full h-12 px-4 rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-[#1f1a29] focus:border-theme-primary focus:ring-4 focus:ring-theme-primary/10 transition-all text-sm font-bold text-on-surface placeholder:text-gray-400 outline-none shadow-xs"
+                  className="w-full h-9 px-3 rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-[#1f1a29] focus:border-theme-primary focus:ring-4 focus:ring-theme-primary/10 transition-all text-xs font-bold text-on-surface placeholder:text-gray-400 outline-none shadow-xs"
                   placeholder={isHousehold ? 'TRẦN MINH HOÀNG' : 'CÔNG TY TNHH PHÁT HÀNH SÁCH TRÍ TUỆ VIỆT'}
                 />
               ) : (
-                <div className="min-h-12 px-4 py-3 rounded-xl bg-gray-50/80 dark:bg-white/5 border border-gray-200/80 dark:border-gray-800 flex items-center font-bold text-sm text-on-surface uppercase truncate">
+                <div className="min-h-9 px-3 py-2 rounded-xl bg-gray-50/80 dark:bg-white/5 border border-gray-200/80 dark:border-gray-800 flex items-center font-bold text-xs text-on-surface uppercase truncate">
                   {formData.bankAccountHolderName}
                 </div>
               )}
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider mb-2">
+              <label className="block text-[11px] font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider mb-1.5">
                 Chi Nhánh Ngân Hàng
               </label>
               {isEditMode ? (
@@ -1491,11 +1491,11 @@ export default function SellerBusinessProfilePage() {
                   type="text"
                   value={formData.bankBranch}
                   onChange={(e) => setFormData({ ...formData, bankBranch: e.target.value })}
-                  className="w-full h-12 px-4 rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-[#1f1a29] focus:border-theme-primary focus:ring-4 focus:ring-theme-primary/10 transition-all text-sm text-on-surface placeholder:text-gray-400 outline-none shadow-xs"
+                  className="w-full h-9 px-3 rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-[#1f1a29] focus:border-theme-primary focus:ring-4 focus:ring-theme-primary/10 transition-all text-xs text-on-surface placeholder:text-gray-400 outline-none shadow-xs"
                   placeholder="Chi nhánh TP. HCM"
                 />
               ) : (
-                <div className="min-h-12 px-4 py-3 rounded-xl bg-gray-50/80 dark:bg-white/5 border border-gray-200/80 dark:border-gray-800 flex items-center text-sm text-on-surface truncate">
+                <div className="min-h-9 px-3 py-2 rounded-xl bg-gray-50/80 dark:bg-white/5 border border-gray-200/80 dark:border-gray-800 flex items-center text-xs text-on-surface truncate">
                   {formData.bankBranch || '(Chưa cập nhật)'}
                 </div>
               )}
@@ -1504,14 +1504,14 @@ export default function SellerBusinessProfilePage() {
         </div>
 
         {/* Card 4: TRỤ SỞ & CHI NHÁNH / KHO LẤY HÀNG */}
-        <div className="bg-white dark:bg-[#1a1622] rounded-3xl border border-theme-border p-6 sm:p-8 shadow-xs space-y-6">
-          <div className="flex items-center justify-between pb-4 border-b border-theme-border flex-wrap gap-4">
+        <div className="bg-white dark:bg-[#1a1622] rounded-2xl border border-theme-border p-4 sm:p-5 shadow-xs space-y-6">
+          <div className="flex items-center justify-between pb-3 border-b border-theme-border flex-wrap gap-4">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-xl bg-theme-primary/10 text-theme-primary flex items-center justify-center">
                 <span className="material-symbols-outlined text-2xl">warehouse</span>
               </div>
               <div>
-                <h3 className="font-editorial text-lg sm:text-xl font-bold text-on-surface">
+                <h3 className="font-editorial text-sm sm:text-base font-bold text-on-surface">
                   {isHousehold ? '4. Địa Chỉ Cơ Sở Kinh Doanh & Điểm Gửi Hàng' : '4. Danh Sách Trụ Sở & Chi Nhánh Văn Phòng / Kho Hàng'}
                 </h3>
                 <p className="text-xs text-on-surface-variant mt-0.5">
@@ -1579,10 +1579,10 @@ export default function SellerBusinessProfilePage() {
                       value={hq}
                       onChange={(e) => handleHqChange(idx, e.target.value)}
                       placeholder={`Số nhà, tên đường, phường/xã, quận/huyện, tỉnh/thành phố...`}
-                      className="w-full h-12 px-4 rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-[#1f1a29] focus:border-theme-primary focus:ring-4 focus:ring-theme-primary/10 transition-all text-sm font-medium text-on-surface placeholder:text-gray-400 outline-none shadow-xs"
+                      className="w-full h-9 px-3 rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-[#1f1a29] focus:border-theme-primary focus:ring-4 focus:ring-theme-primary/10 transition-all text-xs font-medium text-on-surface placeholder:text-gray-400 outline-none shadow-xs"
                     />
                   ) : (
-                    <div className="min-h-12 px-4 py-3 rounded-xl bg-white dark:bg-[#1a1622] border border-gray-200/80 dark:border-gray-800 flex items-center text-sm font-medium text-on-surface leading-relaxed">
+                    <div className="min-h-9 px-3 py-2 rounded-xl bg-white dark:bg-[#1a1622] border border-gray-200/80 dark:border-gray-800 flex items-center text-xs font-medium text-on-surface leading-relaxed">
                       {hq || '(Chưa cập nhật địa chỉ chi tiết)'}
                     </div>
                   )}
@@ -1593,14 +1593,14 @@ export default function SellerBusinessProfilePage() {
         </div>
 
         {/* Card 5: GIAN HÀNG TRỰC THUỘC (HIỂN THỊ CÔNG KHAI TRÊN SÀN) */}
-        <div className="bg-white dark:bg-[#1a1622] rounded-3xl border border-theme-border p-6 sm:p-8 shadow-xs space-y-6">
-          <div className="flex items-center justify-between pb-4 border-b border-theme-border flex-wrap gap-2">
+        <div className="bg-white dark:bg-[#1a1622] rounded-2xl border border-theme-border p-4 sm:p-5 shadow-xs space-y-6">
+          <div className="flex items-center justify-between pb-3 border-b border-theme-border flex-wrap gap-2">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-xl bg-theme-primary/10 text-theme-primary flex items-center justify-center">
                 <span className="material-symbols-outlined text-2xl">storefront</span>
               </div>
               <div>
-                <h3 className="font-editorial text-lg sm:text-xl font-bold text-on-surface">
+                <h3 className="font-editorial text-sm sm:text-base font-bold text-on-surface">
                   5. Gian Hàng Trực Thuộc (Hiển Thị Công Khai)
                 </h3>
                 <p className="text-xs text-on-surface-variant mt-0.5">
@@ -1615,7 +1615,7 @@ export default function SellerBusinessProfilePage() {
 
           <div className="space-y-6 text-sm">
             <div>
-              <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider mb-2">
+              <label className="block text-[11px] font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider mb-1.5">
                 Tên gian hàng hiển thị trên Sàn <span className="text-rose-500">*</span>
               </label>
               {isEditMode ? (
@@ -1624,18 +1624,18 @@ export default function SellerBusinessProfilePage() {
                   required
                   value={formData.storeName}
                   onChange={(e) => setFormData({ ...formData, storeName: e.target.value })}
-                  className="w-full h-12 px-4 rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-[#1f1a29] focus:border-theme-primary focus:ring-4 focus:ring-theme-primary/10 transition-all text-sm font-semibold text-emerald-800 dark:text-emerald-300 placeholder:text-gray-400 outline-none shadow-xs"
+                  className="w-full h-9 px-3 rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-[#1f1a29] focus:border-theme-primary focus:ring-4 focus:ring-theme-primary/10 transition-all text-xs font-semibold text-emerald-800 dark:text-emerald-300 placeholder:text-gray-400 outline-none shadow-xs"
                   placeholder={isHousehold ? 'VD: Hiệu Sách Tri Thức Trẻ' : 'VD: FAHASA Official Store'}
                 />
               ) : (
-                <div className="min-h-12 px-4 py-3 rounded-xl bg-gray-50/80 dark:bg-white/5 border border-gray-200/80 dark:border-gray-800 flex items-center font-bold text-sm sm:text-base text-emerald-800 dark:text-emerald-300">
+                <div className="min-h-9 px-3 py-2 rounded-xl bg-gray-50/80 dark:bg-white/5 border border-gray-200/80 dark:border-gray-800 flex items-center font-bold text-xs sm:text-base text-emerald-800 dark:text-emerald-300">
                   {stores[0]?.name || formData.storeName || business?.name}
                 </div>
               )}
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider mb-2">
+              <label className="block text-[11px] font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider mb-1.5">
                 Mô tả giới thiệu gian hàng
               </label>
               {isEditMode ? (
@@ -1643,7 +1643,7 @@ export default function SellerBusinessProfilePage() {
                   rows={4}
                   value={formData.storeDescription}
                   onChange={(e) => setFormData({ ...formData, storeDescription: e.target.value })}
-                  className="w-full p-4 rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-[#1f1a29] focus:border-theme-primary focus:ring-4 focus:ring-theme-primary/10 transition-all text-sm font-sans text-on-surface placeholder:text-gray-400 outline-none leading-relaxed shadow-xs min-h-[120px]"
+                  className="w-full p-4 rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-[#1f1a29] focus:border-theme-primary focus:ring-4 focus:ring-theme-primary/10 transition-all text-xs font-sans text-on-surface placeholder:text-gray-400 outline-none leading-relaxed shadow-xs min-h-[120px]"
                   placeholder="Giới thiệu về gian hàng, dòng sách phát hành chủ đạo, cam kết chất lượng sách in và ebook bản quyền..."
                 />
               ) : (
